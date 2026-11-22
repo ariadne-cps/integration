@@ -58,6 +58,13 @@ class RungeKutta4Integrator {
         /** @brief Compute the requested flow, enclosure, or integration step. */
         step(const ApproximateVectorMultivariateFunction& f, const FloatDPApproximationVector& x, const FloatDPApproximation& h) const;
 
+    /** @brief Nonautonomous RK4 with field arguments [state, global time].
+     *  Time is evaluated at each stage and is not appended to the state.
+     */
+    FloatDPApproximationVector step(const ApproximateVectorMultivariateFunction& f,
+                                    const FloatDPApproximationVector& x, const FloatDPApproximation& time,
+                                    const FloatDPApproximation& h) const;
+
     List<Pair<FloatDPApproximation, FloatDPApproximationVector> >
         /** @brief Perform the integration operation. */
         evolve(const ApproximateVectorMultivariateFunction& f, const FloatDPApproximationVector& x0, const FloatDPApproximation& tmax) const;
