@@ -33,6 +33,7 @@
 #include "function/function.hpp"
 #include "function/taylor_model.hpp"
 #include "integration/integrator.hpp"
+#include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -41,25 +42,35 @@ using namespace Ariadne;
 
 namespace {
 
-// Capture the integrator's existing diagnostics without exporting its
-// implementation helpers for the sole purpose of testing.
+// Capture synchronous logger diagnostics while preserving the runner's output
+// destination and configuration, including --logtonull.
 template<class F>
-auto capture_diagnostics(F&& operation) {
+auto capture_diagnostics(F&& operation, unsigned verbosity = 100u) {
     std::ostringstream log;
-    std::streambuf* const original = std::cerr.rdbuf(log.rdbuf());
-    try {
-        auto result = operation();
-        std::cerr.rdbuf(original);
-        return std::make_pair(std::move(result), log.str());
-    } catch (...) {
-        std::cerr.rdbuf(original);
-        throw;
-    }
+    struct RestoreLogging {
+        unsigned verbosity;
+        bool multiline;
+        TerminalTextTheme theme;
+        std::streambuf* output;
+        ~RestoreLogging() {
+            std::clog.rdbuf(output);
+            Logger::instance().configuration().set_verbosity(verbosity);
+            Logger::instance().configuration().set_handles_multiline_output(multiline);
+            Logger::instance().configuration().set_theme(theme);
+        }
+    } restore{Logger::instance().configuration().verbosity(),
+              Logger::instance().configuration().handles_multiline_output(),
+              Logger::instance().configuration().theme(), std::clog.rdbuf(log.rdbuf())};
+    Logger::instance().configuration().set_verbosity(verbosity);
+    Logger::instance().configuration().set_handles_multiline_output(false);
+    Logger::instance().configuration().set_theme(TT_THEME_NONE);
+    auto result = operation();
+    return std::make_pair(std::move(result), log.str());
 }
 
 auto integrate_with_diagnostics(
     const ValidatedVectorMultivariateFunction& field,
-    const ExactBoxType& domain) {
+    const ExactBoxType& domain, unsigned verbosity = 100u) {
     PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
     integrator.set_preconditioning(TaylorSeriesPreconditioning::QR);
     integrator.set_minimum_spacial_order(2u);
@@ -71,7 +82,8 @@ auto integrate_with_diagnostics(
         const auto initial = integrator.function_factory().create_identity(domain);
         return integrator.step(field, integrator.precondition(initial),
                                suggest(StepSizeType(0.00390625_x)));
-    });
+    },
+                               verbosity);
 }
 
 Bool diagnostic_reports(const std::string& log, const std::string& value) {
@@ -99,6 +111,10 @@ class TestPolynomialProcedure : public Ariadne::Testing::ContextFixture {
             {0.375_x, 0.625_x}
         });
         const auto [step, log] = integrate_with_diagnostics(field, domain);
+        const auto [quiet_step, quiet_log] = integrate_with_diagnostics(field, domain, 0u);
+        ARIADNE_TESTING_PROVE(quiet_log.find("[CentrePolynomialDefectDiagnostic]") == std::string::npos);
+        ARIADNE_TESTING_PROVE(quiet_log.find("[AffineProcedureIterationDiagnostic]") == std::string::npos);
+        ARIADNE_TESTING_EXPECT_EQUAL(quiet_step.time_step(), step.time_step());
         // Boolean diagnostics follow the stream's boolalpha setting.
         ARIADNE_TESTING_PROVE(
             diagnostic_reports(log, "exact_polynomial_available=true") ||
