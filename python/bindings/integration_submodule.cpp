@@ -121,7 +121,7 @@ Void export_integrators(pybind11::module& module) {
 
     pybind11::class_<RungeKutta4Integrator> runge_kutta_4_integrator_class(module, "RungeKutta4Integrator");
     runge_kutta_4_integrator_class.def(pybind11::init<ApproximateDouble>());
-    runge_kutta_4_integrator_class.def("step", &RungeKutta4Integrator::step);
+    runge_kutta_4_integrator_class.def("step", pybind11::overload_cast<const ApproximateVectorMultivariateFunction&, const FloatDPApproximationVector&, const FloatDPApproximation&>(&RungeKutta4Integrator::step, pybind11::const_));
     runge_kutta_4_integrator_class.def("evolve", &RungeKutta4Integrator::evolve);
 }
 

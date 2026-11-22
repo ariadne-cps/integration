@@ -49,6 +49,18 @@ class TestRungeKuttaIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(initial[0u].get_d(), 1.0);
     }
 
+    Void test_external_time_at_each_stage() {
+        const auto clock = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ApproximateVectorMultivariateFunction field(EffectiveVectorMultivariateFunction({sqr(clock)}));
+        const FloatDPApproximationVector initial({FloatDPApproximation(0, dp)});
+        RungeKutta4Integrator integrator(0.5);
+        const auto endpoint = integrator.step(field, initial, FloatDPApproximation(2, dp), FloatDPApproximation(0.5_x, dp));
+        // Integral of t^2 from 2 to 5/2 is 61/24. Freezing time gives 2.
+        ARIADNE_TESTING_EXPECT_WITHIN(endpoint[0u].get_d(), 61.0 / 24.0, 1e-14);
+        ARIADNE_TESTING_EXPECT_EQUAL(endpoint.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(initial[0u].get_d(), 0.0);
+    }
+
     Void test_evolution_uses_each_instance_step() {
         auto one = EffectiveScalarMultivariateFunction::constant(1u, 1);
         ApproximateVectorMultivariateFunction f = EffectiveVectorMultivariateFunction({one});
@@ -74,6 +86,7 @@ class TestRungeKuttaIntegrator : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_runge_kutta_integrator");
     ARIADNE_TESTING_ADD_TEST(TestRungeKuttaIntegrator, test_classical_fourth_order_step);
+    ARIADNE_TESTING_ADD_TEST(TestRungeKuttaIntegrator, test_external_time_at_each_stage);
     ARIADNE_TESTING_ADD_TEST(TestRungeKuttaIntegrator, test_evolution_uses_each_instance_step);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

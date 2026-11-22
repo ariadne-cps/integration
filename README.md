@@ -11,6 +11,20 @@
 Ariadne Integration is the standalone C++20 integration layer used by Ariadne. It provides validated and approximate ODE integrators, flow bounders and inclusion integration on top of Ariadne Function.
 Although independently maintained and usable, this repository is also part of the [Ariadne repository structure](https://github.com/ariadne-cps/ariadne/blob/main/doc/structure.md).
 
+## Approximate steps with external time
+
+`RungeKutta4Integrator::step(field, state, time, duration)` evaluates a field
+with arguments `[state, time]` at each of the four RK stages. The returned state
+has its original dimension; no differential clock is added. The autonomous
+three-argument overload shares the same stage algorithm. These are numerical
+approximations, not validated enclosures. The timed overload's Python exposure
+is deferred with the remaining tutorial/binding migration.
+
+Validated step parameter domains describe fixed numerical conditioning within
+that solver step. Callers retain original model-parameter maps across steps;
+an explicit clock chart can additionally condition a step on its source time
+without creating a physical state or trajectory-constant model parameter.
+
 ## Layout
 
 Public headers live under `include/integration`, implementations under `src`, C++ tests under `tests`, benchmarks under `benchmarks`, Python bindings and tests under `python`, and standalone C++ and Python examples under `tutorial`.

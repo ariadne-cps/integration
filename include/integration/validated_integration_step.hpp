@@ -86,8 +86,11 @@ class ValidatedIntegrationStep {
      *  This is numerical continuation metadata, not a system classification.
      */
     bool has_explicit_time() const;
-    /** @brief Trajectory-constant parameters shared across integration steps.
+    /** @brief Fixed numerical conditioning arguments within this solver step.
      *  Their coordinates occupy the prefix immediately after original states.
+     *  Model parameters retain their original trajectory-constant maps across
+     *  steps. An explicit clock chart may additionally condition a step on its
+     *  source time map; this does not add a model parameter or physical state.
      *  Later inclusion steps may append independent time-varying inputs.
      *  Structured maps must preserve this domain after removing reach time;
      *  inconsistent metadata is rejected when the step is constructed.
