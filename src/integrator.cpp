@@ -186,12 +186,11 @@ FlowStepModelType
     FlowStepModelType phi = this->flow_step(vf, dx, hred, bx);
     Nat reduction_count = 0u;
     while (not definitely(subset(phi.range(), cast_exact_box(bx)))) {
-        std::cerr << "[FixedStepBoundCheck]"
-                  << " reduction=" << reduction_count
-                  << " h=" << hred
-                  << " bx=" << bx
-                  << " flow_range=" << phi.range()
-                  << std::endl;
+        LOGGING_PRINTLN_AT(1, "[FixedStepBoundCheck]"
+                                  << " reduction=" << reduction_count
+                                  << " h=" << hred
+                                  << " bx=" << bx
+                                  << " flow_range=" << phi.range());
         if (reduction_count >= 32u) {
             std::stringstream msg;
             msg << "IntegratorBase::flow_step(vf,dx,h): flow range did not fit the "
@@ -204,12 +203,11 @@ FlowStepModelType
         phi = this->flow_step(vf, dx, hred, bx);
     }
     if (reduction_count != 0u) {
-        std::cerr << "[FixedStepBoundCheck]"
-                  << " accepted=true reductions=" << reduction_count
-                  << " h=" << hred
-                  << " bx=" << bx
-                  << " flow_range=" << phi.range()
-                  << std::endl;
+        LOGGING_PRINTLN_AT(1, "[FixedStepBoundCheck]"
+                                  << " accepted=true reductions=" << reduction_count
+                                  << " h=" << hred
+                                  << " bx=" << bx
+                                  << " flow_range=" << phi.range());
     }
     if (hred == h) {
         return phi;
@@ -418,13 +416,12 @@ FlowStepModelType
     };
     auto diagnostic_print = [&](const char* phase, DegreeType iteration, const FlowStepModelType& model) {
         if (this->_diagnostics) {
-            std::cerr << "[GradedStepBreakdown]"
-                      << " phase=" << phase
-                      << " iteration=" << iteration
-                      << " nnz=" << diagnostic_nnz(model)
-                      << " errors=" << model.errors()
-                      << " error=" << model.error()
-                      << std::endl;
+            LOGGING_PRINTLN_AT(1, "[GradedStepBreakdown]"
+                                      << " phase=" << phase
+                                      << " iteration=" << iteration
+                                      << " nnz=" << diagnostic_nnz(model)
+                                      << " errors=" << model.errors()
+                                      << " error=" << model.error());
         }
     };
 
@@ -918,12 +915,11 @@ Void graded_flow_iterate_affine_procedure(
                 }
                 return r;
             };
-        std::cerr << "[AffineProcedureIterationDiagnostic]"
-                  << " branch=" << diagnostic_branch
-                  << " iteration=" << diagnostic_iteration
-                  << " physical_f_coeff_mag=" << vector_mag(physical_fy)
-                  << " local_f_coeff_mag=" << vector_mag(local_fy)
-                  << std::endl;
+        LOGGING_PRINTLN_AT(1, "[AffineProcedureIterationDiagnostic]"
+                                  << " branch=" << diagnostic_branch
+                                  << " iteration=" << diagnostic_iteration
+                                  << " physical_f_coeff_mag=" << vector_mag(physical_fy)
+                                  << " local_f_coeff_mag=" << vector_mag(local_fy));
     }
 
     for (SizeType i = 0u; i != n; ++i) {
@@ -1300,12 +1296,11 @@ FlowStepTaylorModelType
             return r;
         };
 
-    std::cerr << "[AffineProcedureFlowDiagnostic]"
-              << " h=" << (domt.upper_bound() - domt.lower_bound())
-              << " centre_dphi_coeff_mag=" << graded_vector_mag(dphic)
-              << " bounding_dphi_coeff_mag=" << graded_vector_mag(dphib)
-              << " tphi_errors=" << tphi.errors()
-              << std::endl;
+    LOGGING_PRINTLN_AT(1, "[AffineProcedureFlowDiagnostic]"
+                              << " h=" << (domt.upper_bound() - domt.lower_bound())
+                              << " centre_dphi_coeff_mag=" << graded_vector_mag(dphic)
+                              << " bounding_dphi_coeff_mag=" << graded_vector_mag(dphib)
+                              << " tphi_errors=" << tphi.errors());
 
     return tphi;
 }
@@ -2019,16 +2014,15 @@ PreconditionedTaylorSeriesStep
     ValidatedVectorMultivariateFunction g = cast_unrestricted(local_vector_field);
 
     if (this->diagnostics()) {
-        std::cerr << "[PreconditionedSecondStepGeometry]"
-                  << " mode="
-                  << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
-                  << " domy=" << domy
-                  << " A=" << A
-                  << " physical_initial_domain=" << physical_initial_domain
-                  << " physical_bounding_box=" << physical_bounding_box
-                  << " local_bounding_box=" << local_bounding_box
-                  << " local_vector_field_range=" << local_vector_field.range()
-                  << std::endl;
+        LOGGING_PRINTLN_AT(1, "[PreconditionedSecondStepGeometry]"
+                                  << " mode="
+                                  << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
+                                  << " domy=" << domy
+                                  << " A=" << A
+                                  << " physical_initial_domain=" << physical_initial_domain
+                                  << " physical_bounding_box=" << physical_bounding_box
+                                  << " local_bounding_box=" << local_bounding_box
+                                  << " local_vector_field_range=" << local_vector_field.range());
     }
 
     ExactBoxType doma;
@@ -2154,27 +2148,26 @@ PreconditionedTaylorSeriesStep
             }
 
             if (this->diagnostics()) {
-                std::cerr << "[CentrePolynomialDefectDiagnostic]"
-                          << " h=" << h
-                          << " polynomial_errors=" << centre_polynomial.errors()
-                          << " polynomial_range=" << centre_polynomial.range()
-                          << " defect_range=" << generic_defect.range()
-                          << " recurrence_defect_range=" << defect.range()
-                          << " general_tm_defect_range="
-                          << general_tm_defect_range
-                          << " direct_differential_defect_range="
-                          << centre_result.direct_defect_range
-                          << " exact_polynomial_available="
-                          << centre_result.exact_polynomial_available
-                          << " exact_polynomial_degree="
-                          << centre_result.exact_polynomial_degree
-                          << " exact_polynomial_defect_range="
-                          << centre_result.exact_polynomial_defect_range
-                          << " generic_field_range=" << generic_field.range()
-                          << " validated_defect_range=" << defect.range()
-                          << " initial_defect_range=" << initial_defect.range()
-                          << " lipschitz_inf=" << lipschitz_inf
-                          << std::endl;
+                LOGGING_PRINTLN_AT(1, "[CentrePolynomialDefectDiagnostic]"
+                                          << " h=" << h
+                                          << " polynomial_errors=" << centre_polynomial.errors()
+                                          << " polynomial_range=" << centre_polynomial.range()
+                                          << " defect_range=" << generic_defect.range()
+                                          << " recurrence_defect_range=" << defect.range()
+                                          << " general_tm_defect_range="
+                                          << general_tm_defect_range
+                                          << " direct_differential_defect_range="
+                                          << centre_result.direct_defect_range
+                                          << " exact_polynomial_available="
+                                          << centre_result.exact_polynomial_available
+                                          << " exact_polynomial_degree="
+                                          << centre_result.exact_polynomial_degree
+                                          << " exact_polynomial_defect_range="
+                                          << centre_result.exact_polynomial_defect_range
+                                          << " generic_field_range=" << generic_field.range()
+                                          << " validated_defect_range=" << defect.range()
+                                          << " initial_defect_range=" << initial_defect.range()
+                                          << " lipschitz_inf=" << lipschitz_inf);
             }
 
             // First rigorous polynomial+remainder prototype.  The existing
@@ -2245,27 +2238,25 @@ PreconditionedTaylorSeriesStep
                 have_gronwall_flow = true;
 
                 if (this->diagnostics()) {
-                    std::cerr << "[GronwallPolynomialPrototype]"
-                              << " h=" << h
-                              << " amplification=" << amplification_raw
-                              << " local_remainder=" << gronwall_remainder
-                              << " local_errors=" << centre_polynomial.errors()
-                              << " physical_errors="
-                              << physical_gronwall_polynomial.errors()
-                              << " physical_error="
-                              << physical_gronwall_polynomial.error()
-                              << " physical_range="
-                              << physical_gronwall_polynomial.range()
-                              << std::endl;
+                    LOGGING_PRINTLN_AT(1, "[GronwallPolynomialPrototype]"
+                                              << " h=" << h
+                                              << " amplification=" << amplification_raw
+                                              << " local_remainder=" << gronwall_remainder
+                                              << " local_errors=" << centre_polynomial.errors()
+                                              << " physical_errors="
+                                              << physical_gronwall_polynomial.errors()
+                                              << " physical_error="
+                                              << physical_gronwall_polynomial.error()
+                                              << " physical_range="
+                                              << physical_gronwall_polynomial.range());
                 }
             } else {
                 if (this->diagnostics()) {
-                    std::cerr << "[GronwallPolynomialPrototype]"
-                              << " h=" << h
-                              << " rejected=polynomial_outside_certification_box"
-                              << " polynomial_range=" << polynomial_range
-                              << " certification_box=" << certification_box
-                              << std::endl;
+                    LOGGING_PRINTLN_AT(1, "[GronwallPolynomialPrototype]"
+                                              << " h=" << h
+                                              << " rejected=polynomial_outside_certification_box"
+                                              << " polynomial_range=" << polynomial_range
+                                              << " certification_box=" << certification_box);
                 }
             }
         }
@@ -2288,12 +2279,11 @@ PreconditionedTaylorSeriesStep
                     this->sweeper(),
                     this->minimum_spacial_order(),
                     this->minimum_temporal_order());
-            std::cerr << "[AffineProcedureComparison]"
-                      << " h=" << h
-                      << " dense_local_errors=" << local_flow.errors()
-                      << " affine_procedure_errors="
-                      << affine_procedure_flow.errors()
-                      << std::endl;
+            LOGGING_PRINTLN_AT(1, "[AffineProcedureComparison]"
+                                      << " h=" << h
+                                      << " dense_local_errors=" << local_flow.errors()
+                                      << " affine_procedure_errors="
+                                      << affine_procedure_flow.errors());
         }
 
         if (!have_gronwall_flow && use_gronwall_path && !this->diagnostics()) {
@@ -2319,16 +2309,15 @@ PreconditionedTaylorSeriesStep
             }
 
             if (this->diagnostics()) {
-                std::cerr << "[PreconditionedSecondStepCandidate]"
-                          << " mode="
-                          << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
-                          << " h=" << h
-                          << " local_errors=" << local_flow.errors()
-                          << " local_error=" << local_flow.error()
-                          << " physical_errors=" << physical_local_flow.errors()
-                          << " physical_error=" << physical_local_flow.error()
-                          << " local_flow_range=" << local_flow.range()
-                          << std::endl;
+                LOGGING_PRINTLN_AT(1, "[PreconditionedSecondStepCandidate]"
+                                          << " mode="
+                                          << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
+                                          << " h=" << h
+                                          << " local_errors=" << local_flow.errors()
+                                          << " local_error=" << local_flow.error()
+                                          << " physical_errors=" << physical_local_flow.errors()
+                                          << " physical_error=" << physical_local_flow.error()
+                                          << " local_flow_range=" << local_flow.range());
             }
         }
 
@@ -2342,15 +2331,14 @@ PreconditionedTaylorSeriesStep
 
         if (this->diagnostics() && have_gronwall_flow) {
             const auto dense_physical_error = physical_local_flow.error();
-            std::cerr << "[GronwallAcceptanceComparison]"
-                      << " h=" << h
-                      << " gronwall_physical_error="
-                      << gronwall_physical_local_flow.error()
-                      << " dense_physical_error="
-                      << dense_physical_error
-                      << " gronwall_acceptable=" << gronwall_acceptable
-                      << " dense_acceptable=" << dense_acceptable
-                      << std::endl;
+            LOGGING_PRINTLN_AT(1, "[GronwallAcceptanceComparison]"
+                                      << " h=" << h
+                                      << " gronwall_physical_error="
+                                      << gronwall_physical_local_flow.error()
+                                      << " dense_physical_error="
+                                      << dense_physical_error
+                                      << " gronwall_acceptable=" << gronwall_acceptable
+                                      << " dense_acceptable=" << dense_acceptable);
         }
 
         if (have_gronwall_flow) {
