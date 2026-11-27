@@ -598,6 +598,20 @@ class PreconditionedGradedTaylorSeriesIntegrator
              const PreconditionedTaylorSeriesState& state,
              const Suggestion<StepSizeType>& suggested_time_step) const;
 
+    //! \brief Propagate x'=f(x,t,p) or x'=f(x,p) with correlated external
+    //! initial time and trajectory-constant parameter maps on the SAME
+    //! original parameter domain as state. Only state coordinates are
+    //! preconditioned; the maps are never rotated or resampled. Returned
+    //! flowpipe arguments are [original parameters, elapsed time]. Reuse
+    //! the same parameter map and advance initial_time by time_step() when
+    //! continuing with final_state().
+    PreconditionedTaylorSeriesStep
+        step(const ValidatedVectorMultivariateFunction& vector_field,
+             const PreconditionedTaylorSeriesState& state,
+             const ValidatedScalarMultivariateFunctionPatch& initial_time,
+             const ValidatedVectorMultivariateFunctionPatch& constant_parameters,
+             const Suggestion<StepSizeType>& suggested_time_step) const;
+
     //! \brief Compute a graded Taylor flow after diagonal affine
     //! preconditioning of the state domain to the unit box.
     //!
@@ -608,6 +622,16 @@ class PreconditionedGradedTaylorSeriesIntegrator
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
+                  const UpperBoxType& bounding_box) const override;
+
+    //! \brief Precondition state coordinates for f(x,t,p) or f(x,p),
+    //! retaining the native physical model domain [x, absolute time, p].
+    //! Error acceptance is measured in physical state coordinates.
+    virtual FlowStepModelType
+        flow_step(const ValidatedVectorMultivariateFunction& vector_field,
+                  const ExactBoxType& state_domain,
+                  const Interval<StepSizeType>& time_domain,
+                  const ExactBoxType& parameter_domain,
                   const UpperBoxType& bounding_box) const override;
 };
 
