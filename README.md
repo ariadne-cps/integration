@@ -25,6 +25,36 @@ that solver step. Callers retain original model-parameter maps across steps;
 an explicit clock chart can additionally condition a step on its source time
 without creating a physical state or trajectory-constant model parameter.
 
+## Preconditioned validated flows with time and constant parameters
+
+`PreconditionedGradedTaylorSeriesIntegrator` overrides the native
+`flow_step(field, state_domain, time_interval, parameter_domain, bound)`
+overload for `f(x,t,p)` and `f(x,p)`. Only state coordinates change:
+`x=c+A*y`, `y'=A^-1*f(c+A*y,t,p)`. Returned flow models retain physical
+arguments `[initial state, absolute time, parameters]`. Time and parameters
+keep their original axes; no differential clock or parameter state is added.
+The original field's derivatives are used, and error acceptance is checked
+in physical coordinates, including the final composition. Singleton state
+axes are supported without switching to an unpreconditioned algorithm.
+
+For correlated local-initial continuation, use
+`step(field, state, initial_time_map, constant_parameter_map, suggest(h))`.
+The maps share `state.parameter_domain()`; the flowpipe is parameterised by
+those original coordinates and elapsed time. Reuse the same physical parameter
+map at the next step and advance the clock map by the returned `time_step()`.
+No independent parameter tuple is introduced. Endpoint-first composition and
+the returned `final_state()` preserve the local state representation. A slice
+used to choose the next invertible QR frame only chooses coordinates: the
+complete parameter-dependent endpoint is propagated. Exactly stationary
+physical components retain their original maps. The existing autonomous
+specialised QR/Gronwall path remains unchanged; the new time/parameter path
+uses the validated graded-series certificate in the transformed coordinates.
+
+Tests cover IDENTITY/QR, nonzero time origins, autonomous parameters,
+time-only and joint fields, nonpolynomial fields, full tubes and endpoints,
+correlated repeated steps, stationary components, polymorphic/common-adapter
+continuation, physical error rejection and invalid domains/dimensions.
+
 ## Layout
 
 Public headers live under `include/integration`, implementations under `src`, C++ tests under `tests`, benchmarks under `benchmarks`, Python bindings and tests under `python`, and standalone C++ and Python examples under `tutorial`.

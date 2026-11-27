@@ -2461,6 +2461,191 @@ PreconditionedTaylorSeriesStep
         std::move(final_state));
 }
 
+namespace {
+// Integrate in local state coordinates while time and conditioning
+// parameters keep their native axes. The caller supplies a physical bound.
+FlowStepModelType parameter_preconditioned_flow(
+    const PreconditionedGradedTaylorSeriesIntegrator& integrator,
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& state,
+    const Interval<StepSizeType>& time, const ExactBoxType& parameters,
+    const UpperBoxType& physical_bound) {
+    const SizeType n = state.centre().size(), np = parameters.dimension();
+    ARIADNE_PRECONDITION(n != 0u && field.result_size() == n);
+    ARIADNE_PRECONDITION(field.argument_size() == n + np || field.argument_size() == n + 1u + np);
+    ARIADNE_PRECONDITION(physical_bound.dimension() == n);
+    ARIADNE_PRECONDITION(state.linear_map().row_size() == n && state.linear_map().column_size() == n);
+    ARIADNE_PRECONDITION(state.local_domain().dimension() == n);
+    ARIADNE_PRECONDITION(time.upper_bound() > time.lower_bound());
+    const auto& factory = integrator.function_factory();
+    const auto inverse_map = inverse(state.linear_map());
+    UpperBoxType local_bound(n);
+    for (SizeType i = 0u; i != n; ++i) {
+        FloatDPBounds value(0u, dp);
+        for (SizeType j = 0u; j != n; ++j)
+            value += inverse_map[i][j] * (cast_singleton(physical_bound[j]) - state.centre()[j]);
+        local_bound[i] = UpperIntervalType(value.lower(), value.upper());
+    }
+    // Compose the actual numerical field with an affine function, retaining
+    // its rigorous derivatives instead of differentiating a Taylor surrogate.
+    const SizeType arity = n + 1u + np;
+    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(arity);
+    List<ValidatedScalarMultivariateFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        auto value = ValidatedScalarMultivariateFunction::constant(arity, FloatDPBounds(state.centre()[i]));
+        for (SizeType j = 0u; j != n; ++j)
+            value = value + coordinates[j] * FloatDPBounds(state.linear_map()[i][j]);
+        arguments.append(value);
+    }
+    const bool timed = field.argument_size() == n + 1u + np;
+    for (SizeType i = n; i != field.argument_size(); ++i)
+        arguments.append(coordinates[i + (timed ? 0u : 1u)]);
+    const auto physical_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
+    List<ValidatedScalarMultivariateFunction> local_components;
+    for (SizeType i = 0u; i != n; ++i) {
+        auto value = ValidatedScalarMultivariateFunction::constant(arity, 0);
+        for (SizeType j = 0u; j != n; ++j)
+            value = value + physical_field[j] * inverse_map[i][j];
+        local_components.append(value);
+    }
+    const ValidatedVectorMultivariateFunction local_field(local_components);
+    const auto local_flow = Ariadne::graded_series_flow_step(
+        local_field, state.local_domain(), time, parameters, local_bound,
+        integrator.step_maximum_error(), integrator.sweeper(),
+        integrator.minimum_spacial_order(), integrator.minimum_temporal_order(),
+        integrator.maximum_spacial_order(), integrator.maximum_temporal_order());
+    auto physical_flow = factory.create_zeros(n, local_flow.domain());
+    for (SizeType i = 0u; i != n; ++i) {
+        physical_flow[i] = factory.create_constant(local_flow.domain(), state.centre()[i]);
+        for (SizeType j = 0u; j != n; ++j)
+            physical_flow[i] = physical_flow[i] + local_flow[j] * FloatDPBounds(state.linear_map()[i][j]);
+    }
+    if (!definitely(physical_flow.error() <= integrator.step_maximum_error()))
+        throw FlowTimeStepException("Preconditioned time/parameter flow exceeds physical state error tolerance");
+    return FlowStepModelType(physical_flow);
+}
+} // namespace
+
+PreconditionedTaylorSeriesStep PreconditionedGradedTaylorSeriesIntegrator::step(
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& state,
+    const ValidatedScalarMultivariateFunctionPatch& initial_time,
+    const ValidatedVectorMultivariateFunctionPatch& parameters,
+    const Suggestion<StepSizeType>& maximum_step) const {
+    const SizeType n = state.centre().size(), np = parameters.result_size();
+    const auto domain = state.parameter_domain();
+    ARIADNE_PRECONDITION(n != 0u && state.local_domain().dimension() == n);
+    ARIADNE_PRECONDITION(state.linear_map().row_size() == n && state.linear_map().column_size() == n);
+    ARIADNE_PRECONDITION(state.normalised_mapping().result_size() == n);
+    ARIADNE_PRECONDITION(initial_time.domain() == domain && parameters.domain() == domain);
+    ARIADNE_PRECONDITION(field.result_size() == n);
+    ARIADNE_PRECONDITION(field.argument_size() == n + np || field.argument_size() == n + 1u + np);
+    ARIADNE_PRECONDITION(static_cast<const StepSizeType&>(maximum_step) > StepSizeType(0u));
+    const auto& factory = this->function_factory();
+    const bool timed = field.argument_size() == n + 1u + np;
+    // External clock t=t0(s)+tau. t0 and p are fixed conditioning axes
+    // within this numerical step, composed with their original maps below.
+    const auto coordinate = ValidatedScalarMultivariateFunction::coordinates(n + 2u + np);
+    List<ValidatedScalarMultivariateFunction> field_arguments;
+    for (SizeType i = 0u; i != n; ++i)
+        field_arguments.append(coordinate[i]);
+    if (timed)
+        field_arguments.append(coordinate[n] + coordinate[n + 1u]);
+    for (SizeType i = 0u; i != np; ++i)
+        field_arguments.append(coordinate[n + 2u + i]);
+    const auto clocked = compose(field, ValidatedVectorMultivariateFunction(field_arguments));
+    const auto conditioning = join(initial_time, parameters);
+    const auto conditioning_domain = cast_exact_box(UpperBoxType(conditioning.range()));
+    ARIADNE_PRECONDITION(!conditioning_domain.is_empty() && conditioning_domain.is_bounded());
+    // Reconstruct the complete local state box before asking the bounder.
+    const auto local_identity = factory.create_identity(state.local_domain());
+    auto physical_initial = factory.create_zeros(n, state.local_domain());
+    for (SizeType i = 0u; i != n; ++i) {
+        physical_initial[i] = factory.create_constant(state.local_domain(), state.centre()[i]);
+        for (SizeType j = 0u; j != n; ++j)
+            physical_initial[i] = physical_initial[i] + local_identity[j] * FloatDPBounds(state.linear_map()[i][j]);
+    }
+    auto bounded = this->flow_bounds(clocked, cast_exact_box(widen(physical_initial.range())),
+                                     StepSizeType(0u), conditioning_domain, maximum_step);
+    auto h = min(bounded.first, static_cast<const StepSizeType&>(maximum_step));
+    FlowStepModelType local_flow;
+    Nat reductions = 0u;
+    for (;;) {
+        try {
+            local_flow = parameter_preconditioned_flow(*this, clocked, state,
+                                                       Interval<StepSizeType>(StepSizeType(0u), h), conditioning_domain, bounded.second);
+            break;
+        } catch (const FlowTimeStepException&) {
+            const auto smaller = hlf(h);
+            // A physical-coordinate rounding floor need not improve with h.
+            // Fail explicitly instead of halving an exact dyadic forever.
+            if (++reductions >= 64u || smaller.get_d() == 0.0 || smaller == h)
+                throw;
+            h = smaller;
+            LOGGING_PRINTLN_AT(1, "Preconditioned timed step reduced duration to " << h);
+        }
+    }
+    const ExactIntervalType elapsed(0, h);
+    const auto flow_domain = product(domain, elapsed);
+    const auto flow_arguments = join(join(embed(state.normalised_mapping(), elapsed),
+                                          factory.create_coordinate(flow_domain, domain.dimension())),
+                                     embed(conditioning, elapsed));
+    auto flow = compose(local_flow, flow_arguments);
+    // Time is the state-dimension axis; fixed conditioning axes follow it.
+    const auto local_endpoint = partial_evaluate(local_flow, n, h);
+    const auto endpoint_arguments = join(state.normalised_mapping(), conditioning);
+    auto endpoint = compose(local_endpoint, endpoint_arguments);
+    // Preserve stationary physical components exactly, including correlations.
+    if (state.has_physical_mapping()) {
+        const auto field_box = product(product(cast_exact_box(bounded.second),
+                                               ExactIntervalType(0, h)),
+                                       conditioning_domain);
+        const auto ranges = apply(clocked, field_box);
+        for (SizeType i = 0u; i != n; ++i)
+            if (definitely(subset(ranges[i], ExactIntervalType(0, 0)))) {
+                endpoint[i] = state.physical_mapping()[i];
+                flow[i] = embed(state.physical_mapping()[i], elapsed);
+            }
+    }
+    // Choose the next frame from a parameter slice ONLY to select c,A.
+    // The full parameter-dependent endpoint is retained and composed below.
+    auto frame_seed = ValidatedVectorMultivariateFunctionPatch(local_endpoint);
+    for (SizeType i = frame_seed.argument_size(); i > n; --i)
+        frame_seed = partial_evaluate(frame_seed, i - 1u, FloatDPBounds(frame_seed.domain()[i - 1u].midpoint()));
+    const auto frame = this->precondition(frame_seed);
+    const auto inverse_map = inverse(frame.linear_map());
+    auto local_coordinates = factory.create_zeros(n, local_endpoint.domain());
+    for (SizeType i = 0u; i != n; ++i)
+        for (SizeType j = 0u; j != n; ++j)
+            local_coordinates[i] = local_coordinates[i] +
+                                   (local_endpoint[j] - FloatDPBounds(frame.centre()[j])) * inverse_map[i][j];
+    auto normalised = compose(local_coordinates, endpoint_arguments);
+    PreconditionedTaylorSeriesState final(frame.centre(), frame.linear_map(),
+                                          cast_exact_box(widen(normalised.range())), normalised, endpoint);
+    return PreconditionedTaylorSeriesStep(h, flow, endpoint, final);
+}
+
+FlowStepModelType PreconditionedGradedTaylorSeriesIntegrator::flow_step(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const Interval<StepSizeType>& time, const ExactBoxType& parameters,
+    const UpperBoxType& bound) const {
+    const auto state = this->precondition(this->function_factory().create_identity(initial));
+    const auto local_flow = parameter_preconditioned_flow(*this, field, state, time, parameters, bound);
+    const auto domain = product(product(initial, ExactIntervalType(time)), parameters);
+    const auto coordinates = this->function_factory().create_identity(domain);
+    auto arguments = this->function_factory().create_zeros(domain.dimension(), domain);
+    const auto inverse_map = inverse(state.linear_map());
+    for (SizeType i = 0u; i != initial.dimension(); ++i)
+        for (SizeType j = 0u; j != initial.dimension(); ++j)
+            arguments[i] = arguments[i] + (coordinates[j] - FloatDPBounds(state.centre()[j])) * inverse_map[i][j];
+    for (SizeType i = initial.dimension(); i != domain.dimension(); ++i)
+        arguments[i] = coordinates[i];
+    const auto result = compose(local_flow, arguments);
+    if (!definitely(result.error() <= this->step_maximum_error()))
+        throw FlowTimeStepException("Preconditioned physical flow composition exceeds error tolerance");
+    return FlowStepModelType(result);
+}
+
 FlowStepModelType
     PreconditionedGradedTaylorSeriesIntegrator::flow_step(
         const ValidatedVectorMultivariateFunction& f,
