@@ -231,7 +231,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     const auto expected = id[0u] + (timed ? integral_time : elapsed) *
                                                        (parameterised ? id[2u] : integrator.function_factory().create_constant(flow.domain(), 1));
                     const auto residual = flow[0u] - expected;
-                    ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-1e-7_x, 1e-7_x)));
+                    ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-24_x, 0x1p-24_x)));
                     ARIADNE_TESTING_PROVE(flow.error() <= integrator.step_maximum_error());
                     for (int sign: {-1, 1}) {
                         const FloatDPBounds x0(initial[0u].midpoint(), dp);
@@ -277,7 +277,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 const auto next_time = total + result.time_step();
                 const auto expected = initial[0u] + parameters[0u] * (origin * FloatDPBounds(next_time, dp) + FloatDPBounds(next_time * next_time / 2, dp)) + parameters[1u] * FloatDPBounds(next_time, dp);
                 const auto residual = result.evolved_mapping()[0u] - expected;
-                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-1e-6_x, 1e-6_x)));
+                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
                 ARIADNE_TESTING_EXPECT_EQUAL(result.evolved_mapping().domain(), domain);
                 for (int first: {-1, 1})
                     for (int second: {-1, 1}) {
@@ -298,7 +298,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 const ExactIntervalType step_time(0, result.time_step());
                 const auto expected_tube = embed(initial.get(0u), step_time) + embed(parameters.get(0u), step_time) * (embed(origin, step_time) * elapsed + elapsed * elapsed / 2) + embed(parameters.get(1u), step_time) * elapsed;
                 const auto tube_residual = tube[0u] - expected_tube;
-                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(tube_residual.range()), ExactIntervalType(-1e-6_x, 1e-6_x)));
+                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(tube_residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
                 state = result.final_state();
                 total = next_time;
             }
@@ -329,7 +329,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     total += result.time_step();
                     const auto expected = timed ? cos(origin) - cos(origin + total) : parameters[0u] * FloatDPBounds(total, dp);
                     const auto residual = result.evolved_mapping()[0u] - expected;
-                    ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-1e-6_x, 1e-6_x)));
+                    ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
                     ARIADNE_TESTING_EXPECT_EQUAL(result.evolved_mapping().domain(), domain);
                     state = result.final_state();
                 }
@@ -359,7 +359,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto id = factory.create_identity(second.evolve_model().domain());
         const auto expected = id[0u] + 2 * origin * h + 2 * h * h + 2 * h * id[1u];
         const auto residual = second.evolve_model()[0u] - expected;
-        ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-1e-6_x, 1e-6_x)));
+        ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
         const auto state = integrator.precondition(factory.create_identity(initial));
         const auto clock = factory.create_constant(initial, 2);
         auto p = factory.create_zeros(1u, initial);
