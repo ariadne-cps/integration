@@ -56,3 +56,15 @@ two-step correlation retention, original domains, reach sections and
 explicit boxing, then an actual TaylorSeriesIntegrator fixed and
 adaptive continuation. They are not the Higgins-Sel'kov benchmark.
 New tests have not been compiled or run by the assistant; CI pending.
+
+
+## 2026-12-02 — Fix transitive spectral header compatibility
+
+Integration benchmark compilation on Clang exposed shadowing of the
+namespace-level attribute generators `order` and `size` in Algebra's
+Schur and spectrum headers. Algebra eafec49 renames the corresponding
+parameter and loop variable without changing the algorithms. Geometry
+4fc50dd and Function 7f9cc5b propagate the corrected dependency pins.
+Update ss/fun accordingly. Keep -Wshadow and -Werror enabled. This
+addresses the reported diagnostics only; further CI failures must be
+investigated before the symbolic continuation milestone is complete.
