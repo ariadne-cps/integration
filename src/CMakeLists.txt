@@ -4,6 +4,7 @@ add_library(INTEGRATION_SRC OBJECT
     validated_integration_step.cpp
     integration_step_adapters.cpp
     validated_step_integrator.cpp
+    symbolic_flow_step.cpp
     multifunction_integrator.cpp
     selected_inclusion_integrator.cpp
     inclusion_integrator.cpp

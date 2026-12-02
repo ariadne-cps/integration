@@ -1,0 +1,130 @@
+/***************************************************************************
+ *            integration/symbolic_flow_step.hpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file integration/symbolic_flow_step.hpp
+ *  @brief Preserve symbolic Taylor remainders across ordinary validated flow steps.
+ */
+#ifndef ARIADNE_SYMBOLIC_FLOW_STEP_HPP
+#define ARIADNE_SYMBOLIC_FLOW_STEP_HPP
+
+#include "function/taylor_remainder_policy.hpp"
+#include "integration/validated_step_integrator.hpp"
+
+namespace Ariadne {
+
+//! \brief The native DP symbolic Taylor state used for ordinary flow continuation.
+//! \details The local integrators retain their original numerical algorithm and
+//! DP Taylor patch factory. The state representation is independent of that algorithm.
+using SymbolicTaylorState = ValidatedVectorTaylorFunction<FloatDP, SymbolicRemainderPolicy>;
+
+//! \brief A complete symbolic reach tube and an independently composed endpoint.
+//! \details The endpoint keeps the original parameter domain and the correlated
+//! error, and can be passed directly to the next step. The tube has one extra
+//! argument for time. Neither model is implicitly converted to a scalar-error
+//! patch. No reconditioning or choice of local solver is performed here.
+class SymbolicTaylorFlowStep {
+    SymbolicTaylorState _reach_model;
+    SymbolicTaylorState _evolve_model;
+    StepSizeType _initial_time;
+    StepSizeType _time_step;
+    StepSizeType _reach_time_offset;
+    bool _has_explicit_time;
+    ExactBoxType _constant_parameter_domain;
+
+    SymbolicTaylorFlowStep(SymbolicTaylorState reach, SymbolicTaylorState evolve,
+                           const ValidatedIntegrationStep& local);
+
+    friend SymbolicTaylorFlowStep compose_symbolic_flow_step(
+        const ValidatedIntegrationStep&, const SymbolicTaylorState&);
+
+  public:
+    //! \brief Validated full-time enclosure over original arguments and step time.
+    const SymbolicTaylorState& reach_model() const { return _reach_model; }
+    //! \brief Validated endpoint over the original arguments, including fixed parameters.
+    const SymbolicTaylorState& evolve_model() const { return _evolve_model; }
+    //! \brief Duration actually certified by the local solver.
+    const StepSizeType& time_step() const { return _time_step; }
+    //! \brief Absolute start time.
+    const StepSizeType& initial_time() const { return _initial_time; }
+    //! \brief Absolute end time.
+    StepSizeType final_time() const { return _initial_time + _time_step; }
+    //! \brief Index of the new independent time coordinate in the reach map.
+    SizeType reach_time_index() const { return _evolve_model.argument_size(); }
+    //! \brief Offset converting reach-map time into absolute time.
+    const StepSizeType& reach_time_offset() const { return _reach_time_offset; }
+    //! \brief Whether the underlying equation uses absolute time.
+    bool has_explicit_time() const { return _has_explicit_time; }
+    //! \brief Domain of fixed parameters, preserved across steps.
+    const ExactBoxType& constant_parameter_domain() const { return _constant_parameter_domain; }
+    //! \brief Validated reach section at an absolute time in this step.
+    SymbolicTaylorState reach_section(const StepSizeType& absolute_time) const;
+    //! \brief Explicitly box the remainder for existing common step consumers.
+    //! \details This produces a conservative ordinary result; it is not the
+    //! symbolic state to carry forward. The native maps are unchanged.
+    ValidatedIntegrationStep materialize() const;
+};
+
+//! \brief Construct a sufficient physical domain for symbolic composition.
+//! \details Includes p(D) and p(D)+R, not merely the range after
+//! materialization. The convex hull certifies the segments required by
+//! the nonlinear symbolic composition. This does not change the state.
+ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state);
+
+//! \brief Compose a certified local ordinary Taylor tube and endpoint with a carried state.
+//! \details The local tube arguments must be [state, time, fixed parameters];
+//! the endpoint arguments must be [state, fixed parameters]. Fixed parameters
+//! are the original coordinates immediately following the original states,
+//! not new uncertain values. Append a zero remainder component for time and
+//! each fixed parameter, preserving all existing generator correlations.
+//! The endpoint is composed independently from the local endpoint (rather
+//! than slicing the propagated tube and retaining its uniform time error).
+//! Unsupported local patch representations or inconsistent metadata throw;
+//! no unchecked downcast, box restart or silent policy change is performed.
+SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
+                                                 const SymbolicTaylorState& previous);
+
+//! \brief Compute and propagate an adaptive autonomous ordinary Taylor step.
+//! \details Delegate local integration and time restriction to the existing
+//! FlowStepIntegratorAdapter. Use the actual returned step duration and
+//! compose it with the original carried state. Propagate solver failures.
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const Suggestion<StepSizeType>& maximum_step,
+                                        const StepSizeType& initial_time = StepSizeType(0u));
+
+//! \brief Compute and propagate an autonomous step of a prescribed duration.
+//! \details The supplied state bound must satisfy the local solver's original
+//! certification contract. The local time coordinate is [0,h], even if the
+//! reported absolute start time is nonzero.
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const StepSizeType& time_step,
+                                        const UpperBoxType& bounding_box,
+                                        const StepSizeType& initial_time = StepSizeType(0u));
+
+} // namespace Ariadne
+
+#endif // ARIADNE_SYMBOLIC_FLOW_STEP_HPP
