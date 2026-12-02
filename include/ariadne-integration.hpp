@@ -37,6 +37,7 @@
 // Public numerical step API shared by equation and inclusion solvers.
 // Concrete numerical solvers and their common validated step interface.
 #include "integration/validated_step_integrator.hpp"
+#include "integration/symbolic_flow_step.hpp"
 
 #include "ariadne-function.hpp"
 
