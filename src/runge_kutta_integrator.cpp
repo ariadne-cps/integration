@@ -45,14 +45,30 @@ RungeKutta4Integrator::RungeKutta4Integrator(ApproximateDouble step_size)
     : _step_size(step_size) {
 }
 
+namespace {
+template<class Evaluate>
+FloatDPApproximationVector rk4_step(const Evaluate& evaluate, const FloatDPApproximationVector& x,
+                                    const FloatDPApproximation& h) {
+    const auto k1 = evaluate(x, FloatDPApproximation(0, dp));
+    const auto k2 = evaluate(FloatDPApproximationVector(x + (h / 2) * k1), h / 2);
+    const auto k3 = evaluate(FloatDPApproximationVector(x + (h / 2) * k2), h / 2);
+    const auto k4 = evaluate(FloatDPApproximationVector(x + h * k3), h);
+    return x + (h / 6) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+}
+} // namespace
+
 FloatDPApproximationVector
     RungeKutta4Integrator::step(const ApproximateVectorMultivariateFunction& f, const FloatDPApproximationVector& x, const FloatDPApproximation& h) const {
-    FloatDPApproximationVector k1 = f(x);
-    FloatDPApproximationVector k2 = f(FloatDPApproximationVector(x + (h / 2) * k1));
-    FloatDPApproximationVector k3 = f(FloatDPApproximationVector(x + (h / 2) * k2));
-    FloatDPApproximationVector k4 = f(FloatDPApproximationVector(x + h * k3));
-    // std::cerr<<"k1,2,3,4="<<k1<<k2<<k3<<k4<<"\n";
-    return x + (h / 6) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+    return rk4_step([&](const auto& point, const auto&) { return f(point); }, x, h);
+}
+
+FloatDPApproximationVector RungeKutta4Integrator::step(const ApproximateVectorMultivariateFunction& f,
+                                                       const FloatDPApproximationVector& x, const FloatDPApproximation& time, const FloatDPApproximation& h) const {
+    ARIADNE_PRECONDITION(f.argument_size() == x.size() + 1u && f.result_size() == x.size());
+    return rk4_step([&](const auto& point, const auto& elapsed) {
+        return f(join(point, FloatDPApproximationVector({time + elapsed})));
+    },
+                    x, h);
 }
 
 List<Pair<FloatDPApproximation, FloatDPApproximationVector> >
