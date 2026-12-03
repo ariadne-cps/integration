@@ -68,3 +68,23 @@ parameter and loop variable without changing the algorithms. Geometry
 Update ss/fun accordingly. Keep -Wshadow and -Werror enabled. This
 addresses the reported diagnostics only; further CI failures must be
 investigated before the symbolic continuation milestone is complete.
+
+
+## 2026-12-03 — Canonical transcendental alias in Numeric
+
+The previous dependency update restored all nine Clang/AppleClang
+functional checks, including sanitizers and macOS coverage. GCC and
+MSVC still failed to build. The supplied MSVC benchmark diagnostics
+identify C2386 at numeric/complex.hpp:280: TranscendentalType was
+redeclared after numeric/operators.hpp had defined the same alias
+with a potentially different overload lookup context.
+Numeric f60b0b4 removes the duplicate alias and explicitly includes
+operators.hpp. The user-formatted Numeric tip is 1eae77a.
+Propagate through Interval 91b8142, Algebra 284f18a (also removes an
+obsolete include-order workaround comment), Geometry 53b3559 and
+Function bd58c32. Update ss/fun to bd58c32. No numerical algorithm
+changes or compiler warning suppressions. The header inclusion order
+must not be imposed; retain alphabetical formatting. All compiler
+checks on the new Integration commit remain to be verified. The
+separate GCC failure diagnostics have not been supplied; the alias
+conflict is a plausible shared cause but not yet confirmed.
