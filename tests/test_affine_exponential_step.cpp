@@ -100,6 +100,9 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
         ARIADNE_TESTING_PROVE(step.reach_models().size() > 1u);
         const Vector<FloatDPBounds> initial(2u, FloatDPBounds(1u, dp));
+        // Use the lower endpoints of rigorous rational bounds, not non-dyadic _x literals.
+        const FloatDP tube_width_limit = (FloatDPBounds(1u, dp) / FloatDPBounds(1000000u, dp)).lower_raw();
+        const FloatDP endpoint_width_limit = (FloatDPBounds(1u, dp) / FloatDPBounds(1000000000000ULL, dp)).lower_raw();
         for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.0078125_x),
                                          StepSizeType(0.125_x), StepSizeType(0.5_x), duration}) {
             const FloatDPBounds elapsed(time, dp);
@@ -110,7 +113,7 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
                 for (SizeType i = 0u; i != 2u; ++i) {
                     ARIADNE_TESTING_PROVE(actual[i].lower_raw() <= expected[i].upper_raw());
                     ARIADNE_TESTING_PROVE(actual[i].upper_raw() >= expected[i].lower_raw());
-                    ARIADNE_TESTING_PROVE(sub(up, actual[i].upper_raw(), actual[i].lower_raw()) < FloatDP(0.000001_x, dp));
+                    ARIADNE_TESTING_PROVE(sub(up, actual[i].upper_raw(), actual[i].lower_raw()) < tube_width_limit);
                 }
             }
         }
@@ -118,7 +121,7 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         const FloatDPBounds expected = exp(FloatDPBounds(-128, dp));
         ARIADNE_TESTING_PROVE(end[0u].lower_raw() <= expected.upper_raw());
         ARIADNE_TESTING_PROVE(end[0u].upper_raw() >= expected.lower_raw());
-        ARIADNE_TESTING_PROVE(sub(up, end[0u].upper_raw(), end[0u].lower_raw()) < FloatDP(1e-12_x, dp));
+        ARIADNE_TESTING_PROVE(sub(up, end[0u].upper_raw(), end[0u].lower_raw()) < endpoint_width_limit);
         ARIADNE_TESTING_EXPECT_EXCEPTION(affine_exponential_step(linear, offset, domain, duration,
                                                                 StepMaximumError(1e-7), TemporalOrder(8u), 1u));
     }
