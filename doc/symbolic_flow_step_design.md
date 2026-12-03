@@ -88,3 +88,17 @@ must not be imposed; retain alphabetical formatting. All compiler
 checks on the new Integration commit remain to be verified. The
 separate GCC failure diagnostics have not been supplied; the alias
 conflict is a plausible shared cause but not yet confirmed.
+
+
+## 2026-12-03 — Remove test-local alias shadowing on MSVC
+
+Integration ce458ea passed 16 of 18 functional checks, including all
+GCC, Clang, AppleClang, sanitizer and coverage jobs and both MSVC
+Release benchmark builds. The two MSVC Debug builds remain failing.
+The supplied x86 log identifies C4459 in instantiated upstream templates:
+the anonymous-namespace alias `R` in test_symbolic_flow_step.cpp is
+shadowed by template-local declarations in Numeric, Algebra and Function.
+Remove the namespace-scope alias and use SymbolicTaylorState::Remainder
+at its only construction site. Do not edit the upstream templates,
+change diagnostics, or change test scenarios or numerical expectations.
+CI verification of this correction remains pending.
