@@ -221,3 +221,13 @@ checks passed, including all Debug jobs, both sanitizers and coverage.
 MSVC Release x86 and ARM failed; exact diagnostics have not been obtained.
 Format is separate. These results are not a claim that the benchmark
 runs on MSVC Release. Fix confirmed diagnostics without relaxing warnings.
+
+
+## 2026-12-03 — MSVC Release benchmark narrowing
+
+The supplied x86 Release diagnostic confirms C4244 at TemporalOrder(slab_degree):
+conversion from unsigned int to DegreeType. Use DegreeType directly for the
+three fixed degrees (4, 8, 12), eliminating the implicit narrowing. This
+preserves the measured workloads, solver settings, accuracy checks and
+reporting; no warning suppression or production algorithm changes.
+Recheck both MSVC Release builds and the remaining functional CI.
