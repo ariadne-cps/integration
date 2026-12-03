@@ -413,3 +413,16 @@ x'=t+a case with original parameter dependence and absolute-time metadata.
 Existing interpolation tests are unchanged. No local compilation,
 measurements, gitlink or Evolution changes, or apply-format.
 Verify CI before comparative benchmark work.
+
+## 2026-12-03 — Avoid shadowing the namespace zero constant
+
+The supplied Clang 16 Release diagnostic for 742b785 reports -Wshadow
+at the declaration of the local ValidatedDifferential zero in
+graded_exponential_residual (integrator.cpp:947), which hides the
+namespace-scope FloatDP zero at line 89. Rename that local differential
+to dzero and update its two uses, following the existing graded-flow
+naming convention. No numerical, test, tolerance, compiler-flag,
+dependency or Evolution changes. At inspection all 18 functional jobs
+had failed; only the supplied Clang diagnostic has been independently
+identified. New functional CI remains to be verified. No local build
+or apply-format.
