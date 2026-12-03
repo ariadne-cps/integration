@@ -1,0 +1,62 @@
+/***************************************************************************
+ *            integration/exponential_polynomial_step.hpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file integration/exponential_polynomial_step.hpp
+ *  @brief Certified polynomial-forced exponential flow maps.
+ */
+#ifndef ARIADNE_EXPONENTIAL_POLYNOMIAL_STEP_HPP
+#define ARIADNE_EXPONENTIAL_POLYNOMIAL_STEP_HPP
+
+#include <vector>
+
+#include "function/taylor_function.hpp"
+#include "integration/affine_exponential_step.hpp"
+
+namespace Ariadne {
+
+//! \brief Construct the reference flow y'=L*y+r(x0,t), y(0)=x0.
+//! \details The forcing coefficients are exact point-coefficient DP Taylor
+//! polynomials on the original state domain, with zero uniform error.
+//! For h=duration, r(x0,t)=sum_j r_j(x0)*(t/h)^j/j!. The coefficient
+//! polynomials depend only on x0, not on the evolving state. L is a
+//! finite point matrix. Compute independent time sections by matrix phi
+//! convolution, and certify native temporal slabs with a homogeneous
+//! derivative tail (slab_degree >= forcing degree). Slab subdivision
+//! changes only the representation, not the underlying reference path.
+//! The returned step certifies this forced linear equation, NOT the
+//! nonlinear equation from which coefficients may have been proposed.
+//! \throws std::invalid_argument for incompatible or inexact coefficients.
+//! \throws FlowTimeStepException if the reference representation is inconclusive.
+ValidatedIntegrationStep exponential_polynomial_step(
+    const Matrix<FloatDPBounds>& linear,
+    const std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP>& forcing,
+    const StepSizeType& duration,
+    StepMaximumError tolerance = StepMaximumError(1e-8),
+    TemporalOrder temporal_degree = TemporalOrder(8u),
+    SizeType maximum_patches = 4096u,
+    const StepSizeType& initial_time = StepSizeType(0u));
+
+} // namespace Ariadne
+
+#endif // ARIADNE_EXPONENTIAL_POLYNOMIAL_STEP_HPP

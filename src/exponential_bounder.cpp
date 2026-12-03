@@ -33,6 +33,7 @@
 #include "function/function.hpp"
 #include "function/taylor_model.hpp"
 #include "integration/exponential_bounder.hpp"
+#include "exponential_residual.hpp"
 
 namespace Ariadne {
 namespace {
@@ -112,36 +113,7 @@ std::optional<BoxDomainType> enclosing_ball(const BoxDomainType& centre, const F
     return result;
 }
 
-//! \brief Bound the state-Jacobian discrepancy in the induced infinity norm.
-//! \details The linear part is point-valued. Time and fixed parameter
-//! columns are deliberately excluded; their values are held constant in
-//! the mean-value argument in the state variables.
-std::optional<FloatDP> residual_lipschitz(const ValidatedVectorMultivariateFunction& f,
-                                         const BoxDomainType& arguments,
-                                         const Matrix<BoundsScalar>& linear) {
-    const auto jac = f.jacobian(cast_singleton(arguments));
-    FloatDP largest_row(0u, dp);
-    for (SizeType i = 0u; i != linear.row_size(); ++i) {
-        BoundsScalar row_sum(0u, dp);
-        for (SizeType j = 0u; j != linear.column_size(); ++j) {
-            if (!finite_interval(jac[i][j])) {
-                return std::nullopt;
-            }
-            const BoundsScalar delta = jac[i][j] - linear[i][j];
-            if (!finite_interval(delta)) {
-                return std::nullopt;
-            }
-            row_sum += abs(delta);
-        }
-        if (!finite_interval(row_sum)) {
-            return std::nullopt;
-        }
-        if (row_sum.upper_raw() > largest_row) {
-            largest_row = row_sum.upper_raw();
-        }
-    }
-    return largest_row;
-}
+using ExponentialDetail::residual_lipschitz;
 
 //! \brief Attempt one a priori certificate for a proposed time step.
 //! \details For z=x-c and z'=Lz+g, let M bound exp(tL) uniformly

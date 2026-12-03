@@ -78,3 +78,13 @@ the posterior series integrator until the functional regression is cleared.
   19 (2010), 209-286, doi:10.1017/S0962492910000048.
 - G. Dahlquist, Stability and Error Bounds in the Numerical Integration
   of Ordinary Differential Equations, 1959.
+
+## 2026-12-03 — Functional validation and shared residual derivative
+
+The correction bbfd0fd passed all 18 functional checks, including GCC,
+MSVC, Clang, AppleClang, sanitizers and coverage. Move the unchanged
+state-Jacobian discrepancy implementation to an internal inline helper
+in src/exponential_residual.hpp for reuse by the independent a posteriori
+ExponentialSeriesIntegrator. No numerical changes to ExponentialBounder.
+See doc/exponential_series_integrator_design.md for the new proof and
+its current limitations. Functional CI of the new milestone is pending.
