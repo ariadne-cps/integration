@@ -34,18 +34,27 @@
 
 namespace Ariadne {
 
+//! \brief Construction of the higher temporal residual candidate.
+enum class ExponentialResidualConstruction {
+    INTERPOLATION, //!< Sample and interpolate the previous reference.
+    GRADED         //!< Use the local graded flow derivative recurrence.
+};
+
 //! \brief Exponential series solver with an independently certified residual.
 //! \details Supports fresh autonomous and explicitly timed single-valued
 //! equations with trajectory-constant parameters. Freeze the
 //! state Jacobian at the initial time and state/parameter midpoint and start with the point polynomial
 //! approximation of f(x0,t0,a)-L*x0 at the configured spatial order. Optionally
 //! refine the candidate by interpolating the residual along the preceding
-//! exponential reference at dyadic normalized times. The residual order
+//! exponential reference at dyadic normalized times, or construct the
+//! residual jet using the existing graded Taylor derivative recurrence.
+//! The graded strategy tries one higher-order candidate after the baseline;
+//! refinement_iterations controls interpolation only. The residual order
 //! controls the degree of this forcing polynomial, independently of spatial
 //! degree and temporal slab degree. Each candidate is certified separately
 //! using validated per-slab defects and semigroup convolution bounds on a
 //! continuous-path correction ball. The best successful candidate is retained.
-//! Neither interpolation nor a small sampled residual proves correctness.
+//! Neither interpolation nor a formal residual jet proves correctness.
 //! No Euler or ExponentialBounder state bound is required. Residual order zero
 //! selects the constant-forcing baseline; the initial global interpolation
 //! strategy need not resolve all fast transients.
@@ -79,7 +88,8 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
         SizeType maximum_patches = 4096u,
         MinimumStepSize minimum_step = DEFAULT_MINIMUM_STEP_SIZE,
         TemporalOrder residual_order = TemporalOrder(0u),
-        unsigned refinement_iterations = 2u);
+        unsigned refinement_iterations = 2u,
+        ExponentialResidualConstruction residual_construction = ExponentialResidualConstruction::INTERPOLATION);
 
     //! \brief Independently certify the requested full autonomous step or throw.
     ValidatedIntegrationStep step(
@@ -115,6 +125,7 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
     MinimumStepSize _minimum_step;
     TemporalOrder _residual_order;
     unsigned _refinement_iterations;
+    ExponentialResidualConstruction _residual_construction;
 };
 
 } // namespace Ariadne

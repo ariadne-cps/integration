@@ -374,6 +374,74 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
     }
 
+    //! \brief Graded residual jets improve a moderate nonlinear candidate.
+    //! \details For x'=x^2, L=0 at the midpoint and the exact residual
+    //! coefficients through degree two are x0^2, 2*h*x0^3, 6*h^2*x0^4.
+    void test_graded_residual() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.25_x);
+        const StepMaximumError tolerance(2e-5);
+        const ExponentialSeriesIntegrator baseline(tolerance, SpacialOrder(8u), TemporalOrder(8u));
+        const ExponentialSeriesIntegrator graded(tolerance, SpacialOrder(8u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+            ExponentialResidualConstruction::GRADED);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, baseline.step(field, domain, h));
+        const auto result = graded.step(field, domain, h);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
+        for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            for (const StepSizeType& elapsed: {StepSizeType(0u), StepSizeType(0.125_x), h}) {
+                const X exact = initial/(X(1u, dp)-initial*X(elapsed, dp));
+                for (const auto& section: result.reach_sections(elapsed)) {
+                    const X actual = evaluate_scalar(section, initial);
+                    ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+                }
+            }
+            const X exact = initial/(X(1u, dp)-initial*X(h, dp));
+            const X actual = evaluate_scalar(result.evolve_model(), initial);
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+        }
+    }
+
+    //! \brief Graded timed residual retains absolute time and parameter coordinates.
+    void test_graded_timed_parametric() {
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field = {time+parameter};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const StepSizeType start(0.5_x);
+        const StepSizeType h(0.25_x);
+        const ExponentialSeriesIntegrator graded(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED);
+        const auto result = graded.step(field, domain, start, h, parameters);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == product(domain, parameters));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_time_index().value(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_time_offset(), start);
+        for (const X& fixed: {X(0.25_x, dp), X(0.5_x, dp)}) {
+            const X initial(0.125_x, dp);
+            for (const StepSizeType& elapsed: {StepSizeType(0.125_x), h}) {
+                const X dt(elapsed, dp);
+                const X exact = initial+dt*(X(start, dp)+fixed)+sqr(dt)/X(2u, dp);
+                for (const auto& section: result.reach_sections(start+elapsed)) {
+                    const X actual = evaluate_parametric(section, initial, fixed);
+                    ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+                }
+            }
+            const X dt(h, dp);
+            const X exact = initial+dt*(X(start, dp)+fixed)+sqr(dt)/X(2u, dp);
+            const X actual = evaluate_parametric(result.evolve_model(), initial, fixed);
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+        }
+    }
+
     //! \brief Reject a step past blowup and reduce a maximum-step request.
     void test_adaptive_and_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -407,6 +475,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_only);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_residual);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
