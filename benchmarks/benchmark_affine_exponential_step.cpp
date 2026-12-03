@@ -141,7 +141,7 @@ void measure_workload(bool rotated, unsigned rate, const Bench::Runner& runner,
         quality.add_row({workload, rate_label, "endpoint", "-", "uncertified", "-", "-", "-", "-", "-"});
     }
 
-    for (unsigned slab_degree: {4u, 8u, 12u}) {
+    for (DegreeType slab_degree: {DegreeType(4u), DegreeType(8u), DegreeType(12u)}) {
         const std::string degree_label = std::to_string(slab_degree);
         std::optional<ValidatedIntegrationStep> step;
         try {
