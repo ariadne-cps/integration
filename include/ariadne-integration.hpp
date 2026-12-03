@@ -29,6 +29,7 @@
 #ifndef ARIADNE_ARIADNE_INTEGRATION_HPP
 #define ARIADNE_ARIADNE_INTEGRATION_HPP
 
+#include "integration/affine_exponential_step.hpp"
 #include "integration/bounder.hpp"
 #include "integration/inclusion_integrator.hpp"
 #include "integration/integrator.hpp"
