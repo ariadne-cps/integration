@@ -373,3 +373,43 @@ dependencies or Evolution. At inspection 17 functional jobs had failed
 and one was running; only the supplied AppleClang diagnostic was checked
 individually. Verify the new functional CI before further milestones.
 No local build or apply-format.
+
+
+## 2026-12-03 — Graded construction of the exponential residual candidate
+
+The structured continuation correction 5d3185d passed all 18 functional
+CI checks. Introduce a selectable residual construction strategy, retaining
+INTERPOLATION as the default. GRADED reuses graded_flow_init,
+graded_flow_iterate, incremental Procedure execution and
+make_taylor_function_model in integrator.cpp. A small internal header
+exposes only the residual coefficient patches; ordinary Taylor algorithms
+are unchanged.
+
+For the local formal classical flow Y(s), compute the temporal jet of
+g(Y(s),t0+s,a)=f(Y(s),t0+s,a)-L Y(s) through degree p, retaining a
+separate spatial differential degree in the initial state and parameters.
+The coefficient patch r_k is the point polynomial selected from
+
+    h^k k! [s^k] (f(Y(s),t0+s,a)-L Y(s)).
+
+The factor converts ordinary power-series coefficients to the existing
+normalized divided-power forcing convention. Compute at the initial
+state/parameter midpoint and absolute initial time. Reuse the ordinary
+graded recurrence for derivatives at s=0 only, not for enclosing the
+stiff transient on [0,h]. The matrix exponential/phi kernel remains
+responsible for that trajectory. The graded strategy tries a single
+higher-order candidate after the constant-forcing baseline, and retains
+the best independently certified result; refinement_iterations applies
+to INTERPOLATION only. Both strategies use the exact same posterior
+certificate, and no coefficient-approximation error is treated as a
+proof. The actual residual is reevaluated over every certified slab.
+
+The formal local jet can grow rapidly for stiff systems or have a small
+useful convergence radius; this option is not claimed to outperform
+interpolation. Local/piecewise residual approximation and adaptive
+selection of orders remain research work. Tests add nonlinear x'=x^2
+at the same order-zero rejection workload and a timed
+x'=t+a case with original parameter dependence and absolute-time metadata.
+Existing interpolation tests are unchanged. No local compilation,
+measurements, gitlink or Evolution changes, or apply-format.
+Verify CI before comparative benchmark work.

@@ -37,6 +37,7 @@
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/posterior_correction.hpp"
 #include "exponential_residual.hpp"
+#include "graded_exponential_candidate.hpp"
 
 namespace Ariadne {
 namespace {
@@ -411,10 +412,12 @@ std::optional<CertifiedCandidate> certify_reference(
 ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
     StepMaximumError tolerance, SpacialOrder spatial_degree, TemporalOrder slab_degree,
     SizeType maximum_patches, MinimumStepSize minimum_step,
-    TemporalOrder residual_order, unsigned refinement_iterations)
+    TemporalOrder residual_order, unsigned refinement_iterations,
+    ExponentialResidualConstruction residual_construction)
     : _tolerance(tolerance), _spatial_degree(spatial_degree), _slab_degree(slab_degree),
       _maximum_patches(maximum_patches), _minimum_step(minimum_step),
-      _residual_order(residual_order), _refinement_iterations(refinement_iterations) {
+      _residual_order(residual_order), _refinement_iterations(refinement_iterations),
+      _residual_construction(residual_construction) {
     const FloatDP limit(cast_exact(tolerance.value()), dp);
     const FloatDP retry_limit(minimum_step.value(), dp);
     if (!is_finite(limit) || !(limit > FloatDP(0u, dp)) ||
@@ -422,7 +425,11 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
         spatial_degree.value() == 0u || spatial_degree.value() > 64u ||
         slab_degree.value() == 0u || slab_degree.value() > 64u || maximum_patches == 0u ||
         residual_order.value() > slab_degree.value() || residual_order.value() > 8u ||
-        refinement_iterations > 8u || (residual_order.value() != 0u && refinement_iterations == 0u)) {
+        refinement_iterations > 8u ||
+        (residual_construction != ExponentialResidualConstruction::INTERPOLATION &&
+         residual_construction != ExponentialResidualConstruction::GRADED) ||
+        (residual_order.value() != 0u && refinement_iterations == 0u &&
+         residual_construction == ExponentialResidualConstruction::INTERPOLATION)) {
         throw std::invalid_argument("Invalid exponential series configuration");
     }
 }
@@ -475,7 +482,8 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     coefficient.set_properties(reference_sweeper);
     std::vector<P> forcing{point_polynomial(std::move(coefficient))};
     const unsigned forcing_degree = _residual_order.value();
-    const unsigned iterations = forcing_degree == 0u ? 0u : _refinement_iterations;
+    const bool graded = _residual_construction == ExponentialResidualConstruction::GRADED;
+    const unsigned iterations = forcing_degree == 0u ? 0u : (graded ? 1u : _refinement_iterations);
     // The defect is evaluated in the combined state-time space. A total
     // degree cutoff limits composition cost, but does not impose a spatial
     // cutoff on the temporal reference itself. All swept terms enter its error.
@@ -500,8 +508,18 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
                 }
             }
             if (iteration != iterations) {
-                forcing = interpolate_residual(field, linear, argument_domain, reference,
-                                               spatial_sweeper, forcing_degree, coordinates);
+                if (graded) {
+                    auto coefficients = graded_exponential_residual(
+                        field, linear, initial, constant_parameters, initial_time, duration,
+                        _spatial_degree.value(), _residual_order.value());
+                    for (auto& entry: coefficients) {
+                        entry = point_polynomial(std::move(entry));
+                    }
+                    forcing = std::move(coefficients);
+                } else {
+                    forcing = interpolate_residual(field, linear, argument_domain, reference,
+                                                   spatial_sweeper, forcing_degree, coordinates);
+                }
             }
         } catch (const FlowTimeStepException&) {
             // A failed numerical refinement must not invalidate an already

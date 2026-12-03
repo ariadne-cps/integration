@@ -1,0 +1,56 @@
+/***************************************************************************
+ *            src/graded_exponential_candidate.hpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file src/graded_exponential_candidate.hpp
+ *  @brief Internal graded residual candidate construction.
+ */
+#ifndef ARIADNE_GRADED_EXPONENTIAL_CANDIDATE_HPP
+#define ARIADNE_GRADED_EXPONENTIAL_CANDIDATE_HPP
+
+#include <vector>
+
+#include "function/taylor_function.hpp"
+#include "integration/integrator.hpp"
+
+namespace Ariadne {
+
+//! \brief Construct spatial Taylor patches for the divided-power residual jet.
+//! \details Reuse the classical graded flow recurrence at the state and
+//! parameter midpoint, with the clock at the initial absolute time.
+//! For temporal degree k, return h^k*k!*[s^k](f(y(s),t0+s,a)-L*y(s)).
+//! These are candidate coefficients only, not a validated residual on
+//! the full time interval. No bounding-box recurrence is performed.
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential_residual(
+    const ValidatedVectorMultivariateFunction& field,
+    const Matrix<FloatDPBounds>& linear,
+    const ExactBoxType& initial,
+    const ExactBoxType& parameters,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    DegreeType spatial_degree,
+    DegreeType residual_degree);
+
+} // namespace Ariadne
+
+#endif // ARIADNE_GRADED_EXPONENTIAL_CANDIDATE_HPP

@@ -27,6 +27,7 @@
  */
 
 #include "integration/integrator.hpp"
+#include "graded_exponential_candidate.hpp"
 
 #include <cmath>
 #include <iomanip>
@@ -928,6 +929,53 @@ Void graded_flow_iterate_affine_procedure(
 }
 
 } // namespace
+
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential_residual(
+    const ValidatedVectorMultivariateFunction& field,
+    const Matrix<FloatDPBounds>& linear,
+    const ExactBoxType& initial,
+    const ExactBoxType& parameters,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    DegreeType spatial_degree,
+    DegreeType residual_degree) {
+    const SizeType n = initial.dimension();
+    const auto domain = product(initial, parameters);
+    const Vector<ValidatedNumericType> x = cast_singleton(initial);
+    const Vector<ValidatedNumericType> a = cast_singleton(parameters);
+    const Vector<ValidatedProcedure> procedure(field);
+    ValidatedDifferential zero(domain.dimension(), spatial_degree, x.element_characteristics());
+    GradedValidatedDifferential null(0u, zero);
+    Vector<GradedValidatedDifferential> state(0u, null), values(0u, null);
+    List<GradedValidatedDifferential> temporaries;
+    graded_flow_init(procedure, values, temporaries, state, midpoint(x),
+                     FloatDPBounds(initial_time, dp), midpoint(a), spatial_degree, residual_degree);
+    for (DegreeType k = 0u; k != residual_degree; ++k) {
+        graded_flow_iterate(procedure, values, temporaries, state);
+    }
+    // Append only the last temporal degree using retained procedure temporaries.
+    // These local derivatives do not approximate exp(s L) over the stiff horizon.
+    Ariadne::compute_procedure(procedure, values, temporaries, state);
+    const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> forcing;
+    forcing.reserve(static_cast<SizeType>(residual_degree) + 1u);
+    FloatDPBounds weight(1u, dp);
+    for (DegreeType k = 0u; k <= residual_degree; ++k) {
+        if (k != 0u) {
+            weight *= FloatDPBounds(duration, dp) * FloatDPBounds(static_cast<unsigned>(k), dp);
+        }
+        Vector<ValidatedDifferential> residual(n, zero);
+        for (SizeType row = 0u; row != n; ++row) {
+            ValidatedDifferential coefficient = values[row][k];
+            for (SizeType col = 0u; col != n; ++col) {
+                coefficient -= state[col][k] * linear[row][col];
+            }
+            residual[row] = coefficient * weight;
+        }
+        forcing.push_back(make_taylor_function_model(residual, domain, sweeper));
+    }
+    return forcing;
+}
 
 namespace {
 
