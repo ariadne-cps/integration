@@ -33,6 +33,24 @@
 
 namespace Ariadne {
 
+//! \brief Compute only the independently certified endpoint of an affine flow.
+//! \details Uses the same matrix-function backend, native Taylor identity
+//! and error test as affine_exponential_step. No temporal slabs are built.
+//! The returned patch has the original initial-state domain.
+//! \param linear Constant square matrix A.
+//! \param offset Constant vector b.
+//! \param initial Compact finite box of initial states.
+//! \param duration Positive, exactly DP-representable dyadic step size.
+//! \param tolerance Positive maximum component Taylor-model error.
+//! \throws std::invalid_argument for invalid arguments.
+//! \throws FlowTimeStepException if an accurate finite endpoint cannot be established.
+ValidatedVectorMultivariateFunctionPatch affine_exponential_endpoint(
+    const Matrix<FloatDPBounds>& linear,
+    const Vector<FloatDPBounds>& offset,
+    const ExactBoxType& initial,
+    const StepSizeType& duration,
+    StepMaximumError tolerance = StepMaximumError(1e-8));
+
 //! \brief Integrate an autonomous affine equation x'=A*x+b on a prescribed positive time interval.
 //! \details A and b are constant over the step; interval entries may enclose
 //! a family of fixed coefficients. The exact solution is

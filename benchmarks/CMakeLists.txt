@@ -2,6 +2,7 @@ set(INTEGRATION_BENCHMARKS
     benchmark_integrators_maximum_step
     benchmark_integrators_single_step
     benchmark_symbolic_flow_step
+    benchmark_affine_exponential_step
 )
 
 # Benchmarking is an interface-only client dependency. The standalone

@@ -117,7 +117,15 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+        const auto direct = affine_exponential_endpoint(linear, offset, domain, duration, StepMaximumError(1e-7));
         const auto end = evaluate_native(step.evolve_model(), initial);
+        const auto direct_values = evaluate_native(direct, initial);
+        ARIADNE_TESTING_PROVE(direct.domain() == domain);
+        for (SizeType i = 0u; i != 2u; ++i) {
+            ARIADNE_TESTING_PROVE(direct_values[i].lower_raw() == end[i].lower_raw());
+            ARIADNE_TESTING_PROVE(direct_values[i].upper_raw() == end[i].upper_raw());
+        }
+        ARIADNE_TESTING_EXPECT_EXCEPTION(affine_exponential_endpoint(linear, offset, domain, StepSizeType(0u)));
         const FloatDPBounds expected = exp(FloatDPBounds(-128, dp));
         ARIADNE_TESTING_PROVE(end[0u].lower_raw() <= expected.upper_raw());
         ARIADNE_TESTING_PROVE(end[0u].upper_raw() >= expected.lower_raw());
