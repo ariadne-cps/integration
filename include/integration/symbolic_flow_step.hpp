@@ -125,6 +125,18 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
                                         const UpperBoxType& bounding_box,
                                         const StepSizeType& initial_time = StepSizeType(0u));
 
+//! \brief Compute and propagate a prescribed nonautonomous step with fixed parameters.
+//! \details The field arguments are [state, absolute time, fixed parameters].
+//! The fixed parameter coordinates are retained from the original state domain.
+//! The supplied bound must meet the existing solver's certification contract.
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const StepSizeType& initial_time,
+                                        const StepSizeType& time_step,
+                                        const ExactBoxType& constant_parameters,
+                                        const UpperBoxType& bounding_box);
+
 } // namespace Ariadne
 
 #endif // ARIADNE_SYMBOLIC_FLOW_STEP_HPP
