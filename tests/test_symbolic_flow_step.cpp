@@ -121,6 +121,79 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(adaptive.initial_time(), second.final_time());
         ARIADNE_TESTING_PROVE(adaptive.evolve_model().domain() == initial.domain());
     }
+    //! \brief Test nonlinear continuation against x'=y^2, y'=0 with a shared initial error.
+    //! \details At the centre of the original polynomial domain, initial states
+    //! (r,r) evolve to (r+t*r^2,r). The projected error must cover these
+    //! values while retaining a substantially tighter difference than a box.
+    void test_nonlinear_solver() {
+        const auto initial = initial_state();
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction field = {
+            sqr(y), EffectiveScalarMultivariateFunction::constant(2u, 0)};
+        const StepSizeType h(0.125_x);
+        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        const auto first = symbolic_flow_step(solver, field, initial, h, bound);
+        const auto second = symbolic_flow_step(solver, field, first.evolve_model(), h, bound, first.final_time());
+        const Vector<X> centre(2u, X(0u, dp));
+        const auto end = second.evolve_model()(centre);
+        ARIADNE_TESTING_PROVE(end[0u].lower_raw() <= FloatDP(-0.031005859375_x, dp));
+        ARIADNE_TESTING_PROVE(end[0u].upper_raw() >= FloatDP(0.031494140625_x, dp));
+        ARIADNE_TESTING_PROVE(end[1u].lower_raw() <= FloatDP(-0.03125_x, dp));
+        ARIADNE_TESTING_PROVE(end[1u].upper_raw() >= FloatDP(0.03125_x, dp));
+        Matrix<FloatDP> difference(1u, 2u, FloatDP(1u, dp));
+        difference[0u][1u] = FloatDP(-1, dp);
+        const auto projected = second.evolve_model().linear_image(difference)(centre);
+        ARIADNE_TESTING_PROVE(projected[0u].lower_raw() <= FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(projected[0u].upper_raw() >= FloatDP(0.000244140625_x, dp));
+        ARIADNE_TESTING_PROVE(projected[0u].upper_raw() < FloatDP(0.015625_x, dp));
+        ARIADNE_TESTING_PROVE(projected[0u].lower_raw() > FloatDP(-0.015625_x, dp));
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == initial.domain());
+    }
+
+    //! \brief Preserve the same parameter and absolute-time coordinate over two steps.
+    //! \details For x'=t+a, x(t)=x0+(t-t0)*a+(t*t-t0*t0)/2.
+    void test_timed_solver() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const P coordinates = P::identity(domain, sweeper);
+        const auto initial = make_taylor_function_with_remainder(
+            P({coordinates[0u]}), SymbolicRemainderPolicy(32u));
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field = {time + parameter};
+        const StepSizeType start(0.5_x);
+        const StepSizeType h(0.125_x);
+        const UpperBoxType bound{{-1, 1}};
+        const TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        const auto first = symbolic_flow_step(solver, field, initial, start, h, parameters, bound);
+        const auto second = symbolic_flow_step(solver, field, first.evolve_model(),
+                                              first.final_time(), h, parameters, bound);
+        ARIADNE_TESTING_PROVE(second.has_explicit_time());
+        ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), StepSizeType(0u));
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), StepSizeType(0.75_x));
+        const Vector<X> low({X(0u, dp), X(0.25_x, dp)});
+        const Vector<X> high({X(0u, dp), X(0.5_x, dp)});
+        const auto end_low = second.evolve_model()(low);
+        const auto end_high = second.evolve_model()(high);
+        ARIADNE_TESTING_PROVE(end_low[0u].lower_raw() <= FloatDP(0.21875_x, dp));
+        ARIADNE_TESTING_PROVE(end_low[0u].upper_raw() >= FloatDP(0.21875_x, dp));
+        ARIADNE_TESTING_PROVE(end_high[0u].lower_raw() <= FloatDP(0.28125_x, dp));
+        ARIADNE_TESTING_PROVE(end_high[0u].upper_raw() >= FloatDP(0.28125_x, dp));
+        ARIADNE_TESTING_PROVE(end_low[0u].upper_raw() < end_high[0u].lower_raw());
+        const auto section = second.reach_section(StepSizeType(0.6875_x))(low);
+        ARIADNE_TESTING_PROVE(section[0u].lower_raw() <= FloatDP(0.158203125_x, dp));
+        ARIADNE_TESTING_PROVE(section[0u].upper_raw() >= FloatDP(0.158203125_x, dp));
+        const auto common = second.materialize();
+        ARIADNE_TESTING_PROVE(common.has_explicit_time());
+        ARIADNE_TESTING_PROVE(common.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(common.reach_time_index().value(), 2u);
+    }
+
 };
 
 } // namespace
@@ -129,5 +202,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

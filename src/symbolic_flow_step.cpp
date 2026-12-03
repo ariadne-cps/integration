@@ -183,4 +183,21 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
     return compose_symbolic_flow_step(local, previous);
 }
 
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const StepSizeType& initial_time,
+                                        const StepSizeType& time_step,
+                                        const ExactBoxType& constant_parameters,
+                                        const UpperBoxType& bounding_box) {
+    const auto domain = symbolic_flow_domain(previous);
+    if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
+        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
+    }
+    const FlowStepIntegratorAdapter adapter(integrator);
+    const auto local = adapter.step(ValidatedIntegrationRequest(
+        field, domain, initial_time, time_step, constant_parameters, bounding_box));
+    return compose_symbolic_flow_step(local, previous);
+}
+
 } // namespace Ariadne

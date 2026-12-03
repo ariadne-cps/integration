@@ -102,3 +102,37 @@ Remove the namespace-scope alias and use SymbolicTaylorState::Remainder
 at its only construction site. Do not edit the upstream templates,
 change diagnostics, or change test scenarios or numerical expectations.
 CI verification of this correction remains pending.
+
+
+## 2026-12-03 — Functional CI restored; timed and nonlinear continuation
+
+Integration 337ea2e completed all 18 functional checks, including both
+MSVC Debug builds; Format remains the user's responsibility.
+
+Add a prescribed-duration nonautonomous symbolic overload. Delegate the
+local solver and time metadata to FlowStepIntegratorAdapter with a fresh
+timed request, then compose using the existing symbolic helper. The
+constant parameter domain is checked against the original state arguments.
+No changes to ordinary autonomous integration, bounder contracts, or
+function policy algorithms. Tests use x'=y^2, y'=0 with a shared generator
+and a certified difference projection, and x'=t+a with a fixed uncertain
+parameter retained across two steps, absolute reach sections, and explicit
+materialization. These manufactured solutions are generic tests, not
+special cases implemented in the solver.
+
+Add benchmark_symbolic_flow_step using native Benchmarking Report and
+Table. Precompute actual TaylorSeriesIntegrator (order 8, tolerance 1e-6)
+local flow on [-1/4,1/4]^2, h=1/32, for stable rotating affine and
+quadratic fields; [-1/2,1/2]^2 is a sufficient state bound by the speed
+bound 65/64 and the margin 1/4. Both policies compose the same local reach
+and independent endpoint over 32 steps, seven samples, with the same
+degree-four carried sweeper and initial coordinate errors 1/64.
+Compare native interval and symbolic budgets 0,8,32,194. Time only
+continuation, not local solver calls or common step construction.
+Report four remainder supports, centre coordinate widths, and retained
+generator count. The largest budget is a diagnostic cap, not a proof of
+uncompressed propagation. No fabricated local errors, Python benchmarks,
+or system-specific invariants. Execution and functional CI of this
+new milestone remain pending. End-to-end variable-domain comparisons
+and measurements on stiff systems belong to later integration validation;
+exponential integrators are still unimplemented.
