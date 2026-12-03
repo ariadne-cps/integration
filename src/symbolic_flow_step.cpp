@@ -89,26 +89,65 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
 
 } // namespace
 
-SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(SymbolicTaylorState reach, SymbolicTaylorState evolve,
+SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
                                                const ValidatedIntegrationStep& local)
-    : _reach_model(std::move(reach)), _evolve_model(std::move(evolve)),
+    : _reach_models(std::move(reaches)), _evolve_model(std::move(evolve)),
       _initial_time(local.initial_time()), _time_step(local.time_step()),
       _reach_time_offset(local.reach_time_offset()), _has_explicit_time(local.has_explicit_time()),
       _constant_parameter_domain(local.constant_parameter_domain()) {}
+
+const SymbolicTaylorState& SymbolicTaylorFlowStep::reach_model() const {
+    if (_reach_models.size() != 1u) {
+        throw std::logic_error("Symbolic reach_model requires a single reach patch");
+    }
+    return _reach_models.front();
+}
+
+std::vector<SymbolicTaylorState> SymbolicTaylorFlowStep::reach_sections(
+    const StepSizeType& absolute_time) const {
+    if (absolute_time < initial_time() || absolute_time > final_time()) {
+        throw std::out_of_range("Symbolic reach section time lies outside the certified step");
+    }
+    const StepSizeType model_time = absolute_time - _reach_time_offset;
+    const IntervalDomainType point(model_time, model_time);
+    std::vector<SymbolicTaylorState> sections;
+    for (const auto& model: _reach_models) {
+        if (definitely(subset(point, model.domain()[reach_time_index()]))) {
+            sections.push_back(partial_evaluate(model, reach_time_index(), X(model_time, dp)));
+        }
+    }
+    if (sections.empty()) {
+        throw std::out_of_range("No certified symbolic reach patch contains the requested time");
+    }
+    return sections;
+}
 
 SymbolicTaylorState SymbolicTaylorFlowStep::reach_section(const StepSizeType& absolute_time) const {
     if (absolute_time < initial_time() || absolute_time > final_time()) {
         throw std::out_of_range("Symbolic reach section time lies outside the certified step");
     }
-    return partial_evaluate(_reach_model, reach_time_index(), X(absolute_time - _reach_time_offset, dp));
+    const StepSizeType model_time = absolute_time - _reach_time_offset;
+    const IntervalDomainType point(model_time, model_time);
+    for (const auto& model: _reach_models) {
+        if (definitely(subset(point, model.domain()[reach_time_index()]))) {
+            return partial_evaluate(model, reach_time_index(), X(model_time, dp));
+        }
+    }
+    throw std::out_of_range("No certified symbolic reach patch contains the requested time");
 }
 
 ValidatedIntegrationStep SymbolicTaylorFlowStep::materialize() const {
-    const ValidatedVectorMultivariateFunctionPatch reach(_reach_model.materialize());
     const ValidatedVectorMultivariateFunctionPatch endpoint(_evolve_model.materialize());
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    reaches.append(reach);
-    return ValidatedIntegrationStep(_time_step, UpperBoxType(reach.range()), UpperBoxType(endpoint.range()),
+    const ValidatedVectorMultivariateFunctionPatch first(_reach_models.front().materialize());
+    UpperBoxType reach_box(first.range());
+    reaches.append(first);
+    for (SizeType i = 1u; i != _reach_models.size(); ++i) {
+        const ValidatedVectorMultivariateFunctionPatch reach(_reach_models[i].materialize());
+        reach_box = hull(reach_box, UpperBoxType(reach.range()));
+        reaches.append(reach);
+    }
+    return ValidatedIntegrationStep(_time_step, reach_box, UpperBoxType(endpoint.range()),
                                     {}, std::move(reaches), endpoint, _initial_time,
                                     reach_time_index(), _has_explicit_time, _constant_parameter_domain,
                                     _reach_time_offset);
@@ -135,24 +174,32 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
                                                  const SymbolicTaylorState& previous) {
     const SizeType n = previous.result_size();
     const SizeType np = local.constant_parameter_domain().dimension();
-    if (local.reach_models().size() != 1u || !local.has_evolve_model() ||
+    if (!local.has_reach_models() || !local.has_evolve_model() ||
         !local.reach_time_index() || *local.reach_time_index() != n) {
-        throw std::invalid_argument("Symbolic continuation requires a single local Taylor tube and endpoint");
+        throw std::invalid_argument("Symbolic continuation requires local Taylor reach patches and endpoint");
     }
-    const P& reach = taylor_patch(local.reach_models()[0u]);
     const P& endpoint = taylor_patch(local.evolve_model());
-    if (reach.result_size() != n || endpoint.result_size() != n ||
-        reach.argument_size() != n + 1u + np || endpoint.argument_size() != n + np) {
-        throw std::invalid_argument("Local Taylor maps have incompatible state, time or parameter dimensions");
+    if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
+        throw std::invalid_argument("Local Taylor endpoint has incompatible state or parameter dimensions");
     }
-    const auto reach_domain = reach.domain();
-    const auto& time = reach_domain[n];
     const auto parameters = local.constant_parameter_domain();
-    const auto reach_arguments = flow_arguments(previous, parameters, time);
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(local.reach_models().size());
+    for (const auto& model: local.reach_models()) {
+        const P& reach = taylor_patch(model);
+        if (reach.result_size() != n || reach.argument_size() != n + 1u + np) {
+            throw std::invalid_argument("Local Taylor reach patch has incompatible state, time or parameter dimensions");
+        }
+        const auto reach_domain = reach.domain();
+        // These are restrictions of one local flow, not successive ODE steps.
+        // Each patch starts from the same carried symbolic state.
+        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[n]);
+        reaches.push_back(compose(reach, reach_arguments));
+    }
     // Keep the tighter endpoint error and linear image instead of reusing
-    // the (necessarily uniform) propagated tube remainder.
+    // any of the necessarily time-uniform propagated tube remainders.
     const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt);
-    return SymbolicTaylorFlowStep(compose(reach, reach_arguments),
+    return SymbolicTaylorFlowStep(std::move(reaches),
                                   compose(endpoint, endpoint_arguments), local);
 }
 

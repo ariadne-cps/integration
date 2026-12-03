@@ -158,3 +158,38 @@ Release benchmark compilation. Format remains the user's responsibility.
 Benchmark performance/quality measurements have not yet been supplied.
 Proceed with the independent affine exponential kernel documented in
 affine_exponential_step_design.md; no changes to the symbolic algorithm.
+
+
+## 2026-12-03 — Piecewise symbolic continuation
+
+Integration 029f202 passed all 18 functional CI checks, including both
+MSVC Release builds, sanitizers and coverage. The benchmark degree
+conversion and label formatting diagnostics are resolved.
+
+Generalize SymbolicTaylorFlowStep to a collection of native symbolic
+Taylor reach maps. The local ValidatedIntegrationStep already certifies
+time coverage. Compose each local slab independently with the SAME
+carried state; slabs are restrictions of a local flow, not successive
+steps. Preserve the original arguments, fixed parameters, time offset,
+and generator policy. Compose the local endpoint separately, without
+accumulating the uniform error of the reach slabs.
+
+Expose reach_models() and reach_sections(t) (all certificates including
+overlapping slab boundaries). Retain reach_model() for single-patch
+callers, explicitly rejecting ambiguous multi-patch access; reach_section(t)
+returns the first containing slab in collection order. Materialization
+converts every patch separately and constructs the hull of their ranges.
+It does not replace the native symbolic endpoint. The same DP Taylor
+representation/dimension checks and certified composition remain required.
+
+Tests: exact two-slab translation with nonzero absolute start, overlap
+boundary, exact shared-generator cancellation, section in later slab,
+endpoint, materialization, out-of-range and single-patch accessor
+rejection. Actual affine exponential two-step continuation of a
+contractive system, with a carried shared generator; preserve analytic
+endpoint, correlation and original domain across the two steps.
+
+No new test execution claimed until CI completes. No dependency or
+Evolution changes. Next: verify new tests; proceed to ExponentialBounder
+and nonlinear exponential series certification. The affine benchmark
+interpretation is recorded in affine_exponential_step_design.md.
