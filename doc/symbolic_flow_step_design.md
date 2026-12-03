@@ -193,3 +193,16 @@ No new test execution claimed until CI completes. No dependency or
 Evolution changes. Next: verify new tests; proceed to ExponentialBounder
 and nonlinear exponential series certification. The affine benchmark
 interpretation is recorded in affine_exponential_step_design.md.
+
+
+## 2026-12-03 — Explicit separation of scientific provenance
+
+Document the RTSS 2016 paper by X. Chen and S. Sankaranarayanan,
+Section III, equations (1)-(2), Algorithm 1 and Theorem III.1,
+in the Doxygen of compose_symbolic_flow_step. This is the cross-step
+propagation of previous remainders and newly certified local errors;
+it is not the local candidate validation of Section II-A. The
+symbolic continuation consumes the common step contract and native
+Taylor patches independently of the method that generated them.
+No algorithmic change here; generalization of the local time index
+for timed parametric steps remains pending.

@@ -115,6 +115,16 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state);
 //! than slicing the propagated tube and retaining its uniform time error).
 //! Unsupported local patch representations or inconsistent metadata throw;
 //! no unchecked downcast, box restart or silent policy change is performed.
+//!
+//! \par References
+//! X. Chen and S. Sankaranarayanan, Decomposed Reachability Analysis
+//! for Nonlinear Systems, RTSS 2016, pp. 13-24, Section III,
+//! equations (1)-(2), Algorithm 1 and Theorem III.1. The symbolic
+//! propagation of previous remainders by local linear maps and the
+//! accumulation of newly certified errors are the relevant ideas.
+//! The generator-based representation and its budget policy are Ariadne
+//! implementation choices. This operation is independent of the local
+//! integration method; it does not implement Section IV's decomposition.
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                  const SymbolicTaylorState& previous);
 

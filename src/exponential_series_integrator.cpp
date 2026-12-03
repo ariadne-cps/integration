@@ -35,6 +35,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/exponential_bounder.hpp"
 #include "integration/exponential_series_integrator.hpp"
+#include "integration/posterior_correction.hpp"
 #include "exponential_residual.hpp"
 
 namespace Ariadne {
@@ -268,23 +269,11 @@ ValidatedVectorMultivariateFunctionPatch corrected(
     return ValidatedVectorMultivariateFunctionPatch(result);
 }
 
-//! \brief The accumulated bounds for a defect convolution and a Lipschitz convolution.
-struct CorrectionBounds {
-    FloatDP defect;
-    FloatDP contraction;
-};
-
-//! \brief A uniform and an endpoint convolution bound on one temporal slab.
-struct SlabCorrection {
-    CorrectionBounds tube;
-    CorrectionBounds endpoint;
-};
-
 //! \brief Propagate nonnegative convolution bounds with outward arithmetic.
 //! \details For an upper bound W(a) at the left endpoint and a local
 //! integrand bound w, W(t) <= M*W(a)+K*w throughout the slab;
 //! M can be replaced by the endpoint semigroup bound at its right edge.
-CorrectionBounds advance_correction(const CorrectionBounds& previous,
+PosteriorCorrectionBounds advance_correction(const PosteriorCorrectionBounds& previous,
                                     const FloatDP& factor, const FloatDP& integral,
                                     const FloatDP& defect, const FloatDP& lipschitz) {
     const X next_defect = X(factor)*X(previous.defect) + X(integral)*X(defect);
@@ -293,15 +282,6 @@ CorrectionBounds advance_correction(const CorrectionBounds& previous,
         throw FlowTimeStepException("Nonfinite exponential correction convolution");
     }
     return {next_defect.upper_raw(), next_contraction.upper_raw()};
-}
-
-//! \brief Compute a correction image radius from a pair of convolution bounds.
-FloatDP correction_image(const CorrectionBounds& bounds, const FloatDP& radius) {
-    const X image = X(bounds.defect) + X(bounds.contraction)*X(radius);
-    if (!finite_interval(image)) {
-        throw FlowTimeStepException("Nonfinite exponential correction image");
-    }
-    return image.upper_raw();
 }
 
 //! \brief A successful independently certified candidate and its maximum model error.
@@ -326,7 +306,6 @@ std::optional<CertifiedCandidate> certify_reference(
     const FloatDP& trial_radius, const FloatDP& limit, DegreeType evaluation_degree,
     const EquationCoordinates& coordinates) {
     const FloatDP zero(0u, dp);
-    const FloatDP one(1u, dp);
     const auto logarithmic_norm = log_norm(linear);
     if (!is_finite(logarithmic_norm.raw())) {
         return std::nullopt;
@@ -334,12 +313,9 @@ std::optional<CertifiedCandidate> certify_reference(
     const Sweeper<FloatDP> evaluation_sweeper = GradedSweeper<FloatDP>(dp, evaluation_degree);
     const auto duration = reference.time_step();
     const SizeType time_index = forcing.front().argument_size();
-    std::vector<SlabCorrection> bounds;
+    std::vector<PosteriorSlabBounds> bounds;
     bounds.reserve(reference.reach_models().size());
-    CorrectionBounds previous{zero, zero};
-    FloatDP maximum_defect(zero);
-    FloatDP maximum_contraction(zero);
-    FloatDP maximum_image(zero);
+    PosteriorCorrectionBounds previous{zero, zero};
     StepSizeType previous_end(0u);
     for (const auto& patch: reference.reach_models()) {
         const P& native = native_reference(patch);
@@ -387,32 +363,20 @@ std::optional<CertifiedCandidate> certify_reference(
         bounds.push_back({tube, end});
         previous = end;
         previous_end = right;
-        if (tube.defect > maximum_defect) {
-            maximum_defect = tube.defect;
-        }
-        if (tube.contraction > maximum_contraction) {
-            maximum_contraction = tube.contraction;
-        }
-        const FloatDP image = correction_image(tube, trial_radius);
-        if (image > maximum_image) {
-            maximum_image = image;
-        }
     }
     if (bounds.empty() || previous_end != duration) {
         throw std::logic_error("Exponential reference does not cover its complete step");
     }
-    if (!(maximum_contraction < one) || !(maximum_image < trial_radius)) {
+    const auto certified_radius = certify_contractive_correction(bounds, trial_radius);
+    if (!certified_radius.has_value()) {
         return std::nullopt;
     }
-    // The correction operator maps the closed continuous-path ball into
-    // itself and is a contraction. Use the tighter a posteriori estimate
-    // from the fixed-point inequality, then localize it on each slab.
-    const X refined = X(maximum_defect) / (X(one) - X(maximum_contraction));
-    const FloatDP global_radius = finite_interval(refined) && refined.upper_raw() < maximum_image
-        ? refined.upper_raw() : maximum_image;
-    const auto local_radius = [&](const CorrectionBounds& local) {
-        const auto image = correction_image(local, global_radius);
-        return image < global_radius ? image : global_radius;
+    const auto local_radius = [&](const PosteriorCorrectionBounds& local) {
+        const auto radius = localize_posterior_correction(local, certified_radius.value());
+        if (!radius.has_value()) {
+            throw FlowTimeStepException("Nonfinite exponential correction image");
+        }
+        return radius.value();
     };
 
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
