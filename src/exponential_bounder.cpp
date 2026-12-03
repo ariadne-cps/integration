@@ -31,6 +31,7 @@
 
 #include "algebra/matrix_semigroup.hpp"
 #include "function/function.hpp"
+#include "function/taylor_model.hpp"
 #include "integration/exponential_bounder.hpp"
 
 namespace Ariadne {
