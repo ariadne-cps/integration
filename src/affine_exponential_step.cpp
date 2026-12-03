@@ -101,7 +101,7 @@ std::optional<AffineFlowPatch> affine_slab(
     const AffineFlowPatch& initial_velocity,
     const FloatDPUpperBound& logarithmic_norm,
     const StepSizeType& left, const StepSizeType& right,
-    unsigned degree, const FloatDP& tolerance) {
+    unsigned slab_degree, const FloatDP& tolerance) {
     const IntervalDomainType time_domain(left, right);
     if (Dyadic(time_domain.lower_bound()) != left ||
         Dyadic(time_domain.upper_bound()) != right) {
@@ -117,9 +117,9 @@ std::optional<AffineFlowPatch> affine_slab(
     const AffineFlowPatch base = left == StepSizeType(0u)
         ? identity : affine_at(identity, offset, functions, left);
     std::vector<AffineFlowPatch> coefficients;
-    coefficients.reserve(static_cast<SizeType>(degree) + 1u);
+    coefficients.reserve(static_cast<SizeType>(slab_degree) + 1u);
     coefficients.push_back(dt * (functions[0u] * initial_velocity));
-    for (unsigned j = 1u; j <= degree; ++j) {
+    for (unsigned j = 1u; j <= slab_degree; ++j) {
         coefficients.push_back((scaled * coefficients.back()) / FloatDPBounds(j + 1u, dp));
     }
 
@@ -152,8 +152,8 @@ std::optional<AffineFlowPatch> affine_slab(
     const auto time = AffineTimePatch::coordinate(embedded.domain(), identity.argument_size(),
                                                   identity.properties());
     const auto unit_time = (time - FloatDPBounds(left, dp)) / dt;
-    auto series = embed(coefficients[degree - 1u], time_domain);
-    for (unsigned j = degree - 1u; j != 0u; --j) {
+    auto series = embed(coefficients[slab_degree - 1u], time_domain);
+    for (unsigned j = slab_degree - 1u; j != 0u; --j) {
         series = embed(coefficients[j - 1u], time_domain) + unit_time * series;
     }
     auto patch = embedded + unit_time * series;
@@ -178,11 +178,11 @@ ValidatedIntegrationStep affine_exponential_step(
     SizeType maximum_patches,
     const StepSizeType& initial_time) {
     const SizeType dimension = initial.dimension();
-    const unsigned degree = temporal_degree.value();
+    const unsigned slab_degree = temporal_degree.value();
     const FloatDP error_limit(cast_exact(tolerance.value()), dp);
     if (dimension == 0u || linear.row_size() != dimension ||
         linear.column_size() != dimension || offset.size() != dimension ||
-        !(duration > StepSizeType(0u)) || degree == 0u || degree > 64u ||
+        !(duration > StepSizeType(0u)) || slab_degree == 0u || slab_degree > 64u ||
         maximum_patches == 0u || !is_finite(error_limit) ||
         !(error_limit > FloatDP(0u, dp))) {
         throw std::invalid_argument("Invalid affine exponential integration configuration");
@@ -226,7 +226,7 @@ ValidatedIntegrationStep affine_exponential_step(
         const auto interval = pending.back();
         pending.pop_back();
         const auto patch = affine_slab(linear, offset, identity, velocity, logarithmic_norm,
-                                       interval.first, interval.second, degree, error_limit);
+                                       interval.first, interval.second, slab_degree, error_limit);
         if (patch) {
             const UpperBoxType patch_box(patch->range());
             if (tube_box) {

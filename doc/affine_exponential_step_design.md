@@ -65,3 +65,14 @@ Preconditioning remains a separate experiment.
 - X. Chen, E. Abraham and S. Sankaranarayanan, Taylor Model Flowpipe
   Construction for Non-linear Hybrid Systems, RTSS 2012 (candidate
   approximation and remainder validation, relevant to the next phase).
+
+
+## 2026-12-03 — Resolve compiler shadowing
+
+AppleClang Release on a075800 reports -Wshadow for the local `degree`,
+which conflicts with the namespace-level attribute generator in Utility.
+Rename both the public kernel's local variable and the slab helper's
+parameter to `slab_degree`, including all uses. No changes to the
+mathematics, test cases, tolerance, or warning configuration. Other
+failing CI jobs have not yet been diagnosed separately. Recheck all
+functional jobs on the corrected commit.
