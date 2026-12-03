@@ -149,6 +149,71 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(EulerBounder().compute(field, domain, suggest(duration)).first < duration);
     }
 
+    //! \brief A higher temporal forcing degree certifies a step rejected at order zero.
+    //! \details For x'=x^2, the first constant-forcing reference has a
+    //! time-dependent quadratic residual. Two interpolation refinements
+    //! should resolve it on this moderate interval without reducing h.
+    void test_residual_refinement() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType duration(0.25_x);
+        const StepSizeType start(0.5_x);
+        const StepMaximumError tolerance(2e-5);
+        const ExponentialSeriesIntegrator constant(tolerance, SpacialOrder(8u), TemporalOrder(8u));
+        const ExponentialSeriesIntegrator refined(tolerance, SpacialOrder(8u), TemporalOrder(8u),
+                                                   4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 2u);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, constant.step(field, domain, duration, start));
+        const auto result = refined.step(field, domain, duration, start);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.final_time(), StepSizeType(0.75_x));
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
+        const X one(1u, dp);
+        for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.0625_x),
+                                             StepSizeType(0.125_x), duration}) {
+                const X reference = initial/(one-initial*X(time, dp));
+                for (const auto& section: result.reach_sections(start + time)) {
+                    const X actual = evaluate_scalar(section, initial);
+                    ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.upper_raw());
+                }
+            }
+            const X reference = initial/(one-initial*X(duration, dp));
+            const X actual = evaluate_scalar(result.evolve_model(), initial);
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.upper_raw());
+        }
+        const auto* native = dynamic_cast<const P*>(result.evolve_model().raw_pointer());
+        ARIADNE_TESTING_PROVE(native != nullptr);
+        if (native != nullptr) {
+            const auto limit = (X(1u, dp)/X(50000u, dp)).upper_raw();
+            ARIADNE_TESTING_PROVE(native->error().raw() <= limit);
+        }
+    }
+
+    //! \brief Check that decay of earlier defects is reflected in the endpoint radius.
+    void test_dissipative_defect_localization() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {-128*x+sqr(x)};
+        const ExactBoxType domain{{-0.015625_x, 0.015625_x}};
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
+        const auto result = solver.step(field, domain, StepSizeType(1u));
+        const auto* endpoint = dynamic_cast<const P*>(result.evolve_model().raw_pointer());
+        ARIADNE_TESTING_PROVE(endpoint != nullptr);
+        FloatDP max_tube_error(0u, dp);
+        for (const auto& reach: result.reach_models()) {
+            const auto* native = dynamic_cast<const P*>(reach.raw_pointer());
+            ARIADNE_TESTING_PROVE(native != nullptr);
+            if (native != nullptr && native->error().raw() > max_tube_error) {
+                max_tube_error = native->error().raw();
+            }
+        }
+        if (endpoint != nullptr) {
+            ARIADNE_TESTING_PROVE(endpoint->error().raw() < max_tube_error);
+        }
+    }
+
     //! \brief Reject a step past blowup and reduce a maximum-step request.
     void test_adaptive_and_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -176,6 +241,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_polynomial_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_stiff_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonlinear_stiff);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_residual_refinement);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_dissipative_defect_localization);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

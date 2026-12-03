@@ -34,17 +34,20 @@
 
 namespace Ariadne {
 
-//! \brief First exponential series solver with an independently certified residual.
-//! \details This initial implementation supports fresh autonomous single-valued
-//! equations. Freeze the state Jacobian at the initial midpoint and take the
-//! point polynomial part of f(x0)-L*x0 at the configured spatial order.
-//! Use it as the degree-zero temporal forcing of the exponential reference.
-//! Certify the residual by a posteriori self-inclusion on a ball of continuous
-//! corrections around that reference, using the validated integral semigroup
-//! norm and the state-Jacobian discrepancy. No Euler or ExponentialBounder
-//! state bound is required. The temporal order controls the reference's
-//! piecewise representation, independently of the spatial order. Higher-order
-//! residual forcing and refinement are future work; failure is inconclusive.
+//! \brief Exponential series solver with an independently certified residual.
+//! \details Supports fresh autonomous single-valued equations. Freeze the
+//! state Jacobian at the initial midpoint and start with the point polynomial
+//! approximation of f(x0)-L*x0 at the configured spatial order. Optionally
+//! refine the candidate by interpolating the residual along the preceding
+//! exponential reference at dyadic normalized times. The residual order
+//! controls the degree of this forcing polynomial, independently of spatial
+//! degree and temporal slab degree. Each candidate is certified separately
+//! using validated per-slab defects and semigroup convolution bounds on a
+//! continuous-path correction ball. The best successful candidate is retained.
+//! Neither interpolation nor a small sampled residual proves correctness.
+//! No Euler or ExponentialBounder state bound is required. Residual order zero
+//! selects the constant-forcing baseline; the initial global interpolation
+//! strategy need not resolve all fast transients.
 //! The common step interface accepts fresh autonomous fixed or maximum steps;
 //! other field types, explicit time, parameters and prior mappings are rejected.
 class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterface {
@@ -54,7 +57,9 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
         SpacialOrder spatial_degree = SpacialOrder(4u),
         TemporalOrder slab_degree = TemporalOrder(8u),
         SizeType maximum_patches = 4096u,
-        MinimumStepSize minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
+        MinimumStepSize minimum_step = DEFAULT_MINIMUM_STEP_SIZE,
+        TemporalOrder residual_order = TemporalOrder(0u),
+        unsigned refinement_iterations = 2u);
 
     //! \brief Independently certify the requested full autonomous step or throw.
     ValidatedIntegrationStep step(
@@ -72,6 +77,8 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
     TemporalOrder _slab_degree;
     SizeType _maximum_patches;
     MinimumStepSize _minimum_step;
+    TemporalOrder _residual_order;
+    unsigned _refinement_iterations;
 };
 
 } // namespace Ariadne
