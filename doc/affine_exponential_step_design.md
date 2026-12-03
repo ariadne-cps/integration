@@ -76,3 +76,18 @@ parameter to `slab_degree`, including all uses. No changes to the
 mathematics, test cases, tolerance, or warning configuration. Other
 failing CI jobs have not yet been diagnosed separately. Recheck all
 functional jobs on the corrected commit.
+
+
+## 2026-12-03 — Portable exact test thresholds
+
+The 509bb1c CI compiled successfully on the reported Linux platform but
+stiff_diagonal threw in ExactDouble::_checked_long_double. Numeric's _x
+literal requires exact conversion from long double to double; 10^-6
+and 10^-12 are not dyadic. Platforms with a wider long double can
+reject them when preconditions are enabled. Construct the two width
+limits as lower endpoints of validated rational quotients of exact
+integers instead. This preserves (or marginally strengthens) both
+strict width checks. No change to the integration kernel, test inputs,
+reference values, or budget failure check. The preceding CI had 11/18
+successful functional jobs; the supplied error is confirmed for the
+reported test, not independently established for every failed job.
