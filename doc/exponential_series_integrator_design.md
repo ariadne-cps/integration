@@ -103,3 +103,84 @@ then construct and refine higher temporal residual coefficients
 without globally expanding the stiff semigroup, improve the
 defect certificate, add timed/parametric and continuation support,
 and benchmark against GradedTaylorSeriesIntegrator.
+
+
+## 2026-12-03 — Temporal residual refinement and slab-wise a posteriori certification
+
+The first exponential series milestone 0bfe90e passed all 18 functional
+CI jobs, including both sanitizers and coverage. Keep the existing
+reference convolution kernel and all previous tests.
+
+Expose independently configurable residual temporal order (0 through 8,
+not greater than the slab degree) and number of refinement iterations
+(1 through 8 for positive order). Order zero is the default constant-
+forcing baseline, with the new defect certificate also applied to it.
+Start from the constant residual candidate. For each requested refinement,
+sample g(y(t_j)) at dyadic normalized nodes including 0 and 1, using the
+previous reference's original-domain state sections. Interpolate the
+spatial Taylor patches using Lagrange polynomials, convert to divided-
+power forcing coefficients, choose their point polynomials and build a
+new exponential reference by the existing phi convolution. These are
+candidate-generation steps, not certified residual approximations.
+Roundoff, spatial truncation, interpolation error and any difference
+between successive references are accounted for by recertifying the
+actual residual; do not assume convergence of interpolation or Picard
+iteration. Keep the successful candidate with least maximum native
+Taylor error over reach patches and endpoint. This is not a runtime-
+optimal selection and the refinement cap is deliberately small.
+
+For slab I_i=[a_i,b_i], let Y_i be the point polynomial of the native
+reference patch and E_i its certified representation error. Let
+eta_i bound ||Dg|| on the outward-expanded reference patch range with
+trial correction radius r. Since the uniform reference error is
+symmetric, this box also contains Y_i. Thus the exact reference y obeys
+
+    ||g(y(t))-p(x0,t)|| <= D_i := ||g(Y_i)-p(x0,t)||_inf + eta_i E_i
+
+on I_i. Compute the first term by validated Taylor composition on the
+joint state-time domain, preserving polynomial dependencies, with total
+degree cutoff spatial+slab (all swept terms enter the model error).
+This avoids differentiating any unknown reference error or multiplying
+its width by the full stiff matrix L. The actual field is reevaluated
+for each certificate; no information from interpolation nodes is used
+as a proof of uniform defect.
+
+For either scalar integrand bound w_i=D_i or w_i=eta_i, propagate the
+convolution estimate W using validated logarithmic-norm semigroup
+bounds M_i (uniform), S_i (at slab endpoint) and K_i (integral):
+
+    W_tube_i = M_i W_end_(i-1) + K_i w_i
+    W_end_i  = S_i W_end_(i-1) + K_i w_i,    W_end_0=0.
+
+These recurrences bound the convolution from the original start, not
+a sequence of independently restarted trajectories. Denote the two
+accumulated bounds by B_i and Q_i. Require max_i Q_tube_i<1 and
+max_i(B_tube_i+Q_tube_i*r)<r for the continuous-path correction
+operator on the entire step. By Banach's theorem the exact solution
+exists and is unique in this ball (under the existing C1 field
+contract). Refine the global correction radius with
+min(max_i(B_i+Q_i*r), max_i B_i/(1-max_i Q_i)).
+Use the smaller of this global radius and B_i+Q_i*global_radius
+for each reach slab; use the independently propagated endpoint bounds
+for the endpoint. All bounds and additions are outward rounded.
+This allows decay of earlier defects in dissipative problems instead
+of assigning the maximum tube correction to the endpoint.
+
+New tests: compare constant forcing versus order-two/two-refinement
+forcing for x'=x^2 on [-1/8,1/8], h=1/4 at the same tolerance,
+original domain, and absolute-time metadata; verify analytic sections,
+endpoint and tolerance. Additional dissipative regression requires
+the endpoint model error to be strictly smaller than the maximum
+tube model error for the existing nonlinear stiff workload. No changes
+to existing expected values, compiler flags, dependencies or Evolution.
+
+Limitations: global interpolation at a few dyadic nodes may poorly
+approximate a narrow stiff boundary layer. Temporal forcing order,
+spatial order and representation order are separate, but the
+interpolation is not yet a graded derivative construction or an
+adaptive piecewise forcing scheme. The latter is a natural next step
+if measurements show that global forcing is insufficient. No
+nonautonomous, parametric or prior-map request support yet. New tests
+and CI not run locally; verify functional CI before further changes.
+Benchmark against GradedTaylorSeriesIntegrator at controlled orders,
+steps and tolerances after timed/parametric and continuation support.

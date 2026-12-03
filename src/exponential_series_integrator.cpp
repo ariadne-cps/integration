@@ -23,7 +23,7 @@
  */
 
 /** @file src/exponential_series_integrator.cpp
- *  @brief First a posteriori exponential series solver.
+ *  @brief A posteriori exponential series solver and residual refinement.
  */
 
 #include <optional>
@@ -42,6 +42,7 @@ namespace {
 
 using X = FloatDPBounds;
 using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
 
 using ExponentialDetail::finite_interval;
 using ExponentialDetail::residual_lipschitz;
@@ -72,22 +73,129 @@ FloatDP range_radius(const P& patch) {
     return result;
 }
 
-//! \brief Enclose the initial states, reference path and correction ball.
-//! \details Outward endpoints include the entire segment from each x0 to
-//! its reference state and every segment from the latter to y+e.
-ExactBoxType correction_domain(const ExactBoxType& initial, const UpperBoxType& reference,
-                               const FloatDP& radius) {
+//! \brief Enclose the reference patch, its point polynomial and correction ball.
+//! \details Native symmetric remainder enclosures contain both the exact
+//! reference and its polynomial. The outward-expanded box is convex.
+ExactBoxType correction_domain(const UpperBoxType& reference, const FloatDP& radius) {
     const auto reference_box = cast_exact_box(reference);
-    ExactBoxType result(initial.dimension());
-    for (SizeType i = 0u; i != initial.dimension(); ++i) {
+    ExactBoxType result(reference.dimension());
+    for (SizeType i = 0u; i != reference.dimension(); ++i) {
         const X value = cast_singleton(reference_box[i]) + X(-radius, radius);
-        const X original = cast_singleton(initial[i]);
-        if (!finite_interval(value) || !finite_interval(original)) {
+        if (!finite_interval(value)) {
             throw FlowTimeStepException("Nonfinite exponential correction domain");
         }
-        const FloatDP lower = original.lower_raw() < value.lower_raw() ? original.lower_raw() : value.lower_raw();
-        const FloatDP upper = original.upper_raw() > value.upper_raw() ? original.upper_raw() : value.upper_raw();
-        result[i] = IntervalDomainType(lower, upper);
+        result[i] = IntervalDomainType(value.lower_raw(), value.upper_raw());
+    }
+    return result;
+}
+
+//! \brief Choose the exact polynomial represented by the native coefficients.
+//! \details This is candidate selection only. Every discarded remainder
+//! must be accounted for by a separate certificate when used for validation.
+P point_polynomial(P candidate) {
+    if (!is_finite(candidate.error().raw())) {
+        throw FlowTimeStepException("Nonfinite exponential candidate approximation");
+    }
+    for (SizeType i = 0u; i != candidate.result_size(); ++i) {
+        candidate.model(i).set_error(0u);
+    }
+    (void)range_radius(candidate);
+    return candidate;
+}
+
+//! \brief Construct a polynomial candidate for the residual at one time node.
+//! \details No claim about its error between nodes is made here.
+P residual_sample(const ValidatedVectorMultivariateFunction& field,
+                  const Matrix<X>& linear, P state,
+                  const Sweeper<FloatDP>& spatial_sweeper) {
+    state.set_properties(spatial_sweeper);
+    return compose(field, state) - linear * state;
+}
+
+//! \brief Interpolate residual samples in normalized time by Lagrange polynomials.
+//! \details Choose dyadic nodes including both endpoints. All coefficient
+//! computations are performed in native Taylor arithmetic. Only the point
+//! polynomial part of the resulting coefficients defines the next reference;
+//! the independent defect certificate, not interpolation accuracy, validates it.
+//! The returned coefficients are in the divided-power convention j!*[u^j].
+std::vector<P> interpolate_residual(
+    const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
+    const ExactBoxType& initial, const ValidatedIntegrationStep& reference,
+    const Sweeper<FloatDP>& spatial_sweeper, unsigned forcing_degree) {
+    const auto duration = reference.time_step();
+    StepSizeType spacing = duration;
+    for (unsigned count = 1u; count < forcing_degree; count *= 2u) {
+        spacing = hlf(spacing);
+    }
+    std::vector<X> nodes;
+    std::vector<P> samples;
+    StepSizeType elapsed(0u);
+    const auto identity = P::identity(initial, spatial_sweeper);
+    for (unsigned j = 0u; j <= forcing_degree; ++j) {
+        if (j == forcing_degree) {
+            elapsed = duration;
+        }
+        nodes.push_back(X(elapsed, dp) / X(duration, dp));
+        if (j == 0u) {
+            samples.push_back(residual_sample(field, linear, identity, spatial_sweeper));
+        } else if (j == forcing_degree) {
+            samples.push_back(residual_sample(field, linear, native_reference(reference.evolve_model()), spatial_sweeper));
+        } else {
+            const auto sections = reference.reach_sections(reference.initial_time() + elapsed);
+            samples.push_back(residual_sample(field, linear, native_reference(sections[0u]), spatial_sweeper));
+        }
+        elapsed += spacing;
+    }
+    const X zero(0u, dp);
+    const X one(1u, dp);
+    const SizeType count = static_cast<SizeType>(forcing_degree) + 1u;
+    std::vector<P> coefficients(count, zero * identity);
+    for (SizeType j = 0u; j != count; ++j) {
+        std::vector<X> weights{one};
+        for (SizeType i = 0u; i != count; ++i) {
+            if (i == j) {
+                continue;
+            }
+            const X denominator = nodes[j] - nodes[i];
+            if (!finite_interval(denominator) ||
+                (denominator.lower_raw() <= zero.lower_raw() &&
+                 denominator.upper_raw() >= zero.upper_raw())) {
+                throw FlowTimeStepException("Exponential interpolation nodes are indistinguishable");
+            }
+            std::vector<X> next(weights.size() + 1u, zero);
+            for (SizeType k = 0u; k != weights.size(); ++k) {
+                next[k] -= (nodes[i] * weights[k]) / denominator;
+                next[k + 1u] += weights[k] / denominator;
+            }
+            weights = std::move(next);
+        }
+        for (SizeType k = 0u; k != count; ++k) {
+            coefficients[k] = coefficients[k] + weights[k] * samples[j];
+        }
+    }
+    X factorial(1u, dp);
+    const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
+    for (SizeType k = 0u; k != count; ++k) {
+        if (k != 0u) {
+            factorial *= X(static_cast<unsigned>(k), dp);
+        }
+        auto coefficient = factorial * coefficients[k];
+        coefficient.set_properties(reference_sweeper);
+        coefficients[k] = point_polynomial(std::move(coefficient));
+    }
+    return coefficients;
+}
+
+//! \brief Evaluate the exact divided-power forcing polynomial on a reference slab.
+P forcing_on_slab(const std::vector<P>& forcing, const P& reference,
+                  const StepSizeType& duration) {
+    const auto domain = reference.domain();
+    const SizeType time_index = forcing.front().argument_size();
+    const auto normalized_time = S::coordinate(domain, time_index, reference.properties()) / X(duration, dp);
+    auto result = embed(forcing.back(), domain[time_index]);
+    for (SizeType j = forcing.size() - 1u; j != 0u; --j) {
+        result = embed(forcing[j - 1u], domain[time_index]) +
+                 (normalized_time / X(static_cast<unsigned>(j), dp)) * result;
     }
     return result;
 }
@@ -108,19 +216,188 @@ ValidatedVectorMultivariateFunctionPatch corrected(
     return ValidatedVectorMultivariateFunctionPatch(result);
 }
 
+//! \brief The accumulated bounds for a defect convolution and a Lipschitz convolution.
+struct CorrectionBounds {
+    FloatDP defect;
+    FloatDP contraction;
+};
+
+//! \brief A uniform and an endpoint convolution bound on one temporal slab.
+struct SlabCorrection {
+    CorrectionBounds tube;
+    CorrectionBounds endpoint;
+};
+
+//! \brief Propagate nonnegative convolution bounds with outward arithmetic.
+//! \details For an upper bound W(a) at the left endpoint and a local
+//! integrand bound w, W(t) <= M*W(a)+K*w throughout the slab;
+//! M can be replaced by the endpoint semigroup bound at its right edge.
+CorrectionBounds advance_correction(const CorrectionBounds& previous,
+                                    const FloatDP& factor, const FloatDP& integral,
+                                    const FloatDP& defect, const FloatDP& lipschitz) {
+    const X next_defect = X(factor)*X(previous.defect) + X(integral)*X(defect);
+    const X next_contraction = X(factor)*X(previous.contraction) + X(integral)*X(lipschitz);
+    if (!finite_interval(next_defect) || !finite_interval(next_contraction)) {
+        throw FlowTimeStepException("Nonfinite exponential correction convolution");
+    }
+    return {next_defect.upper_raw(), next_contraction.upper_raw()};
+}
+
+//! \brief Compute a correction image radius from a pair of convolution bounds.
+FloatDP correction_image(const CorrectionBounds& bounds, const FloatDP& radius) {
+    const X image = X(bounds.defect) + X(bounds.contraction)*X(radius);
+    if (!finite_interval(image)) {
+        throw FlowTimeStepException("Nonfinite exponential correction image");
+    }
+    return image.upper_raw();
+}
+
+//! \brief A successful independently certified candidate and its maximum model error.
+struct CertifiedCandidate {
+    ValidatedIntegrationStep result;
+    FloatDP maximum_error;
+};
+
+//! \brief Certify the exact forced reference against the nonlinear ODE.
+//! \details On each slab let Y be the native reference's point polynomial,
+//! E its uniform representation error, p the exact forcing and eta a
+//! validated bound for D(f-L*x) on the expanded reference range. Then
+//! ||g(y)-p|| <= ||g(Y)-p|| + eta*E. The first term is evaluated by
+//! validated Taylor composition, retaining dependencies and arithmetic errors.
+//! The second term uses only the residual Jacobian, not the stiff L.
+//! Accumulate both defect and Lipschitz convolutions with the semigroup.
+//! A strict global correction-ball self-map and contraction certify every
+//! fixed initial point. Slabs do not restart the ODE or the reference.
+std::optional<CertifiedCandidate> certify_reference(
+    const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
+    const std::vector<P>& forcing, const ValidatedIntegrationStep& reference,
+    const FloatDP& trial_radius, const FloatDP& limit, DegreeType evaluation_degree) {
+    const FloatDP zero(0u, dp);
+    const FloatDP one(1u, dp);
+    const auto logarithmic_norm = log_norm(linear);
+    if (!is_finite(logarithmic_norm.raw())) {
+        return std::nullopt;
+    }
+    const Sweeper<FloatDP> evaluation_sweeper = GradedSweeper<FloatDP>(dp, evaluation_degree);
+    const auto duration = reference.time_step();
+    const SizeType time_index = forcing.front().argument_size();
+    std::vector<SlabCorrection> bounds;
+    bounds.reserve(reference.reach_models().size());
+    CorrectionBounds previous{zero, zero};
+    FloatDP maximum_defect(zero);
+    FloatDP maximum_contraction(zero);
+    FloatDP maximum_image(zero);
+    StepSizeType previous_end(0u);
+    for (const auto& patch: reference.reach_models()) {
+        const P& native = native_reference(patch);
+        const auto domain = native.domain();
+        const StepSizeType left(domain[time_index].lower_bound());
+        const StepSizeType right(domain[time_index].upper_bound());
+        if (left != previous_end || !(right > left)) {
+            throw std::logic_error("Exponential reference slabs must be a contiguous ordered partition");
+        }
+        const auto eta = residual_lipschitz(field, correction_domain(UpperBoxType(native.range()), trial_radius), linear);
+        if (!eta) {
+            return std::nullopt;
+        }
+        auto polynomial = point_polynomial(native);
+        polynomial.set_properties(evaluation_sweeper);
+        const auto residual = compose(field, polynomial) - linear * polynomial;
+        // The forcing polynomial is constructed with validated arithmetic.
+        // Match properties before subtraction without dropping any errors.
+        auto forcing_patch = forcing_on_slab(forcing, native, duration);
+        forcing_patch.set_properties(evaluation_sweeper);
+        const FloatDP polynomial_defect = range_radius(residual - forcing_patch);
+        const X local_defect = X(polynomial_defect) + X(*eta)*X(native.error().raw());
+        const X length(right - left, dp);
+        if (!finite_interval(local_defect) || !finite_interval(length) || length.lower_raw() <= zero) {
+            return std::nullopt;
+        }
+        const auto uniform = semigroup_bound(logarithmic_norm, X(zero, length.upper_raw()));
+        const auto endpoint = semigroup_bound(logarithmic_norm, length);
+        const auto integral = semigroup_integral_bound(logarithmic_norm, length);
+        if (!is_finite(uniform.raw()) || !is_finite(endpoint.raw()) || !is_finite(integral.raw())) {
+            return std::nullopt;
+        }
+        const auto tube = advance_correction(previous, uniform.raw(), integral.raw(),
+                                             local_defect.upper_raw(), *eta);
+        const auto end = advance_correction(previous, endpoint.raw(), integral.raw(),
+                                            local_defect.upper_raw(), *eta);
+        bounds.push_back({tube, end});
+        previous = end;
+        previous_end = right;
+        if (tube.defect > maximum_defect) {
+            maximum_defect = tube.defect;
+        }
+        if (tube.contraction > maximum_contraction) {
+            maximum_contraction = tube.contraction;
+        }
+        const FloatDP image = correction_image(tube, trial_radius);
+        if (image > maximum_image) {
+            maximum_image = image;
+        }
+    }
+    if (bounds.empty() || previous_end != duration) {
+        throw std::logic_error("Exponential reference does not cover its complete step");
+    }
+    if (!(maximum_contraction < one) || !(maximum_image < trial_radius)) {
+        return std::nullopt;
+    }
+    // The correction operator maps the closed continuous-path ball into
+    // itself and is a contraction. Use the tighter a posteriori estimate
+    // from the fixed-point inequality, then localize it on each slab.
+    const X refined = X(maximum_defect) / (X(one) - X(maximum_contraction));
+    const FloatDP global_radius = finite_interval(refined) && refined.upper_raw() < maximum_image
+        ? refined.upper_raw() : maximum_image;
+    const auto local_radius = [&](const CorrectionBounds& local) {
+        const auto image = correction_image(local, global_radius);
+        return image < global_radius ? image : global_radius;
+    };
+
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube_box;
+    FloatDP maximum_error(zero);
+    SizeType index = 0u;
+    for (const auto& patch: reference.reach_models()) {
+        const auto reach = corrected(patch, local_radius(bounds[index].tube), limit);
+        const UpperBoxType reach_box(reach.range());
+        tube_box = tube_box ? hull(*tube_box, reach_box) : reach_box;
+        reaches.append(reach);
+        const auto entry = native_reference(reach).error().raw();
+        if (entry > maximum_error) {
+            maximum_error = entry;
+        }
+        ++index;
+    }
+    const auto endpoint = corrected(reference.evolve_model(), local_radius(bounds.back().endpoint), limit);
+    const auto endpoint_error = native_reference(endpoint).error().raw();
+    if (endpoint_error > maximum_error) {
+        maximum_error = endpoint_error;
+    }
+    return CertifiedCandidate{
+        ValidatedIntegrationStep(duration, *tube_box, UpperBoxType(endpoint.range()),
+                                 {}, std::move(reaches), endpoint, reference.initial_time(),
+                                 time_index, false, ExactBoxType(0u), reference.reach_time_offset()),
+        maximum_error};
+}
+
 } // namespace
 
 ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
     StepMaximumError tolerance, SpacialOrder spatial_degree, TemporalOrder slab_degree,
-    SizeType maximum_patches, MinimumStepSize minimum_step)
+    SizeType maximum_patches, MinimumStepSize minimum_step,
+    TemporalOrder residual_order, unsigned refinement_iterations)
     : _tolerance(tolerance), _spatial_degree(spatial_degree), _slab_degree(slab_degree),
-      _maximum_patches(maximum_patches), _minimum_step(minimum_step) {
+      _maximum_patches(maximum_patches), _minimum_step(minimum_step),
+      _residual_order(residual_order), _refinement_iterations(refinement_iterations) {
     const FloatDP limit(cast_exact(tolerance.value()), dp);
     const FloatDP retry_limit(minimum_step.value(), dp);
     if (!is_finite(limit) || !(limit > FloatDP(0u, dp)) ||
         !is_finite(retry_limit) || !(retry_limit > FloatDP(0u, dp)) ||
         spatial_degree.value() == 0u || spatial_degree.value() > 64u ||
-        slab_degree.value() == 0u || slab_degree.value() > 64u || maximum_patches == 0u) {
+        slab_degree.value() == 0u || slab_degree.value() > 64u || maximum_patches == 0u ||
+        residual_order.value() > slab_degree.value() || residual_order.value() > 8u ||
+        refinement_iterations > 8u || (residual_order.value() != 0u && refinement_iterations == 0u)) {
         throw std::invalid_argument("Invalid exponential series configuration");
     }
 }
@@ -142,84 +419,51 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
         throw FlowTimeStepException("Exponential accuracy budget underflow");
     }
 
-    // Select the polynomial approximation to g(x0)=f(x0)-L*x0.
-    // The chosen polynomial defines a deterministic reference forcing;
-    // its approximation error is retained separately, not differentiated.
+    // Each forcing polynomial defines an exact deterministic reference.
+    // Approximation errors in the candidate selection are not silently
+    // discarded as certified errors: the per-slab defect is recomputed
+    // against the actual vector field for every selected candidate.
     const Sweeper<FloatDP> spatial_sweeper = GradedSweeper<FloatDP>(dp, _spatial_degree.value());
     const auto spatial_identity = P::identity(initial, spatial_sweeper);
-    auto coefficient = compose(field, spatial_identity) - linear * spatial_identity;
+    auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper);
     const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
     coefficient.set_properties(reference_sweeper);
-    const FloatDP forcing_error = coefficient.error().raw();
-    if (!is_finite(forcing_error)) {
-        throw FlowTimeStepException("Nonfinite exponential forcing approximation");
-    }
-    for (SizeType i = 0u; i != n; ++i) {
-        coefficient.model(i).set_error(0u);
-    }
-    const auto reference = exponential_polynomial_step(
-        linear, std::vector<P>{coefficient}, duration, StepMaximumError(reference_limit.get_d()),
-        _slab_degree, _maximum_patches, initial_time);
-
-    // y is the exact forced linear reference, y'=L*y+p(x0), y(0)=x0.
-    // g=f-L*x. Let d bound ||y-x0||, eps bound ||g(x0)-p(x0)||,
-    // eta bound ||Dg|| on the hull of x0 and y+[-r,r], and K bound
-    // the integral of ||exp(t*L)||. For each fixed x0 the correction
-    // operator e -> integral exp((t-s)*L)*(g(y+e)-p(x0)) ds
-    // maps the continuous-path ball of radius r into itself if
-    // K*(eps+eta*(d+r)) < r, and is a contraction if K*eta < 1.
-    // This establishes existence and the tube without any a priori
-    // Euler or exponential bounder; neither y's derivative nor an
-    // unknown Taylor-model remainder is differentiated.
-    const auto identity = P::identity(initial, reference_sweeper);
-    FloatDP displacement(0u, dp);
-    for (const auto& patch: reference.reach_models()) {
-        const auto& native = native_reference(patch);
-        const auto domain = native.domain();
-        const FloatDP entry = range_radius(native - embed(identity, domain[n]));
-        if (entry > displacement) {
-            displacement = entry;
+    std::vector<P> forcing{point_polynomial(std::move(coefficient))};
+    const unsigned forcing_degree = _residual_order.value();
+    const unsigned iterations = forcing_degree == 0u ? 0u : _refinement_iterations;
+    // The defect is evaluated in the combined state-time space. A total
+    // degree cutoff limits composition cost, but does not impose a spatial
+    // cutoff on the temporal reference itself. All swept terms enter its error.
+    const auto evaluation_degree = static_cast<DegreeType>(
+        static_cast<unsigned>(_spatial_degree.value()) + static_cast<unsigned>(_slab_degree.value()));
+    std::optional<CertifiedCandidate> best;
+    for (unsigned iteration = 0u; iteration <= iterations; ++iteration) {
+        try {
+            const auto reference = exponential_polynomial_step(
+                linear, forcing, duration, StepMaximumError(reference_limit.get_d()),
+                _slab_degree, _maximum_patches, initial_time);
+            auto candidate = certify_reference(field, linear, forcing, reference, trial_radius,
+                                               limit, evaluation_degree);
+            if (candidate && (!best || candidate->maximum_error < best->maximum_error)) {
+                best = std::move(candidate);
+            }
+            if (iteration != iterations) {
+                forcing = interpolate_residual(field, linear, initial, reference, spatial_sweeper, forcing_degree);
+            }
+        } catch (const FlowTimeStepException&) {
+            // A failed numerical refinement must not invalidate an already
+            // independently certified candidate. If the current reference
+            // cannot be built, there is no trajectory to sample further.
+            if (!best) {
+                throw;
+            }
+            break;
         }
     }
-    const auto eta = residual_lipschitz(field, correction_domain(initial, reference.reach(), trial_radius), linear);
-    const auto logarithmic_norm = log_norm(linear);
-    if (!eta || !is_finite(logarithmic_norm.raw())) {
-        throw FlowTimeStepException("Inconclusive exponential residual Jacobian");
-    }
-    const X elapsed(duration, dp);
-    if (!finite_interval(elapsed) || elapsed.lower_raw() <= FloatDP(0u, dp)) {
-        throw FlowTimeStepException("Invalid exponential semigroup horizon");
-    }
-    const auto integral = semigroup_integral_bound(logarithmic_norm, elapsed);
-    if (!is_finite(integral.raw())) {
-        throw FlowTimeStepException("Nonfinite exponential semigroup integral");
-    }
-    const X contraction = X(integral.raw()) * X(*eta);
-    const X defect = X(integral.raw()) * (X(forcing_error) + X(*eta) * X(displacement));
-    const X image_radius = defect + contraction * X(trial_radius);
-    const X one(1u, dp);
-    if (!finite_interval(contraction) || !finite_interval(defect) || !finite_interval(image_radius) ||
-        !(contraction.upper_raw() < one.lower_raw()) ||
-        !(image_radius.upper_raw() < trial_radius)) {
+    if (!best) {
         throw FlowTimeStepException("Exponential residual does not certify the requested step");
     }
-    // The fixed point is already known to lie in the trial ball. The
-    // inequality ||e|| <= defect+q*||e|| gives a tighter uniform radius.
-    const X refined = defect / (one - contraction);
-    const FloatDP radius = finite_interval(refined) && refined.upper_raw() < image_radius.upper_raw()
-        ? refined.upper_raw() : image_radius.upper_raw();
-    List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    std::optional<UpperBoxType> tube_box;
-    for (const auto& patch: reference.reach_models()) {
-        const auto reach = corrected(patch, radius, limit);
-        const UpperBoxType reach_box(reach.range());
-        tube_box = tube_box ? hull(*tube_box, reach_box) : reach_box;
-        reaches.append(reach);
-    }
-    const auto endpoint = corrected(reference.evolve_model(), radius, limit);
-    return ValidatedIntegrationStep(duration, *tube_box, UpperBoxType(endpoint.range()),
-                                    {}, std::move(reaches), endpoint, initial_time,
-                                    n, false, ExactBoxType(0u), initial_time);
+    return std::move(best->result);
 }
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(const ValidatedIntegrationRequest& request) const {
