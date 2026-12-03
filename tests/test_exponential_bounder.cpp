@@ -1,0 +1,155 @@
+/***************************************************************************
+ *            tests/test_exponential_bounder.cpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file tests/test_exponential_bounder.cpp
+ *  @brief Analytic and adaptive tests of residual-based exponential bounds.
+ */
+
+#include "integration/exponential_bounder.hpp"
+#include "logging/test_runner.hpp"
+
+#include "ariadne-testing.hpp"
+
+using namespace Ariadne;
+
+namespace {
+
+using X = FloatDPBounds;
+
+//! \brief Verify the bounder without relying on the nonlinear integrator.
+class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
+  public:
+    using ContextFixture::ContextFixture;
+
+    //! \brief A rotated stiff linear field needs no full-Jacobian step restriction.
+    void test_rotated_stiff() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction f = {
+            -512.5_x*x+511.5_x*y, 511.5_x*x-512.5_x*y};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType requested(1u);
+        const ExponentialBounder bounder;
+        const auto computed = bounder.compute(f, domain, suggest(requested));
+        ARIADNE_TESTING_EXPECT_EQUAL(computed.first, requested);
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(domain), computed.second));
+        ARIADNE_TESTING_PROVE(refines(computed.second, UpperBoxType({{-0.25_x, 0.25_x}, {-0.25_x, 0.25_x}})));
+        const auto linear = exponential_linear_part(f, domain);
+        ARIADNE_TESTING_PROVE(linear[0u][0u].lower_raw() == FloatDP(-512.5_x, dp));
+        ARIADNE_TESTING_PROVE(linear[0u][1u].upper_raw() == FloatDP(511.5_x, dp));
+        const auto comparison = EulerBounder().compute(f, domain, suggest(requested));
+        ARIADNE_TESTING_PROVE(comparison.first < requested);
+    }
+
+    //! \brief Certify a genuine nonlinear stiff scalar equation at h=1.
+    //! \details For x'=-128*x+x*x, the exact solution at x0 is
+    //! 128*x0*exp(-128*t)/(128-x0*(1-exp(-128*t))).
+    void test_nonlinear_stiff() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f = {-128*x+sqr(x)};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType requested(1u);
+        const auto computed = ExponentialBounder().compute(f, domain, suggest(requested));
+        ARIADNE_TESTING_EXPECT_EQUAL(computed.first, requested);
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(domain), computed.second));
+        ARIADNE_TESTING_PROVE(refines(computed.second, UpperBoxType({{-0.25_x, 0.25_x}})));
+        const X bound = cast_singleton(computed.second[0u]);
+        const X one(1u, dp);
+        const X stiffness(128u, dp);
+        for (const X& initial: {X(-0.125_x, dp), X(0.125_x, dp)}) {
+            for (const X& elapsed: {X(0u, dp), X(0.0078125_x, dp), X(0.125_x, dp), one}) {
+                const X decay = exp(-stiffness*elapsed);
+                const X reference = stiffness*initial*decay/(stiffness-initial*(one-decay));
+                ARIADNE_TESTING_PROVE(bound.lower_raw() <= reference.upper_raw());
+                ARIADNE_TESTING_PROVE(bound.upper_raw() >= reference.lower_raw());
+            }
+        }
+        ARIADNE_TESTING_PROVE(EulerBounder().compute(f, domain, suggest(requested)).first < requested);
+    }
+
+    //! \brief Check time and parameter coordinates, including forwarding through BounderHandle.
+    void test_timed_parametric() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto a = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction f = {-128*x+t+a};
+        const ExactBoxType domain{{0, 0}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const StepSizeType initial_time(0.5_x);
+        const StepSizeType requested(1u);
+        const BounderHandle bounder{ExponentialBounder()};
+        const auto computed = bounder.compute(f, domain, initial_time, parameters, suggest(requested));
+        ARIADNE_TESTING_EXPECT_EQUAL(computed.first, requested);
+        const X bound = cast_singleton(computed.second[0u]);
+        ARIADNE_TESTING_PROVE(bound.lower_raw() <= FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(bound.upper_raw() >= FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(bound.upper_raw() < FloatDP(0.03125_x, dp));
+        const X stiffness(128u, dp);
+        const X elapsed(1u, dp);
+        const X decay = exp(-stiffness*elapsed);
+        for (const X& parameter: {X(0.25_x, dp), X(0.5_x, dp)}) {
+            const X reference = (X(initial_time, dp)+parameter+elapsed)/stiffness
+                                - X(1u, dp)/sqr(stiffness)
+                                - decay*((X(initial_time, dp)+parameter)/stiffness-X(1u, dp)/sqr(stiffness));
+            ARIADNE_TESTING_PROVE(bound.lower_raw() <= reference.upper_raw());
+            ARIADNE_TESTING_PROVE(bound.upper_raw() >= reference.lower_raw());
+        }
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction with_parameter = {-128*u+p};
+        const EffectiveVectorMultivariateFunction with_time = {-128*u+p};
+        ARIADNE_TESTING_EXPECT_EQUAL(bounder.compute(with_parameter, domain, parameters, suggest(requested)).first, requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(bounder.compute(with_time, domain, initial_time, suggest(requested)).first, requested);
+    }
+
+    //! \brief Reject excessive steps rather than claiming a bound through finite-time blowup.
+    void test_retry_and_invalid() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f = {sqr(x)};
+        const ExactBoxType domain{{1, 1.125_x}};
+        const StepSizeType requested(2u);
+        const ExponentialBounder bounder;
+        const auto computed = bounder.compute(f, domain, suggest(requested));
+        ARIADNE_TESTING_PROVE(computed.first > StepSizeType(0u));
+        ARIADNE_TESTING_PROVE(computed.first < StepSizeType(1u));
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(domain), computed.second));
+        const ExponentialBounder limited(LipschitzTolerance(0.5_x), MinimumStepSize(1.0_x));
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException, limited.compute(f, domain, suggest(requested)));
+        const StepSizeType zero(0u);
+        ARIADNE_TESTING_EXPECT_EXCEPTION(bounder.compute(f, domain, suggest(zero)));
+        ARIADNE_TESTING_EXPECT_EXCEPTION(bounder.compute(f, ExactBoxType(0u), suggest(requested)));
+        ARIADNE_TESTING_EXPECT_EXCEPTION(ExponentialBounder(LipschitzTolerance(1.0_x)));
+    }
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    ARIADNE_TESTING_SUITE("test_exponential_bounder");
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_rotated_stiff);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonlinear_stiff);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_timed_parametric);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_retry_and_invalid);
+    return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
+}

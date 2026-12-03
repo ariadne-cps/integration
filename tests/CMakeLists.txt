@@ -2,6 +2,7 @@ include(CTest)
 
 set(UNIT_TESTS
     test_bounder
+    test_exponential_bounder
     test_integrator
     test_runge_kutta_integrator
     test_inclusion_integrator
