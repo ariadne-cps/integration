@@ -53,7 +53,8 @@ const P& taylor_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
 //! embedding matrix means there is no unknown carried error in that coordinate.
 SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
                                    const ExactBoxType& parameters,
-                                   const std::optional<IntervalDomainType>& time) {
+                                   const std::optional<IntervalDomainType>& time,
+                                   SizeType local_time_index) {
     const SizeType n = previous.result_size();
     const SizeType np = parameters.dimension();
     const SizeType m = previous.argument_size();
@@ -72,11 +73,12 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     P polynomial = time ? embed(previous.polynomial_part(), *time) : previous.polynomial_part();
     const auto argument_domain = polynomial.domain();
     const auto properties = polynomial.properties();
-    if (time) {
-        polynomial = join(polynomial, S::coordinate(argument_domain, m, properties));
-    }
-    for (SizeType j = 0u; j != np; ++j) {
-        polynomial = join(polynomial, S::coordinate(argument_domain, n + j, properties));
+    const SizeType count = n + np + (time.has_value() ? 1u : 0u);
+    SizeType parameter = 0u;
+    for (SizeType i = n; i != count; ++i) {
+        const SizeType coordinate = time.has_value() && i == local_time_index
+            ? m : n + parameter++;
+        polynomial = join(polynomial, S::coordinate(argument_domain, coordinate, properties));
     }
     Matrix<Raw> lift(n + np + (time ? 1u : 0u), n, Raw(0u, dp));
     for (SizeType i = 0u; i != n; ++i) {
@@ -174,9 +176,13 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
                                                  const SymbolicTaylorState& previous) {
     const SizeType n = previous.result_size();
     const SizeType np = local.constant_parameter_domain().dimension();
-    if (!local.has_reach_models() || !local.has_evolve_model() ||
-        !local.reach_time_index() || *local.reach_time_index() != n) {
+    const auto time = local.reach_time_index();
+    if (!local.has_reach_models() || !local.has_evolve_model() || !time.has_value()) {
         throw std::invalid_argument("Symbolic continuation requires local Taylor reach patches and endpoint");
+    }
+    const SizeType local_time_index = time.value();
+    if (local_time_index < n || local_time_index > n + np) {
+        throw std::invalid_argument("Symbolic continuation has an incompatible local time coordinate");
     }
     const P& endpoint = taylor_patch(local.evolve_model());
     if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
@@ -193,12 +199,12 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
         const auto reach_domain = reach.domain();
         // These are restrictions of one local flow, not successive ODE steps.
         // Each patch starts from the same carried symbolic state.
-        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[n]);
+        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index], local_time_index);
         reaches.push_back(compose(reach, reach_arguments));
     }
     // Keep the tighter endpoint error and linear image instead of reusing
     // any of the necessarily time-uniform propagated tube remainders.
-    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt);
+    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n);
     return SymbolicTaylorFlowStep(std::move(reaches),
                                   compose(endpoint, endpoint_arguments), local);
 }
@@ -243,6 +249,32 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
     }
     const FlowStepIntegratorAdapter adapter(integrator);
     const auto local = adapter.step(ValidatedIntegrationRequest(
+        field, domain, initial_time, time_step, constant_parameters, bounding_box));
+    return compose_symbolic_flow_step(local, previous);
+}
+
+SymbolicTaylorFlowStep symbolic_flow_step(const ValidatedStepIntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const Suggestion<StepSizeType>& maximum_step,
+                                        const StepSizeType& initial_time) {
+    const auto local = integrator.step(ValidatedIntegrationRequest(
+        field, symbolic_flow_domain(previous), maximum_step, initial_time));
+    return compose_symbolic_flow_step(local, previous);
+}
+
+SymbolicTaylorFlowStep symbolic_flow_step(const ValidatedStepIntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const StepSizeType& initial_time,
+                                        const StepSizeType& time_step,
+                                        const ExactBoxType& constant_parameters,
+                                        const UpperBoxType& bounding_box) {
+    const auto domain = symbolic_flow_domain(previous);
+    if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
+        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
+    }
+    const auto local = integrator.step(ValidatedIntegrationRequest(
         field, domain, initial_time, time_step, constant_parameters, bounding_box));
     return compose_symbolic_flow_step(local, previous);
 }

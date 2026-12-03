@@ -25,6 +25,7 @@
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
 #include "integration/affine_exponential_step.hpp"
+#include "integration/exponential_series_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "logging/test_runner.hpp"
 #include "ariadne-testing.hpp"
@@ -290,6 +291,59 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(common.reach_time_index().value(), 2u);
     }
 
+    //! \brief Exercise Chen continuation through the common solver interface.
+    //! \details The exponential local patches put time after parameters,
+    //! unlike the existing Taylor test. A nonzero carried symbolic error
+    //! remains attached to the original coordinates.
+    void test_timed_exponential_solver() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ExactBoxType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const P coordinates = P::identity(domain, sweeper);
+        const FloatDP zero(0u, dp);
+        const FloatDP radius(0.015625_x, dp);
+        const SymbolicTaylorState initial(P({coordinates[0u]}),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
+                Vector<FloatDP>(1u, zero)), SymbolicRemainderPolicy(32u));
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field = {time+parameter};
+        const StepSizeType start(0.5_x);
+        const StepSizeType h(0.125_x);
+        const UpperBoxType bound{{-1, 1}};
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+        const ValidatedStepIntegratorInterface& common_solver = solver;
+        const auto first = symbolic_flow_step(common_solver, field, initial, start, h, parameters, bound);
+        const auto second = symbolic_flow_step(common_solver, field, first.evolve_model(),
+                                               first.final_time(), h, parameters, bound);
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
+        ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(second.has_explicit_time());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), start+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start+h+h);
+        const Vector<X> low({X(0u, dp), X(0.25_x, dp)});
+        const Vector<X> high({X(0u, dp), X(0.5_x, dp)});
+        const auto end_low = second.evolve_model()(low);
+        const auto end_high = second.evolve_model()(high);
+        // Analytic centres 7/32 and 9/32, with the original +/-1/64.
+        ARIADNE_TESTING_PROVE(end_low[0u].lower_raw() <= FloatDP(0.203125_x, dp));
+        ARIADNE_TESTING_PROVE(end_low[0u].upper_raw() >= FloatDP(0.234375_x, dp));
+        ARIADNE_TESTING_PROVE(end_high[0u].lower_raw() <= FloatDP(0.265625_x, dp));
+        ARIADNE_TESTING_PROVE(end_high[0u].upper_raw() >= FloatDP(0.296875_x, dp));
+        ARIADNE_TESTING_PROVE(end_low[0u].upper_raw() < end_high[0u].lower_raw());
+        const auto section = second.reach_section(StepSizeType(0.6875_x))(low);
+        ARIADNE_TESTING_PROVE(section[0u].lower_raw() <= FloatDP(0.142578125_x, dp));
+        ARIADNE_TESTING_PROVE(section[0u].upper_raw() >= FloatDP(0.173828125_x, dp));
+        const auto support = second.evolve_model().symbolic_remainder().support(Vector<FloatDP>(1u, FloatDP(1u, dp)));
+        ARIADNE_TESTING_PROVE(support.raw() >= radius);
+        ARIADNE_TESTING_PROVE(support.raw() < FloatDP(0.03125_x, dp));
+        const auto common = second.materialize();
+        ARIADNE_TESTING_PROVE(common.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(common.reach_time_index().value(), 2u);
+    }
+
 };
 
 } // namespace
@@ -302,5 +356,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_exponential_solver);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

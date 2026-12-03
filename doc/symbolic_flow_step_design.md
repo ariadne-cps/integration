@@ -206,3 +206,29 @@ symbolic continuation consumes the common step contract and native
 Taylor patches independently of the method that generated them.
 No algorithmic change here; generalization of the local time index
 for timed parametric steps remains pending.
+
+
+## 2026-12-03 — Local time-index independent symbolic continuation
+
+The local flow argument order is no longer assumed to be [state,time,a].
+Use the common reach_time_index to insert the exact time coordinate
+at the corresponding output position in the lifted local arguments.
+Fixed parameters use the original carried coordinates immediately
+following the original states. The lift still has identity rows only
+for physical states, with zero rows for all fixed parameters and time.
+The output reach appends time to the original carried domain regardless
+of the local order; independent endpoint composition remains unchanged.
+
+Provide overloads accepting ValidatedStepIntegratorInterface for an
+adaptive autonomous step and prescribed timed/parametric step. This
+permits exponential, ordinary Taylor via its adapter, or another
+compatible local solver without selecting or changing symbolic policy.
+The previous IntegratorInterface overloads are retained. The generic
+ordinary composition helper is distinct from this symbolic algorithm;
+it does not materialize or discard a symbolic state implicitly.
+
+The timed exponential regression uses x'=t+a with a nonzero carried
+symbolic radius and two successive steps. It checks analytic tube
+sections, endpoint corners, parameter dependence, remainder support,
+absolute-time metadata and materialization. The existing Taylor timed
+test covers the other local time order. CI for this change is pending.

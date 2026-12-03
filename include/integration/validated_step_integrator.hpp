@@ -186,6 +186,20 @@ class ValidatedStepIntegratorInterface {
     virtual ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const = 0;
 };
 
+//! \brief Compose a certified local single-valued flow with a carried ordinary map.
+//! \details The local endpoint arguments are [state, fixed parameters];
+//! the local tube inserts time at its reported reach_time_index (at or
+//! after the state prefix). The output uses the previous argument domain,
+//! appending time only for the tube. Every local patch and the independent
+//! endpoint are composed from the same previous map. Existing parameter
+//! coordinates are reused, not independently resampled. This is ordinary
+//! validated composition, not symbolic remainder propagation.
+//! Reject missing maps, incompatible local domains, or extra local input
+//! coordinates. The result does not retain solver-specific provenance.
+ValidatedIntegrationStep compose_validated_flow_step(
+    const ValidatedIntegrationStep& local,
+    const ValidatedVectorMultivariateFunctionPatch& previous);
+
 /** @brief Bridge the existing ordinary flow API to the common result. */
 class FlowStepIntegratorAdapter : public ValidatedStepIntegratorInterface {
     const IntegratorInterface& _integrator;

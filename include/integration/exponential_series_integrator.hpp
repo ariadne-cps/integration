@@ -52,7 +52,9 @@ namespace Ariadne {
 //! The common step interface accepts fresh autonomous fixed or maximum steps
 //! and fresh timed fixed steps. Timed fields use [state,absolute time,a];
 //! reach patches use [x0,a,local time] and endpoints use [x0,a].
-//! Multifunction fields and prior mappings are rejected.
+//! Ordinary continuation retains the prior endpoint map and fixed parameter
+//! coordinates via compose_validated_flow_step(). Symbolic continuation is
+//! an independent operation; multifunction fields are rejected.
 //!
 //! \par Mathematical provenance
 //! The variation-of-constants construction and phi functions follow

@@ -323,3 +323,40 @@ No change to the default local Taylor solvers, parameter semantics,
 dependencies or Evolution. No local build or apply-format.
 Next: functional CI, then ordinary and symbolic structured
 continuation, followed by candidate/backend comparisons.
+
+
+## 2026-12-03 — Structured ordinary and symbolic continuation
+
+The common posterior correction extraction 54d8868 passed 18/18
+functional CI checks. The single-valued common request now accepts
+ordinary continuation: build a new local reference and certificate on
+the exact hull of the preceding validated endpoint range, then compose
+each local reach slab and the independent local endpoint with the same
+carried map. The original domain, earlier uncertainty coordinates and
+fixed parameter coordinates are not replaced with the physical hull.
+The local tolerance is still a local solver tolerance, not a bound on
+the accumulated error of composed maps. No symbolic remainder is
+implicitly selected by an ordinary continuation request.
+
+The reusable compose_validated_flow_step function accepts local reach
+time at any index after the state prefix through the parameter suffix;
+its output appends time to the carried domain. It retains the solver's
+absolute start and reach time offset. Unsupported extra local inputs
+are rejected rather than silently reinterpreted. The existing legacy
+FlowStepIntegratorAdapter keeps its original path and provenance.
+
+The independent symbolic continuation uses the same coordinate
+convention and supports the common ValidatedStepIntegratorInterface,
+including adaptive autonomous and prescribed timed steps. Symbolic
+error propagation remains in Function and symbolic_flow_step; neither
+posterior_correction nor the exponential solver depends on that policy.
+
+Tests add two stiff timed steps with fixed parameter dependence and
+analytic sections of the second tube, adaptive autonomous ordinary
+continuation, and a timed symbolic exponential example with a carried
+nonzero remainder, original parameter domain, exact analytic centres
+and bounds on the retained error. Existing time-before-parameters
+Taylor and multi-slab affine symbolic cases remain unchanged.
+No local compilation, apply-format, gitlink or Evolution changes.
+Next: functional CI, then graded candidate construction and controlled
+native benchmarks; a separate Taylor posterior backend remains planned.

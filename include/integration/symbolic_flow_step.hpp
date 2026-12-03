@@ -105,8 +105,11 @@ class SymbolicTaylorFlowStep {
 ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state);
 
 //! \brief Compose a certified local ordinary Taylor tube and endpoint with a carried state.
-//! \details Every local tube patch's arguments must be [state, time, fixed parameters];
-//! the endpoint arguments must be [state, fixed parameters]. Fixed parameters
+//! \details The local endpoint arguments must be [state, fixed parameters];
+//! each local tube inserts time at the reported reach_time_index at or
+//! after the state prefix. Both time-before-parameters and time-last
+//! layouts are supported. Output reach arguments append time after all
+//! original carried coordinates. Fixed parameters
 //! are the original coordinates immediately following the original states,
 //! not new uncertain values. Append a zero remainder component for time and
 //! each fixed parameter, preserving all existing generator correlations.
@@ -154,6 +157,27 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
 //! The fixed parameter coordinates are retained from the original state domain.
 //! The supplied bound must meet the existing solver's certification contract.
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const StepSizeType& initial_time,
+                                        const StepSizeType& time_step,
+                                        const ExactBoxType& constant_parameters,
+                                        const UpperBoxType& bounding_box);
+
+//! \brief Compute and propagate an adaptive autonomous common-interface step.
+//! \details The numerical solver chooses the duration; all local patches
+//! are composed with the same symbolic state. No solver type is assumed.
+SymbolicTaylorFlowStep symbolic_flow_step(const ValidatedStepIntegratorInterface& integrator,
+                                        const ValidatedVectorMultivariateFunction& field,
+                                        const SymbolicTaylorState& previous,
+                                        const Suggestion<StepSizeType>& maximum_step,
+                                        const StepSizeType& initial_time = StepSizeType(0u));
+
+//! \brief Compute and propagate a prescribed timed common-interface step.
+//! \details Preserves fixed parameter coordinates and the solver's time
+//! metadata. The bounding box must contain the symbolic initial domain
+//! and satisfy the selected solver's local certification contract.
+SymbolicTaylorFlowStep symbolic_flow_step(const ValidatedStepIntegratorInterface& integrator,
                                         const ValidatedVectorMultivariateFunction& field,
                                         const SymbolicTaylorState& previous,
                                         const StepSizeType& initial_time,
