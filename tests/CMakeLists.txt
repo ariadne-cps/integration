@@ -12,6 +12,7 @@ set(UNIT_TESTS
     test_validated_step_integrator
     test_symbolic_flow_step
     test_affine_exponential_step
+    test_exponential_series_integrator
     test_preconditioned_integrator
     test_integrator_configuration
     test_affine_integrator

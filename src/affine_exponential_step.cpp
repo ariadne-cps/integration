@@ -35,6 +35,7 @@
 #include "algebra/matrix_semigroup.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/affine_exponential_step.hpp"
+#include "integration/exponential_polynomial_step.hpp"
 
 namespace Ariadne {
 namespace {
@@ -62,11 +63,11 @@ bool accurate_patch(const AffineFlowPatch& patch, const FloatDP& tolerance) {
     return true;
 }
 
-//! \brief Evaluate the two affine matrix functions at an exact dyadic time.
+//! \brief Evaluate the requested matrix phi functions at an exact dyadic time.
 std::vector<Matrix<FloatDPBounds>> affine_functions(const Matrix<FloatDPBounds>& linear,
-                                                    const StepSizeType& time) {
+                                                    const StepSizeType& time, unsigned maximum_order = 1u) {
     const Matrix<FloatDPBounds> argument(linear * FloatDPBounds(time, dp));
-    auto result = MatrixPhiFunctions<ValidatedTag, DoublePrecision>(dp)(argument, 1u);
+    auto result = MatrixPhiFunctions<ValidatedTag, DoublePrecision>(dp)(argument, maximum_order);
     if (result.status != MatrixExponentialStatus::SUCCESS || !result.data) {
         throw FlowTimeStepException("Affine exponential matrix functions are inconclusive");
     }
@@ -211,6 +212,158 @@ AffineFlowPatch checked_affine_endpoint(const Matrix<FloatDPBounds>& linear,
     return endpoint;
 }
 
+//! \brief Shared time-slab subdivision and common step construction.
+template<class SlabFactory>
+ValidatedIntegrationStep assemble_exponential_step(
+    const AffineFlowPatch& endpoint, const StepSizeType& duration,
+    const StepSizeType& initial_time, SizeType dimension, SizeType maximum_patches,
+    SlabFactory make_slab) {
+    // Depth-first subdivision maintains time order while bounding storage.
+    // The pending+accepted slab count is a lower bound on the final count.
+    std::vector<std::pair<StepSizeType, StepSizeType>> pending;
+    pending.emplace_back(StepSizeType(0u), duration);
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube_box;
+    while (!pending.empty()) {
+        const auto interval = pending.back();
+        pending.pop_back();
+        const auto patch = make_slab(interval.first, interval.second);
+        if (patch) {
+            const UpperBoxType patch_box(patch->range());
+            if (tube_box) {
+                tube_box = hull(*tube_box, patch_box);
+            } else {
+                tube_box = patch_box;
+            }
+            reaches.append(ValidatedVectorMultivariateFunctionPatch(*patch));
+        } else {
+            if (reaches.size() + pending.size() + 1u >= maximum_patches) {
+                throw FlowTimeStepException("Affine exponential tube exceeded its time-slab budget");
+            }
+            const StepSizeType middle = hlf(interval.first + interval.second);
+            pending.emplace_back(middle, interval.second);
+            pending.emplace_back(interval.first, middle);
+        }
+    }
+    const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
+    return ValidatedIntegrationStep(duration, *tube_box, UpperBoxType(end_patch.range()),
+                                    {}, std::move(reaches), end_patch, initial_time,
+                                    dimension, false, ExactBoxType(0u), initial_time);
+}
+
+//! \brief Evaluate the exponential convolution independently at one time.
+//! \details With divided-power forcing r_j*(t/h)^j/j!, its convolution
+//! is t*(t/h)^j*phi_(j+1)(t*L)*r_j, including at a singular L.
+AffineFlowPatch polynomial_at(const Matrix<FloatDPBounds>& linear,
+                              const AffineFlowPatch& identity,
+                              const std::vector<AffineFlowPatch>& forcing,
+                              const StepSizeType& duration,
+                              const StepSizeType& elapsed) {
+    if (elapsed == StepSizeType(0u)) {
+        return identity;
+    }
+    const auto functions = affine_functions(linear, elapsed, static_cast<unsigned>(forcing.size()));
+    const FloatDPBounds t(elapsed, dp);
+    const FloatDPBounds fraction = t / FloatDPBounds(duration, dp);
+    FloatDPBounds factor = t;
+    auto result = functions[0u] * identity;
+    for (SizeType j = 0u; j != forcing.size(); ++j) {
+        result = result + factor * (functions[j + 1u] * forcing[j]);
+        factor *= fraction;
+    }
+    return result;
+}
+
+//! \brief Evaluate a derivative of the divided-power forcing polynomial.
+//! \details The derivative is with respect to the normalized time t/h.
+AffineFlowPatch forcing_derivative(const std::vector<AffineFlowPatch>& forcing,
+                                   SizeType derivative_index,
+                                   const FloatDPBounds& fraction) {
+    auto result = forcing.back();
+    for (SizeType j = forcing.size() - 1u; j > derivative_index; --j) {
+        result = forcing[j - 1u] +
+            (fraction / FloatDPBounds(static_cast<unsigned>(j - derivative_index), dp)) * result;
+    }
+    return result;
+}
+
+//! \brief Represent an exact polynomial-forced reference on one time slab.
+//! \details For u=(t-a)/d, C_k=y^(k)(a)*d^k/k!, and Q_k is the
+//! coefficient of u^k in r(x0,a+d*u). Then
+//! (k+1)*C_(k+1)=d*L*C_k+d*Q_k. If m >= degree(r),
+//! y^(m+1) satisfies the homogeneous linear equation. Its integral
+//! Taylor tail is bounded by the semigroup norm times ||C_(m+1)||.
+//! Every slab starts from an independent phi convolution, not a prior
+//! slab's endpoint or interval hull.
+std::optional<AffineFlowPatch> polynomial_slab(
+    const Matrix<FloatDPBounds>& linear, const AffineFlowPatch& identity,
+    const std::vector<AffineFlowPatch>& forcing, const StepSizeType& duration,
+    const FloatDPUpperBound& logarithmic_norm,
+    const StepSizeType& left, const StepSizeType& right,
+    unsigned slab_degree, const FloatDP& tolerance) {
+    const IntervalDomainType time_domain(left, right);
+    if (Dyadic(time_domain.lower_bound()) != left || Dyadic(time_domain.upper_bound()) != right) {
+        throw FlowTimeStepException("Polynomial exponential time slab is not exactly representable in DP");
+    }
+    const FloatDPBounds dt(right - left, dp);
+    const FloatDPBounds total(duration, dp);
+    const FloatDPBounds fraction = FloatDPBounds(left, dp) / total;
+    const FloatDPBounds fraction_step = dt / total;
+    const Matrix<FloatDPBounds> scaled(linear * dt);
+    std::vector<AffineFlowPatch> coefficients;
+    coefficients.reserve(static_cast<SizeType>(slab_degree) + 2u);
+    coefficients.push_back(polynomial_at(linear, identity, forcing, duration, left));
+    FloatDPBounds derivative_weight(1u, dp);
+    for (unsigned k = 0u; k <= slab_degree; ++k) {
+        auto next = scaled * coefficients.back();
+        if (static_cast<SizeType>(k) < forcing.size()) {
+            next = next + (dt * derivative_weight) * forcing_derivative(forcing, k, fraction);
+            derivative_weight *= fraction_step / FloatDPBounds(k + 1u, dp);
+        }
+        coefficients.push_back(next / FloatDPBounds(k + 1u, dp));
+    }
+    const auto last_range = coefficients.back().range();
+    FloatDP magnitude(0u, dp);
+    for (SizeType i = 0u; i != identity.result_size(); ++i) {
+        const FloatDPBounds value = cast_singleton(last_range[i]);
+        if (!finite_bounds(value)) {
+            return std::nullopt;
+        }
+        const FloatDP entry = abs(value).upper_raw();
+        if (entry > magnitude) {
+            magnitude = entry;
+        }
+    }
+    FloatDP tail(0u, dp);
+    if (magnitude > FloatDP(0u, dp)) {
+        const FloatDPBounds elapsed(FloatDP(0u, dp), dt.upper_raw());
+        const auto factor = semigroup_bound(logarithmic_norm, elapsed);
+        if (!is_finite(factor.raw())) {
+            return std::nullopt;
+        }
+        tail = (FloatDPBounds(magnitude) * FloatDPBounds(factor.raw())).upper_raw();
+    }
+    if (!is_finite(tail) || tail > tolerance) {
+        return std::nullopt;
+    }
+    const auto embedded = embed(coefficients[0u], time_domain);
+    const auto time = AffineTimePatch::coordinate(embedded.domain(), identity.argument_size(),
+                                                  identity.properties());
+    const auto unit_time = (time - FloatDPBounds(left, dp)) / dt;
+    auto series = embed(coefficients[slab_degree], time_domain);
+    for (unsigned j = slab_degree - 1u; j != 0u; --j) {
+        series = embed(coefficients[j], time_domain) + unit_time * series;
+    }
+    auto patch = embedded + unit_time * series;
+    for (SizeType i = 0u; i != patch.result_size(); ++i) {
+        patch.model(i).set_error(patch.model(i).error() + AffineFlowPatch::ErrorType(tail));
+    }
+    if (!accurate_patch(patch, tolerance)) {
+        return std::nullopt;
+    }
+    return patch;
+}
+
 } // namespace
 
 ValidatedVectorMultivariateFunctionPatch affine_exponential_endpoint(
@@ -252,38 +405,65 @@ ValidatedIntegrationStep affine_exponential_step(
     // The independently computed endpoint is not a slice of the tube.
     const auto endpoint = checked_affine_endpoint(linear, offset, identity, duration, error_limit);
 
-    // Depth-first subdivision maintains time order while bounding storage.
-    // The pending+accepted slab count is a lower bound on the final count.
-    std::vector<std::pair<StepSizeType, StepSizeType>> pending;
-    pending.emplace_back(StepSizeType(0u), duration);
-    List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    std::optional<UpperBoxType> tube_box;
-    while (!pending.empty()) {
-        const auto interval = pending.back();
-        pending.pop_back();
-        const auto patch = affine_slab(linear, offset, identity, velocity, logarithmic_norm,
-                                       interval.first, interval.second, slab_degree, error_limit);
-        if (patch) {
-            const UpperBoxType patch_box(patch->range());
-            if (tube_box) {
-                tube_box = hull(*tube_box, patch_box);
-            } else {
-                tube_box = patch_box;
+    return assemble_exponential_step(endpoint, duration, initial_time, dimension, maximum_patches,
+        [&](const StepSizeType& left, const StepSizeType& right) {
+            return affine_slab(linear, offset, identity, velocity, logarithmic_norm,
+                               left, right, slab_degree, error_limit);
+        });
+}
+
+ValidatedIntegrationStep exponential_polynomial_step(
+    const Matrix<FloatDPBounds>& linear,
+    const std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP>& forcing,
+    const StepSizeType& duration, StepMaximumError tolerance,
+    TemporalOrder temporal_degree, SizeType maximum_patches,
+    const StepSizeType& initial_time) {
+    const unsigned slab_degree = temporal_degree.value();
+    if (forcing.empty() || slab_degree == 0u || slab_degree > 64u ||
+        forcing.size() > static_cast<SizeType>(slab_degree) + 1u || maximum_patches == 0u) {
+        throw std::invalid_argument("Invalid polynomial exponential representation configuration");
+    }
+    const auto initial = forcing.front().domain();
+    const SizeType dimension = initial.dimension();
+    const Vector<FloatDPBounds> zero_offset(dimension, FloatDPBounds(0u, dp));
+    const FloatDP error_limit = affine_error_limit(linear, zero_offset, initial, duration, tolerance);
+    for (SizeType i = 0u; i != dimension; ++i) {
+        for (SizeType j = 0u; j != dimension; ++j) {
+            if (linear[i][j].lower_raw() != linear[i][j].upper_raw()) {
+                throw std::invalid_argument("Polynomial exponential reference requires a point matrix");
             }
-            reaches.append(ValidatedVectorMultivariateFunctionPatch(*patch));
-        } else {
-            if (reaches.size() + pending.size() + 1u >= maximum_patches) {
-                throw FlowTimeStepException("Affine exponential tube exceeded its time-slab budget");
-            }
-            const StepSizeType middle = hlf(interval.first + interval.second);
-            pending.emplace_back(middle, interval.second);
-            pending.emplace_back(interval.first, middle);
         }
     }
-    const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
-    return ValidatedIntegrationStep(duration, *tube_box, UpperBoxType(end_patch.range()),
-                                    {}, std::move(reaches), end_patch, initial_time,
-                                    dimension, false, ExactBoxType(0u), initial_time);
+    const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+    auto coefficients = forcing;
+    for (auto& coefficient: coefficients) {
+        if (coefficient.result_size() != dimension || not(coefficient.domain() == initial) ||
+            coefficient.error().raw() != FloatDP(0u, dp) ||
+            !accurate_patch(coefficient, FloatDP(0u, dp))) {
+            throw std::invalid_argument("Polynomial exponential reference requires exact coefficient patches");
+        }
+        // Spatial approximation of the forcing and temporal approximation
+        // of the semigroup are independent. Do not retain a spatial cutoff
+        // when introducing the time coordinate of the reference.
+        coefficient.set_properties(sweeper);
+        if (coefficient.error().raw() != FloatDP(0u, dp)) {
+            throw std::invalid_argument("Polynomial exponential coefficient changed during setup");
+        }
+    }
+    const auto identity = AffineFlowPatch::identity(initial, sweeper);
+    const auto logarithmic_norm = log_norm(linear);
+    if (!is_finite(logarithmic_norm.raw())) {
+        throw FlowTimeStepException("Nonfinite polynomial exponential semigroup bound");
+    }
+    const auto endpoint = polynomial_at(linear, identity, coefficients, duration, duration);
+    if (!accurate_patch(endpoint, error_limit)) {
+        throw FlowTimeStepException("Polynomial exponential endpoint exceeds the requested accuracy");
+    }
+    return assemble_exponential_step(endpoint, duration, initial_time, dimension, maximum_patches,
+        [&](const StepSizeType& left, const StepSizeType& right) {
+            return polynomial_slab(linear, identity, coefficients, duration, logarithmic_norm,
+                                   left, right, slab_degree, error_limit);
+        });
 }
 
 } // namespace Ariadne
