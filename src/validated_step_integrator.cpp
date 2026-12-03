@@ -197,7 +197,7 @@ ValidatedVectorMultivariateFunctionPatch ordinary_flow_arguments(
     const SizeType m = previous.argument_size();
     const SizeType np = parameters.dimension();
     auto arguments = time.has_value() ? embed(previous, time.value()) : previous;
-    const auto properties = factory(arguments);
+    auto properties = factory(arguments);
     const SizeType count = n + np + (time.has_value() ? 1u : 0u);
     SizeType parameter = 0u;
     for (SizeType i = n; i != count; ++i) {

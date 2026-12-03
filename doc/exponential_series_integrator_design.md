@@ -360,3 +360,16 @@ Taylor and multi-slab affine symbolic cases remain unchanged.
 No local compilation, apply-format, gitlink or Evolution changes.
 Next: functional CI, then graded candidate construction and controlled
 native benchmarks; a separate Taylor posterior backend remains planned.
+
+## 2026-12-03 — Correct factory creator const qualification
+
+The supplied AppleClang Release diagnostic for 755b7cc identifies a
+compile-time error in ordinary_flow_arguments: FunctionPatchCreator::create
+is non-const in the pinned Function revision bd58c32, whereas the new
+local creator was declared const. Remove only the local const qualifier,
+retaining the creator's original domain, factory and coordinate order.
+No change to the Function API, numerical algorithms, tests, tolerances,
+dependencies or Evolution. At inspection 17 functional jobs had failed
+and one was running; only the supplied AppleClang diagnostic was checked
+individually. Verify the new functional CI before further milestones.
+No local build or apply-format.
