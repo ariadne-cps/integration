@@ -444,8 +444,15 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
                 _slab_degree, _maximum_patches, initial_time);
             auto candidate = certify_reference(field, linear, forcing, reference, trial_radius,
                                                limit, evaluation_degree);
-            if (candidate && (!best || candidate->maximum_error < best->maximum_error)) {
-                best = std::move(candidate);
+            // FloatDP comparisons return Ariadne::Boolean, whose overloaded
+            // logical operators do not short-circuit. Establish engagement
+            // using native control flow before reading either optional.
+            if (candidate.has_value()) {
+                if (!best.has_value()) {
+                    best = std::move(candidate);
+                } else if (candidate.value().maximum_error < best.value().maximum_error) {
+                    best = std::move(candidate);
+                }
             }
             if (iteration != iterations) {
                 forcing = interpolate_residual(field, linear, initial, reference, spatial_sweeper, forcing_degree);
@@ -454,16 +461,16 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
             // A failed numerical refinement must not invalidate an already
             // independently certified candidate. If the current reference
             // cannot be built, there is no trajectory to sample further.
-            if (!best) {
+            if (!best.has_value()) {
                 throw;
             }
             break;
         }
     }
-    if (!best) {
+    if (!best.has_value()) {
         throw FlowTimeStepException("Exponential residual does not certify the requested step");
     }
-    return std::move(best->result);
+    return std::move(best.value().result);
 }
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(const ValidatedIntegrationRequest& request) const {

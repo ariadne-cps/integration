@@ -205,8 +205,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         for (const auto& reach: result.reach_models()) {
             const auto* native = dynamic_cast<const P*>(reach.raw_pointer());
             ARIADNE_TESTING_PROVE(native != nullptr);
-            if (native != nullptr && native->error().raw() > max_tube_error) {
-                max_tube_error = native->error().raw();
+            if (native != nullptr) {
+                if (native->error().raw() > max_tube_error) {
+                    max_tube_error = native->error().raw();
+                }
             }
         }
         if (endpoint != nullptr) {
