@@ -149,3 +149,12 @@ before timing. Explicitly discard the unused reference only in this
 compile-time branch. The measured workload, solver, maps, policy
 budgets, and reporting are unchanged; keep /WX enabled. New CI and
 actual benchmark measurements remain pending.
+
+
+## 2026-12-03 — Symbolic functional CI complete
+
+Integration bb292ca passed all 18 functional checks, including MSVC
+Release benchmark compilation. Format remains the user's responsibility.
+Benchmark performance/quality measurements have not yet been supplied.
+Proceed with the independent affine exponential kernel documented in
+affine_exponential_step_design.md; no changes to the symbolic algorithm.
