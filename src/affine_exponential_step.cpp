@@ -166,24 +166,17 @@ std::optional<AffineFlowPatch> affine_slab(
     return patch;
 }
 
-} // namespace
-
-ValidatedIntegrationStep affine_exponential_step(
-    const Matrix<FloatDPBounds>& linear,
-    const Vector<FloatDPBounds>& offset,
-    const ExactBoxType& initial,
-    const StepSizeType& duration,
-    StepMaximumError tolerance,
-    TemporalOrder temporal_degree,
-    SizeType maximum_patches,
-    const StepSizeType& initial_time) {
+//! \brief Validate the common endpoint and full-step inputs, returning the DP error limit.
+FloatDP affine_error_limit(const Matrix<FloatDPBounds>& linear,
+                           const Vector<FloatDPBounds>& offset,
+                           const ExactBoxType& initial,
+                           const StepSizeType& duration,
+                           StepMaximumError tolerance) {
     const SizeType dimension = initial.dimension();
-    const unsigned slab_degree = temporal_degree.value();
     const FloatDP error_limit(cast_exact(tolerance.value()), dp);
     if (dimension == 0u || linear.row_size() != dimension ||
         linear.column_size() != dimension || offset.size() != dimension ||
-        !(duration > StepSizeType(0u)) || slab_degree == 0u || slab_degree > 64u ||
-        maximum_patches == 0u || !is_finite(error_limit) ||
+        !(duration > StepSizeType(0u)) || !is_finite(error_limit) ||
         !(error_limit > FloatDP(0u, dp))) {
         throw std::invalid_argument("Invalid affine exponential integration configuration");
     }
@@ -202,6 +195,52 @@ ValidatedIntegrationStep affine_exponential_step(
         }
     }
 
+    return error_limit;
+}
+
+//! \brief Construct the direct endpoint and enforce its uniform error tolerance.
+AffineFlowPatch checked_affine_endpoint(const Matrix<FloatDPBounds>& linear,
+                                        const Vector<FloatDPBounds>& offset,
+                                        const AffineFlowPatch& identity,
+                                        const StepSizeType& duration,
+                                        const FloatDP& error_limit) {
+    auto endpoint = affine_at(identity, offset, affine_functions(linear, duration), duration);
+    if (!accurate_patch(endpoint, error_limit)) {
+        throw FlowTimeStepException("Affine exponential endpoint exceeds the requested accuracy");
+    }
+    return endpoint;
+}
+
+} // namespace
+
+ValidatedVectorMultivariateFunctionPatch affine_exponential_endpoint(
+    const Matrix<FloatDPBounds>& linear,
+    const Vector<FloatDPBounds>& offset,
+    const ExactBoxType& initial,
+    const StepSizeType& duration,
+    StepMaximumError tolerance) {
+    const FloatDP error_limit = affine_error_limit(linear, offset, initial, duration, tolerance);
+    const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+    const auto identity = AffineFlowPatch::identity(initial, sweeper);
+    return ValidatedVectorMultivariateFunctionPatch(
+        checked_affine_endpoint(linear, offset, identity, duration, error_limit));
+}
+
+ValidatedIntegrationStep affine_exponential_step(
+    const Matrix<FloatDPBounds>& linear,
+    const Vector<FloatDPBounds>& offset,
+    const ExactBoxType& initial,
+    const StepSizeType& duration,
+    StepMaximumError tolerance,
+    TemporalOrder temporal_degree,
+    SizeType maximum_patches,
+    const StepSizeType& initial_time) {
+    const SizeType dimension = initial.dimension();
+    const unsigned slab_degree = temporal_degree.value();
+    if (slab_degree == 0u || slab_degree > 64u || maximum_patches == 0u) {
+        throw std::invalid_argument("Invalid affine exponential time-slab configuration");
+    }
+    const FloatDP error_limit = affine_error_limit(linear, offset, initial, duration, tolerance);
     const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
     const AffineFlowPatch identity = AffineFlowPatch::identity(initial, sweeper);
     const AffineFlowPatch velocity = linear * identity + offset;
@@ -211,10 +250,7 @@ ValidatedIntegrationStep affine_exponential_step(
     }
 
     // The independently computed endpoint is not a slice of the tube.
-    const auto endpoint = affine_at(identity, offset, affine_functions(linear, duration), duration);
-    if (!accurate_patch(endpoint, error_limit)) {
-        throw FlowTimeStepException("Affine exponential endpoint exceeds the requested accuracy");
-    }
+    const auto endpoint = checked_affine_endpoint(linear, offset, identity, duration, error_limit);
 
     // Depth-first subdivision maintains time order while bounding storage.
     // The pending+accepted slab count is a lower bound on the final count.
