@@ -28,6 +28,8 @@
 #ifndef ARIADNE_SYMBOLIC_FLOW_STEP_HPP
 #define ARIADNE_SYMBOLIC_FLOW_STEP_HPP
 
+#include <vector>
+
 #include "function/taylor_remainder_policy.hpp"
 #include "integration/validated_step_integrator.hpp"
 
@@ -44,7 +46,7 @@ using SymbolicTaylorState = ValidatedVectorTaylorFunction<FloatDP, SymbolicRemai
 //! argument for time. Neither model is implicitly converted to a scalar-error
 //! patch. No reconditioning or choice of local solver is performed here.
 class SymbolicTaylorFlowStep {
-    SymbolicTaylorState _reach_model;
+    std::vector<SymbolicTaylorState> _reach_models;
     SymbolicTaylorState _evolve_model;
     StepSizeType _initial_time;
     StepSizeType _time_step;
@@ -52,15 +54,20 @@ class SymbolicTaylorFlowStep {
     bool _has_explicit_time;
     ExactBoxType _constant_parameter_domain;
 
-    SymbolicTaylorFlowStep(SymbolicTaylorState reach, SymbolicTaylorState evolve,
+    SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
                            const ValidatedIntegrationStep& local);
 
     friend SymbolicTaylorFlowStep compose_symbolic_flow_step(
         const ValidatedIntegrationStep&, const SymbolicTaylorState&);
 
   public:
-    //! \brief Validated full-time enclosure over original arguments and step time.
-    const SymbolicTaylorState& reach_model() const { return _reach_model; }
+    //! \brief All validated reach patches on the original arguments and their time slabs.
+    //! \details Every patch is composed from the same carried state, not the
+    //! previous slab's endpoint. The collection covers the entire step.
+    const std::vector<SymbolicTaylorState>& reach_models() const { return _reach_models; }
+    //! \brief Single-patch convenience accessor retained for ordinary local solvers.
+    //! \throws std::logic_error if the tube consists of more than one patch.
+    const SymbolicTaylorState& reach_model() const;
     //! \brief Validated endpoint over the original arguments, including fixed parameters.
     const SymbolicTaylorState& evolve_model() const { return _evolve_model; }
     //! \brief Duration actually certified by the local solver.
@@ -77,7 +84,13 @@ class SymbolicTaylorFlowStep {
     bool has_explicit_time() const { return _has_explicit_time; }
     //! \brief Domain of fixed parameters, preserved across steps.
     const ExactBoxType& constant_parameter_domain() const { return _constant_parameter_domain; }
-    //! \brief Validated reach section at an absolute time in this step.
+    //! \brief All certified sections at an absolute time in this step.
+    //! \details Overlapping slabs, including shared boundary times, may
+    //! provide several independent certificates for the same flow section.
+    std::vector<SymbolicTaylorState> reach_sections(const StepSizeType& absolute_time) const;
+    //! \brief One certified reach section at an absolute time in this step.
+    //! \details Select the first containing slab in collection order.
+    //! Use reach_sections to obtain every available certificate.
     SymbolicTaylorState reach_section(const StepSizeType& absolute_time) const;
     //! \brief Explicitly box the remainder for existing common step consumers.
     //! \details This produces a conservative ordinary result; it is not the
@@ -92,12 +105,13 @@ class SymbolicTaylorFlowStep {
 ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state);
 
 //! \brief Compose a certified local ordinary Taylor tube and endpoint with a carried state.
-//! \details The local tube arguments must be [state, time, fixed parameters];
+//! \details Every local tube patch's arguments must be [state, time, fixed parameters];
 //! the endpoint arguments must be [state, fixed parameters]. Fixed parameters
 //! are the original coordinates immediately following the original states,
 //! not new uncertain values. Append a zero remainder component for time and
 //! each fixed parameter, preserving all existing generator correlations.
-//! The endpoint is composed independently from the local endpoint (rather
+//! Every slab is composed with the same previous state, preserving its
+//! original parameterization and policy. The endpoint is composed independently from the local endpoint (rather
 //! than slicing the propagated tube and retaining its uniform time error).
 //! Unsupported local patch representations or inconsistent metadata throw;
 //! no unchecked downcast, box restart or silent policy change is performed.

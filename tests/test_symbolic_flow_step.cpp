@@ -24,6 +24,7 @@
 /** @file test_symbolic_flow_step.cpp
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
+#include "integration/affine_exponential_step.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "logging/test_runner.hpp"
 #include "ariadne-testing.hpp"
@@ -94,6 +95,101 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(common.reach_time_index().value(), 2u);
         ARIADNE_TESTING_PROVE(second.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
         ARIADNE_TESTING_EXPECT_EXCEPTION(second.reach_section(t0));
+    }
+
+    //! \brief Compose two exact local time slabs of the same flow, with overlap at their boundary.
+    //! \details x'=1,y'=-1. Both slabs refer to the original initial state.
+    //! A sequential restart at the second slab would shift the analytic value.
+    void test_piecewise_composition() {
+        const auto initial = initial_state();
+        const auto sweeper = initial.properties();
+        const StepSizeType start(0.5_x);
+        const StepSizeType duration(0.125_x);
+        const StepSizeType middle(0.0625_x);
+        const ExactBoxType state_domain{{-1, 1}, {-1, 1}};
+        const P coordinates = P::identity(state_domain, sweeper);
+        const P endpoint({coordinates[0u] + X(duration, dp), coordinates[1u] - X(duration, dp)});
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        for (const auto& times: {IntervalDomainType(StepSizeType(0u), middle),
+                                 IntervalDomainType(middle, duration)}) {
+            const P local_coordinates = P::identity(product(state_domain, times), sweeper);
+            const auto time = local_coordinates[2u];
+            const P patch({local_coordinates[0u] + time, local_coordinates[1u] - time});
+            reaches.append(ValidatedVectorMultivariateFunctionPatch(patch));
+        }
+        const UpperBoxType reach_box = hull(UpperBoxType(reaches[0u].range()),
+                                            UpperBoxType(reaches[1u].range()));
+        const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
+        const ValidatedIntegrationStep local(duration, reach_box, UpperBoxType(end_patch.range()),
+                                             {}, reaches, end_patch, start, 2u, false,
+                                             ExactBoxType(0u), start);
+        const auto propagated = compose_symbolic_flow_step(local, initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(propagated.reach_models().size(), 2u);
+        ARIADNE_TESTING_EXPECT_EXCEPTION(propagated.reach_model());
+        ARIADNE_TESTING_EXPECT_EQUAL(propagated.reach_time_offset(), start);
+        ARIADNE_TESTING_PROVE(propagated.evolve_model().domain() == initial.domain());
+        const auto boundary = propagated.reach_sections(start + middle);
+        ARIADNE_TESTING_EXPECT_EQUAL(boundary.size(), 2u);
+        const Vector<X> centre(2u, X(0u, dp));
+        const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
+        for (const auto& section: boundary) {
+            const auto value = section(centre);
+            ARIADNE_TESTING_PROVE(value[0u].lower_raw() == FloatDP(0.03125_x, dp));
+            ARIADNE_TESTING_PROVE(value[0u].upper_raw() == FloatDP(0.09375_x, dp));
+            ARIADNE_TESTING_PROVE(section.symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
+        }
+        const auto late = propagated.reach_section(start + StepSizeType(0.09375_x))(centre);
+        ARIADNE_TESTING_PROVE(late[0u].lower_raw() == FloatDP(0.0625_x, dp));
+        ARIADNE_TESTING_PROVE(late[0u].upper_raw() == FloatDP(0.125_x, dp));
+        const auto end = propagated.evolve_model()(centre);
+        ARIADNE_TESTING_PROVE(end[0u].lower_raw() == FloatDP(0.09375_x, dp));
+        ARIADNE_TESTING_PROVE(end[0u].upper_raw() == FloatDP(0.15625_x, dp));
+        ARIADNE_TESTING_PROVE(propagated.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
+        const auto common = propagated.materialize();
+        ARIADNE_TESTING_EXPECT_EQUAL(common.reach_models().size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(common.reach_sections(start + middle).size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(common.final_time(), start + duration);
+        ARIADNE_TESTING_EXPECT_EXCEPTION(propagated.reach_sections(start - middle));
+    }
+
+    //! \brief Continue actual certified affine exponential steps with a correlated initial remainder.
+    //! \details x'=-16*x,y'=-16*y, h=1/8. A low temporal degree forces
+    //! multiple slabs; the direct endpoint is carried into a second step.
+    void test_piecewise_exponential() {
+        const auto initial = initial_state();
+        Matrix<X> linear(2u, 2u, X(0u, dp));
+        linear[0u][0u] = linear[1u][1u] = X(-16, dp);
+        const Vector<X> offset(2u, X(0u, dp));
+        const StepSizeType start(0.5_x);
+        const StepSizeType duration(0.125_x);
+        const auto first_local = affine_exponential_step(linear, offset, symbolic_flow_domain(initial),
+                                                         duration, StepMaximumError(1e-7),
+                                                         TemporalOrder(4u), 4096u, start);
+        ARIADNE_TESTING_PROVE(first_local.reach_models().size() > 1u);
+        const auto first = compose_symbolic_flow_step(first_local, initial);
+        const auto second_local = affine_exponential_step(linear, offset, symbolic_flow_domain(first.evolve_model()),
+                                                          duration, StepMaximumError(1e-7),
+                                                          TemporalOrder(4u), 4096u, first.final_time());
+        const auto second = compose_symbolic_flow_step(second_local, first.evolve_model());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_models().size(), second_local.reach_models().size());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start + duration + duration);
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == initial.domain());
+        const Vector<X> centre(2u, X(0u, dp));
+        const auto end = second.evolve_model()(centre);
+        const X reference = exp(X(-4, dp)) * X(0.03125_x, dp);
+        for (SizeType i = 0u; i != 2u; ++i) {
+            ARIADNE_TESTING_PROVE(end[i].lower_raw() <= (-reference).upper_raw());
+            ARIADNE_TESTING_PROVE(end[i].upper_raw() >= reference.lower_raw());
+            ARIADNE_TESTING_PROVE(end[i].upper_raw() < FloatDP(0.001953125_x, dp));
+        }
+        const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
+        const FloatDP difference_limit = (X(1u, dp) / X(1000000u, dp)).lower_raw();
+        ARIADNE_TESTING_PROVE(second.evolve_model().symbolic_remainder().support(difference).raw() < difference_limit);
+        const auto common = second.materialize();
+        ARIADNE_TESTING_EXPECT_EQUAL(common.reach_models().size(), second.reach_models().size());
+        ARIADNE_TESTING_PROVE(common.has_evolve_model());
+        ARIADNE_TESTING_PROVE(!common.reach_sections(second.initial_time() + StepSizeType(0.0625_x)).empty());
     }
 
     //! \brief Exercise the existing integrator, not a synthetic local patch.
@@ -201,6 +297,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);
