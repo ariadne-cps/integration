@@ -55,6 +55,23 @@ shared linearization, matrix phi functions and a residual certificate
 for ExponentialSeriesIntegrator; preserve the alternative exponential
 Picard approach for later comparison.
 
+## 2026-12-03 — Complete Taylor model types at Jacobian instantiation
+
+The functional CI for 41cf76a passed 9 of 18 checks: all Clang,
+AppleClang and sanitizer jobs passed, while five GCC 13 and four MSVC
+jobs failed. The supplied GCC 13 Coverage diagnostic identifies
+std::is_convertible instantiations with incomplete TaylorModel types
+when resolving f.jacobian in exponential_bounder.cpp. The function
+interface declares overloads involving TaylorModel specializations;
+the translation unit must see their definitions before instantiating
+the Jacobian and differential templates. Include function/taylor_model.hpp
+explicitly, as the existing bounder.cpp already does. No changes to
+numerical algorithms, tests, tolerance, compiler flags or dependencies.
+The correction does not require an inclusion order at the public API.
+MSVC diagnostics have not been independently obtained. Compilation and
+functional CI of this correction remain to be verified; do not start
+the posterior series integrator until the functional regression is cleared.
+
 ## References
 
 - M. Hochbruck and A. Ostermann, Exponential integrators, Acta Numerica
