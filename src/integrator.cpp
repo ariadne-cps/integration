@@ -944,8 +944,8 @@ std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential
     const Vector<ValidatedNumericType> x = cast_singleton(initial);
     const Vector<ValidatedNumericType> a = cast_singleton(parameters);
     const Vector<ValidatedProcedure> procedure(field);
-    ValidatedDifferential zero(domain.dimension(), spatial_degree, x.element_characteristics());
-    GradedValidatedDifferential null(0u, zero);
+    ValidatedDifferential dzero(domain.dimension(), spatial_degree, x.element_characteristics());
+    GradedValidatedDifferential null(0u, dzero);
     Vector<GradedValidatedDifferential> state(0u, null), values(0u, null);
     List<GradedValidatedDifferential> temporaries;
     graded_flow_init(procedure, values, temporaries, state, midpoint(x),
@@ -964,7 +964,7 @@ std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential
         if (k != 0u) {
             weight *= FloatDPBounds(duration, dp) * FloatDPBounds(static_cast<unsigned>(k), dp);
         }
-        Vector<ValidatedDifferential> residual(n, zero);
+        Vector<ValidatedDifferential> residual(n, dzero);
         for (SizeType row = 0u; row != n; ++row) {
             ValidatedDifferential coefficient = values[row][k];
             for (SizeType col = 0u; col != n; ++col) {
