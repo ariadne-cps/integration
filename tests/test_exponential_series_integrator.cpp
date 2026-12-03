@@ -302,6 +302,78 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(actual.upper_raw() >= FloatDP(0.5_x, dp));
     }
 
+    //! \brief Two stiff timed steps retain the original state and fixed parameter.
+    void test_timed_continuation() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field = {-128*x+time+parameter};
+        const ExactBoxType domain{{-0.015625_x, 0.015625_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const StepSizeType start(0.5_x);
+        const StepSizeType h(0.125_x);
+        const UpperBoxType bound{{-0.125_x, 0.125_x}};
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-6), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+        const auto first = solver.step(ValidatedIntegrationRequest(field, domain, start, h, parameters, bound));
+        const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start+h+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), start+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index().value(), 2u);
+        ARIADNE_TESTING_PROVE(second.has_explicit_time());
+        ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == product(domain, parameters));
+        ARIADNE_TESTING_PROVE(second.reach_models().size() > 1u);
+        const X stiffness(128u, dp);
+        const X one(1u, dp);
+        const auto width_limit = (X(1u, dp)/X(100000u, dp)).lower_raw();
+        for (const X& initial: {X(-0.015625_x, dp), X(0.015625_x, dp)}) {
+            for (const X& fixed: {X(0.25_x, dp), X(0.5_x, dp)}) {
+                for (const StepSizeType& elapsed: {h, h+StepSizeType(0.0625_x), h+h}) {
+                    const X dt(elapsed, dp);
+                    const X decay = exp(-stiffness*dt);
+                    const X offset = X(start, dp)+fixed;
+                    const X expected = decay*initial + (offset+dt)/stiffness -
+                        one/sqr(stiffness) - decay*(offset/stiffness-one/sqr(stiffness));
+                    for (const auto& section: second.reach_sections(start+elapsed)) {
+                        const X actual = evaluate_parametric(section, initial, fixed);
+                        ARIADNE_TESTING_PROVE(actual.lower_raw() <= expected.upper_raw());
+                        ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
+                        ARIADNE_TESTING_PROVE(sub(up, actual.upper_raw(), actual.lower_raw()) < width_limit);
+                    }
+                    if (elapsed == h+h) {
+                        const X actual = evaluate_parametric(second.evolve_model(), initial, fixed);
+                        ARIADNE_TESTING_PROVE(actual.lower_raw() <= expected.upper_raw());
+                        ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
+                    }
+                }
+            }
+        }
+        const auto low = evaluate_parametric(second.evolve_model(), X(0u, dp), X(0.25_x, dp));
+        const auto high = evaluate_parametric(second.evolve_model(), X(0u, dp), X(0.5_x, dp));
+        ARIADNE_TESTING_PROVE(low.upper_raw() < high.lower_raw());
+    }
+
+    //! \brief Adaptive ordinary continuation retains the original autonomous domain.
+    void test_adaptive_continuation() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {-16*x};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.125_x);
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-6));
+        const auto first = solver.step(ValidatedIntegrationRequest(field, domain, suggest(h)));
+        const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
+        ARIADNE_TESTING_PROVE(second.time_step() <= h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
+        const X initial(0.125_x, dp);
+        const X expected = initial*exp(X(-16, dp)*X(second.final_time(), dp));
+        const X actual = evaluate_scalar(second.evolve_model(), initial);
+        ARIADNE_TESTING_PROVE(actual.lower_raw() <= expected.upper_raw());
+        ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
+    }
+
     //! \brief Reject a step past blowup and reduce a maximum-step request.
     void test_adaptive_and_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -333,6 +405,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_dissipative_defect_localization);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_only);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

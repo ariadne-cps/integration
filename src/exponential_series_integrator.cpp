@@ -521,19 +521,29 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
-    if (field == nullptr || request.has_initial_mapping()) {
-        throw std::invalid_argument("Exponential series currently requires a fresh single-valued equation step");
+    if (field == nullptr) {
+        throw std::invalid_argument("Exponential series requires a single-valued equation step");
+    }
+    const ExactBoxType current = request.has_initial_mapping()
+        ? cast_exact_box(UpperBoxType(request.initial_mapping().range())) : request.initial();
+    if (request.has_bounding_box()) {
+        if (not definitely(subset(current, cast_exact_box(request.bounding_box())))) {
+            throw std::invalid_argument("Exponential initial domain exceeds the supplied state bound");
+        }
     }
     StepSizeType duration = request.time_step();
     const StepSizeType retry_limit(_minimum_step.value());
     for (unsigned retry = 0u; ; ++retry) {
         try {
-            auto result = _step(*field, request.initial(), duration, request.initial_time(),
+            auto result = _step(*field, current, duration, request.initial_time(),
                                 request.constant_parameter_domain(), request.has_explicit_time());
             if (request.has_bounding_box()) {
                 if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
                     throw FlowTimeStepException("Exponential flow exceeds the supplied state bound");
                 }
+            }
+            if (request.has_initial_mapping()) {
+                return compose_validated_flow_step(result, request.initial_mapping());
             }
             return result;
         } catch (const FlowTimeStepException&) {

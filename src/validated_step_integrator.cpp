@@ -185,6 +185,78 @@ void ValidatedIntegrationRequest::validate() const {
     }
 }
 
+namespace {
+
+//! \brief Lift the carried map into a local flow's reported argument order.
+ValidatedVectorMultivariateFunctionPatch ordinary_flow_arguments(
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& parameters,
+    const std::optional<IntervalDomainType>& time,
+    SizeType local_time_index) {
+    const SizeType n = previous.result_size();
+    const SizeType m = previous.argument_size();
+    const SizeType np = parameters.dimension();
+    auto arguments = time.has_value() ? embed(previous, time.value()) : previous;
+    const auto properties = factory(arguments);
+    const SizeType count = n + np + (time.has_value() ? 1u : 0u);
+    SizeType parameter = 0u;
+    for (SizeType i = n; i != count; ++i) {
+        const SizeType coordinate = time.has_value() && i == local_time_index
+            ? m : n + parameter++;
+        const auto value = properties.create(
+            ValidatedScalarMultivariateFunction::coordinate(
+                m + (time.has_value() ? 1u : 0u), coordinate));
+        arguments = join(arguments, value);
+    }
+    return arguments;
+}
+
+} // namespace
+
+ValidatedIntegrationStep compose_validated_flow_step(
+    const ValidatedIntegrationStep& local,
+    const ValidatedVectorMultivariateFunctionPatch& previous) {
+    const SizeType n = previous.result_size();
+    const auto parameters = local.constant_parameter_domain();
+    const SizeType np = parameters.dimension();
+    const auto local_time = local.reach_time_index();
+    if (!local.has_reach_models() || !local.has_evolve_model() || !local_time.has_value()) {
+        throw std::invalid_argument("Ordinary continuation requires local reach and endpoint maps");
+    }
+    const SizeType index = local_time.value();
+    if (index < n || index > n + np || previous.argument_size() < n + np) {
+        throw std::invalid_argument("Ordinary continuation has incompatible argument coordinates");
+    }
+    const auto previous_domain = previous.domain();
+    for (SizeType j = 0u; j != np; ++j) {
+        if (not(previous_domain[n+j] == parameters[j])) {
+            throw std::invalid_argument("Ordinary continuation has an incompatible fixed-parameter domain");
+        }
+    }
+    const auto& endpoint = local.evolve_model();
+    if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
+        throw std::invalid_argument("Local endpoint has incompatible state or parameter coordinates");
+    }
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube;
+    for (const auto& model: local.reach_models()) {
+        if (model.result_size() != n || model.argument_size() != n + np + 1u) {
+            throw std::invalid_argument("Local reach has incompatible state, time or parameter coordinates");
+        }
+        const auto domain = model.domain();
+        const auto arguments = ordinary_flow_arguments(previous, parameters, domain[index], index);
+        const ValidatedVectorMultivariateFunctionPatch reach(compose(model, arguments));
+        const UpperBoxType box(reach.range());
+        tube = tube.has_value() ? hull(tube.value(), box) : box;
+        reaches.append(reach);
+    }
+    const auto arguments = ordinary_flow_arguments(previous, parameters, std::nullopt, n);
+    const ValidatedVectorMultivariateFunctionPatch evolve(compose(endpoint, arguments));
+    return ValidatedIntegrationStep(local.time_step(), tube.value(), UpperBoxType(evolve.range()),
+        {}, std::move(reaches), evolve, local.initial_time(), previous.argument_size(),
+        local.has_explicit_time(), parameters, local.reach_time_offset());
+}
+
 FlowStepIntegratorAdapter::FlowStepIntegratorAdapter(const IntegratorInterface& integrator) : _integrator(integrator) {}
 
 MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator) : _integrator(integrator) {}
