@@ -136,3 +136,16 @@ or system-specific invariants. Execution and functional CI of this
 new milestone remain pending. End-to-end variable-domain comparisons
 and measurements on stiff systems belong to later integration validation;
 exponential integrators are still unimplemented.
+
+
+## 2026-12-03 — MSVC benchmark compilation
+
+Integration acedcfe passed 16/18 functional checks, including all Debug
+jobs, both sanitizers and both coverage jobs. Both MSVC Release jobs
+failed building benchmarks. The supplied x86 log identifies C4189:
+`local` is unused in the ordinary TaylorPatch instantiation of the
+benchmark loop because the native tube and endpoint are extracted
+before timing. Explicitly discard the unused reference only in this
+compile-time branch. The measured workload, solver, maps, policy
+budgets, and reporting are unchanged; keep /WX enabled. New CI and
+actual benchmark measurements remain pending.

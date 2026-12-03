@@ -71,6 +71,8 @@ void measure_case(const std::string& workload, const std::string& policy_label,
     const auto samples = runner.run(name, samples_per_case, [&] { current = initial; }, [&] {
         for (const auto& local: local_steps) {
             if constexpr (std::is_same_v<State, TaylorPatch>) {
+                // The ordinary path reuses the native patches extracted before timing.
+                (void)local;
                 const auto embedded = embed(current, local_tube.domain()[2u]);
                 const auto time = ScalarPatch::coordinate(embedded.domain(), current.argument_size(), current.properties());
                 const auto reach = compose(local_tube, join(embedded, time));
