@@ -218,3 +218,59 @@ jobs had passed, the two GCC 13 Debug jobs had failed and four were still
 running. The user-supplied diagnostic confirms the optional failure;
 the other job logs have not been independently diagnosed. New CI must
 be checked before extending the solver. No local build or apply-format.
+
+
+## 2026-12-03 — Timed fields and trajectory-constant parameters
+
+The optional-candidate correction 33a14ed has passed both formerly
+failing GCC Debug jobs. At the start of this work 17/18 functional
+checks were successful, with MSVC ARM Debug still running. The CI
+status at publication is recorded in the accompanying plan.
+
+Extend the polynomial convolution kernel to coefficients on [x0,a].
+The physical matrix L remains n by n, and the initial map is the
+projection to the n state coordinates; a is not an extra differential
+state or an independent input at every time. The parameter box is
+validated against the coefficient-domain suffix. Keep the existing
+reference subdivision and phi formulas, with local time appended
+to [x0,a]. The result exposes the corresponding reach time index
+n+np and parameter metadata through the common step contract.
+
+For f(x,t,a), choose L from the state columns of the Jacobian at
+the initial absolute time and the state/parameter midpoint, using
+the shared exponential_linear_part helper. Initial forcing and
+refinement samples evaluate g=f-L*x at the absolute time t0+s
+and the original parameter-coordinate patches. In the per-slab
+defect calculation, the physical argument order is [Y,t0+s,a].
+The interval Jacobian is evaluated over the expanded physical
+state range, the absolute slab time interval and the unchanged
+parameter domain. Only the state columns enter eta: in the
+correction equation, the clock and a are fixed at each time
+for the trajectory under consideration. The same contraction and
+outward semigroup convolution proof applies without augmenting L
+or requiring an a priori bounder. Rounding in construction of
+the clock patch is included in validated residual composition.
+Time metadata uses local time plus the initial-time offset.
+
+Add a direct fixed timed overload and support fresh timed equation
+requests through ValidatedStepIntegratorInterface. Check a supplied
+bounding box against the certified physical tube. Keep adaptive
+autonomous behavior unchanged; the common request API currently
+does not allow adaptive timed requests. Previous structured maps
+and multifunction fields still fail explicitly.
+
+Tests preserve all previous cases and add a stiff time/parameter
+dependent affine equation with nonzero start time, varied initial
+states and both parameter corners, unit step, time sections, tight
+pointwise widths, fixed-parameter dependence and dimension rejection.
+A separate timed-only singular-L case checks exact dyadic inclusion.
+No new warning options, dependencies or Evolution changes. No local
+build or apply-format. The new CI and benchmarks remain to be verified.
+
+The common step contract supports the time-last order used here;
+the existing symbolic composition helper currently requires local
+time immediately after state coordinates. Generalize its lifting
+using the reported time index before composing timed parametric
+exponential steps. Ordinary structured continuation, graded
+candidate generation, native benchmarks and combined Chen tests
+remain next milestones.

@@ -37,13 +37,16 @@ namespace Ariadne {
 
 //! \brief Construct the reference flow y'=L*y+r(x0,t), y(0)=x0.
 //! \details The forcing coefficients are exact point-coefficient DP Taylor
-//! polynomials on the original state domain, with zero uniform error.
+//! polynomials on the original state and fixed-parameter domain [x0,a],
+//! with zero uniform error. Only the leading state coordinates evolve.
 //! For h=duration, r(x0,t)=sum_j r_j(x0)*(t/h)^j/j!. The coefficient
-//! polynomials depend only on x0, not on the evolving state. L is a
+//! polynomials depend only on x0 and fixed a, not on the evolving state. L is a
 //! finite point matrix. Compute independent time sections by matrix phi
 //! convolution, and certify native temporal slabs with a homogeneous
 //! derivative tail (slab_degree >= forcing degree). Slab subdivision
 //! changes only the representation, not the underlying reference path.
+//! Reach arguments are [x0,a,local time]; endpoint arguments are [x0,a].
+//! The optional parameter box must exactly match the coefficient-domain suffix.
 //! The returned step certifies this forced linear equation, NOT the
 //! nonlinear equation from which coefficients may have been proposed.
 //! \throws std::invalid_argument for incompatible or inexact coefficients.
@@ -55,7 +58,8 @@ ValidatedIntegrationStep exponential_polynomial_step(
     StepMaximumError tolerance = StepMaximumError(1e-8),
     TemporalOrder temporal_degree = TemporalOrder(8u),
     SizeType maximum_patches = 4096u,
-    const StepSizeType& initial_time = StepSizeType(0u));
+    const StepSizeType& initial_time = StepSizeType(0u),
+    const ExactBoxType& constant_parameters = ExactBoxType(0u));
 
 } // namespace Ariadne
 

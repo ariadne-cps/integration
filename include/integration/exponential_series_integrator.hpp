@@ -35,9 +35,10 @@
 namespace Ariadne {
 
 //! \brief Exponential series solver with an independently certified residual.
-//! \details Supports fresh autonomous single-valued equations. Freeze the
-//! state Jacobian at the initial midpoint and start with the point polynomial
-//! approximation of f(x0)-L*x0 at the configured spatial order. Optionally
+//! \details Supports fresh autonomous and explicitly timed single-valued
+//! equations with trajectory-constant parameters. Freeze the
+//! state Jacobian at the initial time and state/parameter midpoint and start with the point polynomial
+//! approximation of f(x0,t0,a)-L*x0 at the configured spatial order. Optionally
 //! refine the candidate by interpolating the residual along the preceding
 //! exponential reference at dyadic normalized times. The residual order
 //! controls the degree of this forcing polynomial, independently of spatial
@@ -48,8 +49,10 @@ namespace Ariadne {
 //! No Euler or ExponentialBounder state bound is required. Residual order zero
 //! selects the constant-forcing baseline; the initial global interpolation
 //! strategy need not resolve all fast transients.
-//! The common step interface accepts fresh autonomous fixed or maximum steps;
-//! other field types, explicit time, parameters and prior mappings are rejected.
+//! The common step interface accepts fresh autonomous fixed or maximum steps
+//! and fresh timed fixed steps. Timed fields use [state,absolute time,a];
+//! reach patches use [x0,a,local time] and endpoints use [x0,a].
+//! Multifunction fields and prior mappings are rejected.
 class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterface {
   public:
     explicit ExponentialSeriesIntegrator(
@@ -68,10 +71,26 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
         const StepSizeType& duration,
         const StepSizeType& initial_time = StepSizeType(0u)) const;
 
-    //! \brief Common step contract; adaptive requests retry smaller dyadic steps.
+    //! \brief Independently certify a prescribed timed step with fixed parameters.
+    //! \details Parameters remain original-domain coordinates, not dynamical states.
+    ValidatedIntegrationStep step(
+        const ValidatedVectorMultivariateFunction& field,
+        const ExactBoxType& initial,
+        const StepSizeType& initial_time,
+        const StepSizeType& duration,
+        const ExactBoxType& constant_parameters) const;
+
+    //! \brief Common step contract; adaptive autonomous requests retry smaller dyadic steps.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 
   private:
+    //! \brief Shared single-valued solver with explicit-time metadata.
+    ValidatedIntegrationStep _step(
+        const ValidatedVectorMultivariateFunction& field,
+        const ExactBoxType& initial, const StepSizeType& duration,
+        const StepSizeType& initial_time, const ExactBoxType& constant_parameters,
+        bool has_explicit_time) const;
+
     StepMaximumError _tolerance;
     SpacialOrder _spatial_degree;
     TemporalOrder _slab_degree;

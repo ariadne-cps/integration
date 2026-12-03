@@ -103,13 +103,62 @@ P point_polynomial(P candidate) {
     return candidate;
 }
 
+//! \brief Construct physical state coordinates on the state/parameter domain.
+P state_identity(const ExactBoxType& domain, SizeType dimension,
+                 const Sweeper<FloatDP>& sweeper) {
+    return domain.dimension() == dimension ? P::identity(domain, sweeper)
+        : P::projection(domain, range(0u, dimension), sweeper);
+}
+
+//! \brief Numerical metadata for the timed or autonomous equation.
+//! \details The reference's internal time coordinate is last. Physical
+//! field arguments always put the absolute time before fixed parameters.
+struct EquationCoordinates {
+    bool timed;
+    StepSizeType initial_time;
+    ExactBoxType parameters;
+};
+
+//! \brief Lift a state enclosure to the field's argument box on one slab.
+ExactBoxType field_box(const ExactBoxType& state, const EquationCoordinates& coordinates,
+                       const StepSizeType& left, const StepSizeType& right) {
+    if (!coordinates.timed) {
+        return state;
+    }
+    return product(state, to_time_bounds(coordinates.initial_time + left,
+                                        coordinates.initial_time + right), coordinates.parameters);
+}
+
+//! \brief Form the residual using a state patch and the corresponding absolute clock.
+//! \details The clock and parameters are not perturbed by state corrections.
+//! Their original coordinate maps are used in each residual evaluation.
+P residual_value(const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
+                 const P& state, const EquationCoordinates& coordinates, const S& clock) {
+    if (!coordinates.timed) {
+        return compose(field, state) - linear * state;
+    }
+    auto arguments = join(state, clock);
+    const auto domain = state.domain();
+    const SizeType n = state.result_size();
+    for (SizeType j = 0u; j != coordinates.parameters.dimension(); ++j) {
+        arguments = join(arguments, S::coordinate(domain, n + j, state.properties()));
+    }
+    return compose(field, arguments) - linear * state;
+}
+
 //! \brief Construct a polynomial candidate for the residual at one time node.
 //! \details No claim about its error between nodes is made here.
 P residual_sample(const ValidatedVectorMultivariateFunction& field,
                   const Matrix<X>& linear, P state,
-                  const Sweeper<FloatDP>& spatial_sweeper) {
+                  const Sweeper<FloatDP>& spatial_sweeper,
+                  const EquationCoordinates& coordinates, const StepSizeType& elapsed) {
     state.set_properties(spatial_sweeper);
-    return compose(field, state) - linear * state;
+    if (!coordinates.timed) {
+        return compose(field, state) - linear * state;
+    }
+    const auto clock = S::constant(state.domain(), X(coordinates.initial_time + elapsed, dp),
+                                   spatial_sweeper);
+    return residual_value(field, linear, state, coordinates, clock);
 }
 
 //! \brief Interpolate residual samples in normalized time by Lagrange polynomials.
@@ -121,7 +170,8 @@ P residual_sample(const ValidatedVectorMultivariateFunction& field,
 std::vector<P> interpolate_residual(
     const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
     const ExactBoxType& initial, const ValidatedIntegrationStep& reference,
-    const Sweeper<FloatDP>& spatial_sweeper, unsigned forcing_degree) {
+    const Sweeper<FloatDP>& spatial_sweeper, unsigned forcing_degree,
+    const EquationCoordinates& coordinates) {
     const auto duration = reference.time_step();
     StepSizeType spacing = duration;
     for (unsigned count = 1u; count < forcing_degree; count *= 2u) {
@@ -130,19 +180,21 @@ std::vector<P> interpolate_residual(
     std::vector<X> nodes;
     std::vector<P> samples;
     StepSizeType elapsed(0u);
-    const auto identity = P::identity(initial, spatial_sweeper);
+    const auto identity = state_identity(initial, linear.row_size(), spatial_sweeper);
     for (unsigned j = 0u; j <= forcing_degree; ++j) {
         if (j == forcing_degree) {
             elapsed = duration;
         }
         nodes.push_back(X(elapsed, dp) / X(duration, dp));
         if (j == 0u) {
-            samples.push_back(residual_sample(field, linear, identity, spatial_sweeper));
+            samples.push_back(residual_sample(field, linear, identity, spatial_sweeper, coordinates, elapsed));
         } else if (j == forcing_degree) {
-            samples.push_back(residual_sample(field, linear, native_reference(reference.evolve_model()), spatial_sweeper));
+            samples.push_back(residual_sample(field, linear, native_reference(reference.evolve_model()),
+                                              spatial_sweeper, coordinates, elapsed));
         } else {
             const auto sections = reference.reach_sections(reference.initial_time() + elapsed);
-            samples.push_back(residual_sample(field, linear, native_reference(sections[0u]), spatial_sweeper));
+            samples.push_back(residual_sample(field, linear, native_reference(sections[0u]),
+                                              spatial_sweeper, coordinates, elapsed));
         }
         elapsed += spacing;
     }
@@ -271,7 +323,8 @@ struct CertifiedCandidate {
 std::optional<CertifiedCandidate> certify_reference(
     const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
     const std::vector<P>& forcing, const ValidatedIntegrationStep& reference,
-    const FloatDP& trial_radius, const FloatDP& limit, DegreeType evaluation_degree) {
+    const FloatDP& trial_radius, const FloatDP& limit, DegreeType evaluation_degree,
+    const EquationCoordinates& coordinates) {
     const FloatDP zero(0u, dp);
     const FloatDP one(1u, dp);
     const auto logarithmic_norm = log_norm(linear);
@@ -296,13 +349,21 @@ std::optional<CertifiedCandidate> certify_reference(
         if (left != previous_end || !(right > left)) {
             throw std::logic_error("Exponential reference slabs must be a contiguous ordered partition");
         }
-        const auto eta = residual_lipschitz(field, correction_domain(UpperBoxType(native.range()), trial_radius), linear);
+        const auto state_box = correction_domain(UpperBoxType(native.range()), trial_radius);
+        const auto eta = residual_lipschitz(field, field_box(state_box, coordinates, left, right), linear);
         if (!eta) {
             return std::nullopt;
         }
         auto polynomial = point_polynomial(native);
         polynomial.set_properties(evaluation_sweeper);
-        const auto residual = compose(field, polynomial) - linear * polynomial;
+        const auto residual = [&]() {
+            if (!coordinates.timed) {
+                return compose(field, polynomial) - linear * polynomial;
+            }
+            const auto clock = S::coordinate(domain, time_index, evaluation_sweeper) +
+                               X(coordinates.initial_time, dp);
+            return residual_value(field, linear, polynomial, coordinates, clock);
+        }();
         // The forcing polynomial is constructed with validated arithmetic.
         // Match properties before subtraction without dropping any errors.
         auto forcing_patch = forcing_on_slab(forcing, native, duration);
@@ -377,7 +438,7 @@ std::optional<CertifiedCandidate> certify_reference(
     return CertifiedCandidate{
         ValidatedIntegrationStep(duration, *tube_box, UpperBoxType(endpoint.range()),
                                  {}, std::move(reaches), endpoint, reference.initial_time(),
-                                 time_index, false, ExactBoxType(0u), reference.reach_time_offset()),
+                                 time_index, coordinates.timed, coordinates.parameters, reference.reach_time_offset()),
         maximum_error};
 }
 
@@ -405,12 +466,31 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const StepSizeType& duration, const StepSizeType& initial_time) const {
+    return _step(field, initial, duration, initial_time, ExactBoxType(0u), false);
+}
+
+ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    const ExactBoxType& constant_parameters) const {
+    return _step(field, initial, duration, initial_time, constant_parameters, true);
+}
+
+ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const StepSizeType& duration, const StepSizeType& initial_time,
+    const ExactBoxType& constant_parameters, bool has_explicit_time) const {
     const SizeType n = initial.dimension();
-    if (n == 0u || field.result_size() != n || field.argument_size() != n ||
+    const SizeType np = constant_parameters.dimension();
+    if (n == 0u || field.result_size() != n ||
+        field.argument_size() != n + (has_explicit_time ? 1u + np : 0u) ||
         !(duration > StepSizeType(0u))) {
-        throw std::invalid_argument("Exponential series requires an autonomous equation and positive step");
+        throw std::invalid_argument("Exponential series field does not match state, time and parameters");
     }
-    const auto linear = exponential_linear_part(field, initial);
+    const EquationCoordinates coordinates{has_explicit_time, initial_time, constant_parameters};
+    const auto linear = exponential_linear_part(field,
+        field_box(initial, coordinates, StepSizeType(0u), StepSizeType(0u)));
+    const ExactBoxType argument_domain = np == 0u ? initial : product(initial, constant_parameters);
     const FloatDP limit(cast_exact(_tolerance.value()), dp);
     // Reserve room for the nonlinear correction and its outward addition.
     const FloatDP reference_limit = (X(limit) / X(8u, dp)).lower_raw();
@@ -424,8 +504,9 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
     // discarded as certified errors: the per-slab defect is recomputed
     // against the actual vector field for every selected candidate.
     const Sweeper<FloatDP> spatial_sweeper = GradedSweeper<FloatDP>(dp, _spatial_degree.value());
-    const auto spatial_identity = P::identity(initial, spatial_sweeper);
-    auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper);
+    const auto spatial_identity = state_identity(argument_domain, n, spatial_sweeper);
+    auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper,
+                                       coordinates, StepSizeType(0u));
     const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
     coefficient.set_properties(reference_sweeper);
     std::vector<P> forcing{point_polynomial(std::move(coefficient))};
@@ -441,9 +522,9 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
         try {
             const auto reference = exponential_polynomial_step(
                 linear, forcing, duration, StepMaximumError(reference_limit.get_d()),
-                _slab_degree, _maximum_patches, initial_time);
+                _slab_degree, _maximum_patches, initial_time, constant_parameters);
             auto candidate = certify_reference(field, linear, forcing, reference, trial_radius,
-                                               limit, evaluation_degree);
+                                               limit, evaluation_degree, coordinates);
             // FloatDP comparisons return Ariadne::Boolean, whose overloaded
             // logical operators do not short-circuit. Establish engagement
             // using native control flow before reading either optional.
@@ -455,7 +536,8 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
                 }
             }
             if (iteration != iterations) {
-                forcing = interpolate_residual(field, linear, initial, reference, spatial_sweeper, forcing_degree);
+                forcing = interpolate_residual(field, linear, argument_domain, reference,
+                                               spatial_sweeper, forcing_degree, coordinates);
             }
         } catch (const FlowTimeStepException&) {
             // A failed numerical refinement must not invalidate an already
@@ -475,18 +557,19 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
-    if (field == nullptr || request.has_explicit_time() || request.has_initial_mapping() ||
-        request.constant_parameter_domain().dimension() != 0u) {
-        throw std::invalid_argument("Exponential series currently supports fresh autonomous equation steps only");
+    if (field == nullptr || request.has_initial_mapping()) {
+        throw std::invalid_argument("Exponential series currently requires a fresh single-valued equation step");
     }
     StepSizeType duration = request.time_step();
     const StepSizeType retry_limit(_minimum_step.value());
     for (unsigned retry = 0u; ; ++retry) {
         try {
-            auto result = step(*field, request.initial(), duration, request.initial_time());
-            if (request.has_bounding_box() &&
-                not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
-                throw FlowTimeStepException("Exponential flow exceeds the supplied state bound");
+            auto result = _step(*field, request.initial(), duration, request.initial_time(),
+                                request.constant_parameter_domain(), request.has_explicit_time());
+            if (request.has_bounding_box()) {
+                if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
+                    throw FlowTimeStepException("Exponential flow exceeds the supplied state bound");
+                }
             }
             return result;
         } catch (const FlowTimeStepException&) {

@@ -217,7 +217,7 @@ template<class SlabFactory>
 ValidatedIntegrationStep assemble_exponential_step(
     const AffineFlowPatch& endpoint, const StepSizeType& duration,
     const StepSizeType& initial_time, SizeType dimension, SizeType maximum_patches,
-    SlabFactory make_slab) {
+    SlabFactory make_slab, const ExactBoxType& constant_parameters = ExactBoxType(0u)) {
     // Depth-first subdivision maintains time order while bounding storage.
     // The pending+accepted slab count is a lower bound on the final count.
     std::vector<std::pair<StepSizeType, StepSizeType>> pending;
@@ -248,7 +248,8 @@ ValidatedIntegrationStep assemble_exponential_step(
     const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
     return ValidatedIntegrationStep(duration, *tube_box, UpperBoxType(end_patch.range()),
                                     {}, std::move(reaches), end_patch, initial_time,
-                                    dimension, false, ExactBoxType(0u), initial_time);
+                                    dimension + constant_parameters.dimension(), false,
+                                    constant_parameters, initial_time);
 }
 
 //! \brief Evaluate the exponential convolution independently at one time.
@@ -417,16 +418,32 @@ ValidatedIntegrationStep exponential_polynomial_step(
     const std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP>& forcing,
     const StepSizeType& duration, StepMaximumError tolerance,
     TemporalOrder temporal_degree, SizeType maximum_patches,
-    const StepSizeType& initial_time) {
+    const StepSizeType& initial_time, const ExactBoxType& constant_parameters) {
     const unsigned slab_degree = temporal_degree.value();
     if (forcing.empty() || slab_degree == 0u || slab_degree > 64u ||
         forcing.size() > static_cast<SizeType>(slab_degree) + 1u || maximum_patches == 0u) {
         throw std::invalid_argument("Invalid polynomial exponential representation configuration");
     }
     const auto initial = forcing.front().domain();
-    const SizeType dimension = initial.dimension();
+    const SizeType dimension = linear.row_size();
+    const SizeType np = constant_parameters.dimension();
+    if (dimension == 0u || initial.dimension() < dimension ||
+        initial.dimension() - dimension != np) {
+        throw std::invalid_argument("Invalid polynomial exponential state and parameter dimensions");
+    }
+    const ExactBoxType states(initial[range(0u, dimension)]);
+    if (np != 0u) {
+        if (not(initial[range(dimension, initial.dimension())] == constant_parameters)) {
+            throw std::invalid_argument("Polynomial exponential parameter domain mismatch");
+        }
+    }
+    for (SizeType j = 0u; j != initial.dimension(); ++j) {
+        if (!finite_bounds(cast_singleton(initial[j]))) {
+            throw std::invalid_argument("Nonfinite polynomial exponential argument domain");
+        }
+    }
     const Vector<FloatDPBounds> zero_offset(dimension, FloatDPBounds(0u, dp));
-    const FloatDP error_limit = affine_error_limit(linear, zero_offset, initial, duration, tolerance);
+    const FloatDP error_limit = affine_error_limit(linear, zero_offset, states, duration, tolerance);
     for (SizeType i = 0u; i != dimension; ++i) {
         for (SizeType j = 0u; j != dimension; ++j) {
             if (linear[i][j].lower_raw() != linear[i][j].upper_raw()) {
@@ -450,7 +467,8 @@ ValidatedIntegrationStep exponential_polynomial_step(
             throw std::invalid_argument("Polynomial exponential coefficient changed during setup");
         }
     }
-    const auto identity = AffineFlowPatch::identity(initial, sweeper);
+    const auto identity = np == 0u ? AffineFlowPatch::identity(initial, sweeper)
+        : AffineFlowPatch::projection(initial, range(0u, dimension), sweeper);
     const auto logarithmic_norm = log_norm(linear);
     if (!is_finite(logarithmic_norm.raw())) {
         throw FlowTimeStepException("Nonfinite polynomial exponential semigroup bound");
@@ -463,7 +481,7 @@ ValidatedIntegrationStep exponential_polynomial_step(
         [&](const StepSizeType& left, const StepSizeType& right) {
             return polynomial_slab(linear, identity, coefficients, duration, logarithmic_norm,
                                    left, right, slab_degree, error_limit);
-        });
+        }, constant_parameters);
 }
 
 } // namespace Ariadne
