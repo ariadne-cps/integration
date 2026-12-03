@@ -184,3 +184,37 @@ nonautonomous, parametric or prior-map request support yet. New tests
 and CI not run locally; verify functional CI before further changes.
 Benchmark against GradedTaylorSeriesIntegrator at controlled orders,
 steps and tolerances after timed/parametric and continuation support.
+
+
+## 2026-12-03 — Guard optional candidates before logical comparisons
+
+The supplied GCC 13 Debug failure in nonlinear_stiff is an assertion
+in std::optional<CertifiedCandidate>::_M_get(), before the first test
+check. The preceding selection expression combined optional engagement
+with a FloatDP comparison using logical operators. In the pinned Numeric
+revision 1eae77a, FloatDP::operator< returns Ariadne::Boolean; in Foundation
+6fab105, Boolean provides overloaded operator|| and operator&&, including
+mixed Bool/Boolean overloads. These operators do not short-circuit.
+In particular, !best || candidate->maximum_error < best->maximum_error
+can access best when it is disengaged, even for the first successful
+candidate. The failure is undefined behavior in candidate selection,
+not evidence of an inconclusive residual certificate.
+
+Replace the compound expression by nested native engagement checks and
+compare the two errors only when both candidates exist. Use has_value()
+and checked value() for the final candidate and the comparison. Preserve
+the strict improvement criterion, tie behavior, refinement loop and
+failure handling. Split the analogous pointer guard in the dissipative
+localization test before the FloatDP comparison, without changing its
+assertions or test data. No changes to the numerical certificate,
+forcing construction, tolerances, solver configuration, dependencies or
+Evolution.
+
+The existing nonlinear_stiff case exercises the first engaged candidate
+with an initially empty best; residual_refinement and
+adaptive_and_rejection exercise inconclusive candidates and retry.
+No test expectation is relaxed. At inspection of 6980c36, 12 functional
+jobs had passed, the two GCC 13 Debug jobs had failed and four were still
+running. The user-supplied diagnostic confirms the optional failure;
+the other job logs have not been independently diagnosed. New CI must
+be checked before extending the solver. No local build or apply-format.
