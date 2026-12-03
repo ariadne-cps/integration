@@ -34,7 +34,6 @@ namespace {
 
 using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
 using X = FloatDPBounds;
-using R = SymbolicTaylorState::Remainder;
 
 //! \brief Check carried correlations, independent endpoint composition and metadata.
 class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
@@ -49,7 +48,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP zero(0u, dp);
         const FloatDP radius(0.03125_x, dp);
         return SymbolicTaylorState(polynomial,
-            R(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius),
               Vector<FloatDP>(2u, zero)), SymbolicRemainderPolicy(32u));
     }
 
