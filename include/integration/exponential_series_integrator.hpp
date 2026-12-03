@@ -53,6 +53,21 @@ namespace Ariadne {
 //! and fresh timed fixed steps. Timed fields use [state,absolute time,a];
 //! reach patches use [x0,a,local time] and endpoints use [x0,a].
 //! Multifunction fields and prior mappings are rejected.
+//!
+//! \par Mathematical provenance
+//! The variation-of-constants construction and phi functions follow
+//! M. Hochbruck and A. Ostermann, Exponential integrators, Acta Numerica
+//! 19 (2010), 209-286, doi:10.1017/S0962492910000048.
+//! The local candidate/remainder validation strategy is motivated by
+//! X. Chen and S. Sankaranarayanan, Decomposed Reachability Analysis for
+//! Nonlinear Systems, RTSS 2016, pp. 13-24, Section II-A, and X. Chen's
+//! 2015 thesis, Sections 3.3.1 and 3.3.3. The exponential residual
+//! interpolation and slab-wise semigroup defect bounds are adaptations,
+//! not the original Chen Taylor model algorithm. The contractive
+//! certification is shared via certify_contractive_correction().
+//! Symbolic remainder propagation (Section III of the RTSS paper)
+//! is independent of the local solver; see compose_symbolic_flow_step().
+//! \see exponential_polynomial_step
 class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterface {
   public:
     explicit ExponentialSeriesIntegrator(

@@ -274,3 +274,52 @@ using the reported time index before composing timed parametric
 exponential steps. Ordinary structured continuation, graded
 candidate generation, native benchmarks and combined Chen tests
 remain next milestones.
+
+
+## 2026-12-03 — Separate the posterior correction proof from the integrator
+
+The timed/parametric milestone a0a87ee passed all 18 functional
+checks. Extract the method-independent scalar correction proof into
+integration/posterior_correction.hpp. The solver still builds its
+exponential reference, evaluates the validated residual and integrates
+the defect and Lipschitz bounds on every slab; it supplies these
+bounds to the shared proof. The helper does not know the ODE,
+matrix, time representation, candidate construction or remainder
+propagation policy. The strict inclusion predicate is available
+independently; existence and uniqueness require a justified fixed-
+point theorem. The contractive specialization checks the global ball
+and returns the previous refined radius formula, with separate
+localization of tube and endpoint. Invalid/nonfinite bounds fail
+explicitly. It relies on caller-validated operator bounds on a
+complete path space and whole-step coverage. It is not a general
+interval Taylor-model inclusion engine or a replacement for the
+existing integrators' proofs.
+
+Source inspection: TaylorSeriesIntegrator and GradedTaylorSeriesIntegrator
+use centre and bounding-box differentials; GradedTaylorPicardIntegrator
+uses iterated Taylor model images and error refinement. Replacing these
+algorithms with a scalar contraction test would change their numerical
+behavior and certification requirements. Leave those implementations
+unchanged. A distinct a posteriori Taylor/Picard candidate backend can
+reuse this helper with a classical integral-operator defect and
+Lipschitz bound, or use a genuine functional inclusion strategy
+without the contraction requirement. The new standalone test exercises
+the classical Picard correction map for x'=x with p=1+t, h=1/4,
+including the exact analytic error, as well as invalid input,
+inconclusive self-inclusion and local endpoint bounds. This test is
+not an implementation of a full Taylor integration backend.
+
+Add Doxygen provenance at the appropriate abstraction boundaries:
+Chen and Sankaranarayanan, RTSS 2016, pp. 13-24, Section II-A, and
+Chen's 2015 thesis Sections 3.3.1/3.3.3, for the candidate/remainder
+validation strategy; Hochbruck and Ostermann, Acta Numerica 2010,
+for variation of constants and phi functions; RTSS Section III,
+equations (1)-(2), Algorithm 1 and Theorem III.1 for independent
+symbolic remainder composition. The contractive scalar proof,
+residual interpolation and slab localization are adaptations and
+are not attributed as the original Chen algorithm. Bibliographic
+metadata checked against the authors' publication listings.
+No change to the default local Taylor solvers, parameter semantics,
+dependencies or Evolution. No local build or apply-format.
+Next: functional CI, then ordinary and symbolic structured
+continuation, followed by candidate/backend comparisons.

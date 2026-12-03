@@ -49,6 +49,11 @@ namespace Ariadne {
 //! The optional parameter box must exactly match the coefficient-domain suffix.
 //! The returned step certifies this forced linear equation, NOT the
 //! nonlinear equation from which coefficients may have been proposed.
+//! \par References
+//! M. Hochbruck and A. Ostermann, Exponential integrators, Acta Numerica
+//! 19 (2010), 209-286, doi:10.1017/S0962492910000048, for variation of
+//! constants and phi functions. The independent slab representation
+//! and its certified Taylor tail are the implementation's construction.
 //! \throws std::invalid_argument for incompatible or inexact coefficients.
 //! \throws FlowTimeStepException if the reference representation is inconclusive.
 ValidatedIntegrationStep exponential_polynomial_step(
