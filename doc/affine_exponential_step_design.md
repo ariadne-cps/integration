@@ -231,3 +231,14 @@ three fixed degrees (4, 8, 12), eliminating the implicit narrowing. This
 preserves the measured workloads, solver settings, accuracy checks and
 reporting; no warning suppression or production algorithm changes.
 Recheck both MSVC Release builds and the remaining functional CI.
+
+
+## 2026-12-03 — Portable degree label formatting
+
+The supplied GCC 13 Release diagnostic on a423a84 confirms -Wsign-promo
+in std::to_string(slab_degree), because DegreeType is unsigned short.
+Retain DegreeType at the solver boundary and explicitly widen to unsigned
+only when formatting the label. This avoids both the prior MSVC C4244
+narrowing and GCC's signed integral promotion. No changes to benchmark
+workloads, numerical results, solver, tests, or warning configuration.
+New CI execution is pending.

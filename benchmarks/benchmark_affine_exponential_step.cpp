@@ -142,7 +142,7 @@ void measure_workload(bool rotated, unsigned rate, const Bench::Runner& runner,
     }
 
     for (DegreeType slab_degree: {DegreeType(4u), DegreeType(8u), DegreeType(12u)}) {
-        const std::string degree_label = std::to_string(slab_degree);
+        const std::string degree_label = std::to_string(static_cast<unsigned>(slab_degree));
         std::optional<ValidatedIntegrationStep> step;
         try {
             const auto samples = runner.run(prefix + "full/" + degree_label, samples_per_case,
