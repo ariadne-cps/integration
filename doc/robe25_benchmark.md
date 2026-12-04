@@ -317,3 +317,29 @@ Integration profiling when no longer needed, preserving semantic
 tests, benchmark results and numerical optimizations. Coordinate
 removal of callers and the Function dependency. No permanent profiling
 configuration is planned.
+
+## 2026-12-04 — Direct accumulation for small Taylor products
+
+Update ss/fun from 0ca71c9 to 6c961f5, including the direct
+small-product implementation a6d321f and its permanent English design
+document, [Taylor multiplication design](https://github.com/ariadne-cps/function/blob/6c961f50b97fb63b3ebab0c308519bc47a50d4bf/doc/taylor_multiplication_design.md).
+
+The contiguous-cache experiment reduced mean total time without
+profiling from 3.906069849 to 3.639730270 s (defect order 5) and
+5.095770608 to 4.698493540 s (order 14). Mean local inclusive dense
+product time with profiling fell from 2.248514988 to 1.957439231 s
+and from 3.300802448 to 2.975173461 s, respectively. Composition
+without profiling grew from 0.362379723 to 0.372825657 s and from
+0.333981430 to 0.344349082 s. Work counts and printed widths were
+unchanged. This revision retains the cache for larger dense products
+and directly accumulates products with at most four operand pairs,
+including empty products, in the existing dense workspace. Pair order,
+roundoff operations, final sweep and propagated errors are preserved.
+
+Repeat the four groups of three samples at the same ROBE25-3 settings
+and compare against Integration 3bc7125, not only the original baseline.
+In particular, compare composition and inclusive DenseProduct, as
+small direct products now contribute to DenseCombined instead of
+DenseNearest and DenseRoundoff. No change to benchmark options or
+Integration numerical algorithms. Keep the two remaining optimization
+ideas separate and remove profiling when no longer needed.
