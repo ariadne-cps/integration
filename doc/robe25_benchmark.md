@@ -373,3 +373,46 @@ versus symbolic remainder policies. ARCH-COMP26 Table 2 and Figure 2
 provide historical comparison at T=40, not a directly matched
 short-horizon performance baseline. Avoid Robertson-specific invariant
 enforcement; retain the general numerical method.
+
+## 2026-12-04 — Early degree cutoff diagnostic experiment
+
+Update ss/fun from 313e1d5 to 4249dc7, including the diagnostic
+experiment fb10663 and subsequent compilation fixes. Function's
+design journal records the measured corrected arithmetic baseline:
+ROBE25-3 T=1/8, interval, cap=1/32, history growth interval 4,
+graded-only residual degree 3; defect orders 5/14, three samples.
+Mean total profiling-off times were 3.135815318/4.103665233 s,
+compared with 3.563804776/4.646935616 s before the arithmetic
+corrections. Steps 175/139, patches 285/270, maximum coordinate
+widths 4.1631630227e-9/8.0657707180e-9, mass widths
+6.2415216329e-9/1.2125694449e-8.
+
+Report the Function graded-tail diagnostic in a separate table per
+measured round and local/compose phase, using the existing --profile 1.
+Dense pairs are all dense pairs in the phase; graded pairs are those
+under a hard degree cutoff in the measured raw DP paths. Omitted
+pairs are a subset of graded pairs. Compare omitted/dense as a
+measure of potential pair-work reduction and omitted/graded for
+eligible products. Candidate tail includes seed terms and ignores
+same-index cancellation. Aggregate tail is the computed pre-sweep
+coefficient norm; full roundoff sum is separate. All three are
+upward-rounded diagnostic sums over products, not propagated flow
+errors. Zero aggregate calls count nonzero candidate with a zero
+computed tail, not necessarily exact cancellation. No numerical
+change. Profile-on timings include extra diagnostic work, so use
+profile-off for performance comparisons. Start with one measured
+sample each at orders 5/14 and the graded-series reference on the
+same ROBE25-3 workload.
+
+Complete the common multiplication campaign only if early cutoff
+has an acceptable cancellation/accuracy tradeoff. Then remove
+temporary Function profiling and its Integration callers in a
+coordinated dependency change. Keep the independent exact arithmetic
+regressions. Next prioritize exponential-specific costs, particularly
+defect field composition, reuse across slabs/refinements/attempts,
+and rejected-attempt costs. Compare against GradedTaylorSeriesIntegrator
+on the same revisions and settings, retaining the exponential method's
+advantage in step count and precision. Track total and local time per
+accepted step, rejected attempt counts and costs, and final widths.
+First target total runtime parity, then per-step cost convergence.
+Global remainder propagation is a later precision milestone.

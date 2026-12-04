@@ -458,7 +458,7 @@ void measure(const ValidatedStepIntegratorInterface& solver,
         const std::string& method, const std::string& policy, const State& initial,
         const Options& options, const Bench::Runner& runner,
         Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
-        Bench::Table& multiplication_report) {
+        Bench::Table& multiplication_report, Bench::Table& truncation_report) {
     const std::string label = "ROBE25-"+std::to_string(instance)+"/"+method+"/"+policy;
     State current(initial);
     Result measured;
@@ -520,6 +520,17 @@ void measure(const ValidatedStepIntegratorInterface& solver,
                                 std::to_string(round_index-runner.warmups()+1u),phase,multiplication_stage_name(stage),
                                 std::to_string(record.calls),pairs,scientific(record.seconds())});
                         }
+                        const auto& tail = collection.graded_tail;
+                        truncation_report.add_row({std::to_string(instance),method,policy,
+                            std::to_string(round_index-runner.warmups()+1u),phase,
+                            std::to_string(tail.calls),std::to_string(tail.calls_with_tail),
+                            std::to_string(collection.dense_pairs),std::to_string(tail.total_pairs),
+                            std::to_string(tail.omitted_pairs),std::to_string(tail.seed_tail_terms),
+                            std::to_string(tail.aggregate_tail_terms),
+                            std::to_string(tail.zero_aggregate_nonzero_candidate_calls),
+                            scientific(tail.candidate_tail_upper),
+                            scientific(tail.aggregate_tail_upper),
+                            scientific(tail.full_roundoff_upper)});
                     };
                     report_multiplication("local",local_multiplication);
                     report_multiplication("compose",compose_multiplication);
@@ -565,16 +576,16 @@ void compare(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, unsigned instance,
         const std::string& method, const Options& options, const Bench::Runner& runner,
         Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
-        Bench::Table& multiplication_report) {
+        Bench::Table& multiplication_report, Bench::Table& truncation_report) {
     const auto initial = initial_state();
     if (options.policy != "symbolic") {
-        measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality,profile_report,multiplication_report);
+        measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
     }
     if (options.policy != "interval") {
         const auto symbolic = make_taylor_function_with_remainder(initial,
             SymbolicRemainderPolicy(options.generator_budget));
         measure(solver,field,instance,method,"symbolic/"+std::to_string(options.generator_budget),
-            symbolic,options,runner,timings,quality,profile_report,multiplication_report);
+            symbolic,options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
     }
 }
 
@@ -730,19 +741,23 @@ int main(int argc, const char* argv[]) {
             {"Calls"},{"Seconds"}},style);
         Bench::Table multiplication_report({{"Instance"},{"Method"},{"Policy"},{"Round"},{"Phase"},
             {"Inclusive stage"},{"Calls"},{"Pairs"},{"Seconds"}},style);
+        Bench::Table truncation_report({{"Instance"},{"Method"},{"Policy"},{"Round"},{"Phase"},
+            {"Graded calls"},{"Tail calls"},{"Dense pairs"},{"Graded pairs"},{"Omitted pairs"},
+            {"Seed tail terms"},{"Aggregate tail terms"},{"Zero aggregate calls"},
+            {"Candidate tail sum"},{"Aggregate tail sum"},{"Full roundoff sum"}},style);
         for (unsigned instance: {1u,2u,3u}) {
             if (options.instance != 0u && options.instance != instance) { continue; }
             const auto field = robertson(instance);
             if (options.integrator == "all" || options.integrator == "graded-series") {
-                compare(adapter,field,instance,"graded-series",options,runner,timings,quality,profile_report,multiplication_report);
+                compare(adapter,field,instance,"graded-series",options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-graded") {
                 compare(graded,field,instance,"exponential-graded-"+std::to_string(options.graded_order),
-                    options,runner,timings,quality,profile_report,multiplication_report);
+                    options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-interp") {
                 compare(interpolated,field,instance,"exponential-interp-"+std::to_string(options.interpolation_order),
-                    options,runner,timings,quality,profile_report,multiplication_report);
+                    options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
             }
         }
         timings.print();
@@ -755,6 +770,8 @@ int main(int argc, const char* argv[]) {
         if (options.profile_enabled) {
             LOGGING_PRINTLN("Taylor multiplication profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(multiplication_report.str())
+            LOGGING_PRINTLN("Early degree cutoff diagnostics: dense DP only; upward cumulative sums, not propagated errors")
+            LOGGING_PRINTLN(truncation_report.str())
         }
         return 0;
     } catch (const std::exception& error) {
