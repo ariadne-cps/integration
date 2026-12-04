@@ -544,3 +544,11 @@ motivate independent degree testing before considering general-purpose
 multiplication profiling and early validated truncation in Function.
 No claim that _ifma dominates without direct measurement; early
 truncation may lose cancellation and enlarge remainders.
+
+## 2026-12-04 — MSVC shadowing fix
+
+Parent 24a9038: 16/18 functional jobs passed; Windows x86 and arm
+Debug failed. User-supplied log identifies C4459 at line 581 of
+`test_exponential_series_integrator.cpp` (C2220 with /WX). Rename
+lambda parameter `order` to `selected_defect_order` and its only use.
+No change to tested cases, numerical logic or dependencies.
