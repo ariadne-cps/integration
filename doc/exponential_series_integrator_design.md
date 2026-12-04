@@ -489,3 +489,22 @@ absolute start, contiguous coverage, and analytic point checks.
 The specific failing stack remains unconfirmed. Retest ROBE25 profiling
 and separately the earlier Taylor failure. No numerical optimization,
 dependency changes, local build or apply-format.
+
+## 2026-12-04 — Independent graded candidate selection
+
+Add ExponentialGradedCandidatePolicy, default BASELINE_AND_GRADED.
+For positive graded order, construct the graded forcing directly from
+field, frozen linear part and initial domain, independent of the
+constant reference. A FlowTimeStepException in the baseline attempt
+no longer precludes the graded attempt. GRADED_ONLY omits constant
+forcing and its reference/certificate entirely; order zero still
+selects the constant candidate. Reject GRADED_ONLY with interpolation.
+Interpolation retains its dependency on the preceding reference.
+Each candidate still receives its original independent certificate;
+when both are tried, retain the least maximum-error successful one.
+No change to the defect, norm, error budgets or acceptance criteria.
+Regression compares direct and both on x'=x^2 where the baseline
+certificate fails, checks profile counts and analytic enclosures,
+order zero and invalid policy, and exercises timed fixed parameters.
+The baseline reference construction failure branch is not separately
+exercised by a targeted reproducer yet.

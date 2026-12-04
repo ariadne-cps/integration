@@ -81,6 +81,7 @@ struct Options {
     unsigned samples = 1u;
     unsigned generator_budget = 32u;
     unsigned graded_order = 3u;
+    std::string graded_candidates = "both";
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
     bool profile_enabled = false;
@@ -589,6 +590,14 @@ int main(int argc, const char* argv[]) {
                     if (selected > 8u) { throw std::invalid_argument("Graded residual degree must be in 0..8"); }
                     return [&options,selected] { options.graded_order = selected; };
                 }),
+            make_valued_argument_parser("","graded-candidates","both (default) or graded-only",
+                [&options](const String& value) -> VoidFunction {
+                    const std::string selected(value);
+                    if (selected != "both" && selected != "graded-only") {
+                        throw std::invalid_argument("Graded candidates must be both or graded-only");
+                    }
+                    return [&options,selected] { options.graded_candidates = selected; };
+                }),
             make_valued_argument_parser("","interp-order","Interpolated residual degree 0..8 (default 2)",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -628,7 +637,9 @@ int main(int argc, const char* argv[]) {
         const ExponentialSeriesIntegrator graded{StepMaximumError(tolerance_value),
             SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,
             TemporalOrder(static_cast<DegreeType>(options.graded_order)),0u,
-            ExponentialResidualConstruction::GRADED};
+            ExponentialResidualConstruction::GRADED,
+            options.graded_candidates == "graded-only" ? ExponentialGradedCandidatePolicy::GRADED_ONLY :
+                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED};
         const ExponentialSeriesIntegrator interpolated{StepMaximumError(tolerance_value),
             SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,
             TemporalOrder(static_cast<DegreeType>(options.interpolation_order)),2u,
@@ -646,7 +657,8 @@ int main(int argc, const char* argv[]) {
             " | samples="+std::to_string(options.samples)+
             " | profile="+std::string(options.profile_enabled ? "on" : "off")+
             " | step strategy="+options.step_strategy+
-            " | growth interval="+std::to_string(options.growth_interval));
+            " | growth interval="+std::to_string(options.growth_interval)+
+            " | graded candidates="+options.graded_candidates);
         Bench::Table quality({{"Instance"},{"Method"},{"Policy"},{"Status"},{"Reached T"},{"Steps"},
             {"Patches"},{"Extra retries"},{"Min h"},{"Mean h"},{"Max h"},{"Generators"},
             {"x lower"},{"x upper"},{"y lower"},{"y upper"},{"z lower"},{"z upper"},

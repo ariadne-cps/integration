@@ -40,6 +40,12 @@ enum class ExponentialResidualConstruction {
     GRADED         //!< Use the local graded flow derivative recurrence.
 };
 
+//! \brief Selection of independently constructed graded residual candidates.
+enum class ExponentialGradedCandidatePolicy {
+    BASELINE_AND_GRADED, //!< Try both, retaining the best certified result.
+    GRADED_ONLY         //!< Skip the baseline for positive graded order.
+};
+
 //! \brief Exponential series solver with an independently certified residual.
 //! \details Supports fresh autonomous and explicitly timed single-valued
 //! equations with trajectory-constant parameters. Freeze the
@@ -48,8 +54,9 @@ enum class ExponentialResidualConstruction {
 //! refine the candidate by interpolating the residual along the preceding
 //! exponential reference at dyadic normalized times, or construct the
 //! residual jet using the existing graded Taylor derivative recurrence.
-//! The graded strategy tries one higher-order candidate after the baseline;
-//! refinement_iterations controls interpolation only. The residual order
+//! The graded strategy constructs its higher-order candidate independently;
+//! the baseline is optional and its numerical failure does not prevent
+//! the graded attempt. refinement_iterations controls interpolation only. The residual order
 //! controls the degree of this forcing polynomial, independently of spatial
 //! degree and temporal slab degree. Each candidate is certified separately
 //! using validated per-slab defects and semigroup convolution bounds on a
@@ -89,7 +96,8 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
         MinimumStepSize minimum_step = DEFAULT_MINIMUM_STEP_SIZE,
         TemporalOrder residual_order = TemporalOrder(0u),
         unsigned refinement_iterations = 2u,
-        ExponentialResidualConstruction residual_construction = ExponentialResidualConstruction::INTERPOLATION);
+        ExponentialResidualConstruction residual_construction = ExponentialResidualConstruction::INTERPOLATION,
+        ExponentialGradedCandidatePolicy graded_policy = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
 
     //! \brief Independently certify the requested full autonomous step or throw.
     ValidatedIntegrationStep step(
@@ -126,6 +134,7 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
     TemporalOrder _residual_order;
     unsigned _refinement_iterations;
     ExponentialResidualConstruction _residual_construction;
+    ExponentialGradedCandidatePolicy _graded_policy;
 };
 
 } // namespace Ariadne

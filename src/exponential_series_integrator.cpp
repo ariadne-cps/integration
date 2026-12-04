@@ -423,11 +423,12 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
     StepMaximumError tolerance, SpacialOrder spatial_degree, TemporalOrder slab_degree,
     SizeType maximum_patches, MinimumStepSize minimum_step,
     TemporalOrder residual_order, unsigned refinement_iterations,
-    ExponentialResidualConstruction residual_construction)
+    ExponentialResidualConstruction residual_construction,
+    ExponentialGradedCandidatePolicy graded_policy)
     : _tolerance(tolerance), _spatial_degree(spatial_degree), _slab_degree(slab_degree),
       _maximum_patches(maximum_patches), _minimum_step(minimum_step),
       _residual_order(residual_order), _refinement_iterations(refinement_iterations),
-      _residual_construction(residual_construction) {
+      _residual_construction(residual_construction), _graded_policy(graded_policy) {
     const FloatDP limit(cast_exact(tolerance.value()), dp);
     const FloatDP retry_limit(minimum_step.value(), dp);
     if (!is_finite(limit) || !(limit > FloatDP(0u, dp)) ||
@@ -437,6 +438,10 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
         residual_order.value() > slab_degree.value() || residual_order.value() > 8u ||
         refinement_iterations > 8u ||
         (residual_construction != ExponentialResidualConstruction::INTERPOLATION &&
+         residual_construction != ExponentialResidualConstruction::GRADED) ||
+        (graded_policy != ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED &&
+         graded_policy != ExponentialGradedCandidatePolicy::GRADED_ONLY) ||
+        (graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY &&
          residual_construction != ExponentialResidualConstruction::GRADED) ||
         (residual_order.value() != 0u && refinement_iterations == 0u &&
          residual_construction == ExponentialResidualConstruction::INTERPOLATION)) {
@@ -489,7 +494,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     // discarded as certified errors: the per-slab defect is recomputed
     // against the actual vector field for every selected candidate.
     const Sweeper<FloatDP> spatial_sweeper = GradedSweeper<FloatDP>(dp, _spatial_degree.value());
-    std::vector<P> forcing = [&]() {
+    const auto constant_forcing = [&]() {
         ExponentialProfileTimer timing(ExponentialProfileStage::ConstantForcing);
         const auto spatial_identity = state_identity(argument_domain, n, spatial_sweeper);
         auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper,
@@ -497,7 +502,17 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
         const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
         coefficient.set_properties(reference_sweeper);
         return std::vector<P>{point_polynomial(std::move(coefficient))};
-    }();
+    };
+    const auto graded_forcing = [&]() {
+        ExponentialProfileTimer timing(ExponentialProfileStage::GradedForcing);
+        auto coefficients = graded_flow_residual_coefficients(
+            field, linear, initial, constant_parameters, initial_time, duration,
+            _spatial_degree.value(), _residual_order.value());
+        for (auto& entry: coefficients) {
+            entry = point_polynomial(std::move(entry));
+        }
+        return coefficients;
+    };
     const unsigned forcing_degree = _residual_order.value();
     const bool graded = _residual_construction == ExponentialResidualConstruction::GRADED;
     const unsigned iterations = forcing_degree == 0u ? 0u : (graded ? 1u : _refinement_iterations);
@@ -507,8 +522,16 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     const auto evaluation_degree = static_cast<DegreeType>(
         static_cast<unsigned>(_spatial_degree.value()) + static_cast<unsigned>(_slab_degree.value()));
     std::optional<CertifiedCandidate> best;
-    for (unsigned iteration = 0u; iteration <= iterations; ++iteration) {
+    std::vector<P> forcing;
+    const unsigned first_iteration = graded && forcing_degree != 0u &&
+        _graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY ? 1u : 0u;
+    for (unsigned iteration = first_iteration; iteration <= iterations; ++iteration) {
         try {
+            if (iteration == 0u) {
+                forcing = constant_forcing();
+            } else if (graded) {
+                forcing = graded_forcing();
+            }
             const auto reference = [&]() {
                 ExponentialProfileTimer timing(iteration == 0u ? ExponentialProfileStage::BaselineReference
                                                                : ExponentialProfileStage::RefinedReference);
@@ -537,26 +560,19 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
                     best = std::move(candidate);
                 }
             }
-            if (iteration != iterations) {
-                if (graded) {
-                    ExponentialProfileTimer timing(ExponentialProfileStage::GradedForcing);
-                    auto coefficients = graded_flow_residual_coefficients(
-                        field, linear, initial, constant_parameters, initial_time, duration,
-                        _spatial_degree.value(), _residual_order.value());
-                    for (auto& entry: coefficients) {
-                        entry = point_polynomial(std::move(entry));
-                    }
-                    forcing = std::move(coefficients);
-                } else {
-                    ExponentialProfileTimer timing(ExponentialProfileStage::InterpolatedForcing);
-                    forcing = interpolate_residual(field, linear, argument_domain, reference,
-                                                   spatial_sweeper, forcing_degree, coordinates);
-                }
+            if (iteration != iterations && !graded) {
+                ExponentialProfileTimer timing(ExponentialProfileStage::InterpolatedForcing);
+                forcing = interpolate_residual(field, linear, argument_domain, reference,
+                                               spatial_sweeper, forcing_degree, coordinates);
             }
         } catch (const FlowTimeStepException&) {
-            // A failed numerical refinement must not invalidate an already
-            // independently certified candidate. If the current reference
-            // cannot be built, there is no trajectory to sample further.
+            // Graded coefficients do not depend on the baseline reference.
+            // A numerical failure of that reference must not block their attempt.
+            if (graded && iteration == 0u && iterations != 0u) {
+                continue;
+            }
+            // Interpolation needs the preceding reference. Retain any
+            // independently certified candidate after numerical failure.
             if (!best.has_value()) {
                 throw;
             }
