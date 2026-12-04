@@ -1,5 +1,5 @@
 /***************************************************************************
- *            src/exponential_residual.hpp
+ *            src/state_jacobian_bound.hpp
  *
  *  Copyright  2026  Luca Geretti
  *
@@ -22,19 +22,20 @@
  *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/** @file src/exponential_residual.hpp
- *  @brief Internal validated residual operations shared by exponential solvers.
+/** @file src/state_jacobian_bound.hpp
+ *  @brief Internal validated state-Jacobian bounds for local solvers.
  */
-#ifndef ARIADNE_EXPONENTIAL_RESIDUAL_HPP
-#define ARIADNE_EXPONENTIAL_RESIDUAL_HPP
+#ifndef ARIADNE_STATE_JACOBIAN_BOUND_HPP
+#define ARIADNE_STATE_JACOBIAN_BOUND_HPP
 
 #include <optional>
 
+#include "algebra/matrix.hpp"
 #include "function/function.hpp"
 #include "function/taylor_model.hpp"
 
 namespace Ariadne {
-namespace ExponentialDetail {
+namespace IntegrationDetail {
 
 using BoundsScalar = FloatDPBounds;
 
@@ -45,7 +46,7 @@ inline bool finite_interval(const BoundsScalar& value) {
 }
 
 //! \brief Bound the state-Jacobian discrepancy in the induced infinity norm.
-//! \details The linear part is point-valued. Time and fixed parameter
+//! \details The linear part is point-valued (zero for classical Picard). Time and fixed parameter
 //! columns are deliberately excluded; their values are held constant in
 //! the mean-value argument in the state variables.
 inline std::optional<FloatDP> residual_lipschitz(const ValidatedVectorMultivariateFunction& f,
@@ -75,7 +76,7 @@ inline std::optional<FloatDP> residual_lipschitz(const ValidatedVectorMultivaria
     return largest_row;
 }
 
-} // namespace ExponentialDetail
+} // namespace IntegrationDetail
 } // namespace Ariadne
 
-#endif // ARIADNE_EXPONENTIAL_RESIDUAL_HPP
+#endif // ARIADNE_STATE_JACOBIAN_BOUND_HPP

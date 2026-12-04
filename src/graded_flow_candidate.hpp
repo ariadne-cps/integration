@@ -1,5 +1,5 @@
 /***************************************************************************
- *            src/graded_exponential_candidate.hpp
+ *            src/graded_flow_candidate.hpp
  *
  *  Copyright  2026  Luca Geretti
  *
@@ -22,11 +22,11 @@
  *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/** @file src/graded_exponential_candidate.hpp
+/** @file src/graded_flow_candidate.hpp
  *  @brief Internal graded residual candidate construction.
  */
-#ifndef ARIADNE_GRADED_EXPONENTIAL_CANDIDATE_HPP
-#define ARIADNE_GRADED_EXPONENTIAL_CANDIDATE_HPP
+#ifndef ARIADNE_GRADED_FLOW_CANDIDATE_HPP
+#define ARIADNE_GRADED_FLOW_CANDIDATE_HPP
 
 #include <vector>
 
@@ -40,8 +40,9 @@ namespace Ariadne {
 //! parameter midpoint, with the clock at the initial absolute time.
 //! For temporal degree k, return h^k*k!*[s^k](f(y(s),t0+s,a)-L*y(s)).
 //! These are candidate coefficients only, not a validated residual on
-//! the full time interval. No bounding-box recurrence is performed.
-std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential_residual(
+//! the full time interval. With L=0 the same coefficients construct the
+//! classical Taylor flow candidate. No bounding-box recurrence is performed.
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residual_coefficients(
     const ValidatedVectorMultivariateFunction& field,
     const Matrix<FloatDPBounds>& linear,
     const ExactBoxType& initial,
@@ -53,4 +54,4 @@ std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential
 
 } // namespace Ariadne
 
-#endif // ARIADNE_GRADED_EXPONENTIAL_CANDIDATE_HPP
+#endif // ARIADNE_GRADED_FLOW_CANDIDATE_HPP

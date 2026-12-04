@@ -7,6 +7,7 @@ add_library(INTEGRATION_SRC OBJECT
     symbolic_flow_step.cpp
     affine_exponential_step.cpp
     exponential_series_integrator.cpp
+    posterior_taylor_integrator.cpp
     multifunction_integrator.cpp
     selected_inclusion_integrator.cpp
     inclusion_integrator.cpp

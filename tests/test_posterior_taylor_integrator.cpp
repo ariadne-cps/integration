@@ -1,0 +1,200 @@
+/***************************************************************************
+ *            tests/test_posterior_taylor_integrator.cpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file tests/test_posterior_taylor_integrator.cpp
+ *  @brief Analytic tests of the independent classical posterior backend.
+ */
+
+#include "integration/posterior_taylor_integrator.hpp"
+#include "integration/symbolic_flow_step.hpp"
+#include "function/taylor_function.hpp"
+#include "logging/test_runner.hpp"
+
+#include "ariadne-testing.hpp"
+
+using namespace Ariadne;
+
+namespace {
+
+using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+using X = FloatDPBounds;
+
+//! \brief Evaluate a native local or composed map without discarding dependencies.
+X evaluate_point(const ValidatedVectorMultivariateFunctionPatch& patch, const Vector<X>& input) {
+    const auto* native = dynamic_cast<const P*>(patch.raw_pointer());
+    if (native == nullptr) {
+        throw std::runtime_error("Expected a native posterior Taylor patch");
+    }
+    return (*native)(input)[0u];
+}
+
+//! \brief Analytic enclosures, correction, time layout and failure semantics.
+class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
+  public:
+    using ContextFixture::ContextFixture;
+
+    //! \brief Genuinely nonlinear differential defect, not an affine exact solve.
+    void test_nonlinear() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.25_x);
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-6), SpacialOrder(6u), TemporalOrder(4u));
+        const auto result = solver.step(field, domain, h);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), 1u);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
+        for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            const Vector<X> point(1u, initial);
+            for (const StepSizeType& elapsed: {StepSizeType(0u), StepSizeType(0.125_x), h}) {
+                const X exact = initial/(X(1u, dp)-initial*X(elapsed, dp));
+                const auto sections = result.reach_sections(elapsed);
+                ARIADNE_TESTING_EXPECT_EQUAL(sections.size(), 1u);
+                for (const auto& section: sections) {
+                    const X actual = evaluate_point(section, point);
+                    ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+                }
+            }
+            const X exact = initial/(X(1u, dp)-initial*X(h, dp));
+            const X actual = evaluate_point(result.evolve_model(), point);
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+        }
+        const auto* native = dynamic_cast<const P*>(result.evolve_model().raw_pointer());
+        ARIADNE_TESTING_PROVE(native != nullptr);
+        if (native != nullptr) {
+            ARIADNE_TESTING_PROVE(native->error().raw() > FloatDP(0u, dp));
+            ARIADNE_TESTING_PROVE(native->error().raw() <= (X(1u, dp)/X(1000000u, dp)).upper_raw());
+        }
+    }
+
+    //! \brief Two ordinary timed steps retain the original fixed parameter.
+    void test_timed_continuation() {
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field = {time+parameter};
+        const ExactBoxType initial{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const StepSizeType start(0.5_x);
+        const StepSizeType h(0.125_x);
+        const UpperBoxType bound{{-1, 1}};
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        const auto first = solver.step(ValidatedIntegrationRequest(field, initial, start, h, parameters, bound));
+        const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+        ARIADNE_TESTING_PROVE(second.has_explicit_time());
+        ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == product(initial, parameters));
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index().value(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), start+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start+h+h);
+        for (const X& fixed: {X(0.25_x, dp), X(0.5_x, dp)}) {
+            const Vector<X> point({X(0.125_x, dp), fixed});
+            for (const StepSizeType& elapsed: {h, h+StepSizeType(0.0625_x), h+h}) {
+                const X t(elapsed, dp);
+                const X exact = point[0u]+t*(X(start, dp)+fixed)+sqr(t)/X(2u, dp);
+                const auto sections = second.reach_sections(start+elapsed);
+                ARIADNE_TESTING_EXPECT_EQUAL(sections.size(), 1u);
+                for (const auto& section: sections) {
+                    const X actual = evaluate_point(section, point);
+                    ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+                    ARIADNE_TESTING_PROVE(sub(up, actual.upper_raw(), actual.lower_raw()) <
+                        (X(1u, dp)/X(1000000u, dp)).lower_raw());
+                }
+            }
+            const X t(h+h, dp);
+            const X exact = point[0u]+t*(X(start, dp)+fixed)+sqr(t)/X(2u, dp);
+            const X actual = evaluate_point(second.evolve_model(), point);
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+        }
+    }
+
+    //! \brief The same solver can propagate a nonzero carried symbolic remainder.
+    void test_symbolic_continuation() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ExactBoxType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const P coordinates = P::identity(domain, sweeper);
+        const FloatDP nil(0u, dp);
+        const FloatDP radius(0.015625_x, dp);
+        const SymbolicTaylorState initial(P({coordinates[0u]}),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, nil), Matrix<FloatDP>(1u, 1u, radius),
+                Vector<FloatDP>(1u, nil)), SymbolicRemainderPolicy(32u));
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field = {time+parameter};
+        const StepSizeType start(0.5_x);
+        const StepSizeType h(0.125_x);
+        const UpperBoxType bound{{-1, 1}};
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        const ValidatedStepIntegratorInterface& common = solver;
+        const auto first = symbolic_flow_step(common, field, initial, start, h, parameters, bound);
+        const auto second = symbolic_flow_step(common, field, first.evolve_model(), first.final_time(), h, parameters, bound);
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
+        ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), StepSizeType(0.75_x));
+        const auto low = second.evolve_model()(Vector<X>({X(0u, dp), X(0.25_x, dp)}));
+        const auto high = second.evolve_model()(Vector<X>({X(0u, dp), X(0.5_x, dp)}));
+        ARIADNE_TESTING_PROVE(low[0u].lower_raw() <= FloatDP(0.203125_x, dp));
+        ARIADNE_TESTING_PROVE(low[0u].upper_raw() >= FloatDP(0.234375_x, dp));
+        ARIADNE_TESTING_PROVE(high[0u].lower_raw() <= FloatDP(0.265625_x, dp));
+        ARIADNE_TESTING_PROVE(high[0u].upper_raw() >= FloatDP(0.296875_x, dp));
+        ARIADNE_TESTING_PROVE(low[0u].upper_raw() < high[0u].lower_raw());
+        const auto support = second.evolve_model().symbolic_remainder().support(Vector<FloatDP>(1u, FloatDP(1u, dp)));
+        ARIADNE_TESTING_PROVE(support.raw() >= radius);
+        ARIADNE_TESTING_PROVE(support.raw() < FloatDP(0.03125_x, dp));
+    }
+
+    //! \brief Reject a step past blowup and reduce an adaptive maximum step.
+    void test_rejection_and_retry() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType initial{{1, 1.125_x}};
+        const StepSizeType h(2u);
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-5));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(field, initial, h));
+        const auto result = solver.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+        ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
+        ARIADNE_TESTING_PROVE(result.time_step() < StepSizeType(0.5_x));
+        const X x0(1.125_x, dp);
+        const X exact = x0/(X(1u, dp)-x0*X(result.time_step(), dp));
+        const X actual = evaluate_point(result.evolve_model(), Vector<X>(1u, x0));
+        ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+        ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+        ARIADNE_TESTING_EXPECT_EXCEPTION(solver.step(field, initial, StepSizeType(0u)));
+    }
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    ARIADNE_TESTING_SUITE("test_posterior_taylor_integrator");
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_nonlinear);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_timed_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_symbolic_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_rejection_and_retry);
+    return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
+}
