@@ -25,6 +25,7 @@
  *  @brief Compare local validation strategies and independent remainder propagation.
  */
 
+#include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -496,6 +497,7 @@ struct TrajectorySelection {
     std::string sweep = "all";
     unsigned max_steps = 256u;
     unsigned step_denominator = 0u;
+    unsigned progress_level = 0u;
     bool specified = false;
 
     bool accepts(Method method) const {
@@ -581,6 +583,18 @@ List<ArgumentParser> trajectory_selection_parsers(TrajectorySelection& selection
                     selection.specified = true;
                 };
             }),
+        make_valued_argument_parser("", "progress",
+            "Benchmark-only stderr progress: 0=off, 1=checkpoints, 2=every step (default 0)",
+            [&selection](const String& value) -> VoidFunction {
+                const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                if (selected > 2u) {
+                    throw std::invalid_argument("Trajectory progress must be 0, 1 or 2");
+                }
+                return [&selection,selected] {
+                    selection.progress_level = selected;
+                    selection.specified = true;
+                };
+            }),
         make_valued_argument_parser("", "step-denominator",
             "Select a dyadic h=1/N from the chosen sweep",
             [&selection](const String& value) -> VoidFunction {
@@ -594,6 +608,19 @@ List<ArgumentParser> trajectory_selection_parsers(TrajectorySelection& selection
                 };
             })
     };
+}
+
+//! \brief Write only benchmark progress, independently of library logging.
+//! \details The callback is evaluated only when enabled. Standard error
+//! is flushed so a diagnostic run can identify the currently active stage
+//! without mixing progress with the result tables. No library verbosity
+//! is raised and no numerical object is formatted by this channel.
+template<class Emit>
+void trajectory_progress(unsigned progress_level, unsigned required_level, Emit emit) {
+    if (progress_level >= required_level) {
+        emit(std::cerr);
+        std::cerr << std::endl;
+    }
 }
 
 //! \brief Log powers of two plus the final requested step.
@@ -615,13 +642,15 @@ template<class State, class Observer>
 TrajectoryResult run_trajectory(const Solvers& solvers, const Workload& problem,
         Method method, const StepSizeType& h, unsigned steps,
         const std::optional<ValidatedIntegrationStep>& shared, State& current,
-        const std::string& diagnostic_label, Observer observe) {
+        const std::string& diagnostic_label, unsigned progress_level, Observer observe) {
     TrajectoryResult result{{},"ok"};
     result.prefixes.reserve(steps);
     TrajectoryCosts cumulative;
     StepSizeType start(0u);
     for (unsigned k = 0u; k != steps; ++k) {
-        LOGGING_PRINTLN_AT(5, diagnostic_label << " step " << k+1u << '/' << steps << " local preparation started")
+        trajectory_progress(progress_level, 2u, [&](std::ostream& progress_stream) {
+            progress_stream << diagnostic_label << " step " << k+1u << '/' << steps << " local preparation started";
+        });
         std::optional<ValidatedIntegrationStep> local;
         if (shared.has_value()) {
             local.emplace(at_time(shared.value(), start));
@@ -637,12 +666,16 @@ TrajectoryResult run_trajectory(const Solvers& solvers, const Workload& problem,
             });
             if (local_status != "ok") {
                 result.status = "local-"+local_status;
-                LOGGING_PRINTLN_AT(3, diagnostic_label << " step " << k+1u << '/' << steps << " rejected: " << result.status)
+                trajectory_progress(progress_level, 1u, [&](std::ostream& progress_stream) {
+                    progress_stream << diagnostic_label << " step " << k+1u << '/' << steps << " rejected: " << result.status;
+                });
                 break;
             }
         }
-        LOGGING_PRINTLN_AT(5, diagnostic_label << " step " << k+1u << '/' << steps
-            << " composition started, local patches=" << local.value().reach_models().size())
+        trajectory_progress(progress_level, 2u, [&](std::ostream& progress_stream) {
+            progress_stream << diagnostic_label << " step " << k+1u << '/' << steps
+            << " composition started, local patches=" << local.value().reach_models().size();
+        });
         const auto composition_status = numerical_status([&] {
             cumulative.composition_ns += Bench::measure_ns([&] {
                 if (not definitely(subset(carried_domain(current), local.value().evolve_model().domain()))) {
@@ -654,18 +687,24 @@ TrajectoryResult run_trajectory(const Solvers& solvers, const Workload& problem,
         });
         if (composition_status != "ok") {
             result.status = "compose-"+composition_status;
-            LOGGING_PRINTLN_AT(3, diagnostic_label << " step " << k+1u << '/' << steps << " rejected: " << result.status)
+            trajectory_progress(progress_level, 1u, [&](std::ostream& progress_stream) {
+                progress_stream << diagnostic_label << " step " << k+1u << '/' << steps << " rejected: " << result.status;
+            });
             break;
         }
         start += h;
         result.prefixes.push_back(cumulative);
         if (trajectory_checkpoint(k+1u,steps)) {
-            LOGGING_PRINTLN_AT(3, diagnostic_label << " checkpoint " << k+1u << '/' << steps
+            trajectory_progress(progress_level, 1u, [&](std::ostream& progress_stream) {
+                progress_stream << diagnostic_label << " checkpoint " << k+1u << '/' << steps
                 << " local_ms=" << cumulative.local_ns/1e6 << " compose_ms=" << cumulative.composition_ns/1e6
-                << " local_patches=" << local.value().reach_models().size())
+                << " local_patches=" << local.value().reach_models().size();
+            });
         }
         observe(k+1u,start,current,local.value().reach_models().size());
-        LOGGING_PRINTLN_AT(5, diagnostic_label << " step " << k+1u << '/' << steps << " completed")
+        trajectory_progress(progress_level, 2u, [&](std::ostream& progress_stream) {
+            progress_stream << diagnostic_label << " step " << k+1u << '/' << steps << " completed";
+        });
     }
     return result;
 }
@@ -713,8 +752,8 @@ template<class State>
 void measure_trajectory(const Solvers& solvers, const Workload& problem, Method method,
         const StepSizeType& h, unsigned requested, bool fixed_horizon, bool all_steps,
         const std::optional<ValidatedIntegrationStep>& shared, const State& initial,
-        const std::string& policy, unsigned sample_count, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& failures) {
+        const std::string& policy, unsigned sample_count, unsigned progress_level,
+        const Bench::Runner& runner, Bench::Report& timings, Bench::Table& quality, Bench::Table& failures) {
     const std::string sweep = fixed_horizon ? "fixed-T" : "fixed-h";
     const std::string rate = std::to_string(problem.rate);
     const std::string step_label = duration_label(h);
@@ -728,10 +767,16 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
     std::vector<PrefixSamples> prefix_samples(requested);
     unsigned round_index = 0u;
     (void)runner.run(label,sample_count,
-        [&] { current = initial; },
+        [&] {
+            current = initial;
+            trajectory_progress(progress_level, 1u, [&](std::ostream& progress_stream) {
+                progress_stream << label << " round " << round_index+1u
+                    << (round_index < runner.warmups() ? " warmup" : " measured") << " started";
+            });
+        },
         [&] {
             measured = run_trajectory(solvers,problem,method,h,requested,shared,current,
-                label+" measured/warmup round "+std::to_string(round_index+1u),
+                label+" measured/warmup round "+std::to_string(round_index+1u), progress_level,
                 [](unsigned, const StepSizeType&, const State&, SizeType) {});
         },
         [&] {
@@ -758,6 +803,10 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
             if (prefix_count != 0u) {
                 verify_prefix(problem,initial,current,elapsed);
             }
+            trajectory_progress(progress_level, 1u, [&](std::ostream& progress_stream) {
+                progress_stream << label << " round " << round_index+1u
+                    << " completed, prefixes=" << prefix_count << " status=" << measured.status;
+            });
             ++round_index;
         });
     const auto number_completed = completed.value();
@@ -766,11 +815,15 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
             std::to_string(number_completed),termination});
     }
     current = initial;
-    LOGGING_PRINTLN_AT(3, label << " quality replay started")
+    trajectory_progress(progress_level, 1u, [&](std::ostream& progress_stream) {
+        progress_stream << label << " quality replay started";
+    });
     const auto replay = run_trajectory(solvers,problem,method,h,requested,shared,current,
-        label+" replay",
+        label+" replay", progress_level,
         [&](unsigned k, const StepSizeType& elapsed, const State& state, SizeType patches) {
-            LOGGING_PRINTLN_AT(5, label << " replay verification step " << k << " started")
+            trajectory_progress(progress_level, 2u, [&](std::ostream& progress_stream) {
+                progress_stream << label << " replay verification step " << k << " started";
+            });
             verify_prefix(problem,initial,state,elapsed);
             if (!report_prefix(k,requested,all_steps,fixed_horizon) &&
                 static_cast<SizeType>(k) != number_completed) {
@@ -804,8 +857,10 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
                 scaled(remainder_support(state,diagonal)),scaled(remainder_support(state,antidiagonal)),
                 scaled(max_width(state(sample_point()))),scaled(max_width(range_values))});
         });
-    LOGGING_PRINTLN_AT(3, label << " quality replay completed, prefixes=" << replay.prefixes.size()
-        << " status=" << replay.status)
+    trajectory_progress(progress_level, 1u, [&](std::ostream& progress_stream) {
+        progress_stream << label << " quality replay completed, prefixes=" << replay.prefixes.size()
+            << " status=" << replay.status;
+    });
     if (replay.prefixes.size() != number_completed || replay.status != termination) {
         throw std::runtime_error("Untimed trajectory replay changed termination");
     }
@@ -820,21 +875,29 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
     const std::string configuration_label = std::string(fixed_horizon ? "fixed-T" : "fixed-h")
         +"/"+std::to_string(problem.rate)+"/"+duration_label(h)+"/"
         +std::to_string(requested)+"/"+method_name(method);
-    LOGGING_PRINTLN_AT(3, configuration_label << " configuration started")
+    trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
+        progress_stream << configuration_label << " configuration started";
+    });
     std::optional<ValidatedIntegrationStep> shared;
     if (!fresh_maps) {
-        LOGGING_PRINTLN_AT(3, configuration_label << " shared local certification started")
+        trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
+            progress_stream << configuration_label << " shared local certification started";
+        });
         const auto status = numerical_status([&] {
             const double preparation_ns = Bench::measure_ns([&] {
                 shared.emplace(local_step(solvers,method,problem,h));
                 verify_local(problem,h,shared.value());
             });
-            LOGGING_PRINTLN_AT(3, configuration_label << " shared local certification completed, ms="
-                << preparation_ns/1e6 << " patches=" << shared.value().reach_models().size())
+            trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
+                progress_stream << configuration_label << " shared local certification completed, ms="
+                << preparation_ns/1e6 << " patches=" << shared.value().reach_models().size();
+            });
             (void)preparation_ns;
         });
         if (status != "ok") {
-            LOGGING_PRINTLN_AT(3, configuration_label << " shared local certification rejected: " << status)
+            trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
+                progress_stream << configuration_label << " shared local certification rejected: " << status;
+            });
             for (const std::string policy: {"interval","symbolic/32"}) {
                 if (!selection.accepts_policy(policy)) { continue; }
                 failures.add_row({fixed_horizon ? "fixed-T" : "fixed-h",std::to_string(problem.rate),
@@ -847,14 +910,16 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
     const P initial = P::identity(original,GradedSweeper<FloatDP>(dp,6u));
     if (selection.accepts_policy("interval")) {
         measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
-            initial,"interval",sample_count,runner,timings,quality,failures);
+            initial,"interval",sample_count,selection.progress_level,runner,timings,quality,failures);
     }
     if (selection.accepts_policy("symbolic/32")) {
         const auto symbolic = make_taylor_function_with_remainder(initial,SymbolicRemainderPolicy(32u));
         measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
-            symbolic,"symbolic/32",sample_count,runner,timings,quality,failures);
+            symbolic,"symbolic/32",sample_count,selection.progress_level,runner,timings,quality,failures);
     }
-    LOGGING_PRINTLN_AT(3, configuration_label << " configuration completed")
+    trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
+        progress_stream << configuration_label << " configuration completed";
+    });
 }
 
 //! \brief Independent fixed-step and fixed-horizon sweeps, up to 256 steps.
