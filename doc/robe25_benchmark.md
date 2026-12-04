@@ -167,3 +167,36 @@ absolute start, contiguous coverage, and analytic point checks.
 The specific failing stack remains unconfirmed. Retest ROBE25 profiling
 and separately the earlier Taylor failure. No numerical optimization,
 dependency changes, local build or apply-format.
+
+## 2026-12-04 — History-based maximum step proposals
+
+Parent f1632b2 passed all 18 functional CI checks. The user repeated
+ROBE25-3 graded exponential, interval policy, T=1/1024, cap=1/32,
+with profiling enabled. All 37 steps completed, including an exact
+tiny final remainder (3.38813e-21); mass width 4.437477e-9, maximum
+coordinate width 2.504225e-9. Local time 3.736003 s, composition
+0.047343 s. 37 successful attempts took 0.538480 s; 151 rejected
+attempts took 3.196351 s (85.6% of attempt time). Polynomial defect
+evaluation took 2.822249 s (508 calls), reference construction
+0.651771 s, graded forcing 0.223572 s, matrix phi 0.025741 s (nested
+in reference time). Baseline certification succeeded once in 188
+calls, refined certification succeeded 37 times. No extra accepted
+steps came from the baseline. This is one sample in the initial
+transient, not a long-horizon conclusion.
+
+Introduce reusable caller-owned AdaptiveStepProposal and select it in
+ROBE25 by default (--step-strategy history). Initially propose the
+hard cap; retain the actual accepted duration after shortening;
+double after four consecutive full dispatched proposals, capped by
+the original maximum and exact remaining time. --growth-interval N
+changes this heuristic (positive integer, default 4). The caller
+still rounds the cap down to DP before dispatch and updates history
+only after successful composition. Exact clock, horizon, local error
+limit, original state parameterization, and solver certification are
+unchanged. Reset controller per trajectory/round; apply to either
+solver and remainder policy. --step-strategy maximum reproduces the
+previous proposal strategy; report strategy and growth interval in
+the header and dispatched proposal in progress. Test shortened steps,
+growth/reset, exact residual cap, invalid observations, and fresh
+controller isolation. Compare history against maximum using identical
+short-horizon settings and profiling before the next optimization.

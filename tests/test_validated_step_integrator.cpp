@@ -34,6 +34,7 @@
 #include "logging/test_runner.hpp"
 
 #include "ariadne-integration.hpp"
+#include "integration/adaptive_step_proposal.hpp"
 #include "ariadne-testing.hpp"
 
 using namespace Ariadne;
@@ -82,6 +83,36 @@ class ControlledStepIntegrator : public TaylorPicardIntegrator {
 class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
+
+    //! \brief Retain shortened steps, grow after success, and respect exact caps.
+    Void test_adaptive_step_proposal() {
+        const StepSizeType cap(1u), remaining(2u), small(0.125_x);
+        AdaptiveStepProposal history(cap,4u);
+        ARIADNE_TESTING_EXPECT_EQUAL(history.propose(remaining),cap);
+        history.accept(cap,small);
+        ARIADNE_TESTING_EXPECT_EQUAL(history.propose(remaining),small);
+        for (unsigned i = 0u; i != 3u; ++i) {
+            history.accept(small,small);
+            ARIADNE_TESTING_EXPECT_EQUAL(history.propose(remaining),small);
+        }
+        history.accept(small,small);
+        const StepSizeType larger(0.25_x);
+        ARIADNE_TESTING_EXPECT_EQUAL(history.propose(remaining),larger);
+        history.accept(larger,small);
+        history.accept(small,small);
+        ARIADNE_TESTING_EXPECT_EQUAL(history.propose(remaining),small);
+        const StepSizeType tail = StepSizeType(1,70u);
+        ARIADNE_TESTING_EXPECT_EQUAL(history.propose(tail),tail);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,history.accept(small,larger));
+        ARIADNE_TESTING_EXPECT_EQUAL(history.propose(remaining),small);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,history.accept(larger,small));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,history.propose(StepSizeType(0u)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,AdaptiveStepProposal(cap,0u));
+        AdaptiveStepProposal fresh(cap,1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(fresh.propose(remaining),cap);
+        fresh.accept(cap,cap);
+        ARIADNE_TESTING_EXPECT_EQUAL(fresh.propose(remaining),cap);
+    }
 
     Void test_maximum_duration_and_correlated_continuation() {
         const ValidatedVectorMultivariateFunction field = {ValidatedScalarMultivariateFunction::constant(1u, 1)};
@@ -1014,6 +1045,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_validated_step_integrator");
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_step_proposal);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);

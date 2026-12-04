@@ -332,3 +332,14 @@ add contextual unexpected-local-exception diagnostics. This addresses
 a verified representability risk, not a proven diagnosis of the specific
 Taylor failure. See robe25_benchmark.md and exponential_series_integrator_design.md.
 No dependencies, downstream solver changes, local build or apply-format.
+
+## 2026-12-04 — Adaptive proposal experiment
+
+ROBE25-3 at T=1/1024 completed after the slab fix. 151 of 188 local
+exponential attempts failed, accounting for 3.196351 of 3.734831
+attempt seconds. Polynomial defect evaluation dominated (2.822249 s);
+phi functions cost 0.025741 s. Prioritize a history-based proposal
+controller before early rejection, independent graded candidate
+selection, defect optimization and alternative norms. See
+robe25_benchmark.md. No changes to the numerical certificate, solver
+internals, dependencies or Evolution; no local build or apply-format.
