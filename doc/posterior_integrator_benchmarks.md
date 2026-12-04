@@ -80,3 +80,16 @@ This should remain solver-neutral, including an eventual exponential
 integral operator. No local compilation, run or performance result
 is available yet. Functional CI and native benchmark output are required
 before drawing conclusions. No apply-format or Evolution changes.
+
+## 2026-12-04 — MSVC Release shadowing correction
+
+The supplied MSVC 14.52 Release diagnostic for fe40d91 reports C4459
+at benchmark_posterior_integrators.cpp:154, promoted to C2220 by /WX.
+The local FloatDPBounds two in the independent analytic reference
+function hides Ariadne::two from numeric/twoexp.hpp. Rename it to
+two_bounds and update its four uses; the interval type, value and
+reference expressions remain identical. No solver, benchmark settings,
+checks, tolerances, compiler flags, dependencies or Evolution changes.
+The parent CI finished with 16/18 successful checks and two failed
+MSVC Release jobs; only the supplied diagnostic was inspected.
+New CI remains pending. No local build or apply-format.
