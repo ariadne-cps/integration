@@ -87,6 +87,7 @@ struct Options {
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
     bool profile_enabled = false;
+    bool early_truncation = false;
     std::string step_strategy = "history";
     unsigned growth_interval = 4u;
 };
@@ -478,6 +479,7 @@ void measure(const ValidatedStepIntegratorInterface& solver,
             }
         },
         [&] {
+            const ScopedTaylorEarlyTruncation early_scope(options.early_truncation);
             const ScopedExponentialIntegrationProfile profile_scope(options.profile_enabled ? &profile_collection : nullptr);
             measured = run_trajectory(solver,field,options,current,label,
                 options.profile_enabled ? &local_multiplication : nullptr,
@@ -530,7 +532,9 @@ void measure(const ValidatedStepIntegratorInterface& solver,
                             std::to_string(tail.zero_aggregate_nonzero_candidate_calls),
                             scientific(tail.candidate_tail_upper),
                             scientific(tail.aggregate_tail_upper),
-                            scientific(tail.full_roundoff_upper)});
+                            scientific(tail.full_roundoff_upper),
+                            std::to_string(collection.early_calls),
+                            std::to_string(collection.early_omitted_pairs)});
                     };
                     report_multiplication("local",local_multiplication);
                     report_multiplication("compose",compose_multiplication);
@@ -695,6 +699,12 @@ int main(int argc, const char* argv[]) {
                     if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
                     return [&options,selected] { options.profile_enabled = selected == 1u; };
                 }),
+            make_valued_argument_parser("","early-truncation","Experimental validated degree cutoff 0=off, 1=on",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected > 1u) { throw std::invalid_argument("Early truncation must be 0 or 1"); }
+                    return [&options,selected] { options.early_truncation = selected == 1u; };
+                }),
             make_valued_argument_parser("","progress","Benchmark progress 0=off, 1=checkpoints, 2=every step",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -728,6 +738,7 @@ int main(int argc, const char* argv[]) {
             " | symbolic budget="+std::to_string(options.generator_budget)+
             " | samples="+std::to_string(options.samples)+
             " | profile="+std::string(options.profile_enabled ? "on" : "off")+
+            " | early truncation="+std::string(options.early_truncation ? "on" : "off")+
             " | step strategy="+options.step_strategy+
             " | growth interval="+std::to_string(options.growth_interval)+
             " | graded candidates="+options.graded_candidates+
@@ -744,7 +755,8 @@ int main(int argc, const char* argv[]) {
         Bench::Table truncation_report({{"Instance"},{"Method"},{"Policy"},{"Round"},{"Phase"},
             {"Graded calls"},{"Tail calls"},{"Dense pairs"},{"Graded pairs"},{"Omitted pairs"},
             {"Seed tail terms"},{"Aggregate tail terms"},{"Zero aggregate calls"},
-            {"Candidate tail sum"},{"Aggregate tail sum"},{"Full roundoff sum"}},style);
+            {"Candidate tail sum"},{"Aggregate tail sum"},{"Full roundoff sum"},
+            {"Early calls"},{"Early omitted pairs"}},style);
         for (unsigned instance: {1u,2u,3u}) {
             if (options.instance != 0u && options.instance != instance) { continue; }
             const auto field = robertson(instance);
@@ -770,7 +782,8 @@ int main(int argc, const char* argv[]) {
         if (options.profile_enabled) {
             LOGGING_PRINTLN("Taylor multiplication profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(multiplication_report.str())
-            LOGGING_PRINTLN("Early degree cutoff diagnostics: dense DP only; upward cumulative sums, not propagated errors")
+            LOGGING_PRINTLN("Early degree cutoff diagnostics: dense DP only; full-convolution tail statistics exclude active early products")
+            LOGGING_PRINTLN("Tail sums are upward cumulative sums, not propagated errors; Early omitted pairs counts actual skipped pairs")
             LOGGING_PRINTLN(truncation_report.str())
         }
         return 0;
