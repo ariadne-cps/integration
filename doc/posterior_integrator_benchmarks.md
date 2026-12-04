@@ -161,3 +161,24 @@ compiler diagnostic was supplied. No compiler flag, solver, dependency
 or Evolution changes. No local build or apply-format. The prepared
 trajectory-selection diagnostic tree remains separate and unpublished
 until functional CI is green again.
+
+## 2026-12-04 — Diagnostic trajectory selection
+
+User reports slow long-horizon execution even with shared maps and three
+samples. This does not isolate a particular solver or stage. Add
+combinable --integrator (the six exact row names or all), --rate (16,
+128, all), --policy (interval, symbolic or all), --sweep (fixed-h,
+fixed-T or all), --max-steps (1..256), and --step-denominator N (h=1/N
+from the selected dyadic grid). Defaults preserve the complete matrix;
+fixed-T retains its constant horizon while the cap restricts the powers
+of two. An empty selection is an error. Shared map preparation and
+quality replay are explicitly logged at verbosity 3 with cumulative
+checkpoint stage costs. Verbosity 5 also logs each step's preparation,
+composition and replay verification. Use immediate logging for diagnosis;
+logging is outside the stage timers, but can perturb runtime and should
+be disabled for final measurements. No solver changes or skipped
+verification. Rebase the prepared change on 1ed9024, retaining its prefix_count
+shadowing correction. At user request, publish before the parent's
+full CI completes to enable diagnosis on macOS. At inspection the
+parent had 12 successful checks and 6 in progress, no failures.
+The new change has not been compiled or run locally.

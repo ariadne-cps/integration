@@ -488,6 +488,120 @@ struct TrajectoryResult {
     std::string status;
 };
 
+//! \brief Selection of the long-horizon matrix; defaults preserve the full sweep.
+struct TrajectorySelection {
+    std::string integrator = "all";
+    unsigned selected_rate = 0u;
+    std::string policy = "all";
+    std::string sweep = "all";
+    unsigned max_steps = 256u;
+    unsigned step_denominator = 0u;
+    bool specified = false;
+
+    bool accepts(Method method) const {
+        return integrator == "all" || integrator == method_name(method);
+    }
+    bool accepts_rate(unsigned candidate_rate) const {
+        return selected_rate == 0u || selected_rate == candidate_rate;
+    }
+    bool accepts_policy(const std::string& candidate_policy) const {
+        return policy == "all" || policy == candidate_policy;
+    }
+    bool accepts_sweep(bool fixed_horizon) const {
+        return sweep == "all" || sweep == (fixed_horizon ? "fixed-T" : "fixed-h");
+    }
+    bool accepts_step(unsigned denominator) const {
+        return step_denominator == 0u || step_denominator == denominator;
+    }
+};
+
+//! \brief Validate diagnostic selector values during command-line acquisition.
+List<ArgumentParser> trajectory_selection_parsers(TrajectorySelection& selection) {
+    return {
+        make_valued_argument_parser("", "integrator",
+            "Choose a solver name or all",
+            [&selection](const String& value) -> VoidFunction {
+                const std::string selected(value);
+                bool valid = selected == "all";
+                for (Method method: methods) {
+                    if (selected == method_name(method)) { valid = true; }
+                }
+                if (!valid) { throw std::invalid_argument("Unknown trajectory integrator: "+selected); }
+                return [&selection,selected] {
+                    selection.integrator = selected;
+                    selection.specified = true;
+                };
+            }),
+        make_valued_argument_parser("", "rate",
+            "Choose lambda=16,128 or all",
+            [&selection](const String& value) -> VoidFunction {
+                const unsigned selected = value == "all" ? 0u : Bench::parse_unsigned<unsigned>(value);
+                if (selected != 16u && selected != 128u && value != "all") {
+                    throw std::invalid_argument("Trajectory rate must be 16, 128 or all");
+                }
+                return [&selection,selected] {
+                    selection.selected_rate = selected;
+                    selection.specified = true;
+                };
+            }),
+        make_valued_argument_parser("", "policy",
+            "Choose interval, symbolic (32 generators), or all",
+            [&selection](const String& value) -> VoidFunction {
+                std::string selected(value);
+                if (selected == "symbolic") { selected = "symbolic/32"; }
+                if (selected != "all" && selected != "interval" && selected != "symbolic/32") {
+                    throw std::invalid_argument("Unknown trajectory policy: "+selected);
+                }
+                return [&selection,selected] {
+                    selection.policy = selected;
+                    selection.specified = true;
+                };
+            }),
+        make_valued_argument_parser("", "sweep",
+            "Choose fixed-h, fixed-T or all",
+            [&selection](const String& value) -> VoidFunction {
+                const std::string selected(value);
+                if (selected != "all" && selected != "fixed-h" && selected != "fixed-T") {
+                    throw std::invalid_argument("Unknown trajectory sweep: "+selected);
+                }
+                return [&selection,selected] {
+                    selection.sweep = selected;
+                    selection.specified = true;
+                };
+            }),
+        make_valued_argument_parser("", "max-steps",
+            "Maximum requested trajectory length, 1..256 (default 256)",
+            [&selection](const String& value) -> VoidFunction {
+                const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                if (selected == 0u || selected > 256u) {
+                    throw std::invalid_argument("Trajectory max-steps must be in 1..256");
+                }
+                return [&selection,selected] {
+                    selection.max_steps = selected;
+                    selection.specified = true;
+                };
+            }),
+        make_valued_argument_parser("", "step-denominator",
+            "Select a dyadic h=1/N from the chosen sweep",
+            [&selection](const String& value) -> VoidFunction {
+                const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                if (selected == 0u) {
+                    throw std::invalid_argument("Trajectory step denominator must be positive");
+                }
+                return [&selection,selected] {
+                    selection.step_denominator = selected;
+                    selection.specified = true;
+                };
+            })
+    };
+}
+
+//! \brief Log powers of two plus the final requested step.
+bool trajectory_checkpoint(unsigned completed_steps, unsigned requested_steps) {
+    return completed_steps == requested_steps ||
+        (completed_steps != 0u && (completed_steps & (completed_steps-1u)) == 0u);
+}
+
 //! \brief Construct and propagate a prescribed sequence without restart.
 //! \details In shared mode the one physical certificate is identical for
 //! both policies. In fresh mode the solver sees the actual carried convex
@@ -501,12 +615,13 @@ template<class State, class Observer>
 TrajectoryResult run_trajectory(const Solvers& solvers, const Workload& problem,
         Method method, const StepSizeType& h, unsigned steps,
         const std::optional<ValidatedIntegrationStep>& shared, State& current,
-        Observer observe) {
+        const std::string& diagnostic_label, Observer observe) {
     TrajectoryResult result{{},"ok"};
     result.prefixes.reserve(steps);
     TrajectoryCosts cumulative;
     StepSizeType start(0u);
     for (unsigned k = 0u; k != steps; ++k) {
+        LOGGING_PRINTLN_AT(5, diagnostic_label << " step " << k+1u << '/' << steps << " local preparation started")
         std::optional<ValidatedIntegrationStep> local;
         if (shared.has_value()) {
             local.emplace(at_time(shared.value(), start));
@@ -522,9 +637,12 @@ TrajectoryResult run_trajectory(const Solvers& solvers, const Workload& problem,
             });
             if (local_status != "ok") {
                 result.status = "local-"+local_status;
+                LOGGING_PRINTLN_AT(3, diagnostic_label << " step " << k+1u << '/' << steps << " rejected: " << result.status)
                 break;
             }
         }
+        LOGGING_PRINTLN_AT(5, diagnostic_label << " step " << k+1u << '/' << steps
+            << " composition started, local patches=" << local.value().reach_models().size())
         const auto composition_status = numerical_status([&] {
             cumulative.composition_ns += Bench::measure_ns([&] {
                 if (not definitely(subset(carried_domain(current), local.value().evolve_model().domain()))) {
@@ -536,11 +654,18 @@ TrajectoryResult run_trajectory(const Solvers& solvers, const Workload& problem,
         });
         if (composition_status != "ok") {
             result.status = "compose-"+composition_status;
+            LOGGING_PRINTLN_AT(3, diagnostic_label << " step " << k+1u << '/' << steps << " rejected: " << result.status)
             break;
         }
         start += h;
         result.prefixes.push_back(cumulative);
+        if (trajectory_checkpoint(k+1u,steps)) {
+            LOGGING_PRINTLN_AT(3, diagnostic_label << " checkpoint " << k+1u << '/' << steps
+                << " local_ms=" << cumulative.local_ns/1e6 << " compose_ms=" << cumulative.composition_ns/1e6
+                << " local_patches=" << local.value().reach_models().size())
+        }
         observe(k+1u,start,current,local.value().reach_models().size());
+        LOGGING_PRINTLN_AT(5, diagnostic_label << " step " << k+1u << '/' << steps << " completed")
     }
     return result;
 }
@@ -606,6 +731,7 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
         [&] { current = initial; },
         [&] {
             measured = run_trajectory(solvers,problem,method,h,requested,shared,current,
+                label+" measured/warmup round "+std::to_string(round_index+1u),
                 [](unsigned, const StepSizeType&, const State&, SizeType) {});
         },
         [&] {
@@ -640,8 +766,11 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
             std::to_string(number_completed),termination});
     }
     current = initial;
+    LOGGING_PRINTLN_AT(3, label << " quality replay started")
     const auto replay = run_trajectory(solvers,problem,method,h,requested,shared,current,
+        label+" replay",
         [&](unsigned k, const StepSizeType& elapsed, const State& state, SizeType patches) {
+            LOGGING_PRINTLN_AT(5, label << " replay verification step " << k << " started")
             verify_prefix(problem,initial,state,elapsed);
             if (!report_prefix(k,requested,all_steps,fixed_horizon) &&
                 static_cast<SizeType>(k) != number_completed) {
@@ -675,6 +804,8 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
                 scaled(remainder_support(state,diagonal)),scaled(remainder_support(state,antidiagonal)),
                 scaled(max_width(state(sample_point()))),scaled(max_width(range_values))});
         });
+    LOGGING_PRINTLN_AT(3, label << " quality replay completed, prefixes=" << replay.prefixes.size()
+        << " status=" << replay.status)
     if (replay.prefixes.size() != number_completed || replay.status != termination) {
         throw std::runtime_error("Untimed trajectory replay changed termination");
     }
@@ -683,16 +814,29 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
 //! \brief Run the same requested sequence with both remainder policies.
 void trajectory_workload(const Solvers& solvers, const Workload& problem, Method method,
         const StepSizeType& h, unsigned requested, bool fixed_horizon, bool fresh_maps,
-        bool all_steps, unsigned sample_count, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& failures) {
+        bool all_steps, unsigned sample_count, const TrajectorySelection& selection,
+        const Bench::Runner& runner, Bench::Report& timings,
+        Bench::Table& quality, Bench::Table& failures) {
+    const std::string configuration_label = std::string(fixed_horizon ? "fixed-T" : "fixed-h")
+        +"/"+std::to_string(problem.rate)+"/"+duration_label(h)+"/"
+        +std::to_string(requested)+"/"+method_name(method);
+    LOGGING_PRINTLN_AT(3, configuration_label << " configuration started")
     std::optional<ValidatedIntegrationStep> shared;
     if (!fresh_maps) {
+        LOGGING_PRINTLN_AT(3, configuration_label << " shared local certification started")
         const auto status = numerical_status([&] {
-            shared.emplace(local_step(solvers,method,problem,h));
-            verify_local(problem,h,shared.value());
+            const double preparation_ns = Bench::measure_ns([&] {
+                shared.emplace(local_step(solvers,method,problem,h));
+                verify_local(problem,h,shared.value());
+            });
+            LOGGING_PRINTLN_AT(3, configuration_label << " shared local certification completed, ms="
+                << preparation_ns/1e6 << " patches=" << shared.value().reach_models().size())
+            (void)preparation_ns;
         });
         if (status != "ok") {
+            LOGGING_PRINTLN_AT(3, configuration_label << " shared local certification rejected: " << status)
             for (const std::string policy: {"interval","symbolic/32"}) {
+                if (!selection.accepts_policy(policy)) { continue; }
                 failures.add_row({fixed_horizon ? "fixed-T" : "fixed-h",std::to_string(problem.rate),
                     duration_label(h),std::to_string(requested),method_name(method),policy,"0","local-"+status});
             }
@@ -701,16 +845,22 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
     }
     const ExactBoxType original{{-0.125_x,0.125_x},{-0.125_x,0.125_x}};
     const P initial = P::identity(original,GradedSweeper<FloatDP>(dp,6u));
-    measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
-        initial,"interval",sample_count,runner,timings,quality,failures);
-    const auto symbolic = make_taylor_function_with_remainder(initial,SymbolicRemainderPolicy(32u));
-    measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
-        symbolic,"symbolic/32",sample_count,runner,timings,quality,failures);
+    if (selection.accepts_policy("interval")) {
+        measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
+            initial,"interval",sample_count,runner,timings,quality,failures);
+    }
+    if (selection.accepts_policy("symbolic/32")) {
+        const auto symbolic = make_taylor_function_with_remainder(initial,SymbolicRemainderPolicy(32u));
+        measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
+            symbolic,"symbolic/32",sample_count,runner,timings,quality,failures);
+    }
+    LOGGING_PRINTLN_AT(3, configuration_label << " configuration completed")
 }
 
 //! \brief Independent fixed-step and fixed-horizon sweeps, up to 256 steps.
 void long_horizon_benchmark(const Solvers& solvers, const Bench::CommandLine& command_line,
-        bool fresh_maps, bool all_steps, unsigned sample_count) {
+        bool fresh_maps, bool all_steps, unsigned sample_count,
+        const TrajectorySelection& selection) {
     const Bench::Runner runner(command_line,2u);
     auto style = Bench::TableOptions::ruled();
     style.group_columns = {0u,1u};
@@ -725,20 +875,41 @@ void long_horizon_benchmark(const Solvers& solvers, const Bench::CommandLine& co
         {"Local patches"},{"Terms"},{"Generators"},{"h(1,0) x1e9"},{"h(0,1) x1e9"},{"h(1,1) x1e9"},
         {"h(1,-1) x1e9"},{"Point width x1e9"},{"Range width x1e9"}},style);
     Bench::Table failures({{"Sweep"},{"Rate"},{"h"},{"Requested"},{"Method"},{"Policy"},{"Completed"},{"Status"}},style);
+    unsigned selected_configurations = 0u;
     for (unsigned rate: {16u,128u}) {
+        if (!selection.accepts_rate(rate)) { continue; }
         const auto problem = workload(true,rate);
         for (Method method: methods) {
-            for (const StepSizeType& h: {StepSizeType(0.0009765625_x),StepSizeType(0.015625_x)}) {
-                trajectory_workload(solvers,problem,method,h,256u,false,fresh_maps,all_steps,
-                    sample_count,runner,timings,quality,failures);
+            if (!selection.accepts(method)) { continue; }
+            if (selection.accepts_sweep(false)) {
+                if (selection.accepts_step(1024u)) {
+                    ++selected_configurations;
+                    trajectory_workload(solvers,problem,method,StepSizeType(0.0009765625_x),
+                        selection.max_steps,false,fresh_maps,all_steps,
+                        sample_count,selection,runner,timings,quality,failures);
+                }
+                if (selection.accepts_step(64u)) {
+                    ++selected_configurations;
+                    trajectory_workload(solvers,problem,method,StepSizeType(0.015625_x),
+                        selection.max_steps,false,fresh_maps,all_steps,
+                        sample_count,selection,runner,timings,quality,failures);
+                }
             }
-            StepSizeType h(0.125_x);
-            for (unsigned steps = 1u; steps <= 256u; steps *= 2u) {
-                trajectory_workload(solvers,problem,method,h,steps,true,fresh_maps,all_steps,
-                    sample_count,runner,timings,quality,failures);
-                h = hlf(h);
+            if (selection.accepts_sweep(true)) {
+                StepSizeType h(0.125_x);
+                for (unsigned steps = 1u; steps <= selection.max_steps; steps *= 2u) {
+                    if (selection.accepts_step(8u*steps)) {
+                        ++selected_configurations;
+                        trajectory_workload(solvers,problem,method,h,steps,true,fresh_maps,all_steps,
+                            sample_count,selection,runner,timings,quality,failures);
+                    }
+                    h = hlf(h);
+                }
             }
         }
+    }
+    if (selected_configurations == 0u) {
+        throw std::invalid_argument("No trajectory configurations match the selected filters");
     }
     timings.print();
     LOGGING_PRINTLN("Trajectory endpoint quality; range width is the maximum coordinate width of the full endpoint box")
@@ -756,6 +927,9 @@ int main(int argc, const char* argv[]) {
         bool fresh_maps = false;
         bool all_steps = false;
         unsigned sample_count = samples_per_case;
+        TrajectorySelection selection;
+        command_line.add(CommandLineContribution("posterior-trajectory-selection",
+            trajectory_selection_parsers(selection)));
         command_line.add(CommandLineContribution("posterior-trajectory", {
             make_unvalued_argument_parser("", "long-horizon", "Run fixed-h and fixed-T trajectories up to 256 steps",
                 [&long_horizon] { long_horizon = true; }),
@@ -777,10 +951,10 @@ int main(int argc, const char* argv[]) {
         }
         const Solvers solvers;
         if (long_horizon) {
-            long_horizon_benchmark(solvers,command_line,fresh_maps,all_steps,sample_count);
+            long_horizon_benchmark(solvers,command_line,fresh_maps,all_steps,sample_count,selection);
             return 0;
         }
-        if (fresh_maps || all_steps || sample_count != samples_per_case) {
+        if (fresh_maps || all_steps || selection.specified || sample_count != samples_per_case) {
             throw std::invalid_argument("Trajectory options require --long-horizon");
         }
         const Bench::Runner runner(command_line, 2u);
