@@ -152,3 +152,18 @@ stage label and the existing logic_error for unknown stages and Count.
 No flag changes or numerical algorithm modifications. GCC diagnostics
 were not supplied separately. The internal slab representability issue
 remains a separate numerical correction.
+
+## 2026-12-04 — Representable slab subdivision
+
+The ROBE25 diagnostic proposal 6771955267166135/2^63 is exactly
+representable in DP but its exact three-quarter point has a 55-bit
+odd numerator. Shared affine/polynomial slab subdivision previously
+used the exact midpoint before constructing a DP interval. Choose a
+downward-rounded DP interior boundary instead, shared by both children;
+reject with FlowTimeStepException if no interior boundary exists.
+Coverage and exact overall duration are preserved; the tail certificate
+uses the actual slab widths. Add regression with h=1-2^-53, a non-DP
+absolute start, contiguous coverage, and analytic point checks.
+The specific failing stack remains unconfirmed. Retest ROBE25 profiling
+and separately the earlier Taylor failure. No numerical optimization,
+dependency changes, local build or apply-format.

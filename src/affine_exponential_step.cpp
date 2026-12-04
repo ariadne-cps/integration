@@ -243,7 +243,14 @@ ValidatedIntegrationStep assemble_exponential_step(
             if (reaches.size() + pending.size() + 1u >= maximum_patches) {
                 throw FlowTimeStepException("Affine exponential tube exceeded its time-slab budget");
             }
-            const StepSizeType middle = hlf(interval.first + interval.second);
+            // The exact dyadic midpoint need not fit a DP significand even
+            // when both endpoints do. Use a representable interior split;
+            // both children share that exact boundary and cover the parent.
+            const StepSizeType middle(FloatDP(hlf(interval.first + interval.second),
+                                              FloatDP::ROUND_DOWNWARD, dp));
+            if (!(interval.first < middle) || !(middle < interval.second)) {
+                throw FlowTimeStepException("Exponential time slab has no representable interior split");
+            }
             pending.emplace_back(middle, interval.second);
             pending.emplace_back(interval.first, middle);
         }

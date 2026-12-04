@@ -474,3 +474,18 @@ selection, error budgets, semigroup and retry algorithm are unchanged.
 Add a test comparing the same nonlinear adaptive result with profiling
 off/on, checking rejection counts and restoration of inactive collection.
 No numerical optimization yet.
+
+## 2026-12-04 — Representable slab subdivision
+
+The ROBE25 diagnostic proposal 6771955267166135/2^63 is exactly
+representable in DP but its exact three-quarter point has a 55-bit
+odd numerator. Shared affine/polynomial slab subdivision previously
+used the exact midpoint before constructing a DP interval. Choose a
+downward-rounded DP interior boundary instead, shared by both children;
+reject with FlowTimeStepException if no interior boundary exists.
+Coverage and exact overall duration are preserved; the tail certificate
+uses the actual slab widths. Add regression with h=1-2^-53, a non-DP
+absolute start, contiguous coverage, and analytic point checks.
+The specific failing stack remains unconfirmed. Retest ROBE25 profiling
+and separately the earlier Taylor failure. No numerical optimization,
+dependency changes, local build or apply-format.
