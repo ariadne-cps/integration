@@ -36,6 +36,7 @@
 
 #include "ariadne-benchmarking.hpp"
 #include "integration/exponential_series_integrator.hpp"
+#include "integration/exponential_integration_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
 
 namespace {
@@ -81,6 +82,7 @@ struct Options {
     unsigned graded_order = 3u;
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
+    bool profile_enabled = false;
 };
 
 //! \brief Original ROBE25 field in physical coordinates, without conservation projection.
@@ -97,6 +99,33 @@ ValidatedVectorMultivariateFunction robertson(unsigned instance) {
     const EffectiveVectorMultivariateFunction field = {
         -decay+transfer, decay-transfer-reaction, reaction};
     return field;
+}
+
+//! \brief Printable names of the internal profiling categories.
+const char* profile_stage_name(ExponentialProfileStage stage) {
+    switch (stage) {
+        case ExponentialProfileStage::AttemptAccepted: return "attempt accepted";
+        case ExponentialProfileStage::AttemptRejected: return "attempt rejected";
+        case ExponentialProfileStage::Linearization: return "linearization";
+        case ExponentialProfileStage::ConstantForcing: return "constant forcing";
+        case ExponentialProfileStage::GradedForcing: return "graded forcing";
+        case ExponentialProfileStage::InterpolatedForcing: return "interpolated forcing";
+        case ExponentialProfileStage::BaselineReference: return "baseline reference";
+        case ExponentialProfileStage::RefinedReference: return "refined reference";
+        case ExponentialProfileStage::BaselineCertified: return "baseline certification successful";
+        case ExponentialProfileStage::BaselineUncertified: return "baseline certification unsuccessful";
+        case ExponentialProfileStage::RefinedCertified: return "refined certification successful";
+        case ExponentialProfileStage::RefinedUncertified: return "refined certification unsuccessful";
+        case ExponentialProfileStage::MatrixPhi: return "matrix phi functions";
+        case ExponentialProfileStage::SlabAccepted: return "polynomial slab accepted";
+        case ExponentialProfileStage::SlabRejected: return "polynomial slab rejected";
+        case ExponentialProfileStage::ResidualJacobian: return "residual Jacobian and domain";
+        case ExponentialProfileStage::Defect: return "polynomial defect";
+        case ExponentialProfileStage::Semigroup: return "semigroup convolution";
+        case ExponentialProfileStage::Correction: return "correction and patch assembly";
+        case ExponentialProfileStage::Count: break;
+    }
+    throw std::logic_error("Unknown exponential profiling stage");
 }
 
 std::string scientific(double value) {
@@ -296,9 +325,31 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
         result.local_ns += Bench::measure_ns([&] {
             local_status = numerical_status([&] {
                 const auto domain = local_domain(current);
+                // The exact accumulated Dyadic time can require more than
+                // 53 significand bits. Round only the proposed upper cap
+                // down to a DP-representable duration, never the clock.
+                proposal = StepSizeType(FloatDP(proposal,FloatDP::ROUND_DOWNWARD,dp));
+                if (!(proposal > StepSizeType(0u))) {
+                    throw FlowTimeStepException("Remaining ROBE25 duration cannot be represented as a positive DP step");
+                }
                 for (unsigned retry = 0u; ; ++retry) {
-                    auto candidate = solver.step(ValidatedIntegrationRequest(
-                        field,domain,suggest(proposal),result.elapsed));
+                    auto candidate = [&]() {
+                        try {
+                            return solver.step(ValidatedIntegrationRequest(
+                                field,domain,suggest(proposal),result.elapsed));
+                        } catch (const IncompleteFlowException&) {
+                            throw;
+                        } catch (const FlowBoundsException&) {
+                            throw;
+                        } catch (const FlowTimeStepException&) {
+                            throw;
+                        } catch (const std::exception& error) {
+                            std::cerr << diagnostic << " unexpected local error at exact T="
+                                      << result.elapsed << " proposal=" << proposal
+                                      << " remaining=" << remaining << ": " << error.what() << std::endl;
+                            throw;
+                        }
+                    }();
                     if (local_accurate(candidate,domain,result.elapsed,proposal)) {
                         local.emplace(std::move(candidate));
                         Bench::keep_alive(local.value());
@@ -361,21 +412,24 @@ void measure(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, unsigned instance,
         const std::string& method, const std::string& policy, const State& initial,
         const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality) {
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
     const std::string label = "ROBE25-"+std::to_string(instance)+"/"+method+"/"+policy;
     State current(initial);
     Result measured;
     std::optional<Result> expected;
     Bench::Samples local_samples, compose_samples, combined_samples;
+    ExponentialIntegrationProfile profile_collection;
     unsigned round_index = 0u;
     (void)runner.run(label,options.samples,
         [&] {
             current = initial;
+            profile_collection = ExponentialIntegrationProfile{};
             if (options.progress != 0u) {
                 std::cerr << label << " round " << round_index+1u << " started" << std::endl;
             }
         },
         [&] {
+            const ScopedExponentialIntegrationProfile profile_scope(options.profile_enabled ? &profile_collection : nullptr);
             measured = run_trajectory(solver,field,options,current,label);
         },
         [&] {
@@ -394,6 +448,16 @@ void measure(const ValidatedStepIntegratorInterface& solver,
                 local_samples.add(measured.local_ns);
                 compose_samples.add(measured.compose_ns);
                 combined_samples.add(measured.local_ns+measured.compose_ns);
+                if (options.profile_enabled) {
+                    for (std::size_t i = 0u; i != ExponentialIntegrationProfile::stage_count; ++i) {
+                        const auto stage = static_cast<ExponentialProfileStage>(i);
+                        const auto& record = profile_collection.measurement(stage);
+                        if (record.calls == 0u) { continue; }
+                        profile_report.add_row({std::to_string(instance),method,policy,
+                            std::to_string(round_index-runner.warmups()+1u),profile_stage_name(stage),
+                            std::to_string(record.calls),scientific(record.seconds)});
+                    }
+                }
             }
             if (options.progress != 0u) {
                 std::cerr << label << " completed steps=" << measured.steps
@@ -434,16 +498,16 @@ void measure(const ValidatedStepIntegratorInterface& solver,
 void compare(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, unsigned instance,
         const std::string& method, const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality) {
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
     const auto initial = initial_state();
     if (options.policy != "symbolic") {
-        measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality);
+        measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality,profile_report);
     }
     if (options.policy != "interval") {
         const auto symbolic = make_taylor_function_with_remainder(initial,
             SymbolicRemainderPolicy(options.generator_budget));
         measure(solver,field,instance,method,"symbolic/"+std::to_string(options.generator_budget),
-            symbolic,options,runner,timings,quality);
+            symbolic,options,runner,timings,quality,profile_report);
     }
 }
 
@@ -519,6 +583,12 @@ int main(int argc, const char* argv[]) {
                     if (selected > 8u) { throw std::invalid_argument("Interpolated residual degree must be in 0..8"); }
                     return [&options,selected] { options.interpolation_order = selected; };
                 }),
+            make_valued_argument_parser("","profile","Exponential internal stage profiling 0=off, 1=on",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
+                    return [&options,selected] { options.profile_enabled = selected == 1u; };
+                }),
             make_valued_argument_parser("","progress","Benchmark progress 0=off, 1=checkpoints, 2=every step",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -547,29 +617,36 @@ int main(int argc, const char* argv[]) {
         timings.set_parameter_header("DP | tolerance=1e-10 | horizon="+scientific(options.horizon.get_d())+
             " | max step="+scientific(options.maximum_step.get_d())+
             " | symbolic budget="+std::to_string(options.generator_budget)+
-            " | samples="+std::to_string(options.samples));
+            " | samples="+std::to_string(options.samples)+
+            " | profile="+std::string(options.profile_enabled ? "on" : "off"));
         Bench::Table quality({{"Instance"},{"Method"},{"Policy"},{"Status"},{"Reached T"},{"Steps"},
             {"Patches"},{"Extra retries"},{"Min h"},{"Mean h"},{"Max h"},{"Generators"},
             {"x lower"},{"x upper"},{"y lower"},{"y upper"},{"z lower"},{"z upper"},
             {"Max width"},{"Mass lower"},{"Mass upper"},{"Mass width"},{"Verified"}},style);
+        Bench::Table profile_report({{"Instance"},{"Method"},{"Policy"},{"Round"},{"Inclusive stage"},
+            {"Calls"},{"Seconds"}},style);
         for (unsigned instance: {1u,2u,3u}) {
             if (options.instance != 0u && options.instance != instance) { continue; }
             const auto field = robertson(instance);
             if (options.integrator == "all" || options.integrator == "graded-series") {
-                compare(adapter,field,instance,"graded-series",options,runner,timings,quality);
+                compare(adapter,field,instance,"graded-series",options,runner,timings,quality,profile_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-graded") {
                 compare(graded,field,instance,"exponential-graded-"+std::to_string(options.graded_order),
-                    options,runner,timings,quality);
+                    options,runner,timings,quality,profile_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-interp") {
                 compare(interpolated,field,instance,"exponential-interp-"+std::to_string(options.interpolation_order),
-                    options,runner,timings,quality);
+                    options,runner,timings,quality,profile_report);
             }
         }
         timings.print();
         LOGGING_PRINTLN("ROBE25 endpoint quality: Verified requires reaching requested T and mass width < 1e-5")
         LOGGING_PRINTLN(quality.str())
+        if (options.profile_enabled && options.integrator != "graded-series") {
+            LOGGING_PRINTLN("Exponential internal profiling: inclusive nested stages; do not sum rows")
+            LOGGING_PRINTLN(profile_report.str())
+        }
         return 0;
     } catch (const std::exception& error) {
         LOGGING_PRINTLN("benchmark_robe25: " << error.what())

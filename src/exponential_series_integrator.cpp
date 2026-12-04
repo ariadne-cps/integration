@@ -35,6 +35,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/exponential_bounder.hpp"
 #include "integration/exponential_series_integrator.hpp"
+#include "integration/exponential_integration_profile.hpp"
 #include "integration/posterior_correction.hpp"
 #include "state_jacobian_bound.hpp"
 #include "graded_flow_candidate.hpp"
@@ -48,6 +49,7 @@ using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
 
 using IntegrationDetail::finite_interval;
 using IntegrationDetail::residual_lipschitz;
+using IntegrationDetail::ExponentialProfileTimer;
 
 //! \brief Require the native representation produced by the reference kernel.
 const P& native_reference(const ValidatedVectorMultivariateFunctionPatch& patch) {
@@ -326,31 +328,38 @@ std::optional<CertifiedCandidate> certify_reference(
         if (left != previous_end || !(right > left)) {
             throw std::logic_error("Exponential reference slabs must be a contiguous ordered partition");
         }
-        const auto state_box = correction_domain(UpperBoxType(native.range()), trial_radius);
-        const auto eta = residual_lipschitz(field, field_box(state_box, coordinates, left, right), linear);
+        const auto eta = [&]() {
+            ExponentialProfileTimer timing(ExponentialProfileStage::ResidualJacobian);
+            const auto state_box = correction_domain(UpperBoxType(native.range()), trial_radius);
+            return residual_lipschitz(field, field_box(state_box, coordinates, left, right), linear);
+        }();
         if (!eta) {
             return std::nullopt;
         }
-        auto polynomial = point_polynomial(native);
-        polynomial.set_properties(evaluation_sweeper);
-        const auto residual = [&]() {
-            if (!coordinates.timed) {
-                return compose(field, polynomial) - linear * polynomial;
-            }
-            const auto clock = S::coordinate(domain, time_index, evaluation_sweeper) +
-                               X(coordinates.initial_time, dp);
-            return residual_value(field, linear, polynomial, coordinates, clock);
+        const X local_defect = [&]() {
+            ExponentialProfileTimer timing(ExponentialProfileStage::Defect);
+            auto polynomial = point_polynomial(native);
+            polynomial.set_properties(evaluation_sweeper);
+            const auto residual = [&]() {
+                if (!coordinates.timed) {
+                    return compose(field, polynomial) - linear * polynomial;
+                }
+                const auto clock = S::coordinate(domain, time_index, evaluation_sweeper) +
+                                   X(coordinates.initial_time, dp);
+                return residual_value(field, linear, polynomial, coordinates, clock);
+            }();
+            // The forcing polynomial is constructed with validated arithmetic.
+            // Match properties before subtraction without dropping any errors.
+            auto forcing_patch = forcing_on_slab(forcing, native, duration);
+            forcing_patch.set_properties(evaluation_sweeper);
+            const FloatDP polynomial_defect = range_radius(residual - forcing_patch);
+            return X(polynomial_defect) + X(*eta)*X(native.error().raw());
         }();
-        // The forcing polynomial is constructed with validated arithmetic.
-        // Match properties before subtraction without dropping any errors.
-        auto forcing_patch = forcing_on_slab(forcing, native, duration);
-        forcing_patch.set_properties(evaluation_sweeper);
-        const FloatDP polynomial_defect = range_radius(residual - forcing_patch);
-        const X local_defect = X(polynomial_defect) + X(*eta)*X(native.error().raw());
         const X length(right - left, dp);
         if (!finite_interval(local_defect) || !finite_interval(length) || length.lower_raw() <= zero) {
             return std::nullopt;
         }
+        ExponentialProfileTimer convolution_timing(ExponentialProfileStage::Semigroup);
         const auto uniform = semigroup_bound(logarithmic_norm, X(zero, length.upper_raw()));
         const auto endpoint = semigroup_bound(logarithmic_norm, length);
         const auto integral = semigroup_integral_bound(logarithmic_norm, length);
@@ -368,6 +377,7 @@ std::optional<CertifiedCandidate> certify_reference(
     if (bounds.empty() || previous_end != duration) {
         throw std::logic_error("Exponential reference does not cover its complete step");
     }
+    ExponentialProfileTimer correction_timing(ExponentialProfileStage::Correction);
     const auto certified_radius = certify_contractive_correction(bounds, trial_radius);
     if (!certified_radius.has_value()) {
         return std::nullopt;
@@ -458,9 +468,13 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
         !(duration > StepSizeType(0u))) {
         throw std::invalid_argument("Exponential series field does not match state, time and parameters");
     }
+    ExponentialProfileTimer attempt_timing(ExponentialProfileStage::AttemptRejected);
     const EquationCoordinates coordinates{has_explicit_time, initial_time, constant_parameters};
-    const auto linear = exponential_linear_part(field,
-        field_box(initial, coordinates, StepSizeType(0u), StepSizeType(0u)));
+    const auto linear = [&]() {
+        ExponentialProfileTimer timing(ExponentialProfileStage::Linearization);
+        return exponential_linear_part(field,
+            field_box(initial, coordinates, StepSizeType(0u), StepSizeType(0u)));
+    }();
     const ExactBoxType argument_domain = np == 0u ? initial : product(initial, constant_parameters);
     const FloatDP limit(cast_exact(_tolerance.value()), dp);
     // Reserve room for the nonlinear correction and its outward addition.
@@ -475,12 +489,15 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     // discarded as certified errors: the per-slab defect is recomputed
     // against the actual vector field for every selected candidate.
     const Sweeper<FloatDP> spatial_sweeper = GradedSweeper<FloatDP>(dp, _spatial_degree.value());
-    const auto spatial_identity = state_identity(argument_domain, n, spatial_sweeper);
-    auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper,
-                                       coordinates, StepSizeType(0u));
-    const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
-    coefficient.set_properties(reference_sweeper);
-    std::vector<P> forcing{point_polynomial(std::move(coefficient))};
+    std::vector<P> forcing = [&]() {
+        ExponentialProfileTimer timing(ExponentialProfileStage::ConstantForcing);
+        const auto spatial_identity = state_identity(argument_domain, n, spatial_sweeper);
+        auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper,
+                                           coordinates, StepSizeType(0u));
+        const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
+        coefficient.set_properties(reference_sweeper);
+        return std::vector<P>{point_polynomial(std::move(coefficient))};
+    }();
     const unsigned forcing_degree = _residual_order.value();
     const bool graded = _residual_construction == ExponentialResidualConstruction::GRADED;
     const unsigned iterations = forcing_degree == 0u ? 0u : (graded ? 1u : _refinement_iterations);
@@ -492,11 +509,24 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     std::optional<CertifiedCandidate> best;
     for (unsigned iteration = 0u; iteration <= iterations; ++iteration) {
         try {
-            const auto reference = exponential_polynomial_step(
-                linear, forcing, duration, StepMaximumError(reference_limit.get_d()),
-                _slab_degree, _maximum_patches, initial_time, constant_parameters);
-            auto candidate = certify_reference(field, linear, forcing, reference, trial_radius,
-                                               limit, evaluation_degree, coordinates);
+            const auto reference = [&]() {
+                ExponentialProfileTimer timing(iteration == 0u ? ExponentialProfileStage::BaselineReference
+                                                               : ExponentialProfileStage::RefinedReference);
+                return exponential_polynomial_step(
+                    linear, forcing, duration, StepMaximumError(reference_limit.get_d()),
+                    _slab_degree, _maximum_patches, initial_time, constant_parameters);
+            }();
+            auto candidate = [&]() {
+                ExponentialProfileTimer timing(iteration == 0u ? ExponentialProfileStage::BaselineUncertified
+                                                               : ExponentialProfileStage::RefinedUncertified);
+                auto result = certify_reference(field, linear, forcing, reference, trial_radius,
+                                                limit, evaluation_degree, coordinates);
+                if (result.has_value()) {
+                    timing.classify(iteration == 0u ? ExponentialProfileStage::BaselineCertified
+                                                   : ExponentialProfileStage::RefinedCertified);
+                }
+                return result;
+            }();
             // FloatDP comparisons return Ariadne::Boolean, whose overloaded
             // logical operators do not short-circuit. Establish engagement
             // using native control flow before reading either optional.
@@ -509,6 +539,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
             }
             if (iteration != iterations) {
                 if (graded) {
+                    ExponentialProfileTimer timing(ExponentialProfileStage::GradedForcing);
                     auto coefficients = graded_flow_residual_coefficients(
                         field, linear, initial, constant_parameters, initial_time, duration,
                         _spatial_degree.value(), _residual_order.value());
@@ -517,6 +548,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
                     }
                     forcing = std::move(coefficients);
                 } else {
+                    ExponentialProfileTimer timing(ExponentialProfileStage::InterpolatedForcing);
                     forcing = interpolate_residual(field, linear, argument_domain, reference,
                                                    spatial_sweeper, forcing_degree, coordinates);
                 }
@@ -534,6 +566,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     if (!best.has_value()) {
         throw FlowTimeStepException("Exponential residual does not certify the requested step");
     }
+    attempt_timing.classify(ExponentialProfileStage::AttemptAccepted);
     return std::move(best.value().result);
 }
 
