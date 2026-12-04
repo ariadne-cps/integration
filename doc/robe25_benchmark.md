@@ -416,3 +416,41 @@ advantage in step count and precision. Track total and local time per
 accepted step, rejected attempt counts and costs, and final widths.
 First target total runtime parity, then per-step cost convergence.
 Global remainder propagation is a later precision milestone.
+
+## 2026-12-04 — Controlled early cutoff comparison
+
+Function 432684e introduces an opt-in experimental certified early
+cutoff for validated dense cached DP Taylor products with hard degree
+sweepers. Add --early-truncation 0/1 (default 0), independently of
+--profile, to ROBE25. Scope it across the timed trajectory so both
+local and compose phases use the selected arithmetic, with the
+original rounding order for retained pairs. Report actual early calls
+and skipped pairs separately from hypothetical full-product tail
+statistics. The latter exclude products where early cutoff was used.
+
+Measured diagnostic baseline on Integration 56e9840 / Function 4249dc7,
+ROBE25-3 T=1/8, interval, cap 1/32, history growth 4, profile on,
+one sample: local dense pairs 161095/85528084/129542430 and potential
+omitted pairs 0/80709012/59682856 for graded-series / exponential
+defect order 5 / exponential defect order 14. The exponential
+candidate/aggregate tail sums were 8417.824346/7952.412811 and
+5.3307343039e-23/5.3307341996e-23. These are aggregate diagnostics,
+not trajectory error estimates. Taylor's standard ThresholdSweeper
+has no hard degree cutoff in the local phase; its main recurrence
+uses GradedValidatedDifferential, not this Taylor product kernel.
+Thus an identical sweeper would not imply identical speedup.
+
+Run both exponential defect orders at --early-truncation 0 and 1
+with --profile 0 and three measured trajectories each. Repeat with
+--profile 1 and one sample to attribute costs and check actual skipped
+pairs. Keep --graded-order 3 --graded-candidates graded-only and
+the above common settings. Check the existing numerical quality
+criterion, widths, accepted steps, patches, extra retries and native
+rejected attempts. Repeat the graded-series reference on the same
+revision; do not change its sweeper to force a benefit. The on/off
+selector is temporary, not a permanent public algorithm option.
+Remove it and the temporary Function profiling after deciding whether
+to adopt the optimization. Next investigate a graded representation
+of the exponential defect evaluation to reduce pair work at its
+source, rather than merely accelerating generic Taylor convolution.
+No change to the integration algorithm or acceptance criteria.
