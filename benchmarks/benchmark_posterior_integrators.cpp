@@ -51,14 +51,14 @@ constexpr SizeType slab_budget = 4096u;
 enum class Method { Series, Picard, Posterior, Constant, Interpolated, Graded };
 
 //! \brief Stable row labels for the six configured solvers.
-std::string method_name(Method method) {
+std::string method_name(Method method, unsigned forcing_degree = 2u) {
     switch (method) {
         case Method::Series: return "graded-series";
         case Method::Picard: return "graded-picard";
         case Method::Posterior: return "posterior-taylor";
         case Method::Constant: return "exponential-0";
-        case Method::Interpolated: return "exponential-interp-2";
-        case Method::Graded: return "exponential-graded-2";
+        case Method::Interpolated: return "exponential-interp-"+std::to_string(forcing_degree);
+        case Method::Graded: return "exponential-graded-"+std::to_string(forcing_degree);
         default: throw std::logic_error("Unknown benchmark method");
     }
 }
@@ -94,6 +94,7 @@ std::string workload_name(const Workload& problem) {
 
 //! \brief Construct solvers once, using independent spatial and temporal orders.
 struct Solvers {
+    const unsigned forcing_degree;
     GradedTaylorSeriesIntegrator series{StepMaximumError(tolerance_value),
         TrivialSweeper<FloatDP>(dp), DEFAULT_LIPSCHITZ_TOLERANCE,
         MinimumSpacialOrder(6u), MinimumTemporalOrder(6u),
@@ -103,12 +104,18 @@ struct Solvers {
         SpacialOrder(6u), TemporalOrder(6u)};
     ExponentialSeriesIntegrator constant{StepMaximumError(tolerance_value),
         SpacialOrder(6u), TemporalOrder(8u), slab_budget};
-    ExponentialSeriesIntegrator interpolated{StepMaximumError(tolerance_value),
-        SpacialOrder(6u), TemporalOrder(8u), slab_budget, DEFAULT_MINIMUM_STEP_SIZE,
-        TemporalOrder(2u), 2u, ExponentialResidualConstruction::INTERPOLATION};
-    ExponentialSeriesIntegrator graded{StepMaximumError(tolerance_value),
-        SpacialOrder(6u), TemporalOrder(8u), slab_budget, DEFAULT_MINIMUM_STEP_SIZE,
-        TemporalOrder(2u), 0u, ExponentialResidualConstruction::GRADED};
+    ExponentialSeriesIntegrator interpolated;
+    ExponentialSeriesIntegrator graded;
+
+    explicit Solvers(unsigned selected_forcing_degree = 2u)
+        : forcing_degree(selected_forcing_degree),
+          interpolated(StepMaximumError(tolerance_value),
+              SpacialOrder(6u), TemporalOrder(8u), slab_budget, DEFAULT_MINIMUM_STEP_SIZE,
+              TemporalOrder(selected_forcing_degree), 2u, ExponentialResidualConstruction::INTERPOLATION),
+          graded(StepMaximumError(tolerance_value),
+              SpacialOrder(6u), TemporalOrder(8u), slab_budget, DEFAULT_MINIMUM_STEP_SIZE,
+              TemporalOrder(selected_forcing_degree), 0u, ExponentialResidualConstruction::GRADED) {}
+
 };
 
 //! \brief Use the native prescribed-step API, including each legacy bounder.
@@ -499,11 +506,15 @@ struct TrajectorySelection {
     unsigned step_denominator = 0u;
     unsigned progress_level = 0u;
     unsigned generator_budget = 32u;
+    unsigned forcing_degree = 2u;
+    bool forcing_degree_specified = false;
     bool generator_budget_specified = false;
     bool specified = false;
 
     bool accepts(Method method) const {
-        return integrator == "all" || integrator == method_name(method);
+        return integrator == "all" || integrator == method_name(method,forcing_degree) ||
+            (method == Method::Interpolated && integrator == "exponential-interp") ||
+            (method == Method::Graded && integrator == "exponential-graded");
     }
     bool accepts_rate(unsigned candidate_rate) const {
         return selected_rate == 0u || selected_rate == candidate_rate;
@@ -527,10 +538,11 @@ struct TrajectorySelection {
 List<ArgumentParser> trajectory_selection_parsers(TrajectorySelection& selection) {
     return {
         make_valued_argument_parser("", "integrator",
-            "Choose a solver name or all",
+            "Choose a solver name, exponential-interp, exponential-graded, or all",
             [&selection](const String& value) -> VoidFunction {
                 const std::string selected(value);
-                bool valid = selected == "all";
+                bool valid = selected == "all" || selected == "exponential-interp" ||
+                    selected == "exponential-graded";
                 for (Method method: methods) {
                     if (selected == method_name(method)) { valid = true; }
                 }
@@ -586,6 +598,19 @@ List<ArgumentParser> trajectory_selection_parsers(TrajectorySelection& selection
                 }
                 return [&selection,selected] {
                     selection.max_steps = selected;
+                    selection.specified = true;
+                };
+            }),
+        make_valued_argument_parser("", "residual-order",
+            "Temporal residual degree 0..8 for exponential-interp and exponential-graded (default 2)",
+            [&selection](const String& value) -> VoidFunction {
+                const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                if (selected > 8u) {
+                    throw std::invalid_argument("Residual order must be in 0..8");
+                }
+                return [&selection,selected] {
+                    selection.forcing_degree = selected;
+                    selection.forcing_degree_specified = true;
                     selection.specified = true;
                 };
             }),
@@ -776,7 +801,7 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
     const std::string sweep = fixed_horizon ? "fixed-T" : "fixed-h";
     const std::string rate = std::to_string(problem.rate);
     const std::string step_label = duration_label(h);
-    const std::string method_label = method_name(method);
+    const std::string method_label = method_name(method,solvers.forcing_degree);
     const std::string requested_label = std::to_string(requested);
     const std::string label = sweep+"/"+rate+"/"+step_label+"/"+requested_label+"/"+method_label+"/"+policy;
     State current(initial);
@@ -893,7 +918,7 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
         Bench::Table& quality, Bench::Table& failures) {
     const std::string configuration_label = std::string(fixed_horizon ? "fixed-T" : "fixed-h")
         +"/"+std::to_string(problem.rate)+"/"+duration_label(h)+"/"
-        +std::to_string(requested)+"/"+method_name(method);
+        +std::to_string(requested)+"/"+method_name(method,solvers.forcing_degree);
     const std::string symbolic_label = selection.symbolic_policy_label();
     trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
         progress_stream << configuration_label << " configuration started";
@@ -921,7 +946,7 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
             for (const std::string policy: {"interval","symbolic"}) {
                 if (!selection.accepts_policy(policy)) { continue; }
                 failures.add_row({fixed_horizon ? "fixed-T" : "fixed-h",std::to_string(problem.rate),
-                    duration_label(h),std::to_string(requested),method_name(method),
+                    duration_label(h),std::to_string(requested),method_name(method,solvers.forcing_degree),
                     policy == "symbolic" ? symbolic_label : policy,"0","local-"+status});
             }
             return;
@@ -948,6 +973,12 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
 void long_horizon_benchmark(const Solvers& solvers, const Bench::CommandLine& command_line,
         bool fresh_maps, bool all_steps, unsigned sample_count,
         const TrajectorySelection& selection) {
+    if (selection.forcing_degree_specified && selection.integrator != "all" &&
+        selection.integrator != "exponential-interp" && selection.integrator != "exponential-graded" &&
+        !((selection.integrator == "exponential-interp-2" || selection.integrator == "exponential-graded-2") &&
+            selection.forcing_degree == 2u)) {
+        throw std::invalid_argument("Residual order requires an exponential family selector or all");
+    }
     if (selection.policy == "symbolic/32" && selection.generator_budget != 32u) {
         throw std::invalid_argument("Policy symbolic/32 requires budget 32; use symbolic for other budgets");
     }
@@ -963,7 +994,8 @@ void long_horizon_benchmark(const Solvers& solvers, const Bench::CommandLine& co
     timings.set_table_options(style);
     timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
     timings.set_parameter_header("DP | quadratic rotated | tolerance=1e-7 | symbolic budget="+
-        std::to_string(selection.generator_budget)+" | "+
+        std::to_string(selection.generator_budget)+" | residual degree="+
+        std::to_string(solvers.forcing_degree)+" | interpolation refinements=2 | "+
         std::to_string(sample_count)+" samples | cumulative measured stages");
     Bench::Table quality({{"Sweep"},{"Rate"},{"h"},{"Requested"},{"Completed"},{"T"},{"Method"},{"Policy"},
         {"Local patches"},{"Terms"},{"Generators"},{"h(1,0) x1e9"},{"h(0,1) x1e9"},{"h(1,1) x1e9"},
@@ -1043,7 +1075,7 @@ int main(int argc, const char* argv[]) {
         if (!command_line.acquire(argc, argv)) {
             return 0;
         }
-        const Solvers solvers;
+        const Solvers solvers(selection.forcing_degree);
         if (long_horizon) {
             long_horizon_benchmark(solvers,command_line,fresh_maps,all_steps,sample_count,selection);
             return 0;
