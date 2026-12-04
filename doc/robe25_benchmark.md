@@ -141,3 +141,14 @@ exponential, ordinary propagation, horizon 1/1024, cap 1/32,
 trajectory-samples 1, progress 1. Then compare a smaller proposed cap
 or a subsequent steady phase after inspecting the counts. Profiled
 measurements are diagnostic, not final performance numbers.
+
+## 2026-12-04 — Release profiling switch diagnostic
+
+Parent d796d03 finished 15/18 functional checks successfully; the
+AppleClang arm and GCC 13 arm/x86 Release benchmark builds failed.
+The supplied AppleClang diagnostic identifies -Wswitch-default in
+profile_stage_name. Add an explicit default: break, preserving every
+stage label and the existing logic_error for unknown stages and Count.
+No flag changes or numerical algorithm modifications. GCC diagnostics
+were not supplied separately. The internal slab representability issue
+remains a separate numerical correction.
