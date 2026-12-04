@@ -288,7 +288,32 @@ warmups from reporting. Inclusive totals must not be summed with
 nested stages. Applies also to legacy Taylor. No numerical changes.
 Compare ROBE25-3 orders 5 and 14, T=1/8, interval, cap=1/32,
 history growth=4, graded-only residual degree 3; profile on/off.
-Future production configuration: common CMake option
-ARIADNE_ENABLE_PROFILING default OFF in Function and Integration,
-consistent across template instantiations; explicit ON for experiments.
+Profiling is temporary research instrumentation, not a production feature.
 No local build or apply-format performed.
+
+## 2026-12-04 — Contiguous coefficient cache experiment
+
+Update only the Function dependency from eafb2abb to 0ca71c9.
+The new raw dense Taylor multiplication caches operand coefficients and
+their exact negatives in contiguous vectors, shared by the nearest and
+upward passes. Pair order, collision handling, directed operations,
+roundoff accumulation and final sweep are unchanged. Cache preparation
+is charged to DenseSetup; compare total product cost as well as roundoff.
+No changes to Integration's numerical algorithms or benchmark options.
+
+Repeat the ROBE25-3 baseline at T=1/8, interval, cap=1/32, history
+growth=4, graded-only residual degree 3, defect orders 5 and 14,
+three samples each with profiling on and off. Prior total off means:
+3.906069849 s and 5.095770608 s; prior local on roundoff means:
+1.490646785 s and 2.246521187 s. Compare accepted steps, patches,
+native rejections, enclosure widths, term pairs, setup, nearest,
+roundoff, inclusive product and total runtime.
+
+Optimize products with very few monomials separately; only then
+consider mathematical revision of the roundoff bound and validated
+early truncation with explicit attention to cancellation.
+Remove Function profiling entirely at the end of the campaign and
+Integration profiling when no longer needed, preserving semantic
+tests, benchmark results and numerical optimizations. Coordinate
+removal of callers and the Function dependency. No permanent profiling
+configuration is planned.
