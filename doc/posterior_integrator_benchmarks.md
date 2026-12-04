@@ -93,3 +93,56 @@ checks, tolerances, compiler flags, dependencies or Evolution changes.
 The parent CI finished with 16/18 successful checks and two failed
 MSVC Release jobs; only the supplied diagnostic was inspected.
 New CI remains pending. No local build or apply-format.
+
+
+## 2026-12-04 — Prefix trajectories and full local recomputation
+
+All 18 functional checks of 6ab9b0c passed. Preserve the previous default
+benchmark and add --long-horizon to the same executable. This mode
+implements two distinct experiments on the existing nonlinear physical
+field, lambda=16 and 128, all six solvers and both remainder policies:
+
+* Fixed h=1/1024 or 1/64: propagate to 256 steps, report successful
+  prefixes 1,2,4,8,16,32,64,128,256 and the last successful prefix on
+  rejection. The small common step was certified by all six methods
+  on the shared local domain in the preceding user-provided benchmark;
+  the larger step tests stiffness-related certification failures.
+* Fixed T=1/8: independently integrate 1,2,4,8,16,32,64,128,256 steps
+  of h=T/N; report each requested horizon (or last successful prefix).
+
+The original initial box, solver settings, tolerance and symbolic budget
+are unchanged. By default in long-horizon mode the one certified local
+map on [-1/4,1/4]^2 is shared by the two policies and all steps of that
+configuration. --fresh-maps instead recomputes a local certificate on the
+current carried convex domain at every step, with its correct absolute
+time metadata; ordinary and symbolic policies can now have different
+domains and maps. This is a fixed-step end-to-end experiment, not yet
+adaptive step-size selection. No solver changes or special modal
+knowledge. Failures are recorded separately with local/compose stage
+and completed prefix count; no silent reductions or box restart.
+
+Use native Benchmarking::Runner and measure_ns, retaining cumulative
+local, composition and combined stage Samples across seven rounds
+(--trajectory-samples permits an explicit alternative). Shared-map
+mode measures composition only, excluding one-time local preparation
+and shared metadata relabeling. Fresh mode includes carried-domain
+construction, local solve, metadata and local contract checks in the
+local stage, and full native composition and containment in the compose
+stage. Combined is the sum of those measured stages, not outer wall
+clock. The outer Runner timer is deliberately not used in reports.
+Independent replay checks every completed endpoint against the analytic
+reference and original domain; also checks generator budget. Replay and
+report formatting are excluded from timing; reproducibility of the
+termination prefix/status across rounds and replay is checked.
+
+Quality at reported prefixes: count of local reach patches of the most
+recent step, native polynomial nonzeros, generator count, four remainder
+direction supports, maximum point width and maximum coordinate width
+of the full endpoint range box (not a tight reachable-set support).
+Use --all-steps for every successful prefix; default output selects
+logarithmic checkpoints for fixed h and final horizons for fixed T.
+No result, performance conclusion or compile claim is made before
+execution. The prior 8/32-step default benchmark remains unchanged.
+No numerical algorithm, dependencies, Evolution, compiler flags or
+apply-format changes. Next: verify CI, run both modes, then assess
+long-horizon behavior and profile local solver costs.
