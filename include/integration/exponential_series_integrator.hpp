@@ -58,7 +58,11 @@ enum class ExponentialGradedCandidatePolicy {
 //! the baseline is optional and its numerical failure does not prevent
 //! the graded attempt. refinement_iterations controls interpolation only. The residual order
 //! controls the degree of this forcing polynomial, independently of spatial
-//! degree and temporal slab degree. Each candidate is certified separately
+//! degree and temporal slab degree. The optional defect_order (1..128)
+//! sets the total-degree sweeper for defect evaluation; zero selects the
+//! original sum of spatial and slab degrees. Reference construction is
+//! unaffected. All swept terms enter validated remainders.
+//! Each candidate is certified separately
 //! using validated per-slab defects and semigroup convolution bounds on a
 //! continuous-path correction ball. The best successful candidate is retained.
 //! Neither interpolation nor a formal residual jet proves correctness.
@@ -97,7 +101,8 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
         TemporalOrder residual_order = TemporalOrder(0u),
         unsigned refinement_iterations = 2u,
         ExponentialResidualConstruction residual_construction = ExponentialResidualConstruction::INTERPOLATION,
-        ExponentialGradedCandidatePolicy graded_policy = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+        ExponentialGradedCandidatePolicy graded_policy = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED,
+        unsigned defect_order = 0u);
 
     //! \brief Independently certify the requested full autonomous step or throw.
     ValidatedIntegrationStep step(
@@ -135,6 +140,7 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
     unsigned _refinement_iterations;
     ExponentialResidualConstruction _residual_construction;
     ExponentialGradedCandidatePolicy _graded_policy;
+    unsigned _defect_order;
 };
 
 } // namespace Ariadne

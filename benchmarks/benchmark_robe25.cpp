@@ -81,6 +81,7 @@ struct Options {
     unsigned samples = 1u;
     unsigned generator_budget = 32u;
     unsigned graded_order = 3u;
+    unsigned defect_order = 0u;
     std::string graded_candidates = "both";
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
@@ -603,6 +604,12 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.graded_candidates = selected; };
                 }),
+            make_valued_argument_parser("","defect-order","Defect total degree 0..128 (0: automatic, default 14 for this benchmark)",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected > 128u) { throw std::invalid_argument("Defect degree must be in 0..128"); }
+                    return [&options,selected] { options.defect_order = selected; };
+                }),
             make_valued_argument_parser("","interp-order","Interpolated residual degree 0..8 (default 2)",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -644,11 +651,12 @@ int main(int argc, const char* argv[]) {
             TemporalOrder(static_cast<DegreeType>(options.graded_order)),0u,
             ExponentialResidualConstruction::GRADED,
             options.graded_candidates == "graded-only" ? ExponentialGradedCandidatePolicy::GRADED_ONLY :
-                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED};
+                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order};
         const ExponentialSeriesIntegrator interpolated{StepMaximumError(tolerance_value),
             SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,
             TemporalOrder(static_cast<DegreeType>(options.interpolation_order)),2u,
-            ExponentialResidualConstruction::INTERPOLATION};
+            ExponentialResidualConstruction::INTERPOLATION,
+            ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order};
         const Bench::Runner runner(command_line,2u);
         auto style = Bench::TableOptions::ruled();
         style.group_columns = {0u,1u};
@@ -663,7 +671,9 @@ int main(int argc, const char* argv[]) {
             " | profile="+std::string(options.profile_enabled ? "on" : "off")+
             " | step strategy="+options.step_strategy+
             " | growth interval="+std::to_string(options.growth_interval)+
-            " | graded candidates="+options.graded_candidates);
+            " | graded candidates="+options.graded_candidates+
+            " | defect order="+(options.defect_order == 0u ? std::string("14 (auto)") :
+                std::to_string(options.defect_order)));
         Bench::Table quality({{"Instance"},{"Method"},{"Policy"},{"Status"},{"Reached T"},{"Steps"},
             {"Patches"},{"Extra retries"},{"Min h"},{"Mean h"},{"Max h"},{"Generators"},
             {"x lower"},{"x upper"},{"y lower"},{"y upper"},{"z lower"},{"z upper"},

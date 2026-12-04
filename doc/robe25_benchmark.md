@@ -254,3 +254,24 @@ are nested in Defect; do not sum them with their parent. Add report
 labels and count regression alongside existing profiling equivalence
 checks. Repeat T=1/8 graded-only with --profile 1; no new CLI option.
 Parent 8e94843 functional CI 18/18. No local build or apply-format.
+
+## 2026-12-04 — Defect-order experiment
+
+Detailed profile (8d7ed07, ROBE25-3, T=1/8, interval, history,
+growth interval 4, cap=1/32, graded-only degree 3, one sample):
+139 steps, 270 patches, 32 rejected attempts, zero extra retries,
+local 4.683422252 s, compose 0.327723792 s, combined 5.011146044 s,
+maximum width 8.0653764362e-9, mass width 1.2125086157e-8, verified.
+Defect 355 calls, 3.619839963 s; each substage 355 calls:
+preparation 0.009783211, field composition 3.259986747,
+linear product 0.159840032, forcing 0.049871169,
+subtraction/range 0.140038497 seconds. Composition dominates.
+No observed numerical change from previous direct graded run.
+
+Add --defect-order 0..128; zero means automatic (14 in this benchmark),
+explicit values apply to both exponential solvers, not legacy Taylor.
+Record effective order in report. Compare 14,12,10,8,6 at otherwise
+identical settings; inspect steps, native rejections, widths, total
+runtime and field composition cost, not just cost per slab.
+No immediate operand sweep in this experiment. No dependency changes.
+Parent 8d7ed07 passed functional CI 18/18. No local build/apply-format.

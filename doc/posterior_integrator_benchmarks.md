@@ -361,3 +361,11 @@ versus 5.435682 s for both; T=1 direct took 31.298136 s combined.
 The defect remained dominant (3.649325/22.739390 s respectively).
 Add five nested defect timers to identify the costly operation.
 See robe25_benchmark.md. No certificate or controller modification.
+
+## 2026-12-04 — General defect-order study
+
+ROBE25-3 detailed direct graded profile at T=1/8: 5.011146044 s
+combined, 3.619839963 s defect, 3.259986747 s field composition.
+Introduce independent defect evaluation cutoff for exponential
+solvers (default unchanged) and benchmark order sweep. Do not
+specialize on polynomial dynamics. See robe25_benchmark.md.
