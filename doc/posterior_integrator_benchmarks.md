@@ -146,3 +146,18 @@ execution. The prior 8/32-step default benchmark remains unchanged.
 No numerical algorithm, dependencies, Evolution, compiler flags or
 apply-format changes. Next: verify CI, run both modes, then assess
 long-horizon behavior and profile local solver costs.
+
+## 2026-12-04 — MSVC Release trajectory shadowing correction
+
+The supplied x64 MSVC 14.52 Release diagnostic for 02d23ef reports
+C4459 at benchmark_posterior_integrators.cpp:612, promoted to C2220
+by /WX. The local SizeType size in measure_trajectory's verification
+callback hides Ariadne::size from utility/attribute.hpp. Rename it to
+prefix_count and update its four uses; the vector size() call and all
+measurement, iteration and verification semantics are unchanged.
+The parent CI finished with 16/18 successful checks; both MSVC Release
+jobs failed specifically in Build Release benchmarks. Only the x64
+compiler diagnostic was supplied. No compiler flag, solver, dependency
+or Evolution changes. No local build or apply-format. The prepared
+trajectory-selection diagnostic tree remains separate and unpublished
+until functional CI is green again.
