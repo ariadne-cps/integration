@@ -454,3 +454,43 @@ to adopt the optimization. Next investigate a graded representation
 of the exponential defect evaluation to reduce pair work at its
 source, rather than merely accelerating generic Taylor convolution.
 No change to the integration algorithm or acceptance criteria.
+
+## 2026-12-04 — Extended early-cutoff comparison
+
+Controlled ROBE25-3 results on dca1287 / Function 432684e,
+T=1/8, interval, cap 1/32, history growth 4, tolerance 1e-10,
+residual order 3, graded-only, three profile-off samples:
+defect order 5 total mean 3.474111726 s off, 1.756017777 s on;
+order 14 4.568745186 s off, 3.347333331 s on.
+Steps 175/139, patches 285/270, extra retries zero, unchanged.
+At order 5 mass width changes from 6.2415216329e-9 to
+6.2426896985e-9 (+0.0187 percent); order 14 printed widths
+unchanged. All reached T and passed the mass width criterion.
+Profile-on comparison confirms 80709012/59682856 actual local
+skipped pairs and unchanged native rejected counts 39/32.
+Field composition falls from 1.920713910 to 0.134966205 s
+at order 5 and from 2.917355500 to 1.658813167 s at order 14.
+Reference construction (0.758877292 s) now dominates the order-5
+local cost. The earlier baseline's off-path timing difference
+is not attributed to the traversal without a matched experiment.
+
+Extend the same benchmark with graded-picard and posterior-taylor.
+Picard uses the existing degree-only GradedThresholdSweeper constructor
+and total order 8 (configurable with --picard-order); posterior uses
+its existing default spatial/temporal orders 6/6 and common tolerance.
+Neither integrator's acceptance or arithmetic policy is changed.
+The conventional graded-series is a negative control with its
+usual ThresholdSweeper. All use the existing continuation,
+quality and timing machinery, including the same early-truncation
+selector and separate actual-skipped-pair counters.
+The all selector includes both additional methods.
+Start on ROBE25-1 at T=1/8, interval, cap 1/32 and history growth 4,
+then ROBE25-3 if feasible. Run on/off three profile-off samples
+and one profile-on sample each; keep any incomplete or rejected
+trajectory visible rather than tuning the method to pass.
+These cases test the general arithmetic tradeoff, not a ranking
+of differently configured integrators. No general speedup claim
+until measured. After the experiment and exact multivariate/sweeper
+regressions, choose whether to enable early cutoff permanently,
+remove temporary Function instrumentation and prioritize the
+remaining exponential-specific reference/forcing costs.

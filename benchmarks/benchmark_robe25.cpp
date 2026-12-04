@@ -37,6 +37,7 @@
 #include "ariadne-benchmarking.hpp"
 #include "function/taylor_multiplication_profile.hpp"
 #include "integration/exponential_series_integrator.hpp"
+#include "integration/posterior_taylor_integrator.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
@@ -82,6 +83,7 @@ struct Options {
     unsigned samples = 1u;
     unsigned generator_budget = 32u;
     unsigned graded_order = 3u;
+    unsigned picard_order = 8u;
     unsigned defect_order = 0u;
     std::string graded_candidates = "both";
     unsigned interpolation_order = 2u;
@@ -608,10 +610,11 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.instance = selected; };
                 }),
-            make_valued_argument_parser("","integrator","graded-series, exponential-graded, exponential-interp or all",
+            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp or all",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
                     if (selected != "all" && selected != "graded-series" &&
+                        selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
                         throw std::invalid_argument("Unknown ROBE25 integrator");
                     }
@@ -652,6 +655,12 @@ int main(int argc, const char* argv[]) {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
                     if (selected < 3u) { throw std::invalid_argument("Generator budget must be at least 3"); }
                     return [&options,selected] { options.generator_budget = selected; };
+                }),
+            make_valued_argument_parser("","picard-order","Graded Taylor Picard total degree (default 8)",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected == 0u || selected > 128u) { throw std::invalid_argument("Picard order must be 1..128"); }
+                    return [&options,selected] { options.picard_order = selected; };
                 }),
             make_valued_argument_parser("","graded-order","Graded residual degree 0..8 (default 3)",
                 [&options](const String& value) -> VoidFunction {
@@ -715,6 +724,10 @@ int main(int argc, const char* argv[]) {
         if (!command_line.acquire(argc,argv)) { return 0; }
         const GradedTaylorSeriesIntegrator series{StepMaximumError(tolerance_value)};
         const FlowStepIntegratorAdapter adapter(series);
+        const GradedTaylorPicardIntegrator picard{StepMaximumError(tolerance_value),
+            Order(static_cast<DegreeType>(options.picard_order))};
+        const FlowStepIntegratorAdapter picard_adapter(picard);
+        const PosteriorTaylorIntegrator posterior{StepMaximumError(tolerance_value)};
         const ExponentialSeriesIntegrator graded{StepMaximumError(tolerance_value),
             SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,
             TemporalOrder(static_cast<DegreeType>(options.graded_order)),0u,
@@ -741,6 +754,8 @@ int main(int argc, const char* argv[]) {
             " | early truncation="+std::string(options.early_truncation ? "on" : "off")+
             " | step strategy="+options.step_strategy+
             " | growth interval="+std::to_string(options.growth_interval)+
+            " | picard order="+std::to_string(options.picard_order)+
+            " | posterior orders=6/6"+
             " | graded candidates="+options.graded_candidates+
             " | defect order="+(options.defect_order == 0u ? std::string("14 (auto)") :
                 std::to_string(options.defect_order)));
@@ -763,6 +778,14 @@ int main(int argc, const char* argv[]) {
             if (options.integrator == "all" || options.integrator == "graded-series") {
                 compare(adapter,field,instance,"graded-series",options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
             }
+            if (options.integrator == "all" || options.integrator == "graded-picard") {
+                compare(picard_adapter,field,instance,"graded-picard-"+std::to_string(options.picard_order),
+                    options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
+            }
+            if (options.integrator == "all" || options.integrator == "posterior-taylor") {
+                compare(posterior,field,instance,"posterior-taylor-6-6",options,runner,timings,quality,
+                    profile_report,multiplication_report,truncation_report);
+            }
             if (options.integrator == "all" || options.integrator == "exponential-graded") {
                 compare(graded,field,instance,"exponential-graded-"+std::to_string(options.graded_order),
                     options,runner,timings,quality,profile_report,multiplication_report,truncation_report);
@@ -775,7 +798,8 @@ int main(int argc, const char* argv[]) {
         timings.print();
         LOGGING_PRINTLN("ROBE25 endpoint quality: Verified requires reaching requested T and mass width < 1e-5")
         LOGGING_PRINTLN(quality.str())
-        if (options.profile_enabled && options.integrator != "graded-series") {
+        if (options.profile_enabled && (options.integrator == "all" ||
+            options.integrator == "exponential-graded" || options.integrator == "exponential-interp")) {
             LOGGING_PRINTLN("Exponential internal profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(profile_report.str())
         }
