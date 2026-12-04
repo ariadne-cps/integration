@@ -498,6 +498,8 @@ struct TrajectorySelection {
     unsigned max_steps = 256u;
     unsigned step_denominator = 0u;
     unsigned progress_level = 0u;
+    unsigned generator_budget = 32u;
+    bool generator_budget_specified = false;
     bool specified = false;
 
     bool accepts(Method method) const {
@@ -507,7 +509,11 @@ struct TrajectorySelection {
         return selected_rate == 0u || selected_rate == candidate_rate;
     }
     bool accepts_policy(const std::string& candidate_policy) const {
-        return policy == "all" || policy == candidate_policy;
+        return policy == "all" || policy == candidate_policy ||
+            (policy == "symbolic/32" && candidate_policy == "symbolic");
+    }
+    std::string symbolic_policy_label() const {
+        return "symbolic/"+std::to_string(generator_budget);
     }
     bool accepts_sweep(bool fixed_horizon) const {
         return sweep == "all" || sweep == (fixed_horizon ? "fixed-T" : "fixed-h");
@@ -547,11 +553,11 @@ List<ArgumentParser> trajectory_selection_parsers(TrajectorySelection& selection
                 };
             }),
         make_valued_argument_parser("", "policy",
-            "Choose interval, symbolic (32 generators), or all",
+            "Choose interval, symbolic, all (symbolic/32 is a legacy alias)",
             [&selection](const String& value) -> VoidFunction {
-                std::string selected(value);
-                if (selected == "symbolic") { selected = "symbolic/32"; }
-                if (selected != "all" && selected != "interval" && selected != "symbolic/32") {
+                const std::string selected(value);
+                if (selected != "all" && selected != "interval" && selected != "symbolic" &&
+                    selected != "symbolic/32") {
                     throw std::invalid_argument("Unknown trajectory policy: "+selected);
                 }
                 return [&selection,selected] {
@@ -580,6 +586,19 @@ List<ArgumentParser> trajectory_selection_parsers(TrajectorySelection& selection
                 }
                 return [&selection,selected] {
                     selection.max_steps = selected;
+                    selection.specified = true;
+                };
+            }),
+        make_valued_argument_parser("", "generator-budget",
+            "Maximum symbolic generators, at least 2 for this 2D workload (default 32)",
+            [&selection](const String& value) -> VoidFunction {
+                const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                if (selected < 2u) {
+                    throw std::invalid_argument("Trajectory generator budget must be at least 2");
+                }
+                return [&selection,selected] {
+                    selection.generator_budget = selected;
+                    selection.generator_budget_specified = true;
                     selection.specified = true;
                 };
             }),
@@ -875,6 +894,7 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
     const std::string configuration_label = std::string(fixed_horizon ? "fixed-T" : "fixed-h")
         +"/"+std::to_string(problem.rate)+"/"+duration_label(h)+"/"
         +std::to_string(requested)+"/"+method_name(method);
+    const std::string symbolic_label = selection.symbolic_policy_label();
     trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
         progress_stream << configuration_label << " configuration started";
     });
@@ -898,10 +918,11 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
             trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
                 progress_stream << configuration_label << " shared local certification rejected: " << status;
             });
-            for (const std::string policy: {"interval","symbolic/32"}) {
+            for (const std::string policy: {"interval","symbolic"}) {
                 if (!selection.accepts_policy(policy)) { continue; }
                 failures.add_row({fixed_horizon ? "fixed-T" : "fixed-h",std::to_string(problem.rate),
-                    duration_label(h),std::to_string(requested),method_name(method),policy,"0","local-"+status});
+                    duration_label(h),std::to_string(requested),method_name(method),
+                    policy == "symbolic" ? symbolic_label : policy,"0","local-"+status});
             }
             return;
         }
@@ -912,10 +933,11 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
         measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
             initial,"interval",sample_count,selection.progress_level,runner,timings,quality,failures);
     }
-    if (selection.accepts_policy("symbolic/32")) {
-        const auto symbolic = make_taylor_function_with_remainder(initial,SymbolicRemainderPolicy(32u));
+    if (selection.accepts_policy("symbolic")) {
+        const auto symbolic = make_taylor_function_with_remainder(initial,
+            SymbolicRemainderPolicy(selection.generator_budget));
         measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
-            symbolic,"symbolic/32",sample_count,selection.progress_level,runner,timings,quality,failures);
+            symbolic,symbolic_label,sample_count,selection.progress_level,runner,timings,quality,failures);
     }
     trajectory_progress(selection.progress_level, 1u, [&](std::ostream& progress_stream) {
         progress_stream << configuration_label << " configuration completed";
@@ -926,6 +948,12 @@ void trajectory_workload(const Solvers& solvers, const Workload& problem, Method
 void long_horizon_benchmark(const Solvers& solvers, const Bench::CommandLine& command_line,
         bool fresh_maps, bool all_steps, unsigned sample_count,
         const TrajectorySelection& selection) {
+    if (selection.policy == "symbolic/32" && selection.generator_budget != 32u) {
+        throw std::invalid_argument("Policy symbolic/32 requires budget 32; use symbolic for other budgets");
+    }
+    if (selection.policy == "interval" && selection.generator_budget_specified) {
+        throw std::invalid_argument("Generator budget requires a symbolic trajectory");
+    }
     const Bench::Runner runner(command_line,2u);
     auto style = Bench::TableOptions::ruled();
     style.group_columns = {0u,1u};
@@ -934,7 +962,8 @@ void long_horizon_benchmark(const Solvers& solvers, const Bench::CommandLine& co
     timings.set_dimension_columns({{"Sweep"},{"Rate"},{"h"},{"Requested"},{"Completed"},{"T"},{"Method"},{"Policy"},{"Stage"}});
     timings.set_table_options(style);
     timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
-    timings.set_parameter_header("DP | quadratic rotated | tolerance=1e-7 | budget=32 | "+
+    timings.set_parameter_header("DP | quadratic rotated | tolerance=1e-7 | symbolic budget="+
+        std::to_string(selection.generator_budget)+" | "+
         std::to_string(sample_count)+" samples | cumulative measured stages");
     Bench::Table quality({{"Sweep"},{"Rate"},{"h"},{"Requested"},{"Completed"},{"T"},{"Method"},{"Policy"},
         {"Local patches"},{"Terms"},{"Generators"},{"h(1,0) x1e9"},{"h(0,1) x1e9"},{"h(1,1) x1e9"},
