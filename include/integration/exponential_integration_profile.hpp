@@ -55,6 +55,11 @@ enum class ExponentialProfileStage : std::size_t {
     Defect,
     Semigroup,
     Correction,
+    DefectPreparation,
+    DefectFieldComposition,
+    DefectLinearProduct,
+    DefectForcing,
+    DefectRange,
     Count
 };
 

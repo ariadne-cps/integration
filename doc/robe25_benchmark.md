@@ -229,3 +229,28 @@ previous results. Check accepted/rejected counts, defect/reference
 time, final widths and verified status; no assumption that direct
 mode preserves the best candidate when both certify. Parent
 8c95e66 passed 18/18 functional CI. No local build or apply-format.
+
+## 2026-12-04 — Direct graded results and detailed defect profile
+
+ROBE25-3, T=1/8, interval, cap=1/32, history growth interval 4,
+graded-only: 139 steps, 270 patches, 32 rejected attempts, local
+4.725285 s, compose 0.328056 s, combined 5.053341 s, maximum width
+8.065376e-9, mass width 1.212509e-8, verified. Compared with both,
+local time fell 7.55%, combined 7.03%; widths grew about 0.17%.
+Defect evaluation fell from 718 calls/3.841169 s to 355 calls/
+3.649325 s. At T=1, same settings: 587 accepted steps, 1625 patches,
+121 rejected attempts, local 29.302758 s, compose 1.995378 s,
+combined 31.298136 s, maximum width 2.747997e-8, mass width
+4.054493e-8, verified. Defect 2157 calls/22.739390 s (77.6% local),
+reference 5.418045 s, graded forcing 0.855262 s, matrix phi
+0.228070 s nested. Single samples; no equal-accuracy claim.
+
+Split inclusive polynomial defect timing into point-polynomial
+preparation, field composition (including timed argument assembly),
+linear matrix product, forcing patch, and subtraction/range (including
+representation-error contribution). Preserve left-associated validated
+arithmetic, original sweepers, and independent certificate. All five
+are nested in Defect; do not sum them with their parent. Add report
+labels and count regression alongside existing profiling equivalence
+checks. Repeat T=1/8 graded-only with --profile 1; no new CLI option.
+Parent 8e94843 functional CI 18/18. No local build or apply-format.

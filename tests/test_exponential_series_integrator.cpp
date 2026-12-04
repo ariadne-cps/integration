@@ -601,6 +601,15 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::MatrixPhi).calls > 0u);
         ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::BaselineCertified).calls > 0u);
         ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::SlabAccepted).calls > 0u);
+        const auto defects = collection.measurement(ExponentialProfileStage::Defect).calls;
+        ARIADNE_TESTING_PROVE(defects > 0u);
+        for (const auto stage: {ExponentialProfileStage::DefectPreparation,
+                                ExponentialProfileStage::DefectFieldComposition,
+                                ExponentialProfileStage::DefectLinearProduct,
+                                ExponentialProfileStage::DefectForcing,
+                                ExponentialProfileStage::DefectRange}) {
+            ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(stage).calls, defects);
+        }
         (void)solver.step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::AttemptAccepted).calls, accepted);
         ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::AttemptRejected).calls, rejected);
