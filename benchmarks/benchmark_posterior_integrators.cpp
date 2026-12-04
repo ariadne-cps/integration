@@ -609,17 +609,17 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
                 [](unsigned, const StepSizeType&, const State&, SizeType) {});
         },
         [&] {
-            const SizeType size = measured.prefixes.size();
+            const SizeType prefix_count = measured.prefixes.size();
             if (completed.has_value()) {
-                if (completed.value() != size || termination != measured.status) {
+                if (completed.value() != prefix_count || termination != measured.status) {
                     throw std::runtime_error("Trajectory termination changed across benchmark rounds");
                 }
             } else {
-                completed = size;
+                completed = prefix_count;
                 termination = measured.status;
             }
             StepSizeType elapsed(0u);
-            for (SizeType i = 0u; i != size; ++i) {
+            for (SizeType i = 0u; i != prefix_count; ++i) {
                 elapsed += h;
                 if (round_index >= runner.warmups()) {
                     auto& samples = prefix_samples[i];
@@ -629,7 +629,7 @@ void measure_trajectory(const Solvers& solvers, const Workload& problem, Method 
                     samples.combined.add(costs.local_ns+costs.composition_ns);
                 }
             }
-            if (size != 0u) {
+            if (prefix_count != 0u) {
                 verify_prefix(problem,initial,current,elapsed);
             }
             ++round_index;
