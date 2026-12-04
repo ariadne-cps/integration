@@ -426,3 +426,18 @@ dependency or Evolution changes. At inspection all 18 functional jobs
 had failed; only the supplied Clang diagnostic has been independently
 identified. New functional CI remains to be verified. No local build
 or apply-format.
+
+
+## 2026-12-04 — Functional validation and shared classical Taylor backend
+
+The warning correction 99e8c40 passed all 18 functional CI checks,
+including sanitizers and coverage. Generalize the internal helper
+names to graded_flow_candidate.hpp and state_jacobian_bound.hpp;
+the residual jet and state-Jacobian discrepancy algorithms are
+unchanged. PosteriorTaylorIntegrator now reuses the same graded
+coefficient machinery with L=0 and the same posterior correction
+proof, but constructs a classical Taylor polynomial and evaluates
+the classical differential defect without the exponential kernel.
+See doc/posterior_taylor_integrator_design.md for the certificate,
+limits and tests. The earlier warning-only change is recorded above.
+Functional CI of the new milestone is pending.

@@ -14,6 +14,7 @@ set(UNIT_TESTS
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction
+    test_posterior_taylor_integrator
     test_preconditioned_integrator
     test_integrator_configuration
     test_affine_integrator

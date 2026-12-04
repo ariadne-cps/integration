@@ -36,8 +36,8 @@
 #include "integration/exponential_bounder.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/posterior_correction.hpp"
-#include "exponential_residual.hpp"
-#include "graded_exponential_candidate.hpp"
+#include "state_jacobian_bound.hpp"
+#include "graded_flow_candidate.hpp"
 
 namespace Ariadne {
 namespace {
@@ -46,8 +46,8 @@ using X = FloatDPBounds;
 using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
 using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
 
-using ExponentialDetail::finite_interval;
-using ExponentialDetail::residual_lipschitz;
+using IntegrationDetail::finite_interval;
+using IntegrationDetail::residual_lipschitz;
 
 //! \brief Require the native representation produced by the reference kernel.
 const P& native_reference(const ValidatedVectorMultivariateFunctionPatch& patch) {
@@ -509,7 +509,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
             }
             if (iteration != iterations) {
                 if (graded) {
-                    auto coefficients = graded_exponential_residual(
+                    auto coefficients = graded_flow_residual_coefficients(
                         field, linear, initial, constant_parameters, initial_time, duration,
                         _spatial_degree.value(), _residual_order.value());
                     for (auto& entry: coefficients) {

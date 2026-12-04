@@ -27,7 +27,7 @@
  */
 
 #include "integration/integrator.hpp"
-#include "graded_exponential_candidate.hpp"
+#include "graded_flow_candidate.hpp"
 
 #include <cmath>
 #include <iomanip>
@@ -930,7 +930,7 @@ Void graded_flow_iterate_affine_procedure(
 
 } // namespace
 
-std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential_residual(
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residual_coefficients(
     const ValidatedVectorMultivariateFunction& field,
     const Matrix<FloatDPBounds>& linear,
     const ExactBoxType& initial,
@@ -954,7 +954,7 @@ std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_exponential
         graded_flow_iterate(procedure, values, temporaries, state);
     }
     // Append only the last temporal degree using retained procedure temporaries.
-    // These local derivatives do not approximate exp(s L) over the stiff horizon.
+    // Only the local temporal jet is computed; no full-step enclosure is asserted.
     Ariadne::compute_procedure(procedure, values, temporaries, state);
     const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
     std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> forcing;

@@ -33,7 +33,7 @@
 #include "function/function.hpp"
 #include "function/taylor_model.hpp"
 #include "integration/exponential_bounder.hpp"
-#include "exponential_residual.hpp"
+#include "state_jacobian_bound.hpp"
 
 namespace Ariadne {
 namespace {
@@ -113,7 +113,7 @@ std::optional<BoxDomainType> enclosing_ball(const BoxDomainType& centre, const F
     return result;
 }
 
-using ExponentialDetail::residual_lipschitz;
+using IntegrationDetail::residual_lipschitz;
 
 //! \brief Attempt one a priori certificate for a proposed time step.
 //! \details For z=x-c and z'=Lz+g, let M bound exp(tL) uniformly
