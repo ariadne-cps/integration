@@ -36,6 +36,7 @@
 
 #include "ariadne-benchmarking.hpp"
 #include "integration/exponential_series_integrator.hpp"
+#include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
 
@@ -83,6 +84,8 @@ struct Options {
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
     bool profile_enabled = false;
+    std::string step_strategy = "history";
+    unsigned growth_interval = 4u;
 };
 
 //! \brief Original ROBE25 field in physical coordinates, without conservation projection.
@@ -316,11 +319,14 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, const Options& options,
         State& current, const std::string& diagnostic) {
     Result result;
+    AdaptiveStepProposal step_history(options.maximum_step,options.growth_interval);
     const auto original = current.domain();
     const StepSizeType retry_limit(DEFAULT_MINIMUM_STEP_SIZE.value());
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
         const StepSizeType remaining = options.horizon-result.elapsed;
-        StepSizeType proposal = remaining < options.maximum_step ? remaining : options.maximum_step;
+        StepSizeType proposal = options.step_strategy == "history" ? step_history.propose(remaining) :
+            (remaining < options.maximum_step ? remaining : options.maximum_step);
+        StepSizeType dispatched = proposal;
         std::optional<ValidatedIntegrationStep> local;
         std::string local_status;
         result.local_ns += Bench::measure_ns([&] {
@@ -333,6 +339,7 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
                 if (!(proposal > StepSizeType(0u))) {
                     throw FlowTimeStepException("Remaining ROBE25 duration cannot be represented as a positive DP step");
                 }
+                dispatched = proposal;
                 for (unsigned retry = 0u; ; ++retry) {
                     auto candidate = [&]() {
                         try {
@@ -382,6 +389,9 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
             result.status = "compose-"+compose_status;
             break;
         }
+        if (options.step_strategy == "history") {
+            step_history.accept(dispatched,duration);
+        }
         result.elapsed += duration;
         ++result.steps;
         result.patches += local.value().reach_models().size();
@@ -398,6 +408,7 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
             std::cerr << diagnostic << " steps=" << result.steps
                       << " T=" << result.elapsed.get_d()
                       << " h=" << duration.get_d()
+                      << " proposed=" << dispatched.get_d()
                       << " local_s=" << result.local_ns/1e9
                       << " compose_s=" << result.compose_ns/1e9 << std::endl;
         }
@@ -584,6 +595,20 @@ int main(int argc, const char* argv[]) {
                     if (selected > 8u) { throw std::invalid_argument("Interpolated residual degree must be in 0..8"); }
                     return [&options,selected] { options.interpolation_order = selected; };
                 }),
+            make_valued_argument_parser("","step-strategy","history (default) or maximum",
+                [&options](const String& value) -> VoidFunction {
+                    const std::string selected(value);
+                    if (selected != "history" && selected != "maximum") {
+                        throw std::invalid_argument("Step strategy must be history or maximum");
+                    }
+                    return [&options,selected] { options.step_strategy = selected; };
+                }),
+            make_valued_argument_parser("","growth-interval","Consecutive full proposals before doubling (default 4)",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected == 0u) { throw std::invalid_argument("Positive growth interval required"); }
+                    return [&options,selected] { options.growth_interval = selected; };
+                }),
             make_valued_argument_parser("","profile","Exponential internal stage profiling 0=off, 1=on",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -619,7 +644,9 @@ int main(int argc, const char* argv[]) {
             " | max step="+scientific(options.maximum_step.get_d())+
             " | symbolic budget="+std::to_string(options.generator_budget)+
             " | samples="+std::to_string(options.samples)+
-            " | profile="+std::string(options.profile_enabled ? "on" : "off"));
+            " | profile="+std::string(options.profile_enabled ? "on" : "off")+
+            " | step strategy="+options.step_strategy+
+            " | growth interval="+std::to_string(options.growth_interval));
         Bench::Table quality({{"Instance"},{"Method"},{"Policy"},{"Status"},{"Reached T"},{"Steps"},
             {"Patches"},{"Extra retries"},{"Min h"},{"Mean h"},{"Max h"},{"Generators"},
             {"x lower"},{"x upper"},{"y lower"},{"y upper"},{"z lower"},{"z upper"},
