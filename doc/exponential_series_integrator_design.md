@@ -508,3 +508,16 @@ certificate fails, checks profile counts and analytic enclosures,
 order zero and invalid policy, and exercises timed fixed parameters.
 The baseline reference construction failure branch is not separately
 exercised by a targeted reproducer yet.
+
+## 2026-12-04 — Defect substage instrumentation
+
+The direct graded policy reduced redundant work, but the residual
+defect still accounts for roughly 77% of measured local time on
+ROBE25-3 at T=1/8 and T=1. Instrument five disjoint suboperations
+inside the existing inclusive defect timer: point polynomial
+preparation, composition of the physical field, linear matrix
+product, forcing construction, and subtraction/range including the
+eta*E term. Timed composition shares the existing state/time/parameter
+argument construction. Preserve (f(P)-L*P)-p, sweeper properties,
+validated coefficients, norm, error budgets and acceptance rules.
+Use measurements before changing the evaluation algorithm.

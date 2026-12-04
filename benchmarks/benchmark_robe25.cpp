@@ -127,6 +127,11 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::Defect: return "polynomial defect";
         case ExponentialProfileStage::Semigroup: return "semigroup convolution";
         case ExponentialProfileStage::Correction: return "correction and patch assembly";
+        case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
+        case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
+        case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";
+        case ExponentialProfileStage::DefectForcing: return "defect forcing patch";
+        case ExponentialProfileStage::DefectRange: return "defect subtraction and range";
         case ExponentialProfileStage::Count: break;
         default: break;
     }

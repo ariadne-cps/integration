@@ -133,13 +133,13 @@ ExactBoxType field_box(const ExactBoxType& state, const EquationCoordinates& coo
                                         coordinates.initial_time + right), coordinates.parameters);
 }
 
-//! \brief Form the residual using a state patch and the corresponding absolute clock.
+//! \brief Compose the physical field with a state patch and absolute clock.
 //! \details The clock and parameters are not perturbed by state corrections.
 //! Their original coordinate maps are used in each residual evaluation.
-P residual_value(const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
-                 const P& state, const EquationCoordinates& coordinates, const S& clock) {
+P compose_equation_field(const ValidatedVectorMultivariateFunction& field,
+                         const P& state, const EquationCoordinates& coordinates, const S& clock) {
     if (!coordinates.timed) {
-        return compose(field, state) - linear * state;
+        return compose(field, state);
     }
     auto arguments = join(state, clock);
     const auto domain = state.domain();
@@ -147,7 +147,13 @@ P residual_value(const ValidatedVectorMultivariateFunction& field, const Matrix<
     for (SizeType j = 0u; j != coordinates.parameters.dimension(); ++j) {
         arguments = join(arguments, S::coordinate(domain, n + j, state.properties()));
     }
-    return compose(field, arguments) - linear * state;
+    return compose(field, arguments);
+}
+
+//! \brief Form the residual using a state patch and the corresponding absolute clock.
+P residual_value(const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
+                 const P& state, const EquationCoordinates& coordinates, const S& clock) {
+    return compose_equation_field(field, state, coordinates, clock) - linear * state;
 }
 
 //! \brief Construct a polynomial candidate for the residual at one time node.
@@ -338,21 +344,35 @@ std::optional<CertifiedCandidate> certify_reference(
         }
         const X local_defect = [&]() {
             ExponentialProfileTimer timing(ExponentialProfileStage::Defect);
-            auto polynomial = point_polynomial(native);
-            polynomial.set_properties(evaluation_sweeper);
-            const auto residual = [&]() {
+            const auto polynomial = [&]() {
+                ExponentialProfileTimer preparation_timing(ExponentialProfileStage::DefectPreparation);
+                auto point = point_polynomial(native);
+                point.set_properties(evaluation_sweeper);
+                return point;
+            }();
+            const auto field_patch = [&]() {
+                ExponentialProfileTimer composition_timing(ExponentialProfileStage::DefectFieldComposition);
                 if (!coordinates.timed) {
-                    return compose(field, polynomial) - linear * polynomial;
+                    return compose(field, polynomial);
                 }
                 const auto clock = S::coordinate(domain, time_index, evaluation_sweeper) +
                                    X(coordinates.initial_time, dp);
-                return residual_value(field, linear, polynomial, coordinates, clock);
+                return compose_equation_field(field, polynomial, coordinates, clock);
             }();
-            // The forcing polynomial is constructed with validated arithmetic.
-            // Match properties before subtraction without dropping any errors.
-            auto forcing_patch = forcing_on_slab(forcing, native, duration);
-            forcing_patch.set_properties(evaluation_sweeper);
-            const FloatDP polynomial_defect = range_radius(residual - forcing_patch);
+            const auto linear_patch = [&]() {
+                ExponentialProfileTimer linear_timing(ExponentialProfileStage::DefectLinearProduct);
+                return linear * polynomial;
+            }();
+            // Preserve the original left-associated validated subtraction.
+            // Keep the forcing's original validated arithmetic and errors.
+            const auto forcing_patch = [&]() {
+                ExponentialProfileTimer forcing_timing(ExponentialProfileStage::DefectForcing);
+                auto result = forcing_on_slab(forcing, native, duration);
+                result.set_properties(evaluation_sweeper);
+                return result;
+            }();
+            ExponentialProfileTimer range_timing(ExponentialProfileStage::DefectRange);
+            const FloatDP polynomial_defect = range_radius((field_patch - linear_patch) - forcing_patch);
             return X(polynomial_defect) + X(*eta)*X(native.error().raw());
         }();
         const X length(right - left, dp);

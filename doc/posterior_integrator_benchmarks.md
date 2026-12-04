@@ -353,3 +353,11 @@ evaluation dominates the exponential profile (3.841169 s). Add
 independent graded candidate policy and ROBE25 CLI selector as a
 separate experiment before restructuring defect evaluation and
 norm certificates. See robe25_benchmark.md for complete settings.
+
+## 2026-12-04 — Detailed exponential defect profiling
+
+Direct graded ROBE25-3 T=1/8 history took 5.053341 s combined,
+versus 5.435682 s for both; T=1 direct took 31.298136 s combined.
+The defect remained dominant (3.649325/22.739390 s respectively).
+Add five nested defect timers to identify the costly operation.
+See robe25_benchmark.md. No certificate or controller modification.
