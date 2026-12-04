@@ -303,3 +303,15 @@ improvement. Timing statistics and generalization require further runs.
 Prioritize completing local integrator certification and solver variants
 before further generator-reduction optimization. The empty numerical
 termination report can later be replaced with a concise success message.
+
+## 2026-12-04 — ROBE25 standalone adaptive benchmark
+
+Add benchmark_robe25 with all three original ARCH Robertson instances,
+point initial state, original horizon and local tolerance, and a common
+exact dyadic cap just below 0.004. Compare the original adaptive
+GradedTaylorSeriesIntegrator with exponential graded degree 3 and
+interpolated degree 2, using ordinary and symbolic continuation.
+Report native stage costs and final mass width without imposing the
+invariant on the solver. See robe25_benchmark.md for the experimental
+contract, source provenance, limitations and diagnostic commands.
+No production solver/dependency changes, no local build or apply-format.
