@@ -126,6 +126,55 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
     }
 
+    //! \brief Split a DP duration whose exact three-quarter point needs 55 bits.
+    void test_nonrepresentable_slab_midpoints() {
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto identity = P::identity(domain, sweeper);
+        const X stiffness(128u, dp);
+        const Matrix<X> linear(1u, 1u, -stiffness);
+        const std::vector<P> forcing{X(0u, dp)*identity, identity};
+        const StepSizeType duration = StepSizeType(1u)-StepSizeType(1,53u);
+        const StepSizeType three_quarters = hlf(duration+hlf(duration));
+        ARIADNE_TESTING_PROVE(Dyadic(FloatDP(duration,dp)) == duration);
+        ARIADNE_TESTING_PROVE(Dyadic(FloatDP(three_quarters,FloatDP::ROUND_DOWNWARD,dp)) < three_quarters);
+        // Keep absolute time exact even when it is not DP-representable.
+        const StepSizeType start = StepSizeType(1u)+StepSizeType(1,54u);
+        const auto step = exponential_polynomial_step(linear,forcing,duration,
+            StepMaximumError(1e-7),TemporalOrder(8u),4096u,start);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(),duration);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(),start);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(),start+duration);
+        ARIADNE_TESTING_PROVE(step.reach_models().size() > 2u);
+        StepSizeType previous_end(0u);
+        for (const auto& patch: step.reach_models()) {
+            const auto time_domain = patch.domain()[1u];
+            const StepSizeType left(time_domain.lower_bound());
+            const StepSizeType right(time_domain.upper_bound());
+            ARIADNE_TESTING_EXPECT_EQUAL(left,previous_end);
+            ARIADNE_TESTING_PROVE(right > left);
+            previous_end = right;
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(previous_end,duration);
+        const X initial(0.125_x,dp);
+        for (const StepSizeType& time: {StepSizeType(0u),StepSizeType(0.5_x),duration}) {
+            const X elapsed(time,dp);
+            const X decay = exp(-stiffness*elapsed);
+            const X reference = initial*(decay+
+                (elapsed/stiffness-(X(1u,dp)-decay)/sqr(stiffness))/X(duration,dp));
+            for (const auto& section: step.reach_sections(start+time)) {
+                const auto actual = evaluate_scalar(section,initial);
+                ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.upper_raw());
+                ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.lower_raw());
+            }
+            if (time == duration) {
+                const auto actual = evaluate_scalar(step.evolve_model(),initial);
+                ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.upper_raw());
+                ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.lower_raw());
+            }
+        }
+    }
+
     //! \brief A nonlinear stiff unit step certified independently of any bounder.
     void test_nonlinear_stiff() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -505,6 +554,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_polynomial_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_stiff_forcing);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonrepresentable_slab_midpoints);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonlinear_stiff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_residual_refinement);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_dissipative_defect_localization);
