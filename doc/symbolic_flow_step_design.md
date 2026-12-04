@@ -252,3 +252,21 @@ failures, directional remainder supports, polynomial/generator counts,
 point and endpoint range widths, and separate cumulative stage timings.
 See doc/posterior_integrator_benchmarks.md. No changes to the symbolic
 policy or numerical solver. CI and measurements pending.
+
+## 2026-12-04 — Budget sensitivity experiment
+
+At lambda=128 and h=1/64, the existing 32-generator propagation
+improves the fast-direction (1,1) remainder support substantially
+through eight steps, then the relative benefit decreases as the
+budget stays saturated. With fresh maps the final improvement at
+T=4 is below 1%, despite the substantial initial benefit. This is
+consistent with but does not prove loss of correlation through
+reduction. The posterior benchmark now accepts --generator-budget N
+for long-horizon runs, leaving all numerical algorithms unchanged.
+Compare 8..256 generators under shared maps first; a different budget
+must be preserved throughout the native continuation, with actual
+counts checked at every prefix. Evaluate fresh maps separately because
+the changed remainder may affect the next local certification domain.
+Do not infer reachable-set accuracy from a directional remainder
+support alone, nor infer a general result from the rotated quadratic
+workload. See posterior_integrator_benchmarks.md for commands and data.

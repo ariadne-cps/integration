@@ -202,3 +202,39 @@ algorithms, criteria, sample count or matrix. User previously permitted
 publishing diagnostic usability fixes before full CI completes;
 fa7be8c was at 4/18 successful and 14 in progress, no failures at
 inspection. No local compilation or execution.
+
+## 2026-12-04 — Parameterize long-horizon symbolic generator budget
+
+Parent fa8a0bb passed all 18 functional CI checks. The user ran the
+selective trajectory benchmark on macOS, with lambda=128, one measured
+round, shared maps and h=1/1024 or h=1/64, up to 256 steps. All twelve
+small-step configurations completed; at the larger step only the two
+second-order exponential residual methods certified the local map,
+and both policies completed T=4. Composition costs are approximately
+linear after the initial prefixes. At h=1/64, graded forcing with
+shared maps shows a reduction of the (1,1) remainder support of 84.74%
+after eight steps, but only 10.14% after 256. The generator count
+reaches 32 at step eight. Fresh-map graded forcing completed T=4
+with measured local+composition costs of 3.2870 s (interval) and
+3.3924 s (symbolic); final (1,1) remainder supports 7.9099183e-11
+and 7.8500111e-11 respectively. Fresh-map interval support is about
+193 times smaller than shared-map graded interval support. These
+are single-round diagnostics, not statistically established speedups.
+In particular the budget-saturation explanation is a hypothesis.
+
+Add --generator-budget N, N>=2, for long-horizon symbolic trajectories.
+The default remains 32, the actual budget is visible in the report
+header and symbolic/N policy label (including failure rows and progress),
+and native SymbolicRemainderPolicy(N) receives the chosen budget.
+The legacy explicit symbolic/32 selector is accepted only at budget 32;
+--policy symbolic is independent of budget. Reject an explicitly given
+budget in interval-only mode. The original short benchmark is unchanged.
+Each invocation chooses one budget; run 8,16,32,64,128,256 with the same
+method, domain, tolerance, step, horizon and map construction mode.
+Start with shared maps to isolate propagation, then fresh maps for
+end-to-end stage costs. Compare all checkpoint supports, actual generator
+counts, point and range widths, time and status. Reuse an interval
+baseline per method/mode rather than repeating it for each budget. Also
+measure exponential-interp-2 with fresh maps before ranking the two
+methods end to end. No change to the reducer, integration methods,
+verification criteria or dependency versions. No local build/apply-format.
