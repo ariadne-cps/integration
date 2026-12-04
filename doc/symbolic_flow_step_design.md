@@ -241,3 +241,14 @@ independent endpoint are carried to a fixed horizon. No artificial
 local errors, box restart, or change of solver step between policies.
 See doc/posterior_integrator_benchmarks.md for settings and metrics.
 No numerical results yet; the benchmark does not establish a speedup.
+
+## 2026-12-04 — Long-horizon comparison
+
+Extend benchmark_posterior_integrators with optional fixed-h and fixed-T
+trajectories through 256 steps and logarithmic prefix measurements.
+Shared maps isolate remainder propagation; fresh maps recompute the
+local solver on the actual carried domain at every step. Record prefix
+failures, directional remainder supports, polynomial/generator counts,
+point and endpoint range widths, and separate cumulative stage timings.
+See doc/posterior_integrator_benchmarks.md. No changes to the symbolic
+policy or numerical solver. CI and measurements pending.

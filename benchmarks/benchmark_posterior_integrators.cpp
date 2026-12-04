@@ -215,7 +215,7 @@ FloatDP tube_error(const ValidatedIntegrationStep& local) {
 }
 
 //! \brief Apply the same full-map quality contract to all six methods.
-void verify_local(const Workload& problem, const StepSizeType& h,
+void verify_local_contract(const Workload& problem, const StepSizeType& h,
                   const ValidatedIntegrationStep& local) {
     if (local.time_step() != h || !local.has_reach_models() || !local.has_evolve_model() ||
         not(local.evolve_model().domain() == problem.domain)) {
@@ -226,6 +226,12 @@ void verify_local(const Workload& problem, const StepSizeType& h,
     if (!is_finite(error) || error > limit || tube_error(local) > limit) {
         throw FlowTimeStepException("Full local map exceeds the common tolerance");
     }
+}
+
+//! \brief Check the common contract and independent analytic point on a fresh box.
+void verify_local(const Workload& problem, const StepSizeType& h,
+                  const ValidatedIntegrationStep& local) {
+    verify_local_contract(problem, h, local);
     const auto point = sample_point();
     check_reference(native_patch(local.evolve_model())(point), reference(problem, point, h));
     for (const StepSizeType& time: {StepSizeType(0u), hlf(h), h}) {
@@ -420,16 +426,364 @@ void propagation_workload(const Solvers& solvers, const Workload& problem, Metho
     measure_propagation(problem, method, local_steps, symbolic, "symbolic/32", runner, timings, quality);
 }
 
+//! \brief Relabel an autonomous local certificate with its absolute start time.
+ValidatedIntegrationStep at_time(const ValidatedIntegrationStep& certificate,
+                                 const StepSizeType& start) {
+    return ValidatedIntegrationStep(certificate.time_step(), certificate.reach(), certificate.evolve(),
+        std::any{}, certificate.reach_models(), certificate.evolve_model(), start,
+        certificate.reach_time_index(), false, ExactBoxType(0u), start);
+}
+
+//! \brief The convex physical domain needed for native continuation.
+template<class State>
+ExactBoxType carried_domain(const State& state) {
+    if constexpr (std::is_same_v<State,P>) {
+        return cast_exact_box(UpperBoxType(state.range()));
+    } else {
+        return symbolic_flow_domain(state);
+    }
+}
+
+//! \brief Propagate full tube and independent endpoint with the chosen policy.
+template<class State>
+void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
+    if constexpr (std::is_same_v<State,P>) {
+        const auto result = compose_validated_flow_step(local,
+            ValidatedVectorMultivariateFunctionPatch(state));
+        Bench::keep_alive(result.reach_models());
+        state = native_patch(result.evolve_model());
+    } else {
+        const auto result = compose_symbolic_flow_step(local, state);
+        Bench::keep_alive(result.reach_models());
+        state = result.evolve_model();
+    }
+}
+
+//! \brief Inspect polynomial complexity without converting the symbolic remainder.
+template<class State>
+SizeType polynomial_terms(const State& state) {
+    const P& polynomial = [&]() -> const P& {
+        if constexpr (std::is_same_v<State,P>) {
+            return state;
+        } else {
+            return state.polynomial_part();
+        }
+    }();
+    SizeType terms = 0u;
+    for (SizeType i = 0u; i != polynomial.result_size(); ++i) {
+        terms += polynomial.model(i).number_of_nonzeros();
+    }
+    return terms;
+}
+
+//! \brief Cumulative native stage costs in nanoseconds.
+struct TrajectoryCosts {
+    double local_ns = 0.0;
+    double composition_ns = 0.0;
+};
+
+//! \brief Successful prefixes and the first numerical rejection.
+struct TrajectoryResult {
+    std::vector<TrajectoryCosts> prefixes;
+    std::string status;
+};
+
+//! \brief Construct and propagate a prescribed sequence without restart.
+//! \details In shared mode the one physical certificate is identical for
+//! both policies. In fresh mode the solver sees the actual carried convex
+//! domain on every step, and local integration is timed. The first local
+//! or composition failure ends the trajectory; no hidden adaptive step,
+//! box restart, artificial errors or modal-coordinate solve is allowed.
+//! Observer is invoked after each completed step, outside the two stage
+//! timers. It is empty during measured rounds and checks every prefix
+//! during a separate replay.
+template<class State, class Observer>
+TrajectoryResult run_trajectory(const Solvers& solvers, const Workload& problem,
+        Method method, const StepSizeType& h, unsigned steps,
+        const std::optional<ValidatedIntegrationStep>& shared, State& current,
+        Observer observe) {
+    TrajectoryResult result{{},"ok"};
+    result.prefixes.reserve(steps);
+    TrajectoryCosts cumulative;
+    StepSizeType start(0u);
+    for (unsigned k = 0u; k != steps; ++k) {
+        std::optional<ValidatedIntegrationStep> local;
+        if (shared.has_value()) {
+            local.emplace(at_time(shared.value(), start));
+        } else {
+            const auto local_status = numerical_status([&] {
+                cumulative.local_ns += Bench::measure_ns([&] {
+                    const Workload actual{problem.nonlinear, problem.rate, problem.field,
+                        carried_domain(current)};
+                    local.emplace(at_time(local_step(solvers,method,actual,h),start));
+                    verify_local_contract(actual,h,local.value());
+                    Bench::keep_alive(local.value());
+                });
+            });
+            if (local_status != "ok") {
+                result.status = "local-"+local_status;
+                break;
+            }
+        }
+        const auto composition_status = numerical_status([&] {
+            cumulative.composition_ns += Bench::measure_ns([&] {
+                if (not definitely(subset(carried_domain(current), local.value().evolve_model().domain()))) {
+                    throw FlowBoundsException("Carried state exceeds the certified local domain");
+                }
+                trajectory_compose(current,local.value());
+                Bench::keep_alive(current);
+            });
+        });
+        if (composition_status != "ok") {
+            result.status = "compose-"+composition_status;
+            break;
+        }
+        start += h;
+        result.prefixes.push_back(cumulative);
+        observe(k+1u,start,current,local.value().reach_models().size());
+    }
+    return result;
+}
+
+//! \brief Verify a propagated endpoint against an independent analytic point.
+template<class State>
+void verify_prefix(const Workload& problem, const State& initial,
+                   const State& current, const StepSizeType& elapsed) {
+    if (not(current.domain() == initial.domain())) {
+        throw std::runtime_error("Trajectory changed the original initial domain");
+    }
+    check_reference(current(sample_point()),reference(problem,sample_point(),elapsed));
+    if constexpr (!std::is_same_v<State,P>) {
+        if (current.symbolic_remainder().number_of_generators() >
+            current.remainder_policy().max_generators) {
+            throw std::runtime_error("Trajectory exceeded the symbolic generator budget");
+        }
+    }
+}
+
+//! \brief Each completed prefix carries its own samples and status.
+struct PrefixSamples {
+    Bench::Samples local;
+    Bench::Samples composition;
+    Bench::Samples combined;
+};
+
+//! \brief Powers of two are displayed by default; optional full trajectory.
+bool report_prefix(unsigned completed, unsigned requested, bool all_steps, bool fixed_horizon) {
+    if (all_steps || completed == requested) {
+        return true;
+    }
+    return !fixed_horizon && (completed & (completed-1u)) == 0u;
+}
+
+//! \brief Compare long-horizon native continuations with independent quality replay.
+//! \details The timing report uses cumulative sums of the two instrumented
+//! stage timers, not the Runner's outer wall-clock statistic. Preparation,
+//! shared-map construction, absolute-time relabeling in shared mode,
+//! independent analytic quality replay and report formatting are excluded.
+//! Every measured round must have the same number of successful prefixes
+//! and termination status. Report successful prefixes even when a later
+//! step fails, but never report the requested failed horizon as successful.
+template<class State>
+void measure_trajectory(const Solvers& solvers, const Workload& problem, Method method,
+        const StepSizeType& h, unsigned requested, bool fixed_horizon, bool all_steps,
+        const std::optional<ValidatedIntegrationStep>& shared, const State& initial,
+        const std::string& policy, unsigned sample_count, const Bench::Runner& runner,
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& failures) {
+    const std::string sweep = fixed_horizon ? "fixed-T" : "fixed-h";
+    const std::string rate = std::to_string(problem.rate);
+    const std::string step_label = duration_label(h);
+    const std::string method_label = method_name(method);
+    const std::string requested_label = std::to_string(requested);
+    const std::string label = sweep+"/"+rate+"/"+step_label+"/"+requested_label+"/"+method_label+"/"+policy;
+    State current(initial);
+    TrajectoryResult measured;
+    std::optional<SizeType> completed;
+    std::string termination;
+    std::vector<PrefixSamples> prefix_samples(requested);
+    unsigned round_index = 0u;
+    (void)runner.run(label,sample_count,
+        [&] { current = initial; },
+        [&] {
+            measured = run_trajectory(solvers,problem,method,h,requested,shared,current,
+                [](unsigned, const StepSizeType&, const State&, SizeType) {});
+        },
+        [&] {
+            const SizeType size = measured.prefixes.size();
+            if (completed.has_value()) {
+                if (completed.value() != size || termination != measured.status) {
+                    throw std::runtime_error("Trajectory termination changed across benchmark rounds");
+                }
+            } else {
+                completed = size;
+                termination = measured.status;
+            }
+            StepSizeType elapsed(0u);
+            for (SizeType i = 0u; i != size; ++i) {
+                elapsed += h;
+                if (round_index >= runner.warmups()) {
+                    auto& samples = prefix_samples[i];
+                    const auto& costs = measured.prefixes[i];
+                    samples.local.add(costs.local_ns);
+                    samples.composition.add(costs.composition_ns);
+                    samples.combined.add(costs.local_ns+costs.composition_ns);
+                }
+            }
+            if (size != 0u) {
+                verify_prefix(problem,initial,current,elapsed);
+            }
+            ++round_index;
+        });
+    const auto number_completed = completed.value();
+    if (termination != "ok") {
+        failures.add_row({sweep,rate,step_label,requested_label,method_label,policy,
+            std::to_string(number_completed),termination});
+    }
+    current = initial;
+    const auto replay = run_trajectory(solvers,problem,method,h,requested,shared,current,
+        [&](unsigned k, const StepSizeType& elapsed, const State& state, SizeType patches) {
+            verify_prefix(problem,initial,state,elapsed);
+            if (!report_prefix(k,requested,all_steps,fixed_horizon) &&
+                static_cast<SizeType>(k) != number_completed) {
+                return;
+            }
+            const auto& samples = prefix_samples[k-1u];
+            const std::string progress = std::to_string(k);
+            const std::string elapsed_label = duration_label(elapsed);
+            if (!shared.has_value()) {
+                timings.add_row({sweep,rate,step_label,requested_label,progress,elapsed_label,method_label,policy,"local"},
+                    Bench::summarize(samples.local));
+            }
+            timings.add_row({sweep,rate,step_label,requested_label,progress,elapsed_label,method_label,policy,"compose"},
+                Bench::summarize(samples.composition));
+            if (!shared.has_value()) {
+                timings.add_row({sweep,rate,step_label,requested_label,progress,elapsed_label,method_label,policy,"combined"},
+                    Bench::summarize(samples.combined));
+            }
+            const Vector<FloatDP> axis_x({FloatDP(1u,dp),FloatDP(0u,dp)});
+            const Vector<FloatDP> axis_y({FloatDP(0u,dp),FloatDP(1u,dp)});
+            const Vector<FloatDP> diagonal(2u,FloatDP(1u,dp));
+            const Vector<FloatDP> antidiagonal({FloatDP(1u,dp),FloatDP(-1,dp)});
+            std::string generators = "-";
+            if constexpr (!std::is_same_v<State,P>) {
+                generators = std::to_string(state.symbolic_remainder().number_of_generators());
+            }
+            const Vector<X> range_values = cast_singleton(UpperBoxType(state.range()));
+            quality.add_row({sweep,rate,step_label,requested_label,progress,elapsed_label,method_label,policy,
+                std::to_string(patches),std::to_string(polynomial_terms(state)),generators,
+                scaled(remainder_support(state,axis_x)),scaled(remainder_support(state,axis_y)),
+                scaled(remainder_support(state,diagonal)),scaled(remainder_support(state,antidiagonal)),
+                scaled(max_width(state(sample_point()))),scaled(max_width(range_values))});
+        });
+    if (replay.prefixes.size() != number_completed || replay.status != termination) {
+        throw std::runtime_error("Untimed trajectory replay changed termination");
+    }
+}
+
+//! \brief Run the same requested sequence with both remainder policies.
+void trajectory_workload(const Solvers& solvers, const Workload& problem, Method method,
+        const StepSizeType& h, unsigned requested, bool fixed_horizon, bool fresh_maps,
+        bool all_steps, unsigned sample_count, const Bench::Runner& runner,
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& failures) {
+    std::optional<ValidatedIntegrationStep> shared;
+    if (!fresh_maps) {
+        const auto status = numerical_status([&] {
+            shared.emplace(local_step(solvers,method,problem,h));
+            verify_local(problem,h,shared.value());
+        });
+        if (status != "ok") {
+            for (const std::string policy: {"interval","symbolic/32"}) {
+                failures.add_row({fixed_horizon ? "fixed-T" : "fixed-h",std::to_string(problem.rate),
+                    duration_label(h),std::to_string(requested),method_name(method),policy,"0","local-"+status});
+            }
+            return;
+        }
+    }
+    const ExactBoxType original{{-0.125_x,0.125_x},{-0.125_x,0.125_x}};
+    const P initial = P::identity(original,GradedSweeper<FloatDP>(dp,6u));
+    measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
+        initial,"interval",sample_count,runner,timings,quality,failures);
+    const auto symbolic = make_taylor_function_with_remainder(initial,SymbolicRemainderPolicy(32u));
+    measure_trajectory(solvers,problem,method,h,requested,fixed_horizon,all_steps,shared,
+        symbolic,"symbolic/32",sample_count,runner,timings,quality,failures);
+}
+
+//! \brief Independent fixed-step and fixed-horizon sweeps, up to 256 steps.
+void long_horizon_benchmark(const Solvers& solvers, const Bench::CommandLine& command_line,
+        bool fresh_maps, bool all_steps, unsigned sample_count) {
+    const Bench::Runner runner(command_line,2u);
+    auto style = Bench::TableOptions::ruled();
+    style.group_columns = {0u,1u};
+    const std::string mode = fresh_maps ? "fresh local maps" : "shared local maps";
+    Bench::Report timings("Trajectory cumulative stage costs: "+mode,command_line.summary_fields());
+    timings.set_dimension_columns({{"Sweep"},{"Rate"},{"h"},{"Requested"},{"Completed"},{"T"},{"Method"},{"Policy"},{"Stage"}});
+    timings.set_table_options(style);
+    timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
+    timings.set_parameter_header("DP | quadratic rotated | tolerance=1e-7 | budget=32 | "+
+        std::to_string(sample_count)+" samples | cumulative measured stages");
+    Bench::Table quality({{"Sweep"},{"Rate"},{"h"},{"Requested"},{"Completed"},{"T"},{"Method"},{"Policy"},
+        {"Local patches"},{"Terms"},{"Generators"},{"h(1,0) x1e9"},{"h(0,1) x1e9"},{"h(1,1) x1e9"},
+        {"h(1,-1) x1e9"},{"Point width x1e9"},{"Range width x1e9"}},style);
+    Bench::Table failures({{"Sweep"},{"Rate"},{"h"},{"Requested"},{"Method"},{"Policy"},{"Completed"},{"Status"}},style);
+    for (unsigned rate: {16u,128u}) {
+        const auto problem = workload(true,rate);
+        for (Method method: methods) {
+            for (const StepSizeType& h: {StepSizeType(0.0009765625_x),StepSizeType(0.015625_x)}) {
+                trajectory_workload(solvers,problem,method,h,256u,false,fresh_maps,all_steps,
+                    sample_count,runner,timings,quality,failures);
+            }
+            StepSizeType h(0.125_x);
+            for (unsigned steps = 1u; steps <= 256u; steps *= 2u) {
+                trajectory_workload(solvers,problem,method,h,steps,true,fresh_maps,all_steps,
+                    sample_count,runner,timings,quality,failures);
+                h = hlf(h);
+            }
+        }
+    }
+    timings.print();
+    LOGGING_PRINTLN("Trajectory endpoint quality; range width is the maximum coordinate width of the full endpoint box")
+    LOGGING_PRINTLN(quality.str())
+    LOGGING_PRINTLN("Numerical termination; completed is the last certified prefix (no restart)")
+    LOGGING_PRINTLN(failures.str())
+}
+
 } // namespace
 
 int main(int argc, const char* argv[]) {
     try {
         Bench::CommandLine command_line;
+        bool long_horizon = false;
+        bool fresh_maps = false;
+        bool all_steps = false;
+        unsigned sample_count = samples_per_case;
+        command_line.add(CommandLineContribution("posterior-trajectory", {
+            make_unvalued_argument_parser("", "long-horizon", "Run fixed-h and fixed-T trajectories up to 256 steps",
+                [&long_horizon] { long_horizon = true; }),
+            make_unvalued_argument_parser("", "fresh-maps", "Recompute each local map on the carried domain in long-horizon mode",
+                [&fresh_maps] { fresh_maps = true; }),
+            make_unvalued_argument_parser("", "all-steps", "Report every successful trajectory prefix, not only checkpoints",
+                [&all_steps] { all_steps = true; }),
+            make_valued_argument_parser("", "trajectory-samples", "Measured rounds per trajectory (default 7)",
+                [&sample_count](const String& value) -> VoidFunction {
+                    const unsigned parsed = Bench::parse_unsigned<unsigned>(value);
+                    if (parsed == 0u) {
+                        throw std::invalid_argument("Trajectory samples must be positive");
+                    }
+                    return [&sample_count,parsed] { sample_count = parsed; };
+                })
+        }));
         if (!command_line.acquire(argc, argv)) {
             return 0;
         }
-        const Bench::Runner runner(command_line, 2u);
         const Solvers solvers;
+        if (long_horizon) {
+            long_horizon_benchmark(solvers,command_line,fresh_maps,all_steps,sample_count);
+            return 0;
+        }
+        if (fresh_maps || all_steps || sample_count != samples_per_case) {
+            throw std::invalid_argument("Trajectory options require --long-horizon");
+        }
+        const Bench::Runner runner(command_line, 2u);
         auto style = Bench::TableOptions::ruled();
         style.group_columns = {0u,1u};
         Bench::Report local_times("Full local step: validation strategies",command_line.summary_fields());
