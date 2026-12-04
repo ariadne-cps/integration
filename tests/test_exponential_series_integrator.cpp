@@ -578,10 +578,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const ExactBoxType domain{{-0.125_x, 0.125_x}};
         const StepSizeType h(0.125_x);
         const StepMaximumError tolerance(2e-5);
-        const auto make_solver = [&](unsigned order) {
+        const auto make_solver = [&](unsigned selected_defect_order) {
             return ExponentialSeriesIntegrator(tolerance, SpacialOrder(8u), TemporalOrder(8u),
                 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
-                ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY, order);
+                ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY, selected_defect_order);
         };
         const auto automatic = make_solver(0u).step(field, domain, h);
         const auto explicit_sum = make_solver(16u).step(field, domain, h);
