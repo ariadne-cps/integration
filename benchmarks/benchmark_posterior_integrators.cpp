@@ -151,16 +151,16 @@ const P& native_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
 //! \brief Independent analytic reference at a point in physical coordinates.
 //! \details Rates are 1,16,128; the resonant rate 2 is not in this sweep.
 Vector<X> reference(const Workload& problem, const Vector<X>& point, const StepSizeType& t) {
-    const X two(2u, dp);
+    const X two_bounds(2u, dp);
     const X rate(problem.rate, dp);
     const X dt(t, dp);
-    const X u0 = (point[0u]+point[1u])/two;
-    const X v0 = (point[0u]-point[1u])/two;
+    const X u0 = (point[0u]+point[1u])/two_bounds;
+    const X v0 = (point[0u]-point[1u])/two_bounds;
     const X fast = exp(-rate*dt);
     const X slow = exp(-dt);
     X u = u0*fast;
     if (problem.nonlinear) {
-        u += (sqr(v0)/X(16u, dp))*(exp(-two*dt)-fast)/(rate-two);
+        u += (sqr(v0)/X(16u, dp))*(exp(-two_bounds*dt)-fast)/(rate-two_bounds);
     }
     const X v = v0*slow;
     return Vector<X>({u+v, u-v});
