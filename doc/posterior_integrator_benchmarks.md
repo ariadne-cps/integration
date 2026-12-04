@@ -343,3 +343,13 @@ controller before early rejection, independent graded candidate
 selection, defect optimization and alternative norms. See
 robe25_benchmark.md. No changes to the numerical certificate, solver
 internals, dependencies or Evolution; no local build or apply-format.
+
+## 2026-12-04 — Direct graded selection experiment
+
+ROBE25-3 history T=1/8 completed: graded-series 1.261972 s, 992 steps;
+exponential graded-3 5.435682 s, 139 steps; exponential maximum
+coordinate width 8.051446e-9 versus Taylor 9.916736e-8. Defect
+evaluation dominates the exponential profile (3.841169 s). Add
+independent graded candidate policy and ROBE25 CLI selector as a
+separate experiment before restructuring defect evaluation and
+norm certificates. See robe25_benchmark.md for complete settings.

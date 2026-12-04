@@ -200,3 +200,32 @@ the header and dispatched proposal in progress. Test shortened steps,
 growth/reset, exact residual cap, invalid observations, and fresh
 controller isolation. Compare history against maximum using identical
 short-horizon settings and profiling before the next optimization.
+
+## 2026-12-04 — History results and direct graded candidate experiment
+
+At T=1/1024, cap=1/32, interval policy, history versus maximum reduced
+local time 3.736003 to 0.722749 s, combined 3.783347 to 0.770300 s,
+rejected attempts 151 to 12, with 37 accepted steps in both.
+Maximum width 2.504225e-9 to 2.100634e-9; mass width 4.437477e-9
+to 3.522282e-9. All 49 baseline certificates failed in history.
+At T=1/8, same cap, graded-series maximum/history: 990/992 steps,
+local 1.837208/1.175232 s, compose 0.086370/0.086740 s,
+combined 1.923578/1.261972 s, mass width 1.010329e-7/1.015320e-7.
+Exponential graded-3 history: 139 steps, 270 patches, local 5.111371 s,
+compose 0.324311 s, combined 5.435682 s, maximum width 8.051446e-9,
+mass width 1.210415e-8. Both history solvers verified. Exponential
+maximum interrupted at step 32, T=0.00088501, local 42.6566 s.
+Long history profile: 139 accepted, 32 rejected, 3.899581/1.210478 s;
+171 baseline attempts, 14 successful certificates, 139 refined
+successful certificates. Defect 3.841169 s (718 calls), reference
+1.003944 s, phi 0.053388 s nested. Single samples, not equal-accuracy
+comparisons. Coordinate maximum widths differ by factor 12.32;
+this is not a componentwise enclosure dominance claim.
+
+Add --graded-candidates both|graded-only (default both), passed only
+to exponential-graded solver; record policy in parameter header.
+Compare graded-only on the same long history workload with the
+previous results. Check accepted/rejected counts, defect/reference
+time, final widths and verified status; no assumption that direct
+mode preserves the best candidate when both certify. Parent
+8c95e66 passed 18/18 functional CI. No local build or apply-format.

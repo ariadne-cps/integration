@@ -457,6 +457,80 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
     }
 
+    //! \brief Direct graded construction retains the certified graded result without a baseline.
+    void test_graded_candidate_policy() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.25_x);
+        const StepMaximumError tolerance(2e-5);
+        const ExponentialSeriesIntegrator both(tolerance, SpacialOrder(8u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+            ExponentialResidualConstruction::GRADED);
+        const ExponentialSeriesIntegrator direct(tolerance, SpacialOrder(8u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        ExponentialIntegrationProfile both_profile, direct_profile;
+        const auto expected = [&]() {
+            const ScopedExponentialIntegrationProfile scope(&both_profile);
+            return both.step(field, domain, h);
+        }();
+        const auto result = [&]() {
+            const ScopedExponentialIntegrationProfile scope(&direct_profile);
+            return direct.step(field, domain, h);
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(both_profile.measurement(ExponentialProfileStage::BaselineUncertified).calls,
+                                     std::size_t(1u));
+        for (const auto stage: {ExponentialProfileStage::ConstantForcing, ExponentialProfileStage::BaselineReference,
+                                ExponentialProfileStage::BaselineCertified, ExponentialProfileStage::BaselineUncertified}) {
+            ARIADNE_TESTING_EXPECT_EQUAL(direct_profile.measurement(stage).calls, std::size_t(0u));
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(direct_profile.measurement(ExponentialProfileStage::GradedForcing).calls,
+                                     std::size_t(1u));
+        ARIADNE_TESTING_EXPECT_EQUAL(direct_profile.measurement(ExponentialProfileStage::RefinedCertified).calls,
+                                     std::size_t(1u));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), expected.reach_models().size());
+        for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            const auto prior = evaluate_scalar(expected.evolve_model(), initial);
+            const auto actual = evaluate_scalar(result.evolve_model(), initial);
+            const X exact = initial/(X(1u, dp)-initial*X(h, dp));
+            ARIADNE_TESTING_PROVE(actual.lower_raw() == prior.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() == prior.upper_raw());
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+            for (const auto& section: result.reach_sections(StepSizeType(0.125_x))) {
+                const X middle = initial/(X(1u, dp)-initial*X(0.125_x, dp));
+                const auto enclosed = evaluate_scalar(section, initial);
+                ARIADNE_TESTING_PROVE(enclosed.lower_raw() <= middle.lower_raw());
+                ARIADNE_TESTING_PROVE(enclosed.upper_raw() >= middle.upper_raw());
+            }
+        }
+        const EffectiveVectorMultivariateFunction affine = {-16*x};
+        const ExponentialSeriesIntegrator constant(tolerance, SpacialOrder(4u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(0u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        ExponentialIntegrationProfile zero_profile;
+        const auto zero_result = [&]() {
+            const ScopedExponentialIntegrationProfile scope(&zero_profile);
+            return constant.step(affine, domain, h);
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(zero_profile.measurement(ExponentialProfileStage::BaselineCertified).calls,
+                                     std::size_t(1u));
+        ARIADNE_TESTING_EXPECT_EQUAL(zero_profile.measurement(ExponentialProfileStage::GradedForcing).calls,
+                                     std::size_t(0u));
+        const X initial(0.125_x, dp);
+        const X exact = initial*exp(X(-16, dp)*X(h, dp));
+        const X actual = evaluate_scalar(zero_result.evolve_model(), initial);
+        ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.upper_raw());
+        ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.lower_raw());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            ExponentialSeriesIntegrator(tolerance, SpacialOrder(4u), TemporalOrder(8u),
+                4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u,
+                ExponentialResidualConstruction::INTERPOLATION, ExponentialGradedCandidatePolicy::GRADED_ONLY));
+    }
+
     //! \brief Graded timed residual retains absolute time and parameter coordinates.
     void test_graded_timed_parametric() {
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
@@ -469,7 +543,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const ExponentialSeriesIntegrator graded(StepMaximumError(1e-8), SpacialOrder(4u),
             TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
             ExponentialResidualConstruction::GRADED);
-        const auto result = graded.step(field, domain, start, h, parameters);
+        const ExponentialSeriesIntegrator direct(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        const auto result = direct.step(field, domain, start, h, parameters);
+        const auto prior = graded.step(field, domain, start, h, parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(prior.time_step(), result.time_step());
         ARIADNE_TESTING_PROVE(result.evolve_model().domain() == product(domain, parameters));
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_time_index().value(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_time_offset(), start);
@@ -563,6 +642,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_residual);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_candidate_policy);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_profile);
