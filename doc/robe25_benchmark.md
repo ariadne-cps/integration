@@ -494,3 +494,68 @@ until measured. After the experiment and exact multivariate/sweeper
 regressions, choose whether to enable early cutoff permanently,
 remove temporary Function instrumentation and prioritize the
 remaining exponential-specific reference/forcing costs.
+
+
+## 2026-12-04 — Extended early cutoff results on ROBE25-1
+
+Integration b6c13e3 / Function 432684e; DP, tolerance 1e-10,
+T=1/8, interval, cap 1/32, history growth interval 4. Graded Picard
+order 8, posterior spatial/temporal orders 6/6. Three profile-off
+samples per setting; times are means in seconds.
+
+| Method | Early cutoff | Local | Compose | Total | Total min | Total max | Total MAD | Steps | Patches | Max width | Mass width |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| graded-series | off | .417441918 | .001463028 | .418904946 | .412167169 | .432323292 | .000057208 | 12 | 12 | 1.7588711737e-9 | 2.3800383886e-9 |
+| graded-series | on | .412776375 | .001491611 | .414267986 | .412377834 | .417805209 | .000243082 | 12 | 12 | 1.7588711737e-9 | 2.3800383886e-9 |
+| graded-picard-8 | off | 1.772248182 | .100574250 | 1.872822431 | 1.864922873 | 1.883188959 | .005432589 | 132 | 132 | 1.6458584495e-11 | 2.0473844842e-11 |
+| graded-picard-8 | on | .210683347 | .026134250 | .236817597 | .235149957 | .239824127 | .000328750 | 34 | 34 | 2.3255199155e-10 | 2.9012581226e-10 |
+| posterior-taylor-6-6 | off | 1.162782373 | .063717461 | 1.226499834 | 1.224508917 | 1.227604499 | .000218414 | 37 | 37 | 1.8857589518e-9 | 3.1851959958e-9 |
+| posterior-taylor-6-6 | on | .692401905 | .065290960 | .757692864 | .755865504 | .760920456 | .000427129 | 37 | 37 | 1.8857589518e-9 | 3.1851959958e-9 |
+
+All runs reach T and pass the benchmark mass-width criterion; no extra
+retries. One profile-on sample per setting reproduced the numerical
+results:
+
+| Method | Early cutoff | Total local dense pairs | Actual local skipped pairs | Local dense product (s) | Local nearest (s) | Local roundoff (s) | Total (s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| graded-series | off | 28013 | 0 | .005825406 | .000219820 | .000464778 | .430910623 |
+| graded-series | on | 28013 | 0 | .006027733 | .000220641 | .000461220 | .420009083 |
+| graded-picard-8 | off | 49649163 | 0 | 1.440725527 | .300243142 | .728062754 | 1.995229586 |
+| graded-picard-8 | on | 12642017 | 10761866 | .111251098 | .012195947 | .026889377 | .258834791 |
+| posterior-taylor-6-6 | off | 35794300 | 0 | .887419257 | .207927093 | .500615186 | 1.280402959 |
+| posterior-taylor-6-6 | on | 35794300 | 23468540 | .402960494 | .072343317 | .171011500 | .793102541 |
+
+Profile-on local potential omitted pairs (off) are 0/41934748/23468540
+for graded series/Picard/posterior. Actual omitted fractions (on) are
+0/85.13/65.57 percent; Picard changes the workload as well as the
+arithmetic. Global composition actually skips 64/204/0 pairs on,
+versus hypothetical 64/792/0 off. The Picard off cumulative candidate
+and aggregate tail norms are 2.7855549088e-4 and 2.7815660745e-4;
+posterior 6.3478000859e-21 and 6.3478000853e-21. These diagnostic
+norms do not propagate to endpoint errors.
+
+Graded series is a negative control: no local eligible hard cutoff and
+unchanged printed quality. Posterior achieves 1.62x speedup at unchanged
+steps and printed widths. Picard achieves 7.91x end-to-end speedup
+with 3.88x fewer accepted steps and 2.04x lower average total time
+per accepted step, including failed-attempt work. Its final mass width
+increases by 14.17x and maximum coordinate width by 14.13x, although
+both remain smaller than the conventional graded-series widths.
+This is not a same-work or equal-final-accuracy speedup. The existing
+Picard validator compares component errors after another Picard
+iteration (refines(new_errors[i], errors[i])), before further
+refinement and the absolute tolerance check. A larger remainder may
+make this error-refinement criterion easier to satisfy; this is a
+hypothesis, not a proof of the cause or independent evidence of
+enclosure correctness. Compare fixed duration/domain and trace
+validation/refinement errors and rejection reasons if investigating
+the changed step schedule. Do not equate the mass check with a
+rigorous independent trajectory oracle.
+
+Next repeat the extended comparison on ROBE25-3 (same settings) with
+a bounded step budget if needed, retaining incomplete results. Include
+independent exact multivariate and graded-threshold/affine sweeper
+regressions before enabling the optimization permanently; keep
+temporary selector/profiling until the broader review is complete.
+Exponential-specific reference construction/forcing remains the next
+performance milestone. No new numerical change in this entry.
