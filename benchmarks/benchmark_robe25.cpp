@@ -124,6 +124,7 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::Semigroup: return "semigroup convolution";
         case ExponentialProfileStage::Correction: return "correction and patch assembly";
         case ExponentialProfileStage::Count: break;
+        default: break;
     }
     throw std::logic_error("Unknown exponential profiling stage");
 }
