@@ -182,3 +182,23 @@ shadowing correction. At user request, publish before the parent's
 full CI completes to enable diagnosis on macOS. At inspection the
 parent had 12 successful checks and 6 in progress, no failures.
 The new change has not been compiled or run locally.
+
+## 2026-12-04 — Separate benchmark progress from solver logging
+
+The user's diagnostic run with global verbosity printed large native
+Taylor polynomials, procedures and bounder refinement messages before
+its result tables. These are unrelated to the requested progress and
+can perturb measurements. Add --progress 0/1/2 for long-horizon runs:
+0 (default) is silent, 1 shows configuration, shared preparation,
+round, checkpoint, failure and replay progress, 2 also shows each
+step and its phase. Write benchmark-only progress to standard error
+with explicit flushing; leave native Benchmarking reports unchanged.
+Do not raise global Logging verbosity for benchmark progress. Users
+can still explicitly request library diagnostics via -v, independently
+of this new selector. All progress calls are outside the measured
+local and composition stage timers. Disable progress for definitive
+measurements to avoid indirect effects. No changes to the numerical
+algorithms, criteria, sample count or matrix. User previously permitted
+publishing diagnostic usability fixes before full CI completes;
+fa7be8c was at 4/18 successful and 14 in progress, no failures at
+inspection. No local compilation or execution.
