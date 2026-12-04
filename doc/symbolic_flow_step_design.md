@@ -232,3 +232,12 @@ symbolic radius and two successive steps. It checks analytic tube
 sections, endpoint corners, parameter dependence, remainder support,
 absolute-time metadata and materialization. The existing Taylor timed
 test covers the other local time order. CI for this change is pending.
+
+## 2026-12-04 — Shared-map nonlinear stiff propagation comparison
+
+benchmark_posterior_integrators prepares the same certified local map
+for the interval and symbolic/32 policy of each solver. Full tube and
+independent endpoint are carried to a fixed horizon. No artificial
+local errors, box restart, or change of solver step between policies.
+See doc/posterior_integrator_benchmarks.md for settings and metrics.
+No numerical results yet; the benchmark does not establish a speedup.

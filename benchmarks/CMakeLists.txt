@@ -3,6 +3,7 @@ set(INTEGRATION_BENCHMARKS
     benchmark_integrators_single_step
     benchmark_symbolic_flow_step
     benchmark_affine_exponential_step
+    benchmark_posterior_integrators
 )
 
 # Benchmarking is an interface-only client dependency. The standalone
