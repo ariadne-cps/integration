@@ -35,6 +35,7 @@
 #include <utility>
 
 #include "ariadne-benchmarking.hpp"
+#include "function/taylor_multiplication_profile.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
@@ -137,6 +138,27 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         default: break;
     }
     throw std::logic_error("Unknown exponential profiling stage");
+}
+
+//! \brief Printable names of the native Taylor multiplication profiling categories.
+const char* multiplication_stage_name(TaylorMultiplicationStage stage) {
+    switch (stage) {
+        case TaylorMultiplicationStage::DenseProduct: return "dense product";
+        case TaylorMultiplicationStage::SparseProduct: return "sparse product";
+        case TaylorMultiplicationStage::DegreeScan: return "degree scan";
+        case TaylorMultiplicationStage::DenseSetup: return "dense setup";
+        case TaylorMultiplicationStage::DenseNearest: return "dense nearest";
+        case TaylorMultiplicationStage::DenseRoundoff: return "dense roundoff";
+        case TaylorMultiplicationStage::DenseCombined: return "dense combined";
+        case TaylorMultiplicationStage::DenseMaterialize: return "dense materialize";
+        case TaylorMultiplicationStage::SparseGenerate: return "sparse generate";
+        case TaylorMultiplicationStage::SparseAggregate: return "sparse aggregate";
+        case TaylorMultiplicationStage::Sweep: return "sweep";
+        case TaylorMultiplicationStage::Remainder: return "remainder";
+        case TaylorMultiplicationStage::Count: break;
+        default: break;
+    }
+    throw std::logic_error("Unknown Taylor multiplication profiling stage");
 }
 
 std::string scientific(double value) {
@@ -324,7 +346,9 @@ struct Result {
 template<class State>
 Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, const Options& options,
-        State& current, const std::string& diagnostic) {
+        State& current, const std::string& diagnostic,
+        TaylorMultiplicationProfile* local_multiplication,
+        TaylorMultiplicationProfile* compose_multiplication) {
     Result result;
     AdaptiveStepProposal step_history(options.maximum_step,options.growth_interval);
     const auto original = current.domain();
@@ -337,6 +361,7 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
         std::optional<ValidatedIntegrationStep> local;
         std::string local_status;
         result.local_ns += Bench::measure_ns([&] {
+            const ScopedTaylorMultiplicationProfile multiplication_scope(local_multiplication);
             local_status = numerical_status([&] {
                 const auto domain = local_domain(current);
                 // The exact accumulated Dyadic time can require more than
@@ -387,6 +412,7 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
         const auto duration = local.value().time_step();
         std::string compose_status;
         result.compose_ns += Bench::measure_ns([&] {
+            const ScopedTaylorMultiplicationProfile multiplication_scope(compose_multiplication);
             compose_status = numerical_status([&] {
                 trajectory_compose(current,local.value());
                 Bench::keep_alive(current);
@@ -431,25 +457,31 @@ void measure(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, unsigned instance,
         const std::string& method, const std::string& policy, const State& initial,
         const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
+        Bench::Table& multiplication_report) {
     const std::string label = "ROBE25-"+std::to_string(instance)+"/"+method+"/"+policy;
     State current(initial);
     Result measured;
     std::optional<Result> expected;
     Bench::Samples local_samples, compose_samples, combined_samples;
     ExponentialIntegrationProfile profile_collection;
+    TaylorMultiplicationProfile local_multiplication, compose_multiplication;
     unsigned round_index = 0u;
     (void)runner.run(label,options.samples,
         [&] {
             current = initial;
             profile_collection = ExponentialIntegrationProfile{};
+            local_multiplication = TaylorMultiplicationProfile{};
+            compose_multiplication = TaylorMultiplicationProfile{};
             if (options.progress != 0u) {
                 std::cerr << label << " round " << round_index+1u << " started" << std::endl;
             }
         },
         [&] {
             const ScopedExponentialIntegrationProfile profile_scope(options.profile_enabled ? &profile_collection : nullptr);
-            measured = run_trajectory(solver,field,options,current,label);
+            measured = run_trajectory(solver,field,options,current,label,
+                options.profile_enabled ? &local_multiplication : nullptr,
+                options.profile_enabled ? &compose_multiplication : nullptr);
         },
         [&] {
             if (expected.has_value()) {
@@ -476,6 +508,21 @@ void measure(const ValidatedStepIntegratorInterface& solver,
                             std::to_string(round_index-runner.warmups()+1u),profile_stage_name(stage),
                             std::to_string(record.calls),scientific(record.seconds)});
                     }
+                    const auto report_multiplication = [&](const char* phase, const TaylorMultiplicationProfile& collection) {
+                        for (std::size_t i = 0u; i != TaylorMultiplicationProfile::stage_count; ++i) {
+                            const auto stage = static_cast<TaylorMultiplicationStage>(i);
+                            const auto& record = collection.measurement(stage);
+                            if (record.calls == 0u) { continue; }
+                            std::string pairs = "-";
+                            if (stage == TaylorMultiplicationStage::DenseProduct) { pairs = std::to_string(collection.dense_pairs); }
+                            if (stage == TaylorMultiplicationStage::SparseProduct) { pairs = std::to_string(collection.sparse_pairs); }
+                            multiplication_report.add_row({std::to_string(instance),method,policy,
+                                std::to_string(round_index-runner.warmups()+1u),phase,multiplication_stage_name(stage),
+                                std::to_string(record.calls),pairs,scientific(record.seconds())});
+                        }
+                    };
+                    report_multiplication("local",local_multiplication);
+                    report_multiplication("compose",compose_multiplication);
                 }
             }
             if (options.progress != 0u) {
@@ -517,16 +564,17 @@ void measure(const ValidatedStepIntegratorInterface& solver,
 void compare(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, unsigned instance,
         const std::string& method, const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
+        Bench::Table& multiplication_report) {
     const auto initial = initial_state();
     if (options.policy != "symbolic") {
-        measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality,profile_report);
+        measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality,profile_report,multiplication_report);
     }
     if (options.policy != "interval") {
         const auto symbolic = make_taylor_function_with_remainder(initial,
             SymbolicRemainderPolicy(options.generator_budget));
         measure(solver,field,instance,method,"symbolic/"+std::to_string(options.generator_budget),
-            symbolic,options,runner,timings,quality,profile_report);
+            symbolic,options,runner,timings,quality,profile_report,multiplication_report);
     }
 }
 
@@ -630,7 +678,7 @@ int main(int argc, const char* argv[]) {
                     if (selected == 0u) { throw std::invalid_argument("Positive growth interval required"); }
                     return [&options,selected] { options.growth_interval = selected; };
                 }),
-            make_valued_argument_parser("","profile","Exponential internal stage profiling 0=off, 1=on",
+            make_valued_argument_parser("","profile","Exponential and Taylor multiplication profiling 0=off, 1=on",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
                     if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
@@ -680,19 +728,21 @@ int main(int argc, const char* argv[]) {
             {"Max width"},{"Mass lower"},{"Mass upper"},{"Mass width"},{"Verified"}},style);
         Bench::Table profile_report({{"Instance"},{"Method"},{"Policy"},{"Round"},{"Inclusive stage"},
             {"Calls"},{"Seconds"}},style);
+        Bench::Table multiplication_report({{"Instance"},{"Method"},{"Policy"},{"Round"},{"Phase"},
+            {"Inclusive stage"},{"Calls"},{"Pairs"},{"Seconds"}},style);
         for (unsigned instance: {1u,2u,3u}) {
             if (options.instance != 0u && options.instance != instance) { continue; }
             const auto field = robertson(instance);
             if (options.integrator == "all" || options.integrator == "graded-series") {
-                compare(adapter,field,instance,"graded-series",options,runner,timings,quality,profile_report);
+                compare(adapter,field,instance,"graded-series",options,runner,timings,quality,profile_report,multiplication_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-graded") {
                 compare(graded,field,instance,"exponential-graded-"+std::to_string(options.graded_order),
-                    options,runner,timings,quality,profile_report);
+                    options,runner,timings,quality,profile_report,multiplication_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-interp") {
                 compare(interpolated,field,instance,"exponential-interp-"+std::to_string(options.interpolation_order),
-                    options,runner,timings,quality,profile_report);
+                    options,runner,timings,quality,profile_report,multiplication_report);
             }
         }
         timings.print();
@@ -701,6 +751,10 @@ int main(int argc, const char* argv[]) {
         if (options.profile_enabled && options.integrator != "graded-series") {
             LOGGING_PRINTLN("Exponential internal profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(profile_report.str())
+        }
+        if (options.profile_enabled) {
+            LOGGING_PRINTLN("Taylor multiplication profiling: inclusive nested stages; do not sum rows")
+            LOGGING_PRINTLN(multiplication_report.str())
         }
         return 0;
     } catch (const std::exception& error) {
