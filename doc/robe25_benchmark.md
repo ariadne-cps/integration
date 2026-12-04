@@ -275,3 +275,20 @@ identical settings; inspect steps, native rejections, widths, total
 runtime and field composition cost, not just cost per slab.
 No immediate operand sweep in this experiment. No dependency changes.
 Parent 8d7ed07 passed functional CI 18/18. No local build/apply-format.
+
+## 2026-12-04 — Native Taylor multiplication profiling
+
+Function eafb2abb: functional CI 18/18, Format failed (nonblocking).
+Integration parent a506399: functional CI 18/18. Update only ss/fun.
+ROBE25 --profile 1 now also reports native Taylor multiply-accumulate
+stages, calls, and operand pairs for dense/sparse totals. Separate
+local and compose scopes; exclude validation/progress outside these
+measured regions. Reset both collectors for every round, discard
+warmups from reporting. Inclusive totals must not be summed with
+nested stages. Applies also to legacy Taylor. No numerical changes.
+Compare ROBE25-3 orders 5 and 14, T=1/8, interval, cap=1/32,
+history growth=4, graded-only residual degree 3; profile on/off.
+Future production configuration: common CMake option
+ARIADNE_ENABLE_PROFILING default OFF in Function and Integration,
+consistent across template instantiations; explicit ON for experiments.
+No local build or apply-format performed.
