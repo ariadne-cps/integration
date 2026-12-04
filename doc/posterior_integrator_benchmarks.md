@@ -238,3 +238,34 @@ baseline per method/mode rather than repeating it for each budget. Also
 measure exponential-interp-2 with fresh maps before ranking the two
 methods end to end. No change to the reducer, integration methods,
 verification criteria or dependency versions. No local build/apply-format.
+
+## 2026-12-04 — Parameterize temporal residual degree
+
+Parent 2678ad1 passed all 18 functional CI checks. The user supplied
+fresh-map interpolation degree-two results at lambda=128, h=1/64,
+T=4, 256 steps and budget 32. Both policies completed. The measured
+local+composition costs are 9.958191411 s (interval) and 10.462597293 s
+(symbolic), with final (1,1) remainder supports 1.9412035e-11 and
+1.8983913e-11. The corresponding graded values were 3.287000791 s
+and 3.392383172 s, and 7.9099183e-11 and 7.8500111e-11. The graded
+configuration is about three times faster but has about four times
+the directional remainder support. These are one-round diagnostics;
+local stage costs include certification and map construction, not
+just the candidate construction. No universal accuracy ranking follows.
+
+Add --residual-order N (0..8) in long-horizon mode. Both residual
+construction families use the same selected degree, with spatial
+order 6, slab order 8, tolerance 1e-7 and two interpolation refinements
+unchanged. Graded construction uses its existing one-candidate path.
+Use --integrator exponential-graded or exponential-interp to select
+families independently of degree. Existing explicit -2 selectors and
+default labels remain valid at degree 2; reject conflicting explicit
+selectors, and reject residual-order with an unrelated solver. At
+order zero both families use the constant baseline algorithm; the
+separate exponential-0 baseline remains unchanged. Actual degree
+appears in all long-horizon method names and report metadata. The
+original default short benchmark retains all six original configurations.
+Start with degrees 2,3,4,5 (fresh maps, interval, lambda=128, h=1/64,
+256 steps); then compare interpolated degrees as needed, and vary
+symbolic budget separately. No solver or dependency changes, no local
+compilation, no apply-format.
