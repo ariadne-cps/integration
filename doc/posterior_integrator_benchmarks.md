@@ -269,3 +269,37 @@ Start with degrees 2,3,4,5 (fresh maps, interval, lambda=128, h=1/64,
 256 steps); then compare interpolated degrees as needed, and vary
 symbolic budget separately. No solver or dependency changes, no local
 compilation, no apply-format.
+
+## 2026-12-04 — MSVC Release residual degree conversion
+
+Parent b60f31b finished 16/18 functional CI checks successfully; both
+MSVC Release jobs failed at Build Release benchmarks. The supplied
+Windows x86 diagnostic reports C4244 (unsigned int to DegreeType)
+at benchmark_posterior_integrators.cpp lines 114 and 117, escalated
+to C2220 by /WX. Convert explicitly to DegreeType at the two
+TemporalOrder construction sites. The command-line parser already
+rejects degrees above 8 before construction; the default is 2.
+The conversion therefore preserves the full accepted range. No
+changes to numerical algorithms, flags, tests, or dependencies.
+No local compilation or apply-format. The ARM diagnostic was not
+supplied; its failed build stage was independently checked.
+
+The preceding experiments with fresh local maps, lambda=128, h=1/64,
+256 steps and one measured round showed that graded residual degree 3
+(interval policy) took 4.227468294 s with final (1,1) remainder support
+6.506164e-12, compared with degree 2 at 3.296097416 s and
+7.9099183e-11, degree 4 at 5.661554297 s and 5.998275e-12,
+and degree 5 at 7.908368550 s and 5.995389e-12. Degree 3 is a useful
+reference, not a universal optimum. For graded degree 3, symbolic
+budgets 32,64,128,256,512,1024,2048 yielded final supports (in 1e-12)
+6.124463,5.623111,4.411391,2.786619,0.712283,0.060833,0.060833
+and measured local+compose times (seconds) 4.684278,4.720669,4.699704,
+4.869387,5.127921,5.368326,5.449556. The last budget retained 1530
+generators, below its cap. The identical printed final support for
+1024 and 2048 is at reporting precision, not proof of exact equality.
+The fast-direction improvement relative to interval is about 107x;
+coordinate supports and full endpoint box widths do not show the same
+improvement. Timing statistics and generalization require further runs.
+Prioritize completing local integrator certification and solver variants
+before further generator-reduction optimization. The empty numerical
+termination report can later be replaced with a concise success message.
