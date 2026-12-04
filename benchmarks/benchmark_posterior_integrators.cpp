@@ -111,10 +111,10 @@ struct Solvers {
         : forcing_degree(selected_forcing_degree),
           interpolated(StepMaximumError(tolerance_value),
               SpacialOrder(6u), TemporalOrder(8u), slab_budget, DEFAULT_MINIMUM_STEP_SIZE,
-              TemporalOrder(selected_forcing_degree), 2u, ExponentialResidualConstruction::INTERPOLATION),
+              TemporalOrder(static_cast<DegreeType>(selected_forcing_degree)), 2u, ExponentialResidualConstruction::INTERPOLATION),
           graded(StepMaximumError(tolerance_value),
               SpacialOrder(6u), TemporalOrder(8u), slab_budget, DEFAULT_MINIMUM_STEP_SIZE,
-              TemporalOrder(selected_forcing_degree), 0u, ExponentialResidualConstruction::GRADED) {}
+              TemporalOrder(static_cast<DegreeType>(selected_forcing_degree)), 0u, ExponentialResidualConstruction::GRADED) {}
 
 };
 
