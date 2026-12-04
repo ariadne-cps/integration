@@ -343,3 +343,33 @@ small direct products now contribute to DenseCombined instead of
 DenseNearest and DenseRoundoff. No change to benchmark options or
 Integration numerical algorithms. Keep the two remaining optimization
 ideas separate and remove profiling when no longer needed.
+
+## 2026-12-04 — Corrected coefficient arithmetic baseline
+
+Update ss/fun from 6c961f5 to 313e1d5. This includes Function
+c87a552 (genuine fused collision arithmetic, interval error radii
+relative to the actual centre, exact dyadic regressions), b865287
+(exact affine scaling and inverse scaling for finite raw validated
+models), and 313e1d5 (domain type correction in the regression).
+See [Taylor multiplication design](https://github.com/ariadne-cps/function/blob/313e1d5fe94a9dca4620c50ae5ca87a9ffa6bff3/doc/taylor_multiplication_design.md).
+
+The preceding direct small-product experiment at Integration 31a658d
+reduced mean total time without profiling to 3.563804776 s (order 5)
+and 4.646935616 s (order 14), with compose means 0.330892788 s and
+0.306391945 s respectively. The old numerical results are historical
+comparisons, not an independent proof of enclosure validity.
+
+Repeat the same four groups of three ROBE25-3 samples at T=1/8,
+interval policy, cap=1/32, history growth interval 4, graded-only
+residual degree 3, defect orders 5 and 14, profiling on and off.
+Establish a new corrected numerical baseline. Compare inclusive
+product and compose costs, accepted/rejected steps, patches and
+enclosure widths; do not require bitwise agreement with the old
+arithmetic. No changes to Integration algorithms or benchmark options.
+
+Subsequently assess global error propagation over longer horizons,
+including conservative and dissipative directions and the interval
+versus symbolic remainder policies. ARCH-COMP26 Table 2 and Figure 2
+provide historical comparison at T=40, not a directly matched
+short-horizon performance baseline. Avoid Robertson-specific invariant
+enforcement; retain the general numerical method.
