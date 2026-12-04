@@ -571,6 +571,56 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
     }
 
+    //! \brief Defect order is independent of the reference construction.
+    void test_defect_order() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.125_x);
+        const StepMaximumError tolerance(2e-5);
+        const auto make_solver = [&](unsigned order) {
+            return ExponentialSeriesIntegrator(tolerance, SpacialOrder(8u), TemporalOrder(8u),
+                4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+                ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY, order);
+        };
+        const auto automatic = make_solver(0u).step(field, domain, h);
+        const auto explicit_sum = make_solver(16u).step(field, domain, h);
+        const auto reduced = make_solver(8u).step(field, domain, h);
+        ARIADNE_TESTING_EXPECT_EQUAL(automatic.time_step(), explicit_sum.time_step());
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(automatic.reach_models().size(), explicit_sum.reach_models().size());
+        ARIADNE_TESTING_PROVE(reduced.evolve_model().domain() == domain);
+        for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            const X exact = initial/(X(1u, dp)-initial*X(h, dp));
+            const X prior = evaluate_scalar(automatic.evolve_model(), initial);
+            const X same = evaluate_scalar(explicit_sum.evolve_model(), initial);
+            const X actual = evaluate_scalar(reduced.evolve_model(), initial);
+            ARIADNE_TESTING_PROVE(prior.lower_raw() == same.lower_raw());
+            ARIADNE_TESTING_PROVE(prior.upper_raw() == same.upper_raw());
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+            const StepSizeType middle(0.0625_x);
+            const X exact_middle = initial/(X(1u, dp)-initial*X(middle, dp));
+            for (const auto& section: reduced.reach_sections(middle)) {
+                const X enclosed = evaluate_scalar(section, initial);
+                ARIADNE_TESTING_PROVE(enclosed.lower_raw() <= exact_middle.lower_raw());
+                ARIADNE_TESTING_PROVE(enclosed.upper_raw() >= exact_middle.upper_raw());
+            }
+        }
+        // A nonpolynomial field with an analytic solution: x'=exp(-x).
+        const EffectiveVectorMultivariateFunction transcendental = {exp(-x)};
+        const auto nonpolynomial = make_solver(8u).step(
+            ValidatedIntegrationRequest(transcendental, domain, suggest(h)));
+        ARIADNE_TESTING_PROVE(nonpolynomial.time_step() > StepSizeType(0u));
+        for (const X& initial: {X(-0.125_x, dp), X(0.125_x, dp)}) {
+            const X exact = log(exp(initial)+X(nonpolynomial.time_step(), dp));
+            const X actual = evaluate_scalar(nonpolynomial.evolve_model(), initial);
+            ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+        }
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, make_solver(129u));
+    }
+
     //! \brief Count failed and successful attempts without changing the certified result.
     void test_profile() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -654,6 +704,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_candidate_policy);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_defect_order);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_profile);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

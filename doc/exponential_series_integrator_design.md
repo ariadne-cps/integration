@@ -521,3 +521,26 @@ eta*E term. Timed composition shares the existing state/time/parameter
 argument construction. Preserve (f(P)-L*P)-p, sweeper properties,
 validated coefficients, norm, error budgets and acceptance rules.
 Use measurements before changing the evaluation algorithm.
+
+## 2026-12-04 — Independent defect evaluation degree
+
+Add optional unsigned defect_order constructor argument (0 = spatial
+plus slab degree; explicit 1..128). Reject values above 128. Preserve
+the existing GradedSweeper and all validated remainder arithmetic;
+change only the evaluation cutoff, not candidate generation, reference
+accuracy, norms or certification. No immediate sweep of the original
+point polynomial is added, so this is not an operand truncation test.
+Regression exercises explicit automatic-equivalent degree, reduced
+degree on x'=x^2, adaptive x'=exp(-x) with analytic endpoint, and
+invalid configuration. The solver remains general, not polynomial-only.
+
+Read-only analysis of Function pinned at bd58c32: native compose in
+scaled_function_patch.hpp calls g.evaluate(f.models()); formula
+vector evaluation can cache shared formula nodes. TaylorModel _ifma
+in taylor_model.tpl.hpp aggregates full product before sweep, using a
+bounded dense rank workspace or sparse fallback. set_properties in
+TaylorModel changes sweeper without immediate sweep. These observations
+motivate independent degree testing before considering general-purpose
+multiplication profiling and early validated truncation in Function.
+No claim that _ifma dominates without direct measurement; early
+truncation may lose cancellation and enlarge remainders.

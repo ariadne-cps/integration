@@ -444,11 +444,12 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
     SizeType maximum_patches, MinimumStepSize minimum_step,
     TemporalOrder residual_order, unsigned refinement_iterations,
     ExponentialResidualConstruction residual_construction,
-    ExponentialGradedCandidatePolicy graded_policy)
+    ExponentialGradedCandidatePolicy graded_policy, unsigned defect_order)
     : _tolerance(tolerance), _spatial_degree(spatial_degree), _slab_degree(slab_degree),
       _maximum_patches(maximum_patches), _minimum_step(minimum_step),
       _residual_order(residual_order), _refinement_iterations(refinement_iterations),
-      _residual_construction(residual_construction), _graded_policy(graded_policy) {
+      _residual_construction(residual_construction), _graded_policy(graded_policy),
+      _defect_order(defect_order) {
     const FloatDP limit(cast_exact(tolerance.value()), dp);
     const FloatDP retry_limit(minimum_step.value(), dp);
     if (!is_finite(limit) || !(limit > FloatDP(0u, dp)) ||
@@ -456,7 +457,7 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
         spatial_degree.value() == 0u || spatial_degree.value() > 64u ||
         slab_degree.value() == 0u || slab_degree.value() > 64u || maximum_patches == 0u ||
         residual_order.value() > slab_degree.value() || residual_order.value() > 8u ||
-        refinement_iterations > 8u ||
+        refinement_iterations > 8u || defect_order > 128u ||
         (residual_construction != ExponentialResidualConstruction::INTERPOLATION &&
          residual_construction != ExponentialResidualConstruction::GRADED) ||
         (graded_policy != ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED &&
@@ -540,7 +541,8 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     // degree cutoff limits composition cost, but does not impose a spatial
     // cutoff on the temporal reference itself. All swept terms enter its error.
     const auto evaluation_degree = static_cast<DegreeType>(
-        static_cast<unsigned>(_spatial_degree.value()) + static_cast<unsigned>(_slab_degree.value()));
+        _defect_order == 0u ? static_cast<unsigned>(_spatial_degree.value()) +
+            static_cast<unsigned>(_slab_degree.value()) : _defect_order);
     std::optional<CertifiedCandidate> best;
     std::vector<P> forcing;
     const unsigned first_iteration = graded && forcing_degree != 0u &&
