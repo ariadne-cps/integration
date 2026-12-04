@@ -441,3 +441,14 @@ the classical differential defect without the exponential kernel.
 See doc/posterior_taylor_integrator_design.md for the certificate,
 limits and tests. The earlier warning-only change is recorded above.
 Functional CI of the new milestone is pending.
+
+## 2026-12-04 — Initial comparative benchmark
+
+The independent classical posterior backend 99615b6 passed 18/18
+functional checks. Add benchmark_posterior_integrators comparing fixed
+local validation strategies and shared-map propagation of actual
+certified nonlinear flows. Include GradedTaylorPicardIntegrator as
+an independent baseline, not a synonym for the scalar contraction
+certificate. See doc/posterior_integrator_benchmarks.md for the full
+protocol, distinctions, limits and planned functional-inclusion variant.
+No solver changes; benchmark compilation and execution are pending.
