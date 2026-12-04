@@ -315,3 +315,20 @@ Report native stage costs and final mass width without imposing the
 invariant on the solver. See robe25_benchmark.md for the experimental
 contract, source provenance, limitations and diagnostic commands.
 No production solver/dependency changes, no local build or apply-format.
+
+## 2026-12-04 — Profile the local exponential bottleneck
+
+Parent b1bc270 passed all 18 functional CI checks. The user ran the nine
+ROBE25 ordinary configurations at T=1/8; all verified. Graded exponential
+instance 3 required 120 versus Taylor's 989 steps but took 32.313194 s
+versus 1.851156 s. A longer cap-1/32 experiment was interrupted after
+128 exponential steps, T=0.145264, local 146.14 s versus compose 0.369576 s.
+Taylor later failed with an exact Dyadic-to-FloatDP precondition.
+Instrument local exponential attempts and nested stages, keeping
+numerical solver logic unchanged, and expose --profile 1 in ROBE25.
+Round the benchmark's proposed maximum duration downward to DP before
+solving while retaining exact accumulated time and exact horizon checks;
+add contextual unexpected-local-exception diagnostics. This addresses
+a verified representability risk, not a proven diagnosis of the specific
+Taylor failure. See robe25_benchmark.md and exponential_series_integrator_design.md.
+No dependencies, downstream solver changes, local build or apply-format.

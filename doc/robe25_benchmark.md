@@ -104,3 +104,40 @@ is a separate campaign, not an ARCH-equivalent result. --progress 1
 prints benchmark-only checkpoint/round messages to stderr;
 --progress 2 prints every accepted step; default off. No changes
 to production integration algorithms, Geometry, Function or Evolution.
+
+## 2026-12-04 — First measurements and profiling
+
+All nine ordinary-policy configurations at T=1/8 reached the horizon
+and passed the mass width criterion. In instance 1, Taylor/graded
+exponential/interpolated exponential used 32/102/183 steps, combined
+seconds 0.112606/4.227974/28.803589, mass widths
+5.842831e-9/1.227631e-8/2.718614e-8. Instance 2: 102/112/174 steps,
+1.792882/9.534207/47.727434 s, widths
+3.252577e-8/1.083613e-8/2.183205e-8. Instance 3: 989/120/129 steps,
+1.851156/32.313194/117.307317 s, widths
+1.016932e-7/1.536656e-8/1.264135e-8. Graded exponential instance 3
+spent 32.003645 s locally versus 0.309549 s composing. Single sample;
+not a full ARCH trajectory. With proposed cap 1/32 and T=1 the user
+interrupted graded exponential instance 3 after reporting 128 steps,
+T=0.145264, local 146.14 s and compose 0.369576 s. Taylor reached
+4096 steps, T=0.538584 at the last progress checkpoint, then raised
+the exact Dyadic-to-FloatDP constructor precondition in floatdp.cpp:381.
+The failing call stack and exact time are unknown. One concrete risk is
+the residual horizon after summing arbitrary DP-representable steps in
+exact Dyadic arithmetic. Round the proposed cap downward to an exactly
+representable DP duration before dispatch; keep exact elapsed time and
+require exact horizon equality. This does not round the physical clock,
+change a representable cap, or silently truncate the final trajectory.
+Report any unexpected local solver exception with exact clock, proposal
+and remaining time; do not classify it as a numerical rejection. A repeat
+run is needed to verify the reported failure is resolved; its cause has
+not been proven from the truncated progress log alone.
+
+New --profile 1 option activates per-measured-round inclusive internal
+exponential operation counts/times, reported in a separate native table
+(no warmup rows, default disabled). Stage timing includes rejected
+attempts; nested rows are not additive. Begin with instance 3, graded
+exponential, ordinary propagation, horizon 1/1024, cap 1/32,
+trajectory-samples 1, progress 1. Then compare a smaller proposed cap
+or a subsequent steady phase after inspecting the counts. Profiled
+measurements are diagnostic, not final performance numbers.

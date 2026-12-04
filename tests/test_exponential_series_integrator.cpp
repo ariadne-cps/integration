@@ -27,6 +27,7 @@
  */
 
 #include "integration/exponential_series_integrator.hpp"
+#include "integration/exponential_integration_profile.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -442,6 +443,42 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
     }
 
+    //! \brief Count failed and successful attempts without changing the certified result.
+    void test_profile() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType domain{{1, 1.125_x}};
+        const StepSizeType duration(2u);
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
+        const ValidatedIntegrationRequest request(field, domain, suggest(duration));
+        const auto ordinary = solver.step(request);
+        ExponentialIntegrationProfile collection;
+        const auto profiled = [&]() {
+            const ScopedExponentialIntegrationProfile scope(&collection);
+            return solver.step(request);
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(profiled.time_step(), ordinary.time_step());
+        ARIADNE_TESTING_EXPECT_EQUAL(profiled.reach_models().size(), ordinary.reach_models().size());
+        const X initial(1.125_x, dp);
+        const auto original_value = evaluate_scalar(ordinary.evolve_model(), initial);
+        const auto profiled_value = evaluate_scalar(profiled.evolve_model(), initial);
+        ARIADNE_TESTING_PROVE(original_value.lower_raw() == profiled_value.lower_raw());
+        ARIADNE_TESTING_PROVE(original_value.upper_raw() == profiled_value.upper_raw());
+        const auto accepted = collection.measurement(ExponentialProfileStage::AttemptAccepted).calls;
+        const auto rejected = collection.measurement(ExponentialProfileStage::AttemptRejected).calls;
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted, std::size_t(1u));
+        ARIADNE_TESTING_PROVE(rejected > 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::Linearization).calls,
+                                     accepted+rejected);
+        ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::MatrixPhi).calls > 0u);
+        ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::BaselineCertified).calls > 0u);
+        ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::SlabAccepted).calls > 0u);
+        (void)solver.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::AttemptAccepted).calls, accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::AttemptRejected).calls, rejected);
+        ARIADNE_TESTING_PROVE(ScopedExponentialIntegrationProfile::current() == nullptr);
+    }
+
     //! \brief Reject a step past blowup and reduce a maximum-step request.
     void test_adaptive_and_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -478,5 +515,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_residual);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_profile);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

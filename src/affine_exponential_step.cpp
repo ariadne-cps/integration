@@ -36,12 +36,14 @@
 #include "function/taylor_function.hpp"
 #include "integration/affine_exponential_step.hpp"
 #include "integration/exponential_polynomial_step.hpp"
+#include "integration/exponential_integration_profile.hpp"
 
 namespace Ariadne {
 namespace {
 
 using AffineFlowPatch = ValidatedVectorMultivariateTaylorFunctionModelDP;
 using AffineTimePatch = ValidatedScalarMultivariateTaylorFunctionModelDP;
+using IntegrationDetail::ExponentialProfileTimer;
 
 //! \brief Check both endpoints, without reducing a finite interval to a double.
 bool finite_bounds(const FloatDPBounds& value) {
@@ -66,6 +68,7 @@ bool accurate_patch(const AffineFlowPatch& patch, const FloatDP& tolerance) {
 //! \brief Evaluate the requested matrix phi functions at an exact dyadic time.
 std::vector<Matrix<FloatDPBounds>> affine_functions(const Matrix<FloatDPBounds>& linear,
                                                     const StepSizeType& time, unsigned maximum_order = 1u) {
+    ExponentialProfileTimer timing(ExponentialProfileStage::MatrixPhi);
     const Matrix<FloatDPBounds> argument(linear * FloatDPBounds(time, dp));
     auto result = MatrixPhiFunctions<ValidatedTag, DoublePrecision>(dp)(argument, maximum_order);
     if (result.status != MatrixExponentialStatus::SUCCESS || !result.data) {
@@ -302,6 +305,7 @@ std::optional<AffineFlowPatch> polynomial_slab(
     const FloatDPUpperBound& logarithmic_norm,
     const StepSizeType& left, const StepSizeType& right,
     unsigned slab_degree, const FloatDP& tolerance) {
+    ExponentialProfileTimer timing(ExponentialProfileStage::SlabRejected);
     const IntervalDomainType time_domain(left, right);
     if (Dyadic(time_domain.lower_bound()) != left || Dyadic(time_domain.upper_bound()) != right) {
         throw FlowTimeStepException("Polynomial exponential time slab is not exactly representable in DP");
@@ -362,6 +366,7 @@ std::optional<AffineFlowPatch> polynomial_slab(
     if (!accurate_patch(patch, tolerance)) {
         return std::nullopt;
     }
+    timing.classify(ExponentialProfileStage::SlabAccepted);
     return patch;
 }
 

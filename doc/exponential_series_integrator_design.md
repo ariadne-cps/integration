@@ -452,3 +452,25 @@ an independent baseline, not a synonym for the scalar contraction
 certificate. See doc/posterior_integrator_benchmarks.md for the full
 protocol, distinctions, limits and planned functional-inclusion variant.
 No solver changes; benchmark compilation and execution are pending.
+
+## 2026-12-04 — Opt-in exponential profiling
+
+Introduce exponential_integration_profile.hpp with caller-owned counters
+and a scoped thread-local collector. A disabled timer does not read the
+clock; no solver stores a collector and concurrent threads may use
+independent collections. Timings are inclusive wall-clock seconds from
+steady_clock, classified by RAII. Count successful and rejected local
+_step calls (before outer continuation or supplied bound checks),
+baseline/refined reference construction, baseline/refined correction
+certification by outcome, linearization, constant/graded/interpolated
+forcing construction, matrix phi calls, accepted/rejected polynomial
+slabs, residual Jacobian, polynomial defect, semigroup convolution and
+final correction/patch assembly. A reference failure before certification
+is counted in reference/attempt time, not as a certification invocation.
+Matrix phi calls and slab timers nest inside reference timings;
+defect/Jacobian/semigroup/correction nest inside certification. Do not
+sum inclusive rows. Counts include failed retries. Original candidate
+selection, error budgets, semigroup and retry algorithm are unchanged.
+Add a test comparing the same nonlinear adaptive result with profiling
+off/on, checking rejection counts and restoration of inactive collection.
+No numerical optimization yet.
