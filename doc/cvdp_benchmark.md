@@ -789,3 +789,44 @@ T=7, including interval and symbolic/128 and /256. A large-budget
 reference is optional, with a cap chosen high enough to avoid
 reduction if feasible; report any saturation. No algorithm or
 default change.
+
+
+## 2026-12-05 — All CVDP integrators with interval and symbolic continuation
+
+User-supplied Release results, same numerical configuration as
+the T=2 sweep, integrator all, policy all, generator budget 128,
+three samples per case. All twelve cases reach T=2 with status ok,
+zero extra retries, one patch per step. Symbolic cases retain
+128 generators. The numerical source revision is inferred from
+the preceding dependency propagation, not printed by the executable.
+
+| Method | Policy | Steps | Mean local (s) | Mean compose (s) | Mean combined (s) | Endpoint remainder | Max width |
+|---|---|---:|---:|---:|---:|---:|---:|
+| graded-series | interval | 145 | 8.429090680 | 3.766977169 | 12.196067849 | 2.2557818034e-5 | .19964036826 |
+| graded-series | symbolic/128 | 145 | 8.394174488 | 3.894597346 | 12.288771833 | 1.9529154704e-5 | .19963650234 |
+| preconditioned-series | interval | 274 | 2.612121849 | 5.547611656 | 8.159733505 | 1.7234898704e-5 | .19963187053 |
+| preconditioned-series | symbolic/128 | 274 | 2.621232145 | 5.805315486 | 8.426547631 | 1.5843973109e-5 | .19963052916 |
+| graded-picard-8 | interval | 101 | .904038594 | 8.023546652 | 8.927585246 | 1.6048981028e-5 | .19963007904 |
+| graded-picard-8 | symbolic/128 | 101 | .901938831 | 8.186460111 | 9.088398942 | 1.4973090789e-5 | .19962916518 |
+| posterior-taylor-6-6 | interval | 101 | 4.568880391 | 26.832943513 | 31.401823904 | 1.7671134431e-5 | .19963303674 |
+| posterior-taylor-6-6 | symbolic/128 | 101 | 4.570775083 | 27.238385683 | 31.809160766 | 1.5491079660e-5 | .19963019846 |
+| exponential-graded-3 | interval | 197 | 1.132783963 | 4.683731374 | 5.816515336 | 3.7246746515e-5 | .19966806451 |
+| exponential-graded-3 | symbolic/128 | 197 | 1.135982647 | 4.871302764 | 6.007285411 | 2.7201852019e-5 | .19965275322 |
+| exponential-interp-2 | interval | 308 | 9.407431442 | 6.052802618 | 15.460234060 | 3.1671948951e-5 | .19965797718 |
+| exponential-interp-2 | symbolic/128 | 308 | 9.444104351 | 6.365363590 | 15.809467941 | 2.5180100446e-5 | .19964882968 |
+
+Remainder reductions by method in table order: 13.43%, 8.07%,
+6.70%, 12.34%, 26.97%, 20.50%. Observed combined overheads:
+.76%, 3.27%, 1.80%, 1.30%, 3.28%, 2.26%. All six paired
+comparisons improve endpoint remainder; this is not a universal
+guarantee. The graded-series interval and symbolic combined
+timing ranges overlap. The preconditioned and graded-Picard
+symbolic cases trade speed for tighter remainder relative to
+exponential-graded; these three form the symbolic Pareto
+frontier for mean combined time and endpoint remainder.
+Posterior Taylor's continuation is particularly expensive in
+this benchmark; Picard has the lowest local time. No independent
+actual-error oracle, no attribution of remainder differences
+to individual local algorithms without additional diagnostics.
+Proceed with ROBE25-3 symbolic/interval comparison, as requested,
+before further CVDP experiments. No algorithm or default change.
