@@ -688,3 +688,49 @@ Printed endpoint widths and work counts unchanged.
 The CVDP repeat demonstrates a substantial benefit of the extension;
 retain it despite the small ROBE25 cross-session timing difference.
 No numerical changes in this entry.
+
+## 2026-12-05 — Certified output compression ON/OFF on ROBE25-3
+
+Integration a4e7996, Function b408c62. Same DP interval
+T=1/8, cap 1/32, tolerance 1e-10, history growth 4,
+graded-only residual order 3. Three measured samples per
+configuration, profiling off.
+
+| Defect order | Compression | Local mean (s) | Compose mean (s) | Combined mean (s) | Combined min (s) | Combined max (s) | Combined MAD (s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 5 | OFF | 1.451856351 | .327104236 | 1.778960588 | 1.766230752 | 1.790637087 | .010623163 |
+| 5 | ON | 1.462767736 | .020011474 | 1.482779209 | 1.477934957 | 1.489326666 | .003141048 |
+| 14 | OFF | 3.114126816 | .311048796 | 3.425175612 | 3.388026337 | 3.449952914 | .012405329 |
+| 14 | ON | 3.075047025 | .020062525 | 3.095109550 | 3.077613414 | 3.126555696 | .003546127 |
+
+| Defect order | Compression | Steps / patches | Max width | Mass width |
+|---|---|---|---:|---:|
+| 5 | OFF | 175/285 | 4.1639339476e-9 | 6.2426896985e-9 |
+| 5 | ON | 175/285 | 4.1639358073e-9 | 6.2426922520e-9 |
+| 14 | OFF | 139/270 | 8.0657707180e-9 | 1.2125694449e-8 |
+| 14 | ON | 139/270 | 8.0657751728e-9 | 1.2125700999e-8 |
+
+All reach T, zero outer extra retries, verification yes.
+Minimum h 1.5258789062e-5 and maximum h 1.953125e-3
+in all four cases; mean h 7.1428571429e-4/8.9928057554e-4
+for order 5/14. Printed coordinate bounds unchanged within
+each order; not exact equality of the underlying enclosures.
+Mass width rises .0000409%/.0000540%.
+Compose speedup 16.35x/15.50x, combined speedup
+1.200x/1.107x, total reduction 16.65%/9.64%.
+Local mean changes +.75%/-1.25%; no local acceleration
+established. Combined ON/OFF min-max intervals do not overlap
+in these three samples, but no general statistical claim.
+Compose is now only 1.35%/.65% of combined time.
+
+Together with the CVDP results, this supports permanent adoption
+of certified output compression after functional validation.
+Keep the threshold tolerance/1024, component-wise budget
+fallback, original sweeper and independent endpoint. Do not
+change spatial/temporal orders or candidate ranking. The
+next local target is reference construction, especially at
+defect order 5; order 14 still has substantial defect cost.
+Retain numerical tests, remove temporary continuation
+instrumentation and experiment selector only once validated.
+Uninstrumented CVDP repetitions and broader horizons remain
+useful follow-up checks. No change to numerical code in this entry.
