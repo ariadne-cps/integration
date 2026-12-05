@@ -651,3 +651,98 @@ Historical original local speedup 2.08x with profiling caveat.
 Composition accounts for 77.7% of the profile-off combined
 time. Next fuse direct section block action. Benchmark
 execution succeeded; CI status not independently checked.
+
+
+## 2026-12-05 — Geometric affine generator budget sweep
+
+User-supplied Release measurements after Integration 668839f,
+Function 9d3bc75 and Geometry 5887ace dependency propagation
+(the executable does not print its commit identifier).
+DP, CVDP, exponential-graded-3, T=1/2, cap .02, local tolerance
+1e-7, graded-only, defect order 5, compression on, history growth
+4, both profiles off, one measured trajectory per case.
+All nine cases reached T with status ok, 95 steps/patches and
+zero extra retries; min/mean/max h=.005/.0052631578947/.01.
+
+| Policy / budget | Retained | Local (s) | Compose (s) | Combined (s) | Endpoint remainder | Max local error | Max width |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| interval | — | .582539168 | 2.221479751 | 2.804018919 | 6.1616684372e-6 | 7.0495203888e-8 | .26508889181 |
+| symbolic/32 | 32 | .584171667 | 2.255918129 | 2.840089796 | 4.9440717523e-6 | 7.0492887100e-8 | .26508645662 |
+| symbolic/64 | 64 | .571911172 | 2.263823333 | 2.835734505 | 4.5972309451e-6 | 7.0492569585e-8 | .26508576294 |
+| symbolic/128 | 128 | .572190751 | 2.294726877 | 2.866917628 | 4.2965995025e-6 | 7.0492288024e-8 | .26508516167 |
+| symbolic/256 | 256 | .573189701 | 2.357298582 | 2.930488283 | 4.1298336913e-6 | 7.0492181304e-8 | .26508482814 |
+| symbolic/512 | 512 | .572746126 | 2.436029212 | 3.008775338 | 4.1006171678e-6 | 7.0492167824e-8 | .26508476971 |
+| symbolic/1024 | 1024 | .575832249 | 2.510461206 | 3.086293455 | 4.1006159606e-6 | 7.0492167837e-8 | .26508476971 |
+| symbolic/2048 | 1134 | .580428958 | 2.520883463 | 3.101312421 | 4.1006159606e-6 | 7.0492167837e-8 | .26508476971 |
+| symbolic/4096 | 1134 | .576638956 | 2.507291416 | 3.083930372 | 4.1006159606e-6 | 7.0492167837e-8 | .26508476971 |
+
+Historical FIFO values in Geometry's affine remainder design journal
+were 5.8927312736e-6 (32), 5.0531101001e-6 (256),
+4.2736876934e-6 (512), and 4.1006159606e-6 (1024+).
+Geometric selection reduces these by 16.10%, 18.27%, and 4.05%
+respectively at the three smaller comparable budgets.
+Interval and the large-budget plateau match the historical values
+at printed precision. Function's vector patch properties fix also
+changed between runs; this is not a controlled FIFO/Girard ablation.
+
+Relative to interval, 128 and 256 reduce the final remainder by
+30.27% and 32.98%, for observed combined overheads of 2.24%
+and 4.51%. They recover 90.49% and 98.58% of the observed
+interval-to-unreduced remainder improvement respectively.
+256 is only .713% above the unreduced endpoint remainder.
+512 is within 1.21e-12 absolute of that remainder, for 7.30%
+observed combined overhead relative to interval.
+The maximum width changes very little because it also includes
+initial uncertainty. These are enclosure/remainder measures,
+not actual errors. Single-sample times do not establish variability.
+
+Retain geometric selection for now. Investigate 64, 128 and 256
+at longer horizons alongside interval and a large-budget reference,
+with matched settings and repeated profile-off measurements.
+Do not set a permanent universal budget from this one problem.
+Check the reached horizon, adaptive step counts, endpoint
+remainder and coordinate widths before comparing total times.
+No algorithm or default change in this entry.
+
+
+## 2026-12-05 — Geometric generator budget at T=1
+
+Same build and parameters as the T=1/2 sweep, except horizon 1
+and three measured trajectories per case. All cases completed
+135 steps/patches, zero extra retries, min/mean/max h
+.005/.0074074074074/.02. User-supplied measurements.
+
+| Policy / budget | Retained | Mean local (s) | Mean compose (s) | Mean combined (s) | Endpoint remainder | Max local error | Max width |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| interval | — | .799848162 | 3.127011511 | 3.926859673 | 8.5116039969e-6 | 7.3970039845e-8 | .12432354670 |
+| symbolic/64 | 64 | .804972759 | 3.213065198 | 4.018037957 | 5.4259712050e-6 | 7.3962075660e-8 | .12431737544 |
+| symbolic/128 | 128 | .813854485 | 3.308529039 | 4.122383524 | 5.1322460297e-6 | 7.3961266075e-8 | .12431678799 |
+| symbolic/256 | 256 | .806268567 | 3.360978110 | 4.167246677 | 5.0795291855e-6 | 7.3961051289e-8 | .12431668255 |
+| symbolic/4096 | 1614 | .829325336 | 3.790645712 | 4.619971048 | 5.0675616972e-6 | 7.3960994878e-8 | .12431665862 |
+
+| Policy / budget | Combined min (s) | Combined max (s) | Combined MAD (s) |
+|---|---:|---:|---:|
+| interval | 3.916860243 | 3.944143202 | .002715330 |
+| symbolic/64 | 4.011027792 | 4.026253664 | .005804624 |
+| symbolic/128 | 4.088200288 | 4.173291286 | .017458710 |
+| symbolic/256 | 4.162395042 | 4.170645622 | .001946256 |
+| symbolic/4096 | 4.551488835 | 4.669314971 | .030205633 |
+
+The 64/128/256/4096 cases reduce the final remainder relative
+to interval by 36.25/39.70/40.32/40.46%, with combined overhead
+2.32/4.98/6.12/17.65%. The 128 and 256 caps recover 98.12%
+and 99.65% of the observed full-budget improvement. Their
+remainders are 1.276% and .236% above the full-budget result.
+The full-budget case retained 1614 columns (12 new columns per
+step except the first); the cap is not saturated at the endpoint.
+Compared with T=1/2 the relative improvement is larger at all
+four measured budgets. This is not a general time-growth law.
+Width is dominated by initial uncertainty, and remainder is not
+actual error. The timing ranges for 128 and 256 overlap.
+
+Retain 128 as a promising experimental working budget, not a
+universal default. Next compare interval, 64/128/256 and a
+large-budget reference at T=2, checking successful completion
+and generator count. Extend to the ARCH horizon 7 if useful,
+where a fixed 4096 cap need not be nonbinding. No numerical
+algorithm or default change.
