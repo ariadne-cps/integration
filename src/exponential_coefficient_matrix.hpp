@@ -49,7 +49,10 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     if (columns == 0u || rows == 0u || matrix.column_size() != columns) {
         throw std::invalid_argument("Incompatible exponential reference matrix product");
     }
-    const auto sweeper = patch.properties();
+    // Read the actual scalar policy. VectorScaledFunctionPatch::set_properties
+    // updates the components, but properties() reads the vector's zero element,
+    // which can still carry the original policy.
+    const auto sweeper = patch.model(0u).sweeper();
     const auto* graded = dynamic_cast<const GradedSweeper<FloatDP>*>(sweeper.raw_const_pointer());
     if (graded == nullptr &&
         dynamic_cast<const TrivialSweeper<FloatDP>*>(sweeper.raw_const_pointer()) == nullptr) {
@@ -86,6 +89,16 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     SizeType largest_expansion = 0u;
     for (SizeType j = 0u; j != columns; ++j) {
         const auto& component = patch.model(j);
+        const auto component_sweeper = component.sweeper();
+        if (graded != nullptr) {
+            const auto* component_graded =
+                dynamic_cast<const GradedSweeper<FloatDP>*>(component_sweeper.raw_const_pointer());
+            if (component_graded == nullptr || component_graded->degree() != graded->degree()) {
+                throw std::invalid_argument("Inconsistent exponential coefficient matrix sweep policies");
+            }
+        } else if (dynamic_cast<const TrivialSweeper<FloatDP>*>(component_sweeper.raw_const_pointer()) == nullptr) {
+            throw std::invalid_argument("Inconsistent exponential coefficient matrix sweep policies");
+        }
         const FloatDP error = component.error().raw();
         if (!is_finite(error)) {
             throw std::overflow_error("Nonfinite exponential reference input remainder");

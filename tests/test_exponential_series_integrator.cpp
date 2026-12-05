@@ -155,6 +155,17 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         // The defect preparation selects a new policy without sweeping
         // the input; the matrix product must perform the validated sweep.
         patch.set_properties(graded);
+        // Verify the actual scalar policies independently of the vector's
+        // cached zero element. The latter is not updated by set_properties
+        // in the pinned Function revision.
+        for (SizeType i = 0u; i != patch.result_size(); ++i) {
+            const auto handle = patch.model(i).sweeper();
+            const auto* policy = dynamic_cast<const GradedSweeper<FloatDP>*>(handle.raw_const_pointer());
+            ARIADNE_TESTING_PROVE(policy != nullptr);
+            if (policy != nullptr) {
+                ARIADNE_TESTING_EXPECT_EQUAL(policy->degree(), 1u);
+            }
+        }
         ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).degree(), 3u);
         Matrix<X> matrix(2u, 2u, X(1u, dp));
         matrix[1u][1u] = X(-1, dp);
@@ -183,6 +194,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         if (policy != nullptr) {
             ARIADNE_TESTING_EXPECT_EQUAL(policy->degree(), 1u);
         }
+        const auto result_handle = result.properties();
+        const auto* result_policy = dynamic_cast<const GradedSweeper<FloatDP>*>(result_handle.raw_const_pointer());
+        ARIADNE_TESTING_PROVE(result_policy != nullptr);
+        if (result_policy != nullptr) {
+            ARIADNE_TESTING_EXPECT_EQUAL(result_policy->degree(), 1u);
+        }
         ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).degree(), 3u);
         ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).error().raw(), first.error().raw());
     }
@@ -200,6 +217,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         P patch(1u, domain, trivial);
         patch.model(0u) = model;
         patch.set_properties(graded);
+        const auto handle = patch.model(0u).sweeper();
+        const auto* policy = dynamic_cast<const GradedSweeper<FloatDP>*>(handle.raw_const_pointer());
+        ARIADNE_TESTING_PROVE(policy != nullptr);
+        if (policy != nullptr) {
+            ARIADNE_TESTING_EXPECT_EQUAL(policy->degree(), 1u);
+        }
         const Matrix<X> matrix(1u, 1u, X(FloatDP(-0.5_x, dp), FloatDP(0.25_x, dp)));
         const auto result = IntegrationDetail::coefficient_matrix_product(matrix, patch);
         const auto& component = result.model(0u);
