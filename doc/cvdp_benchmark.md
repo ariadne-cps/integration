@@ -578,3 +578,29 @@ than bd3d0c6; defect falls 46.86%. Continuation dominates total.
 These are measurements before correcting the reported structural
 graded matrix sweep failure. Repeat after explicit cutoff construction;
 performance and endpoint statistics are not a proof of cutoff compliance.
+
+
+## 2026-12-05 — Correct scalar sweep policy, validated benchmark
+
+Integration d57a592, Function b408c62, Release, same CVDP
+settings; user reports tests green. Three profile-off samples:
+local .186755347 s, compose .576793306 s, combined .763548653 s,
+combined min/max .756966416/.774083207, MAD .002629919.
+26 steps/patches, zero extra retries, maximum local error
+5.0389211235e-8, final remainder 1.7663148294e-6,
+max width .52544288591. Quality matches e2b6839 at printed
+precision. Local/combined decrease 3.32%/1.27% versus e2b6839,
+whose cutoff regression had failed. Compared with bd3d0c6
+local falls 23.78%. One profiled sample: local/compose/combined
+.191752959/.573811295/.765564254 s. 26 accepted and 6 rejected
+attempts, 32 accepted slabs. Reference .063876500 s, direct
+sections .016567377 s (64 calls), phi .003713417 s, temporal
+assembly .009376165 s, recurrence .025655627 s (linear product
+.006443454, forcing .011344294, scaling .007813207).
+Defect .055090959 s (linear product .005530709, field composition
+.030209248, forcing .008474582, subtraction/range .007988921).
+Graded forcing .054746793 s. Defect matrix product speedup
+11.24x versus bd3d0c6. Historical original local reduction 45.72%,
+with the earlier profiled baseline caveat. Next reuse the
+coefficient matrix kernel in direct reference sections. Composition
+still dominates combined CVDP time.

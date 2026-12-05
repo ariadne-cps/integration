@@ -875,3 +875,28 @@ These numbers precede the correction of the failing graded
 matrix sweep regression, reported degree 2 instead of 1.
 Do not treat performance as functional validation. Repeat after
 the direct graded cutoff fix, keeping the same parameters.
+
+
+## 2026-12-05 — Correct scalar sweep policy, validated benchmark
+
+Integration d57a592, Function b408c62, Release, same ROBE25-3
+settings; user reports tests green. Three profile-off samples:
+local .923089992 s, compose .019839696 s, combined .942929688 s,
+combined min/max .933768467/.954472593, MAD .006779537.
+175 steps, 285 patches, zero extra retries, verified,
+mass width 6.2427385483e-9, maximum width 4.1639668935e-9.
+Quality matches e2b6839 at printed precision. Local/combined
+decrease 2.03%/2.00% versus e2b6839, whose cutoff regression
+had failed. Compared with bd3d0c6 local falls 14.34%.
+One profiled sample: local/compose/combined .931656083/
+.019923079/.951579162 s. 175 accepted and 39 rejected attempts,
+353 accepted and 139 rejected slabs. Reference .369771745 s,
+direct sections .093913710 s (706 calls), phi .029874576 s,
+temporal assembly .035235886 s, recurrence .196173126 s
+(linear product .037523919, forcing .105623035, scaling .052340669).
+Defect .244652582 s (linear product .019791460, field composition
+.132627416, forcing .050116912, subtraction/range .032342505).
+Graded forcing .251629794 s. Defect matrix product speedup
+7.99x versus bd3d0c6. Historical original local reduction 36.89%,
+subject to cross-session variability. Next reuse the coefficient
+matrix kernel in direct polynomial reference sections.
