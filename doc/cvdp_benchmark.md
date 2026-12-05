@@ -512,3 +512,21 @@ time, 9.79x faster than a15b335 and 8.11x faster than fa08be2.
 Reference minus assembly .105706670 s; defect is now comparable
 to full reference cost. Keep the direct transform pending CI;
 profile the remaining reference recurrence and direct sections.
+
+
+## 2026-12-05 — Reference recurrence profile
+
+Integration 41c62d6, Function b408c62, Release, same CVDP settings,
+one profiled sample, composition profiling off. Local/compose/
+combined .307851165/.582646207/.890497372 s, 26 steps/patches,
+zero outer retries. Max local error 5.0389211098e-8, final remainder
+1.7663148302e-6, width .52544288591, unchanged printed quality
+from e2f236d. Reference .117444876 s, temporal assembly .009612211 s,
+direct sections .016875461 s (64 calls), matrix phi .003784253 s
+nested within sections. Recurrence .078407252 s (32 calls):
+linear product .056148013 s (288 calls), forcing .012634586 s
+(128), scaling/storage .009559959 s (288). Defect .116524750 s,
+of which linear matrix product .062248960 s. Graded forcing
+.055393458 s. Next isolate a validated coefficient matrix product
+in the reference recurrence, without changing graded defect
+evaluation or continuation.

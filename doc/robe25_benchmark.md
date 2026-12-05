@@ -808,3 +808,21 @@ a15b335 and 7.65x faster than fa08be2. Reference minus temporal
 assembly .531999510 s. Keep the direct transform, subject to
 functional validation. Profile direct sections and spatial recurrence
 next; avoid further temporal assembly optimization.
+
+
+## 2026-12-05 — Reference recurrence profile
+
+Integration 41c62d6, Function b408c62, Release, same ROBE25-3
+settings, one profiled sample. Local/compose/combined
+1.292701578/.020517714/1.313219292 s, 175 steps, 285 patches,
+zero outer retries, mass width 6.2427416569e-9, verified. Printed
+quality and counts match e2f236d. Reference .573068626 s,
+temporal assembly .036179473 s, direct sections .095618030 s
+(706 calls including endpoints and left=0), matrix phi .030475830 s
+nested in direct sections. Recurrence .395886835 s (492 calls):
+linear product .228745667 s (4428 calls), forcing .112041951 s
+(1968), scaling/storage .054426556 s (4428). These are nested
+measurements, not additive to reference time. Defect .397018015 s,
+of which linear matrix product .159005576 s. Graded forcing
+.255141293 s. Next isolate a coefficient-wise validated matrix
+product for the untruncated reference recurrence.
