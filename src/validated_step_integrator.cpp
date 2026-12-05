@@ -39,8 +39,9 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                                          const ExactBoxType& initial,
                                                          const StepSizeType& time_step,
-                                                         const UpperBoxType& bounding_box) : _field(field), _initial(initial), _time_step(time_step),
-                                                                                             _initial_time(0u), _bounding_box(bounding_box) {
+                                                         const UpperBoxType& bounding_box,
+                                                         const StepSizeType& initial_time) : _field(field), _initial(initial), _time_step(time_step),
+                                                                                             _initial_time(initial_time), _bounding_box(bounding_box) {
     this->validate();
 }
 

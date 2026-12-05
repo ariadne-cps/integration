@@ -270,3 +270,15 @@ the changed remainder may affect the next local certification domain.
 Do not infer reachable-set accuracy from a directional remainder
 support alone, nor infer a general result from the rotated quadratic
 workload. See posterior_integrator_benchmarks.md for commands and data.
+
+## 2026-12-05 — Single symbolic integration entry point
+
+The common-interface alias made the old adaptive and timed overloads
+identical to the newer overloads. Remove the duplicates and use
+IntegratorInterface::step directly for all three request kinds, including
+prescribed autonomous steps. Add absolute-start metadata to fresh fixed
+ordinary requests without changing field arity or explicit-time semantics.
+Keep the state-bound check and the independent composition of every reach
+slab and endpoint. Exercise fixed autonomous exponential continuation at a
+nonzero origin and the same request metadata through Python for all three
+ordinary solver families. No changes to the symbolic propagation arithmetic.

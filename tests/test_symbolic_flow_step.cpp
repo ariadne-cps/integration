@@ -217,6 +217,21 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(adaptive.time_step() <= h);
         ARIADNE_TESTING_EXPECT_EQUAL(adaptive.initial_time(), second.final_time());
         ARIADNE_TESTING_PROVE(adaptive.evolve_model().domain() == initial.domain());
+
+        const ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+        const IntegratorInterface& common = exponential;
+        const StepSizeType origin(2u);
+        const auto fixed = symbolic_flow_step(common, field, initial, h, bound, origin);
+        ARIADNE_TESTING_EXPECT_EQUAL(fixed.initial_time(), origin);
+        ARIADNE_TESTING_EXPECT_EQUAL(fixed.final_time(), origin + h);
+        ARIADNE_TESTING_PROVE(not fixed.has_explicit_time());
+        ARIADNE_TESTING_PROVE(fixed.evolve_model().domain() == initial.domain());
+        const auto fixed_end = fixed.evolve_model()(centre);
+        ARIADNE_TESTING_PROVE(fixed_end[0u].lower_raw() <= FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(fixed_end[0u].upper_raw() >= FloatDP(0.0625_x, dp));
+        ARIADNE_TESTING_PROVE(fixed_end[1u].lower_raw() <= FloatDP(-0.0625_x, dp));
+        ARIADNE_TESTING_PROVE(fixed_end[1u].upper_raw() >= FloatDP(0u, dp));
     }
     //! \brief Test nonlinear continuation against x'=y^2, y'=0 with a shared initial error.
     //! \details At the centre of the original polynomial domain, initial states
