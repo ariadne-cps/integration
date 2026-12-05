@@ -5,7 +5,7 @@
  ****************************************************************************/
 
 /** @file src/exponential_coefficient_matrix.hpp
- *  @brief Validated matrix action on untruncated reference coefficients.
+ *  @brief Validated matrix action on native Taylor coefficients.
  */
 #ifndef ARIADNE_EXPONENTIAL_COEFFICIENT_MATRIX_HPP
 #define ARIADNE_EXPONENTIAL_COEFFICIENT_MATRIX_HPP
@@ -20,8 +20,8 @@
 
 namespace Ariadne::IntegrationDetail {
 
-//! \brief Apply an interval matrix directly to the coefficients of a native reference patch.
-//! \pre The patch uses a trivial sweeper and has sorted scalar expansions.
+//! \brief Apply an interval matrix directly to the coefficients of a native Taylor patch.
+//! \pre All scalar expansions are sorted and use the same sweeper.
 //! \details Merge the spatial indices across the input components once.
 //! At each monomial apply the same matrix to the vector of point coefficients.
 //! Batch nearest and upward rounding across all dot products. The interval
@@ -30,9 +30,13 @@ namespace Ariadne::IntegrationDetail {
 //! coefficient sign. Every coefficient discrepancy is added to its row's
 //! uniform error together with sum_j sup(abs(A_ij))*E_j. This covers
 //! all matrix values and every input remainder on the normalized box.
-//! No intermediate scalar products, vector sums or coefficient truncation.
-//! Only the private polynomial reference recurrence uses this operation.
-inline ValidatedVectorMultivariateTaylorFunctionModelDP reference_matrix_product(
+//! No intermediate scalar products or vector sums. After all contributions
+//! to each coefficient have been accumulated, apply the original sweeper
+//! once to the complete row, charging discarded terms to its error. A
+//! trivial sweeper keeps the full expansion; a graded sweeper retains
+//! its configured total-degree cutoff, also for the defect evaluation.
+//! This is private to the exponential integration kernels.
+inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_product(
     const Matrix<FloatDPBounds>& matrix,
     const ValidatedVectorMultivariateTaylorFunctionModelDP& patch) {
     using M = ValidatedTaylorModelDP;
@@ -180,12 +184,15 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP reference_matrix_product
         }
     }
 
-    P result(rows, patch.domain(), patch.properties());
+    const auto sweeper = patch.properties();
+    const bool requires_sweep =
+        dynamic_cast<const TrivialSweeper<FloatDP>*>(sweeper.raw_const_pointer()) == nullptr;
+    P result(rows, patch.domain(), sweeper);
     for (SizeType i = 0u; i != rows; ++i) {
         if (!is_finite(errors[i])) {
             throw std::overflow_error("Nonfinite exponential reference matrix remainder");
         }
-        M component(as, patch.properties());
+        M component(as, sweeper);
         component.expansion().reserve(count);
         for (SizeType s = 0u; s != count; ++s) {
             const auto& centre = centres[s * rows + i];
@@ -194,6 +201,12 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP reference_matrix_product
             }
         }
         component.set_error(M::ErrorType(errors[i]));
+        if (requires_sweep) {
+            component.sweep();
+            if (!is_finite(component.error().raw())) {
+                throw std::overflow_error("Nonfinite exponential matrix sweep remainder");
+            }
+        }
         result.model(i) = std::move(component);
     }
     return result;

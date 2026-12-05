@@ -717,3 +717,37 @@ ROBE25-3/CVDP runs, comparing with 41c62d6 and e2f236d.
 Only consider the defect product after the untruncated kernel is
 validated and measured; graded truncation must be preserved.
 No local compilation, dependency changes or apply-format.
+
+
+## 2026-12-05 — Extend coefficient matrix action to graded defect evaluation
+
+The user-run bd3d0c6 measurements show the untruncated coefficient
+matrix kernel is effective. Reference recurrence linear product time
+falls from .228745667 to .037644966 s on ROBE25-3 (6.08x), and from
+.056148013 to .006370924 s on CVDP (8.81x), with unchanged invocation
+counts. Profile-off local reductions relative to e2f236d are
+15.14%/16.68%, and combined reductions 14.91%/5.72%. The reference
+quality and retry counts are effectively unchanged; see the benchmark
+journals. Retain the kernel and use it in the defect's linear product
+as well. Rename the private operation to coefficient_matrix_product
+and retain the trivial-sweeper reference path. For a nontrivial
+policy, after accumulating all contributions to a row's coefficient
+centres and charging interval/rounding and propagated input errors,
+apply the original validated sweeper once to the complete row.
+The point-polynomial preparation uses set_properties, which selects
+the graded sweeper without discarding input terms; the matrix kernel
+must perform the final sweep explicitly. The configured defect
+total-degree cutoff is unchanged. The charge for omitted terms can
+change relative to multiple intermediate sweeps (cancellation before
+truncation); all coefficients, including high-degree ones, are
+validated before the sweep. Do not truncate merely by dropping terms
+or relaxing the defect tolerance. Leave field composition, forcing
+construction, subtraction order, residual Lipschitz bound, correction,
+and output compression unchanged. Add an exact graded test with
+nonzero input errors, a cancelled high-degree coefficient and a
+noncancelled high-degree tail; check the retained polynomial, exact
+remainder charge and original sweeper. Retain the interval and
+roundoff tests. Repeat the four matched benchmark runs, focusing on
+DefectLinearProduct and quality; new arithmetic bounds can alter
+the accepted step sequence. No local compilation, dependency changes
+or apply-format.

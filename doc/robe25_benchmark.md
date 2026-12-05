@@ -826,3 +826,28 @@ measurements, not additive to reference time. Defect .397018015 s,
 of which linear matrix product .159005576 s. Graded forcing
 .255141293 s. Next isolate a coefficient-wise validated matrix
 product for the untruncated reference recurrence.
+
+
+## 2026-12-05 — Direct reference coefficient matrix product measurements
+
+Integration bd3d0c6, Function b408c62, Release, same ROBE25-3
+settings. Three profile-off samples: local 1.077601281 s,
+compose .020114782 s, combined 1.097716063 s,
+combined min/max 1.088257305/1.112541423, MAD .004092156.
+175 steps, 285 patches, zero extra retries, verified,
+mass width 6.2427411018e-9, maximum width 4.1639683368e-9.
+Relative to e2f236d local/combined decrease 15.14%/14.91%.
+Mass width differs only in the last reported digits.
+
+One profiled sample: local/compose/combined 1.090906292/
+.020299662/1.111205954 s; 175 accepted and 39 rejected attempts,
+353 accepted and 139 rejected slabs, unchanged counts. Reference
+.374325032 s, direct section .095329885 s, temporal assembly
+.035744924 s, recurrence .198245414 s. Recurrence matrix product
+.037644966 s (4428 calls), forcing .106899082 s, scaling
+.053032903 s. Matrix product speedup 6.08x versus 41c62d6,
+with identical call count; reference falls 34.68%.
+Defect .394371959 s, its matrix product .158063121 s and field
+composition .133929459 s, graded forcing .255294576 s.
+Next extend the validated coefficient action to the defect's
+graded policy with one certified sweep per output row.

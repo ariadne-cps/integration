@@ -334,7 +334,7 @@ std::optional<AffineFlowPatch> polynomial_slab(
         for (unsigned k = 0u; k <= slab_degree; ++k) {
             auto next = [&]() {
                 ExponentialProfileTimer product_timing(ExponentialProfileStage::ReferenceRecurrenceLinearProduct);
-                return IntegrationDetail::reference_matrix_product(scaled, coefficients.back());
+                return IntegrationDetail::coefficient_matrix_product(scaled, coefficients.back());
             }();
             if (static_cast<SizeType>(k) < forcing.size()) {
                 ExponentialProfileTimer forcing_timing(ExponentialProfileStage::ReferenceRecurrenceForcing);
