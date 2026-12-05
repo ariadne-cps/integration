@@ -163,6 +163,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         // Sum: 6*x^2 + 3*x, cubic terms cancel before truncation.
         const auto& sum = result.model(0u);
         ARIADNE_TESTING_EXPECT_EQUAL(sum.degree(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(sum.number_of_terms(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL((sum[{3}]), FloatDP(0u, dp));
         ARIADNE_TESTING_EXPECT_EQUAL((sum[{2}]), FloatDP(0u, dp));
         ARIADNE_TESTING_EXPECT_EQUAL((sum[{1}]), FloatDP(3u, dp));
@@ -172,6 +173,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         // must be charged, in addition to the propagated input errors.
         const auto& difference = result.model(1u);
         ARIADNE_TESTING_EXPECT_EQUAL(difference.degree(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(difference.number_of_terms(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL((difference[{1}]), FloatDP(-1, dp));
         ARIADNE_TESTING_EXPECT_EQUAL((difference[{0}]), FloatDP(2u, dp));
         ARIADNE_TESTING_EXPECT_EQUAL(difference.error().raw(), FloatDP(8.09375_x, dp));
@@ -183,6 +185,33 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
         ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).degree(), 3u);
         ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).error().raw(), first.error().raw());
+    }
+
+    //! \brief Charge an excluded mixed monomial using its whole interval coefficient.
+    void test_coefficient_matrix_graded_interval_tail() {
+        using M = ValidatedTaylorModelDP;
+        const Sweeper<FloatDP> trivial = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> graded = GradedSweeper<FloatDP>(dp, 1u);
+        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        M model(2u, trivial);
+        model._append(MultiIndex{1, 1}, FloatDP(2u, dp));
+        model._append(MultiIndex{1, 0}, FloatDP(1u, dp));
+        model.set_error(M::ErrorType(FloatDP(0.0625_x, dp)));
+        P patch(1u, domain, trivial);
+        patch.model(0u) = model;
+        patch.set_properties(graded);
+        const Matrix<X> matrix(1u, 1u, X(FloatDP(-0.5_x, dp), FloatDP(0.25_x, dp)));
+        const auto result = IntegrationDetail::coefficient_matrix_product(matrix, patch);
+        const auto& component = result.model(0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(component.degree(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(component.number_of_terms(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL((component[{1, 1}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((component[{1, 0}]), FloatDP(-0.5_x, dp));
+        // Retained coefficient discrepancy 3/4, omitted interval
+        // [-1,1/2] contributes 1, input remainder contributes 1/32.
+        ARIADNE_TESTING_EXPECT_EQUAL(component.error().raw(), FloatDP(1.78125_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).degree(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).error().raw(), FloatDP(0.0625_x, dp));
     }
 
     //! \brief Direct normalized basis transform with exact cancellation and input errors.
@@ -1022,6 +1051,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_interval_tail);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_high_degree);

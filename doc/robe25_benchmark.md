@@ -851,3 +851,27 @@ Defect .394371959 s, its matrix product .158063121 s and field
 composition .133929459 s, graded forcing .255294576 s.
 Next extend the validated coefficient action to the defect's
 graded policy with one certified sweep per output row.
+
+
+## 2026-12-05 — Direct coefficient action in graded defect evaluation
+
+Integration e2b6839, Function b408c62, Release, same ROBE25-3
+settings. Three profile-off samples: local .942259441 s,
+compose .019949696 s, combined .962209137 s,
+combined min/max .954927042/.975984954, MAD .000788373.
+175 steps, 285 patches, zero extra retries, verified,
+mass width 6.2427385483e-9, maximum width 4.1639668935e-9.
+Versus bd3d0c6 local/combined decrease 12.56%/12.34%.
+One profiled sample: local/compose/combined .956823158/
+.020308787/.977131945 s; 175 accepted and 39 rejected attempts,
+353 accepted and 139 rejected slabs, unchanged counts. Reference
+.373923702 s, direct section .095374050 s, temporal assembly
+.035728835 s, recurrence .197806754 s (linear product .037150025,
+forcing .106942878, scaling .053054335). Defect .261230037 s,
+linear product .024506917 s (353 calls), field composition
+.134333425 s; graded forcing .255104458 s. Defect linear product
+6.45x faster than bd3d0c6; defect falls 33.76%.
+These numbers precede the correction of the failing graded
+matrix sweep regression, reported degree 2 instead of 1.
+Do not treat performance as functional validation. Repeat after
+the direct graded cutoff fix, keeping the same parameters.

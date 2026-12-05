@@ -555,3 +555,26 @@ composition .030324753 s; graded forcing .054226462 s.
 Next use the same coefficient action with a validated final
 graded sweep for the defect linear product. Continuation remains
 the dominant combined CVDP cost.
+
+
+## 2026-12-05 — Direct coefficient action in graded defect evaluation
+
+Integration e2b6839, Function b408c62, Release, same CVDP settings.
+Three profile-off samples: local .193172318 s, compose .580214280 s,
+combined .773386598 s, combined min/max .767891420/.784281376,
+MAD .000095577. 26 steps/patches, zero extra retries, maximum
+local error 5.0389211235e-8, final remainder 1.7663148294e-6,
+max width .52544288591. Versus bd3d0c6 local/combined decrease
+21.16%/5.90%, final remainder differs only in the last digits.
+One profiled sample: local/compose/combined .200757543/
+.585743999/.786501542 s; 26 accepted and 6 rejected attempts,
+32 accepted slabs. Reference .065170829 s, direct section
+.017063624 s, temporal assembly .009477624 s, recurrence
+.026139709 s (linear product .006474209, forcing .011625924,
+scaling .007983093). Defect .061669912 s, linear product
+.006978042 s (32 calls), field composition .030659081 s,
+graded forcing .055496667 s. Defect linear product 8.91x faster
+than bd3d0c6; defect falls 46.86%. Continuation dominates total.
+These are measurements before correcting the reported structural
+graded matrix sweep failure. Repeat after explicit cutoff construction;
+performance and endpoint statistics are not a proof of cutoff compliance.
