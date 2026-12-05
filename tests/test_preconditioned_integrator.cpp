@@ -154,11 +154,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(integrator.diagnostics(), diagnostics);
                 ARIADNE_TESTING_EXPECT_EQUAL(integrator.carried_expansion_diagnostics(), diagnostics);
                 auto initial = integrator.function_factory().create_identity(domain);
-                auto first = integrator.step(field, integrator.precondition(initial), suggest(h));
+                auto first = integrator.preconditioned_step(field, integrator.precondition(initial), suggest(h));
                 ARIADNE_TESTING_EXPECT_GREATER(first.time_step(), StepSizeType(0));
                 ARIADNE_TESTING_EXPECT_LESS_EQUAL(first.time_step(), h);
                 check_rotation_endpoint(first, first.time_step());
-                auto second = integrator.step(field, first.final_state(), suggest(h));
+                auto second = integrator.preconditioned_step(field, first.final_state(), suggest(h));
                 check_rotation_endpoint(second, first.time_step() + second.time_step());
             }
         }
@@ -271,7 +271,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             auto state = integrator.precondition(initial);
             StepSizeType total(0u);
             for (Nat tick = 0u; tick != 3u; ++tick) {
-                const auto result = integrator.step(field, state, origin + total, parameters, suggest(maximum));
+                const auto result = integrator.preconditioned_step(field, state, origin + total, parameters, suggest(maximum));
                 ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
                 ARIADNE_TESTING_PROVE(result.time_step() <= maximum);
                 const auto next_time = total + result.time_step();
@@ -325,7 +325,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 auto state = integrator.precondition(factory.create_zeros(1u, domain));
                 StepSizeType total(0u);
                 for (Nat tick = 0u; tick != 2u; ++tick) {
-                    const auto result = integrator.step(field, state, origin + total, parameters, suggest(StepSizeType(0.03125_x)));
+                    const auto result = integrator.preconditioned_step(field, state, origin + total, parameters, suggest(StepSizeType(0.03125_x)));
                     total += result.time_step();
                     const auto expected = timed ? cos(origin) - cos(origin + total) : parameters[0u] * FloatDPBounds(total, dp);
                     const auto residual = result.evolved_mapping()[0u] - expected;
@@ -349,7 +349,12 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             {-1, 2}
         });
         const StepSizeType h(0.0625_x), origin(2u);
-        const auto first = adapter.step(ValidatedIntegrationRequest(field, initial, origin, h, parameters, bound));
+        const auto request = ValidatedIntegrationRequest(field, initial, origin, h, parameters, bound);
+        const auto first = integrator.step(request);
+        const auto adapted = adapter.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), adapted.time_step());
+        ARIADNE_TESTING_PROVE(first.reach() == adapted.reach());
+        ARIADNE_TESTING_PROVE(first.evolve() == adapted.evolve());
         const auto second = adapter.step(ValidatedIntegrationRequest(field, first, h, bound));
         ARIADNE_TESTING_EXPECT_EQUAL(second.constant_parameter_domain(), parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), origin + h);
@@ -364,10 +369,10 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto clock = factory.create_constant(initial, 2);
         auto p = factory.create_zeros(1u, initial);
         p[0u] = factory.create_constant(initial, 1);
-        ARIADNE_TESTING_EXPECT_EXCEPTION(integrator.step(field, state, clock, p, suggest(StepSizeType(0u))));
-        ARIADNE_TESTING_EXPECT_EXCEPTION(integrator.step(field, state,
+        ARIADNE_TESTING_EXPECT_EXCEPTION(integrator.preconditioned_step(field, state, clock, p, suggest(StepSizeType(0u))));
+        ARIADNE_TESTING_EXPECT_EXCEPTION(integrator.preconditioned_step(field, state,
                                                          factory.create_constant(ExactBoxType(0u), 2), p, suggest(h)));
-        ARIADNE_TESTING_EXPECT_EXCEPTION(integrator.step(field, state, clock,
+        ARIADNE_TESTING_EXPECT_EXCEPTION(integrator.preconditioned_step(field, state, clock,
                                                          factory.create_zeros(3u, initial), suggest(h)));
         ARIADNE_TESTING_EXPECT_EXCEPTION(integrator.flow_step(field, initial,
                                                               Interval<StepSizeType>(origin, origin), parameters, bound));
@@ -396,18 +401,18 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ValidatedVectorMultivariateFunction wrong_arguments = EffectiveVectorMultivariateFunction({y});
         auto state = integrator.precondition(mapping);
         auto h = suggest(StepSizeType(0.03125_x));
-        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.step(wrong_result, state, h));
-        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.step(wrong_arguments, state, h));
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(wrong_result, state, h));
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(wrong_arguments, state, h));
         Vector<FloatDP> centre({FloatDP(0, dp)});
         PreconditionedTaylorSeriesState wrong_rows(centre, Matrix<FloatDP>(0u, 1u, dp), domain, mapping);
-        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.step(field, wrong_rows, h));
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_rows, h));
         PreconditionedTaylorSeriesState wrong_columns(centre, Matrix<FloatDP>(1u, 0u, dp), domain, mapping);
-        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.step(field, wrong_columns, h));
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_columns, h));
         PreconditionedTaylorSeriesState wrong_domain(centre, Matrix<FloatDP>::identity(1u, dp), ExactBoxType(), mapping);
-        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.step(field, wrong_domain, h));
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_domain, h));
         auto wrong_mapping = integrator.function_factory().create_zeros(2u, domain);
         PreconditionedTaylorSeriesState wrong_image(centre, Matrix<FloatDP>::identity(1u, dp), domain, wrong_mapping);
-        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.step(field, wrong_image, h));
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_image, h));
     }
 
     Void test_stationary_zero_order_step() {
@@ -425,7 +430,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             };
             auto initial = integrator.function_factory().create_constants(domain, Vector<FloatDPBounds>({FloatDPBounds(1, dp)}));
             auto h = StepSizeType(0.03125_x);
-            auto step = integrator.step(field, integrator.precondition(initial), suggest(h));
+            auto step = integrator.preconditioned_step(field, integrator.precondition(initial), suggest(h));
             ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
             auto value = step.evolved_mapping()(Vector<FloatDPBounds>({FloatDPBounds(0, dp)}));
             ARIADNE_TESTING_PROVE(refines(FloatDPBounds(1, dp), value[0u]));
@@ -477,21 +482,21 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             auto state = integrator.precondition(initial);
             ARIADNE_TESTING_EXPECT_EQUAL(state.centre()[0u], constant_value);
 
-            auto first = integrator.step(field, state, suggest(h));
+            auto first = integrator.preconditioned_step(field, state, suggest(h));
             ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
             check_stationary_component(first.flowpipe_mapping(), constant_value);
             check_stationary_component(first.evolved_mapping(), constant_value);
             ARIADNE_TESTING_EXPECT_EQUAL(
                 first.final_state().centre()[0u], constant_value);
 
-            auto second = integrator.step(field, first.final_state(), suggest(h));
+            auto second = integrator.preconditioned_step(field, first.final_state(), suggest(h));
             ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
             check_stationary_component(second.flowpipe_mapping(), constant_value);
             check_stationary_component(second.evolved_mapping(), constant_value);
             ARIADNE_TESTING_EXPECT_EQUAL(
                 second.final_state().centre()[0u], constant_value);
 
-            auto third = integrator.step(field, second.final_state(), suggest(h));
+            auto third = integrator.preconditioned_step(field, second.final_state(), suggest(h));
             ARIADNE_TESTING_EXPECT_EQUAL(third.time_step(), h);
             check_stationary_component(third.flowpipe_mapping(), constant_value);
             check_stationary_component(third.evolved_mapping(), constant_value);
@@ -552,7 +557,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             auto state = integrator.precondition(initial);
             for (SizeType k = 0u; k != 3u; ++k) {
                 ARIADNE_TESTING_NOTE("Step " << k);
-                auto step = integrator.step(field, state, suggest(h));
+                auto step = integrator.preconditioned_step(field, state, suggest(h));
                 ARIADNE_TESTING_EXPECT_GREATER(step.time_step(), StepSizeType(0));
                 check_stationary_parameterised_component(
                     step.evolved_mapping(), initial);
@@ -582,7 +587,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     integrator.set_minimum_temporal_order(1u);
                     integrator.set_maximum_temporal_order(configuration == 2u ? 2u : 1u);
                     auto initial = integrator.function_factory().create_identity(domain);
-                    auto step = integrator.step(field, integrator.precondition(initial), suggest(h));
+                    auto step = integrator.preconditioned_step(field, integrator.precondition(initial), suggest(h));
                     ARIADNE_TESTING_EXPECT_GREATER(step.time_step(), StepSizeType(0));
                     ARIADNE_TESTING_EXPECT_LESS(step.time_step(), h);
                     ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.evolved_mapping().error(), 1e-6_pr);

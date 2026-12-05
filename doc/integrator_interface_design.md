@@ -67,3 +67,13 @@ actually needs it; do not broaden the public API with lossy conversions.
 Eventually remove the compatibility alias and wrappers, and propagate
 all affected dependency paths only after validation. Evolution and
 higher repositories are not modified in this phase.
+
+## 2026-12-05 — Distinguish the carried preconditioning operation
+
+Reserve `step(request)` for the common validated contract. Rename the two
+explicit carried-state operations of PreconditionedGradedTaylorSeriesIntegrator
+to `preconditioned_step`, including timed and constant-parameter propagation.
+Do not add a compatibility overload or suppress overloaded-virtual diagnostics.
+The numerical implementations are unchanged. Exercise the common request directly
+on the concrete preconditioned solver in addition to the existing adapter test.
+Downstream carried-state callers must migrate to the new operation name.

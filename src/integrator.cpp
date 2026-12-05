@@ -841,7 +841,7 @@ Void graded_flow_iterate_affine_procedure(
     const char* diagnostic_branch,
     DegreeType diagnostic_iteration) {
     const SizeType n = physical_p.result_size();
-    // step() validates the autonomous field, local domain and square map.
+    // preconditioned_step() validates the autonomous field, local domain and square map.
     // graded_flow_init constructs n local arguments; inverse(A) is n by n.
 
     Vector<GradedValidatedDifferential> physical_yta(local_yta);
@@ -1275,7 +1275,7 @@ FlowStepTaylorModelType
         DegreeType so,
         DegreeType to) {
     const SizeType n = domy.dimension();
-    // The field and local domain dimensions were validated by step().
+    // The field and local domain dimensions were validated by preconditioned_step().
 
     Vector<ValidatedNumericType> dy = cast_singleton(domy);
     Scalar<ValidatedNumericType> dt = cast_singleton(domt);
@@ -1953,7 +1953,7 @@ PreconditionedTaylorSeriesState
 }
 
 PreconditionedTaylorSeriesStep
-    PreconditionedGradedTaylorSeriesIntegrator::step(
+    PreconditionedGradedTaylorSeriesIntegrator::preconditioned_step(
         const ValidatedVectorMultivariateFunction& f,
         const PreconditionedTaylorSeriesState& state,
         const Suggestion<StepSizeType>& hsug) const {
@@ -2574,7 +2574,7 @@ FlowStepModelType parameter_preconditioned_flow(
 }
 } // namespace
 
-PreconditionedTaylorSeriesStep PreconditionedGradedTaylorSeriesIntegrator::step(
+PreconditionedTaylorSeriesStep PreconditionedGradedTaylorSeriesIntegrator::preconditioned_step(
     const ValidatedVectorMultivariateFunction& field,
     const PreconditionedTaylorSeriesState& state,
     const ValidatedScalarMultivariateFunctionPatch& initial_time,
