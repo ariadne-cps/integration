@@ -105,3 +105,99 @@ A short run with an exact dyadic cap (e.g. 1/64) can avoid the
 non-dyadic ARCH cap's tiny closing step but is a different setting;
 keep this baseline intact. No need yet to extend to T=7 or introduce
 safety checks. No algorithm changes in this entry.
+
+
+## 2026-12-05 — Exponential internal profile
+
+Same numerical revisions and CVDP configuration as the first baseline,
+one sample, profile on. Local 14.302706831 s, compose 5.500881999 s,
+combined 19.803588830 s. 26 steps/patches, zero extra retries,
+identical printed endpoint bounds, width .52544263558, max local
+error 4.5213983263e-8, final remainder 1.6393788921e-6.
+
+| Inclusive stage | Calls | Seconds |
+|---|---:|---:|
+| attempt accepted | 26 | 11.597685709 |
+| attempt rejected | 6 | 2.703814082 |
+| linearization | 32 | .001278670 |
+| graded forcing | 32 | .055032377 |
+| refined reference | 32 | .170095083 |
+| refined certification successful | 26 | 11.418672667 |
+| refined certification unsuccessful | 6 | 2.656001124 |
+| matrix phi functions | 32 | .003709252 |
+| polynomial slab accepted | 32 | .144448584 |
+| residual Jacobian and domain | 32 | .003053462 |
+| polynomial defect | 32 | 14.062635203 |
+| semigroup convolution | 32 | .000102084 |
+| correction and patch assembly | 32 | .008767209 |
+| defect point polynomial preparation | 32 | .002801417 |
+| defect field composition | 32 | 13.978034750 |
+| defect linear matrix product | 32 | .060101670 |
+| defect forcing patch | 32 | .009561584 |
+| defect subtraction and range | 32 | .012095038 |
+
+Field composition is 97.73% of local time and 70.58% of total.
+Global composition accounts for 27.78% of total. Reference
+construction is only 1.19% local and .86% total. The lower
+profile-on timing is not evidence that profiling accelerates
+the computation; both are single samples. Six native rejected
+attempts are distinct from zero outer retries.
+
+Source review (Function bb86c0f, Integration f856b14):
+the dense mixed-radix accumulator currently chooses eligibility
+using (max(seed_degree,x_degree+y_degree)+1)^argument_size
+against a 2^20 slot cap BEFORE building the early-tail plan.
+CVDP has five space-time variables, ROBE25 four. CVDP exceeds
+the cap at max degree 16 (17^5=1,419,857). The sparse fallback
+generates all pairs, sorts, aggregates and sweeps, without early
+cutoff. In certify_reference, point_polynomial clears native
+remainder and set_properties installs the degree-5 sweeper;
+TaylorModel::set_properties only assigns the sweeper, so the
+input expansion is not necessarily degree five. This is a
+specific hypothesis for the cost, not a measured dispatch count.
+
+Next inspect actual term/degree and dispatch behavior, preferably
+a bounded targeted experiment rather than reintroducing permanent
+Function profiling. Investigate applying the certified cutoff
+before workspace selection, using a rank over retained indices
+only (or a compact total-degree rank). Preserve full input norms,
+retained accumulation order, seed and omitted-tail accounting,
+late sweep, nonfinite and lookup fallback, and unaffected paths.
+A premature operand sweep is not an equivalent numerical
+transformation and should not be silently substituted. Add exact
+multivariate tests including previously sparse high-degree
+five-variable inputs. Reassess both CVDP and ROBE25 after any
+general kernel change. Keep reference construction optimization
+as a separate ROBE25-specific opportunity; do not assume one
+bottleneck applies universally. No code change in this entry.
+
+## 2026-12-05 — Retained-degree workspace extension
+
+Function 668068c and b408c62 extend the certified early cutoff
+to products whose full rank space exceeds the dense slot limit
+but whose retained rank space fits. The existing limit is unchanged.
+Eligibility and tail planning precede final workspace selection.
+The retained radix is D+1; operand indices above D are not ranked,
+and cannot participate in any retained pair. Seed omission and
+full input-remainder charges remain certified. The original sparse
+fallback is preserved when the retained space is too large or the
+tail plan is unavailable. No instrumentation is reintroduced.
+
+Independent Dyadic residual tests use exponent tuples and exercise
+five-variable products, full degree 16 with a degree-two cutoff,
+threshold sweeping, seeded collisions, nonzero input errors, both
+operand orders, degree zero and unchanged sparse fallback. The
+zero-degree test's expected remainder was corrected to 18.439453125:
+15 omitted unit products, 49/16 seed coefficient norm, and
+4/32+4/16+1/512 input-error charge, with zero initial seed remainder.
+No kernel modification in the test correction.
+
+Pin Function b408c62. Repeat the existing profile-off CVDP baseline
+and, if useful, its profile-on counterpart. Also repeat ROBE25-3
+exponential graded defect orders 5 and 14 with the original 1/32
+cap and tolerance 1e-10. Do not change horizons, candidate policy,
+step strategy or remainder policy during the comparison.
+The change addresses a plausible dispatch limitation, not yet
+a measured CVDP speedup. Compare local and compose times,
+accepted steps, widths and remainders before adopting further
+changes. No Integration algorithm or benchmark changes here.
