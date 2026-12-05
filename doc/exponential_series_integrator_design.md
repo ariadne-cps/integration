@@ -791,3 +791,35 @@ formula is valid without relying on the behaviour of in-place
 sweep compaction. No other numeric optimization in this correction.
 Functional regression must pass before moving to direct sections.
 No local compilation, dependencies, or apply-format changes.
+
+
+## 2026-12-05 — Read the actual scalar sweep policy
+
+The user reports that both graded regressions still fail at the
+degree assertion after 3c3a2c0, returning degree 2 instead of 1.
+Inspection of the pinned Function b408c62 implementation in
+include/function/scaled_function_patch.tpl.hpp identifies the cause:
+VectorScaledFunctionPatch::set_properties changes each scalar model,
+but VectorScaledFunctionPatch::properties returns the properties of
+_models.zero_element(), not those of the scalar models. In both tests
+the vector was constructed with the trivial policy, then its components
+were changed to GradedSweeper(1). The coefficient matrix kernel was
+therefore reading the stale trivial policy; this explains why neither
+the final sweep nor the explicit degree classification had the
+intended effect.
+
+Read the sweeper from the first actual scalar component after checking
+the nonempty dimensions. Verify that every component uses the same
+supported policy (trivial, or graded with the same cutoff), and
+construct the result using that policy. Retain the explicit directed
+coefficient-tail accounting from 3c3a2c0. No other arithmetic change.
+Preserve every original degree, coefficient, remainder and retained
+term assertion; additionally check the input scalar policies before
+the kernel call and the result vector policy. Do not make the test
+pass by constructing the input with a different policy: it must
+continue to exercise the real defect preparation's set_properties
+path. The broader Function zero-element property synchronization
+issue is separate; do not modify Function or its gitlink in this
+Integration correction. The measurements of e2b6839 were obtained
+before the graded cutoff was correctly selected and must be repeated
+once the regressions pass. No local build or apply-format.
