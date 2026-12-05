@@ -651,3 +651,36 @@ Compare the same four benchmark runs, and rerun the original parent
 b4789f8 under matched conditions before adopting the optimization.
 No local compilation, performance proof, dependency or Evolution
 changes. Do not execute apply-format.
+
+
+## 2026-12-05 — Direct basis transform measurements and reference profiling
+
+The user-run e2f236d Release measurements support keeping the direct
+basis transformation: compared with fa08be2, temporal assembly falls
+from .272991580 to .035672542 s on ROBE25-3 and from .075374961 to
+.009293998 s on CVDP. Relative to the first specialization the speedups
+are 9.55x/9.79x. Three-sample unprofiled local costs fall 17.69%/19.89%
+versus fa08be2. Compared with the historical original measurements,
+local costs fall 13.18%/14.53%, subject to cross-session variability
+and CVDP's earlier profiled baseline. Printed step, patch and retry
+counts stay unchanged; the ROBE25 mass width increases .00079% from
+the original, CVDP final uniform remainder rises 1e-15 absolute.
+See the two benchmark journals for exact numbers. Functional CI
+and matched original baseline remain to be checked.
+
+The next target is no longer temporal assembly. Add opt-in inclusive
+timers for polynomial_at (direct section, includes MatrixPhi), and the
+coefficient recurrence; within the latter distinguish linear matrix
+product, forcing derivative plus scaling/addition and weight update,
+and final division plus coefficient storage. These substage timers
+count all completed or interrupted operations, including rejected
+slabs; they are nested in the reference timers. The remaining
+reference overhead includes input setup, range and tail bounds,
+and patch assembly outside these scopes. Do not sum inclusive rows.
+Keep all arithmetic, ordering, tolerance, slab and continuation
+policies unchanged. Add a singular one-slab analytic test that
+checks the new invocation counts, independently of wall-clock values.
+The next experiment is profile-on ROBE25-3/CVDP with exactly the same
+parameters, to choose a targeted recurrence optimization (or direct
+section optimization if that dominates). No local build, dependency,
+Evolution or apply-format changes.

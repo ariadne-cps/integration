@@ -782,3 +782,29 @@ first specialization, assembly falls 19.84%, reference 6.97%.
 Next try direct normalized basis transformation, not more repeated
 Horner model arithmetic; compare against the original under matched
 build and session conditions before retaining the optimization.
+
+
+## 2026-12-05 — Direct normalized temporal basis transform measurements
+
+Integration e2f236d, Function b408c62, Release, same ROBE25-3
+settings as the previous entry. Three profile-off samples:
+local 1.269927244 s, compose .020199432 s, combined 1.290126676 s,
+combined min/max 1.282406292/1.304235362, MAD .001332082.
+175 steps, 285 patches, zero extra retries; verified.
+Mass width 6.2427416569e-9, maximum width 4.1639686976e-9;
+mass width increases .00079% versus original a4e7996.
+Compared with fa08be2, local and combined decrease 17.69%/17.50%.
+Compared with historical original, 13.18%/12.99%; not a matched
+same-session original measurement.
+
+One profiled run local/compose/combined 1.280123419/.020223868/
+1.300347287 s. 175 accepted and 39 rejected attempts, 353 accepted
+and 139 rejected slabs, unchanged counts. Reference .567672052 s,
+temporal assembly .035672542 s (353 calls), matrix phi .030282190 s,
+graded forcing .253725704 s, defect .392392845 s; defect linear
+product .157158195 s, field composition .133465833 s.
+Temporal assembly is 2.79% of local time, 9.55x faster than
+a15b335 and 7.65x faster than fa08be2. Reference minus temporal
+assembly .531999510 s. Keep the direct transform, subject to
+functional validation. Profile direct sections and spatial recurrence
+next; avoid further temporal assembly optimization.

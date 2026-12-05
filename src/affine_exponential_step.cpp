@@ -271,6 +271,7 @@ AffineFlowPatch polynomial_at(const Matrix<FloatDPBounds>& linear,
                               const std::vector<AffineFlowPatch>& forcing,
                               const StepSizeType& duration,
                               const StepSizeType& elapsed) {
+    ExponentialProfileTimer timing(ExponentialProfileStage::ReferenceSection);
     if (elapsed == StepSizeType(0u)) {
         return identity;
     }
@@ -326,14 +327,24 @@ std::optional<AffineFlowPatch> polynomial_slab(
     std::vector<AffineFlowPatch> coefficients;
     coefficients.reserve(static_cast<SizeType>(slab_degree) + 2u);
     coefficients.push_back(polynomial_at(linear, identity, forcing, duration, left));
-    FloatDPBounds derivative_weight(1u, dp);
-    for (unsigned k = 0u; k <= slab_degree; ++k) {
-        auto next = scaled * coefficients.back();
-        if (static_cast<SizeType>(k) < forcing.size()) {
-            next = next + (dt * derivative_weight) * forcing_derivative(forcing, k, fraction);
-            derivative_weight *= fraction_step / FloatDPBounds(k + 1u, dp);
+    {
+        ExponentialProfileTimer recurrence(ExponentialProfileStage::ReferenceRecurrence);
+        FloatDPBounds derivative_weight(1u, dp);
+        for (unsigned k = 0u; k <= slab_degree; ++k) {
+            auto next = [&]() {
+                ExponentialProfileTimer product_timing(ExponentialProfileStage::ReferenceRecurrenceLinearProduct);
+                return scaled * coefficients.back();
+            }();
+            if (static_cast<SizeType>(k) < forcing.size()) {
+                ExponentialProfileTimer forcing_timing(ExponentialProfileStage::ReferenceRecurrenceForcing);
+                next = next + (dt * derivative_weight) * forcing_derivative(forcing, k, fraction);
+                derivative_weight *= fraction_step / FloatDPBounds(k + 1u, dp);
+            }
+            {
+                ExponentialProfileTimer scaling(ExponentialProfileStage::ReferenceRecurrenceScaling);
+                coefficients.push_back(next / FloatDPBounds(k + 1u, dp));
+            }
         }
-        coefficients.push_back(next / FloatDPBounds(k + 1u, dp));
     }
     const auto last_range = coefficients.back().range();
     FloatDP magnitude(0u, dp);

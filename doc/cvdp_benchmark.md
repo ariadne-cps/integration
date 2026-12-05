@@ -487,3 +487,28 @@ One profile-on sample: local/compose/combined .375747955/
 defect .117998000 s. Assembly and reference fall 17.18%/6.88%
 versus a15b335. No demonstrated overall speedup versus original.
 Proceed with direct basis transform and matched baseline checks.
+
+
+## 2026-12-05 — Direct normalized temporal basis transform measurements
+
+Integration e2f236d, Function b408c62, Release, same CVDP settings
+as the preceding entry. Three profile-off samples: local .294065320 s,
+compose .577620375 s, combined .871685695 s, combined min/max
+.864802331/.885151672, MAD .000300750. 26 steps/patches, zero extra
+retries, maximum local error 5.0389211098e-8, final remainder
+1.7663148302e-6, maximum width .52544288591. Compared with fa08be2
+local/combined fall 19.89%/9.05%; compared with historical original
+profiled single sample, 14.53%/5.34%. Final remainder rises 1e-15
+absolute versus the original compression-on result. These are
+enclosure measures, not independent actual error measurements.
+
+One profiled run local/compose/combined .302462955/.579900578/
+.882363533 s. 26 accepted and 6 rejected attempts, 32 accepted slabs,
+no rejected slabs. Reference .115000668 s, temporal assembly
+.009293998 s (32 calls), phi .003687046 s, graded forcing
+.054458916 s, defect .115430833 s, defect linear product .061616419 s,
+field composition .030321833 s. Temporal assembly 3.07% of local
+time, 9.79x faster than a15b335 and 8.11x faster than fa08be2.
+Reference minus assembly .105706670 s; defect is now comparable
+to full reference cost. Keep the direct transform pending CI;
+profile the remaining reference recurrence and direct sections.
