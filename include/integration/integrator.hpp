@@ -256,7 +256,7 @@ class TaylorPicardIntegrator
 
     virtual TaylorPicardIntegrator* clone() const;
     /** @brief Perform the integration operation. */
-    virtual Void _write(OutputStream& os) const;
+    virtual OutputStream& _write(OutputStream& os) const;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
@@ -315,7 +315,7 @@ class GradedTaylorPicardIntegrator
 
     virtual GradedTaylorPicardIntegrator* clone() const;
     /** @brief Perform the integration operation. */
-    virtual Void _write(OutputStream& os) const;
+    virtual OutputStream& _write(OutputStream& os) const;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
@@ -374,7 +374,7 @@ class TaylorSeriesIntegrator
 
     virtual TaylorSeriesIntegrator* clone() const;
     /** @brief Perform the integration operation. */
-    virtual Void _write(OutputStream& os) const;
+    virtual OutputStream& _write(OutputStream& os) const;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
@@ -408,7 +408,7 @@ class TaylorSeriesBounderIntegrator
 
     virtual TaylorSeriesBounderIntegrator* clone() const;
     /** @brief Perform the integration operation. */
-    virtual Void _write(OutputStream& os) const;
+    virtual OutputStream& _write(OutputStream& os) const;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
@@ -471,7 +471,7 @@ class GradedTaylorSeriesIntegrator
 
     virtual GradedTaylorSeriesIntegrator* clone() const;
     /** @brief Perform the integration operation. */
-    virtual Void _write(OutputStream& os) const;
+    virtual OutputStream& _write(OutputStream& os) const;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
@@ -579,7 +579,7 @@ class PreconditionedGradedTaylorSeriesIntegrator
     /** @brief Perform the integration operation. */
     virtual PreconditionedGradedTaylorSeriesIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual Void _write(OutputStream& os) const override;
+    virtual OutputStream& _write(OutputStream& os) const override;
 
     //! \brief Factor a parameterised state as x(s)=c+A*y(s), retaining the
     //! complete Taylor-model dependence in y(s).
@@ -648,7 +648,7 @@ class AffineIntegrator
     DegreeType temporal_order() const;
     virtual AffineIntegrator* clone() const;
     /** @brief Perform the integration operation. */
-    virtual Void _write(OutputStream& os) const;
+    virtual OutputStream& _write(OutputStream& os) const;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,

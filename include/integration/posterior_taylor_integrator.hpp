@@ -91,7 +91,7 @@ class PosteriorTaylorIntegrator final : public IntegratorBase {
     //! \brief Copy the configured solver for polymorphic ownership.
     PosteriorTaylorIntegrator* clone() const override;
     //! \brief Write the numerical configuration.
-    Void _write(OutputStream& os) const override;
+    OutputStream& _write(OutputStream& os) const override;
 
   private:
     //! \brief Shared local step, independent of carried-map propagation.

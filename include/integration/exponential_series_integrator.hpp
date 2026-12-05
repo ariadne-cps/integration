@@ -131,7 +131,7 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
     //! \brief Copy the configured solver for polymorphic ownership.
     ExponentialSeriesIntegrator* clone() const override;
     //! \brief Write the numerical configuration.
-    Void _write(OutputStream& os) const override;
+    OutputStream& _write(OutputStream& os) const override;
 
   private:
     //! \brief Shared single-valued solver with explicit-time metadata.

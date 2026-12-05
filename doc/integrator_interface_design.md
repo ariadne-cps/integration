@@ -95,3 +95,12 @@ No inverse conversion of arbitrary certified tubes is introduced. Preserve
 numerical algorithms and benchmark workloads. The default common factory is
 DP Taylor with threshold 1e-10; it is client/enclosure configuration and does
 not change the specialized exponential/posterior numerical arithmetic.
+
+## 2026-12-05 — Stream output contract
+
+The new SingleFlowIntegratorBase static type exposed the generic writable
+operator in Utility, which returns the result of _write(os). Align the
+common integrator virtual operation and all native overrides with its
+OutputStream& return contract. Preserve the existing configuration text.
+Test chained output through the interface, both bases and the concrete
+Taylor solver. No numerical changes.

@@ -255,6 +255,20 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
 
     //! \brief All equation solvers use the common type, including owned clones.
     Void test_native_equation_solvers_and_clone() {
+        // Stream output must work at every static type of the hierarchy.
+        const TaylorSeriesIntegrator printable(step_maximum_error = 1e-6, order = 8);
+        const SingleFlowIntegratorBase& single_flow = printable;
+        const IntegratorBase& printable_base = printable;
+        const IntegratorInterface& interface = printable;
+        std::ostringstream concrete_output, single_output, base_output, interface_output;
+        concrete_output << printable << "!";
+        single_output << single_flow << "!";
+        base_output << printable_base << "!";
+        interface_output << interface << "!";
+        ARIADNE_TESTING_EXPECT_EQUAL(concrete_output.str(), interface_output.str());
+        ARIADNE_TESTING_EXPECT_EQUAL(single_output.str(), interface_output.str());
+        ARIADNE_TESTING_EXPECT_EQUAL(base_output.str(), interface_output.str());
+        ARIADNE_TESTING_PROVE(interface_output.str().size() > 1u);
         const ValidatedVectorMultivariateFunction field = {
             ValidatedScalarMultivariateFunction::constant(1u, 1)};
         const ExactBoxType initial{{0.0_x, 0.125_x}};

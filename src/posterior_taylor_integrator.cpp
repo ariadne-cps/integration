@@ -169,12 +169,13 @@ PosteriorTaylorIntegrator* PosteriorTaylorIntegrator::clone() const {
     return new PosteriorTaylorIntegrator(*this);
 }
 
-Void PosteriorTaylorIntegrator::_write(OutputStream& os) const {
+OutputStream& PosteriorTaylorIntegrator::_write(OutputStream& os) const {
     os << "PosteriorTaylorIntegrator(tolerance=" << _tolerance.value()
        << ", spatial_degree=" << static_cast<unsigned>(_spatial_degree.value())
        << ", temporal_degree=" << static_cast<unsigned>(_temporal_degree.value())
        << ", minimum_step=" << _minimum_step.value()
        << ")";
+    return os;
 }
 
 ValidatedIntegrationStep PosteriorTaylorIntegrator::step(

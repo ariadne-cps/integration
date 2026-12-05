@@ -207,7 +207,7 @@ class MultiflowStepIntegratorAdapter : public IntegratorBase {
 
     //! \brief Own a cloned backend; reject external backends without the common clone contract.
     MultiflowStepIntegratorAdapter* clone() const override;
-    Void _write(OutputStream& os) const override;
+    OutputStream& _write(OutputStream& os) const override;
 
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 };
