@@ -917,3 +917,45 @@ inclusive of MatrixPhi; compare it with .060006714/.009890751 s
 from 7bec667. No dependency changes, local compilation, CI or
 apply-format. After verifying this final reference experiment, turn
 to global error propagation rather than further local micro-optimization.
+
+
+## 2026-12-05 — Sequential slab correction certificate
+
+CVDP at T=2 showed exponential-graded is fastest overall but has a
+larger endpoint remainder than graded Picard and preconditioned series.
+ROBE25-3 at T=1/8 showed only .16% mass-width improvement from symbolic
+continuation even at an unsaturated budget; concentrate on local
+certification before additional generator reduction work.
+
+The original certificate accumulates defect and contraction bounds
+from time zero and requires a single global contractive correction
+ball. A sufficiently long multi-slab step may fail this sufficient
+condition even when each local Volterra operator is contractive.
+On each contiguous reference slab [a,b], let e_a bound the previously
+certified endpoint correction (zero initially), M and E bound the
+uniform and endpoint semigroup factors, and B=K*defect, Q=K*eta
+bound the local integral contributions on the original trial ball.
+The tube and endpoint zero-image bounds are M*e_a+B and E*e_a+B.
+Use the existing strict self-inclusion and contraction test on this
+local operator, then localize its endpoint; carry only that bound
+into the next slab. Banach applies to each fixed incoming error,
+and the resulting solution segments join by construction. The
+reference, field, trial radius, local defect and Jacobian bounds,
+time partition and tolerance are unchanged. No restart or change to
+candidate arithmetic. All bound operations are outward rounded.
+Retain the global certificate, and use the smaller valid local
+radius for each output observation if both complete proofs succeed.
+Skip sequential certification on a single slab. If neither proof
+succeeds, retain the previous rejection behavior. The final output
+accuracy and explicit physical bounds are still checked.
+
+Add exact dyadic correction tests: three unit slabs of the analytic
+scalar correction e'=1/64+e/2 have Q=1/2 each, global Q=3/2,
+certified radii 1/32, 3/32, 7/32; a fourth slab must fail within
+the same ball. Check endpoint transfer separately with a tighter
+endpoint factor, and invalid/empty input rejection. Existing
+integrator analytic and rejection tests are retained. The change
+can tighten multi-slab bounds or permit longer steps but does not
+by itself improve the single-slab CVDP case. Benchmark ROBE25-3
+first with unchanged settings, then investigate candidate and defect
+orders for CVDP. No dependency changes, local build or apply-format.

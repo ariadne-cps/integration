@@ -168,6 +168,68 @@ inline std::optional<FloatDP> localize_posterior_correction(
     return image.value() < global_radius ? image.value() : global_radius;
 }
 
+//! \brief Bounds for one local Volterra correction operator on a time slab.
+//! \details The semigroup factors bound propagation of the incoming endpoint
+//! error, uniformly on the slab and at its right endpoint respectively.
+//! local bounds the zero-incoming-error defect and Lipschitz convolution
+//! on this slab alone, for both observations, on the supplied trial ball.
+struct PosteriorSlabTransferBounds {
+    FloatDP tube_factor;
+    FloatDP endpoint_factor;
+    PosteriorCorrectionBounds local;
+};
+
+//! \brief Certified correction radii for a slab and its right endpoint.
+struct PosteriorSlabCorrectionRadii {
+    FloatDP tube;
+    FloatDP endpoint;
+};
+
+//! \brief Certify successive restrictions of one continuous reference path.
+//! \details Start with zero incoming error. On each slab, include the
+//! already certified incoming endpoint in the zero-image bound, then apply
+//! Banach's theorem to the local Volterra operator on the same trial ball.
+//! The caller must certify the local operator and semigroup bounds on that
+//! ball and provide an ordered contiguous partition. The reference itself
+//! is not restarted. Endpoint localization supplies the next incoming error.
+//! This is an alternative to, not a weakening of, the global contraction test.
+inline std::optional<std::vector<PosteriorSlabCorrectionRadii>> certify_sequential_correction(
+    const std::vector<PosteriorSlabTransferBounds>& transfers, const FloatDP& trial_radius) {
+    if (transfers.empty() || !PosteriorDetail::valid_bound(trial_radius)) {
+        return std::nullopt;
+    }
+    std::vector<PosteriorSlabCorrectionRadii> radii;
+    radii.reserve(transfers.size());
+    FloatDP incoming(0u, dp);
+    for (const auto& transfer: transfers) {
+        if (!PosteriorDetail::valid_bounds(transfer.local)) {
+            return std::nullopt;
+        }
+        const auto tube_defect = posterior_correction_image(
+            {transfer.local.defect, transfer.tube_factor}, incoming);
+        const auto endpoint_defect = posterior_correction_image(
+            {transfer.local.defect, transfer.endpoint_factor}, incoming);
+        if (!tube_defect.has_value() || !endpoint_defect.has_value()) {
+            return std::nullopt;
+        }
+        const PosteriorSlabBounds observation{
+            {tube_defect.value(), transfer.local.contraction},
+            {endpoint_defect.value(), transfer.local.contraction}};
+        const auto radius = certify_contractive_correction({observation}, trial_radius);
+        if (!radius.has_value()) {
+            return std::nullopt;
+        }
+        const auto tube = localize_posterior_correction(observation.tube, radius.value());
+        const auto endpoint = localize_posterior_correction(observation.endpoint, radius.value());
+        if (!tube.has_value() || !endpoint.has_value()) {
+            return std::nullopt;
+        }
+        radii.push_back({tube.value(), endpoint.value()});
+        incoming = endpoint.value();
+    }
+    return radii;
+}
+
 } // namespace Ariadne
 
 #endif // ARIADNE_POSTERIOR_CORRECTION_HPP

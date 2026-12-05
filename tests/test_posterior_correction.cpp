@@ -94,6 +94,62 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(end.has_value());
         ARIADNE_TESTING_PROVE(end.value() < radius.value());
     }
+
+    //! \brief Local contractions certify a path rejected by the global test.
+    //! \details For e'=1/64+e/2, e(0)=0, use three unit slabs.
+    //! The global integral Lipschitz bound is 3/2, but each local
+    //! bound is 1/2. Exact dyadic local radii are 1/32, 3/32, 7/32.
+    void test_sequential_contraction() {
+        const FloatDP unit(1u, dp);
+        const FloatDP half(0.5_x, dp);
+        const FloatDP trial(0.25_x, dp);
+        const PosteriorCorrectionBounds local{FloatDP(0.015625_x, dp), half};
+        const PosteriorSlabTransferBounds transfer{unit, unit, local};
+        const PosteriorCorrectionBounds global_second{FloatDP(0.03125_x, dp), unit};
+        const PosteriorCorrectionBounds global_third{FloatDP(0.046875_x, dp), FloatDP(1.5_x, dp)};
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction(
+            {{local, local}, {global_second, global_second}, {global_third, global_third}}, trial).has_value());
+        const auto radii = certify_sequential_correction({transfer, transfer, transfer}, trial);
+        ARIADNE_TESTING_PROVE(radii.has_value());
+        if (radii.has_value()) {
+            ARIADNE_TESTING_EXPECT_EQUAL(radii.value().size(), std::size_t(3u));
+            const FloatDP expected[] = {FloatDP(0.03125_x, dp), FloatDP(0.09375_x, dp),
+                                        FloatDP(0.21875_x, dp)};
+            for (SizeType i = 0u; i != 3u; ++i) {
+                const auto& slab = radii.value()[i];
+                ARIADNE_TESTING_PROVE(slab.tube == expected[i]);
+                ARIADNE_TESTING_PROVE(slab.endpoint == expected[i]);
+                const X exact_error = X(0.03125_x, dp) *
+                    (exp(X(static_cast<unsigned>(i+1u), dp)*X(half))-X(unit));
+                ARIADNE_TESTING_PROVE(slab.endpoint >= exact_error.upper_raw());
+            }
+        }
+        // A fourth slab cannot be certified in the same trial ball.
+        ARIADNE_TESTING_PROVE(!certify_sequential_correction(
+            {transfer, transfer, transfer, transfer}, trial).has_value());
+        ARIADNE_TESTING_PROVE(!certify_sequential_correction({}, trial).has_value());
+        const PosteriorSlabTransferBounds invalid{FloatDP(-1, dp), unit, local};
+        ARIADNE_TESTING_PROVE(!certify_sequential_correction({invalid}, trial).has_value());
+    }
+
+    //! \brief Carry the localized endpoint, not the uniform slab radius.
+    void test_sequential_endpoint_transfer() {
+        const FloatDP unit(1u, dp);
+        const FloatDP half(0.5_x, dp);
+        const FloatDP trial(0.25_x, dp);
+        const PosteriorSlabTransferBounds transfer{
+            unit, half, {FloatDP(0.015625_x, dp), half}};
+        const auto radii = certify_sequential_correction({transfer, transfer, transfer}, trial);
+        ARIADNE_TESTING_PROVE(radii.has_value());
+        if (radii.has_value()) {
+            const auto& second = radii.value()[1u];
+            const auto& third = radii.value()[2u];
+            ARIADNE_TESTING_PROVE(second.tube == FloatDP(0.09375_x, dp));
+            ARIADNE_TESTING_PROVE(second.endpoint == FloatDP(0.078125_x, dp));
+            ARIADNE_TESTING_PROVE(third.tube == FloatDP(0.1875_x, dp));
+            ARIADNE_TESTING_PROVE(third.endpoint == FloatDP(0.1484375_x, dp));
+        }
+    }
 };
 
 } // namespace
@@ -103,5 +159,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_classical_picard);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_inclusion_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_localization);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_contraction);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_endpoint_transfer);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

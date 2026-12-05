@@ -352,8 +352,8 @@ struct CertifiedCandidate {
 //! validated Taylor composition, retaining dependencies and arithmetic errors.
 //! The second term uses only the residual Jacobian, not the stiff L.
 //! Accumulate both defect and Lipschitz convolutions with the semigroup.
-//! A strict global correction-ball self-map and contraction certify every
-//! fixed initial point. Slabs do not restart the ODE or the reference.
+//! A global or sequential slab-wise correction-ball self-map and contraction
+//! certify every fixed initial point. Slabs do not restart the ODE or reference.
 std::optional<CertifiedCandidate> certify_reference(
     const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
     const std::vector<P>& forcing, const ValidatedIntegrationStep& reference,
@@ -369,6 +369,8 @@ std::optional<CertifiedCandidate> certify_reference(
     const SizeType time_index = forcing.front().argument_size();
     std::vector<PosteriorSlabBounds> bounds;
     bounds.reserve(reference.reach_models().size());
+    std::vector<PosteriorSlabTransferBounds> transfers;
+    transfers.reserve(reference.reach_models().size());
     PosteriorCorrectionBounds previous{zero, zero};
     StepSizeType previous_end(0u);
     for (const auto& patch: reference.reach_models()) {
@@ -436,6 +438,9 @@ std::optional<CertifiedCandidate> certify_reference(
         const auto end = advance_correction(previous, endpoint.raw(), integral.raw(),
                                             local_defect.upper_raw(), *eta);
         bounds.push_back({tube, end});
+        transfers.push_back({uniform.raw(), endpoint.raw(),
+                             advance_correction({zero, zero}, uniform.raw(), integral.raw(),
+                                                local_defect.upper_raw(), *eta)});
         previous = end;
         previous_end = right;
     }
@@ -444,11 +449,28 @@ std::optional<CertifiedCandidate> certify_reference(
     }
     ExponentialProfileTimer correction_timing(ExponentialProfileStage::Correction);
     const auto certified_radius = certify_contractive_correction(bounds, trial_radius);
-    if (!certified_radius.has_value()) {
+    // A single slab already has the sharp local contraction observation.
+    // On multiple slabs, certify each incoming endpoint independently.
+    const auto sequential = bounds.size() > 1u
+        ? certify_sequential_correction(transfers, trial_radius) : std::nullopt;
+    if (!certified_radius.has_value() && !sequential.has_value()) {
         return std::nullopt;
     }
-    const auto local_radius = [&](const PosteriorCorrectionBounds& local) {
-        const auto radius = localize_posterior_correction(local, certified_radius.value());
+    const auto local_radius = [&](const PosteriorCorrectionBounds& local,
+                                  SizeType slab_index, bool at_endpoint) {
+        std::optional<FloatDP> radius;
+        if (certified_radius.has_value()) {
+            radius = localize_posterior_correction(local, certified_radius.value());
+        }
+        if (sequential.has_value()) {
+            const auto& slab = sequential.value()[slab_index];
+            const auto& alternative = at_endpoint ? slab.endpoint : slab.tube;
+            if (!radius.has_value()) {
+                radius = alternative;
+            } else if (alternative < radius.value()) {
+                radius = alternative;
+            }
+        }
         if (!radius.has_value()) {
             throw FlowTimeStepException("Nonfinite exponential correction image");
         }
@@ -460,7 +482,7 @@ std::optional<CertifiedCandidate> certify_reference(
     FloatDP maximum_error(zero);
     SizeType index = 0u;
     for (const auto& patch: reference.reach_models()) {
-        const auto reach = corrected(patch, local_radius(bounds[index].tube), limit);
+        const auto reach = corrected(patch, local_radius(bounds[index].tube, index, false), limit);
         const UpperBoxType reach_box(reach.range());
         tube_box = tube_box ? hull(*tube_box, reach_box) : reach_box;
         reaches.append(reach);
@@ -470,7 +492,8 @@ std::optional<CertifiedCandidate> certify_reference(
         }
         ++index;
     }
-    const auto endpoint = corrected(reference.evolve_model(), local_radius(bounds.back().endpoint), limit);
+    const auto endpoint = corrected(reference.evolve_model(),
+                                    local_radius(bounds.back().endpoint, bounds.size()-1u, true), limit);
     const auto endpoint_error = native_reference(endpoint).error().raw();
     if (endpoint_error > maximum_error) {
         maximum_error = endpoint_error;
