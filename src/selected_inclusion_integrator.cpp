@@ -147,11 +147,10 @@ UpperBoxType ValidatedInputFieldBoxAdapterDP::evaluate(const UpperBoxType& box) 
     });
 }
 
-SelectedParametricMultifunctionIntegrator::SelectedParametricMultifunctionIntegrator(const IntegratorBase& integrator,
+SelectedParametricMultifunctionIntegrator::SelectedParametricMultifunctionIntegrator(const SingleFlowIntegratorBase& integrator,
                                                                                      const InputApproximation& reach_approximation,
                                                                                      const InputApproximation& evolve_approximation)
-    : _factory(integrator),
-      _function_factory(integrator.function_factory()),
+    : IntegratorBase(integrator.function_factory()), _factory(integrator),
       _reach_approximation(reach_approximation),
       _evolve_approximation(evolve_approximation) {
     if (not _reach_approximation.is_reach_rigorous()) {
@@ -222,7 +221,7 @@ SelectedInclusionStep SelectedParametricMultifunctionIntegrator::structured_step
                                                                                  const TimeStepType& initial_time,
                                                                                  const StepSizeType& time_step,
                                                                                  const UpperBoxType& state_bound) const {
-    const auto identity = _function_factory.create_identity(initial);
+    const auto identity = function_factory().create_identity(initial);
     return this->structured_step(field, initial, identity,
                                  initial_time, time_step, state_bound);
 }
@@ -295,7 +294,7 @@ SelectedInclusionStep SelectedParametricMultifunctionIntegrator::timed_structure
 
     ValidatedVectorMultivariateFunctionPatch initial_mapping;
     if (previous == nullptr) {
-        initial_mapping = _function_factory.create_identity(augmented_initial);
+        initial_mapping = function_factory().create_identity(augmented_initial);
     } else {
         const SizeType old_args = previous->argument_size();
         if (previous->result_size() != n || old_args < n + np ||
@@ -306,17 +305,17 @@ SelectedInclusionStep SelectedParametricMultifunctionIntegrator::timed_structure
         const BoxDomainType domain = product(
             BoxDomainType(initial), clock_start,
             previous->domain()[range(n, old_args)]);
-        auto remap = _function_factory.create_zeros(old_args, domain);
+        auto remap = function_factory().create_zeros(old_args, domain);
         for (SizeType i = 0u; i != old_args; ++i) {
-            remap[i] = _function_factory.create_coordinate(
+            remap[i] = function_factory().create_coordinate(
                 domain, i < n ? i : i + 1u);
         }
         initial_mapping = join(
             compose(*previous, remap),
-            _function_factory.create_coordinate(domain, n));
+            function_factory().create_coordinate(domain, n));
         for (SizeType i = 0u; i != np; ++i) {
             initial_mapping = join(initial_mapping,
-                                   _function_factory.create_coordinate(domain, n + 1u + i));
+                                   function_factory().create_coordinate(domain, n + 1u + i));
         }
     }
 

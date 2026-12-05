@@ -60,7 +60,7 @@ class TestAdaptiveIntegrator : public Ariadne::Testing::ContextFixture {
         };
         StepSizeType h(1);
         try {
-            integrator.IntegratorBase::flow_step(field, domain, h);
+            integrator.SingleFlowIntegratorBase::flow_step(field, domain, h);
             {
                 ARIADNE_TESTING_NOTE("Expected a partial flow after reducing the requested fixed step");
                 ARIADNE_TESTING_PROVE(false);
@@ -85,7 +85,7 @@ class TestAdaptiveIntegrator : public Ariadne::Testing::ContextFixture {
             {1.0_x, 1.0_x}
         };
         try {
-            integrator.IntegratorBase::flow_step(field, domain, StepSizeType(1));
+            integrator.SingleFlowIntegratorBase::flow_step(field, domain, StepSizeType(1));
             {
                 ARIADNE_TESTING_NOTE("Expected the fixed-step reduction limit");
                 ARIADNE_TESTING_PROVE(false);
@@ -103,7 +103,7 @@ class TestAdaptiveIntegrator : public Ariadne::Testing::ContextFixture {
             {-1.0_x, 1.0_x}
         };
         TaylorSeriesIntegrator integrator(step_maximum_error = 1e-6, order = 2);
-        auto flow = integrator.IntegratorBase::flow_step(field, domain, suggest(StepSizeType(1)));
+        auto flow = integrator.SingleFlowIntegratorBase::flow_step(field, domain, suggest(StepSizeType(1)));
         auto time = flow.domain()[1u].upper_bound();
         ARIADNE_TESTING_EXPECT_LESS(time, FloatDP(1, dp));
         ARIADNE_TESTING_EXPECT_GREATER(time, FloatDP(0, dp));

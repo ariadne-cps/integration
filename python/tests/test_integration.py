@@ -23,7 +23,6 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertTrue(refines(expected, actual))
 
     def test_single_integrator_interface_and_native_solvers(self):
-        self.assertIs(ValidatedStepIntegratorInterface, IntegratorInterface)
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])
         initial = exact_box([(0.0, 0.125)])
@@ -37,6 +36,8 @@ class TestValidatedSteps(unittest.TestCase):
                    PosteriorTaylorIntegrator(tolerance=1e-6))
         for solver in solvers:
             self.assertIsInstance(solver, IntegratorInterface)
+            self.assertIsInstance(solver, IntegratorBase)
+            self.assertEqual(isinstance(solver, SingleFlowIntegratorBase), isinstance(solver, TaylorSeriesIntegrator))
             result = solver.step(request)
             self.assertEqual(result.time_step(), h)
             self.assertEqual(result.initial_time(), origin)
@@ -61,7 +62,7 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertFalse(request.has_bounding_box())
         with self.assertRaises(RuntimeError):
             request.bounding_box()
-        solver = FlowStepIntegratorAdapter(TaylorPicardIntegrator(1e-6))
+        solver = TaylorPicardIntegrator(1e-6)
         first = solver.step(request)
         self.assertEqual(first.initial_time(), origin)
         self.assertLessEqual(first.time_step(), maximum)
@@ -78,7 +79,7 @@ class TestValidatedSteps(unittest.TestCase):
             EffectiveVectorMultivariateFunction([
                 EffectiveScalarMultivariateFunction.constant(1, 1)]),
             initial, h, bound)
-        solver = FlowStepIntegratorAdapter(TaylorSeriesIntegrator(1e-6, 8))
+        solver = TaylorSeriesIntegrator(1e-6, 8)
         gc.collect()
         first = solver.step(request)
         self.assert_encloses(first.evolve(), 0.03125, 0.15625)
@@ -99,17 +100,16 @@ class TestValidatedSteps(unittest.TestCase):
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         h1, h2 = Dyadic("0.03125"), Dyadic("0.015625")
         # Both the field and the configured backend are Python temporaries.
-        # Their borrowing wrappers must retain them until no longer needed.
+        # The request retains its field; the selected solver owns a clone of its backend.
         request = ValidatedIntegrationRequest(
             ValidatedInputFieldBoxAdapterDP(
                 EffectiveVectorMultivariateFunction([u]),
                 BoxDomainType(exact_box([(-1.0, 1.0)])), BoxDomainType(exact_box([(-1.0, 1.0)]))),
             initial, h1, bound)
-        solver = StructuredInclusionStepIntegratorAdapter(
-            SelectedParametricMultifunctionIntegrator(
+        solver = SelectedParametricMultifunctionIntegrator(
                 TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(ZeroApproximation()),
-                InputApproximation(ConstantApproximation())))
+                InputApproximation(ConstantApproximation()))
         gc.collect()
         first = solver.step(request)
         field = ValidatedInputFieldBoxAdapterDP(
@@ -136,10 +136,9 @@ class TestValidatedSteps(unittest.TestCase):
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         parameters = exact_box([(0.125, 0.25)])
         h = Dyadic("0.03125")
-        box_solver = MultiflowStepIntegratorAdapter(FirstOrderMultifunctionIntegrator())
-        structured_solver = StructuredInclusionStepIntegratorAdapter(
-            SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
-                InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation())))
+        box_solver = FirstOrderMultifunctionIntegrator()
+        structured_solver = SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
+                InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()))
         for solver in (box_solver, structured_solver):
             first = solver.step(ValidatedIntegrationRequest(
                 field, initial, Dyadic("0.5"), h, parameters, bound))
@@ -160,12 +159,12 @@ class TestValidatedSteps(unittest.TestCase):
         initial = exact_box([(0.0, 0.125)])
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         request = ValidatedIntegrationRequest(field, initial, Dyadic("0.03125"), bound)
-        solver = FlowStepIntegratorAdapter(TaylorSeriesIntegrator(1e-6, 8))
+        solver = TaylorSeriesIntegrator(1e-6, 8)
         with self.assertRaises(ValueError):
             solver.step(request)
         with self.assertRaises(ValueError):
             SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(AffineApproximation()), InputApproximation(ConstantApproximation()))
         with self.assertRaises(RuntimeError):
-            MultiflowStepIntegratorAdapter(FirstOrderMultifunctionIntegrator()).step(
+            FirstOrderMultifunctionIntegrator().step(
                 ValidatedIntegrationRequest(field, initial, Dyadic("0.03125"), FloatDPUpperBox(initial)))

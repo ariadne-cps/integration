@@ -44,7 +44,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
 
-    Void check_constant_flow(const IntegratorInterface& integrator) {
+    Void check_constant_flow(const SingleFlowIntegratorBase& integrator) {
         auto one = EffectiveScalarMultivariateFunction::constant(1u, 1);
         ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({one});
         ExactBoxType domain = {
@@ -74,7 +74,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.set_maximum_temporal_order(too_large));
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.minimum_temporal_order(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.maximum_temporal_order(), 10u);
-        std::unique_ptr<IntegratorInterface> copy(integrator.clone());
+        std::unique_ptr<SingleFlowIntegratorBase> copy(integrator.clone());
         check_constant_flow(*copy);
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, TaylorPicardIntegrator(step_maximum_error = 1e-6,
                                                                                  ThresholdSweeper<FloatDP>(dp, 1e-10), lipschitz_tolerance = 0.0_x,
@@ -172,7 +172,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         }
         auto zero = EffectiveScalarMultivariateFunction::constant(1u, 0);
         ValidatedVectorMultivariateFunction stationary = EffectiveVectorMultivariateFunction({zero});
-        const IntegratorInterface& interface = integrator;
+        const SingleFlowIntegratorBase& interface = integrator;
         auto automatic = interface.flow_step(stationary, domain);
         ARIADNE_TESTING_EXPECT_EQUAL(automatic.argument_size(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(automatic.domain()[1u].upper_bound(), 1.0_x);
@@ -221,7 +221,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         };
         StepSizeType h(0.03125_x);
         Interval<StepSizeType> time(0, h);
-        std::vector<std::unique_ptr<IntegratorInterface>> integrators;
+        std::vector<std::unique_ptr<SingleFlowIntegratorBase>> integrators;
         integrators.push_back(std::make_unique<TaylorPicardIntegrator>(step_maximum_error = 1e-6));
         integrators.push_back(std::make_unique<GradedTaylorPicardIntegrator>(step_maximum_error = 1e-6, order = 4));
         integrators.push_back(std::make_unique<TaylorSeriesIntegrator>(step_maximum_error = 1e-6, order = 4));

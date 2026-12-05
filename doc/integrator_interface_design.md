@@ -77,3 +77,21 @@ Do not add a compatibility overload or suppress overloaded-virtual diagnostics.
 The numerical implementations are unchanged. Exercise the common request directly
 on the concrete preconditioned solver in addition to the existing adapter test.
 Downstream carried-state callers must migrate to the new operation name.
+
+## 2026-12-05 — Separate the common base from the single-flow capability
+
+IntegratorInterface is abstract: step, clone, function_factory and output.
+IntegratorBase supplies the shared factory configuration for all native
+validated solvers. SingleFlowIntegratorBase implements ordinary single-patch
+integration and the existing request dispatch; bounded and classical Taylor
+algorithms derive from it. Exponential, posterior and inclusion solvers
+inherit IntegratorBase without pretending to support a single-flow method.
+InclusionIntegratorFactory and SelectedParametricMultifunctionIntegrator
+explicitly require the single-flow capability used by their existing algorithms.
+Remove the obsolete interface alias and the ordinary/structured forwarding
+adapters. Retain the box-only adapter as a distinct explicit capability choice
+for structured backends or externally supplied multiflow implementations.
+No inverse conversion of arbitrary certified tubes is introduced. Preserve
+numerical algorithms and benchmark workloads. The default common factory is
+DP Taylor with threshold 1e-10; it is client/enclosure configuration and does
+not change the specialized exponential/posterior numerical arithmetic.

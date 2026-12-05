@@ -83,7 +83,14 @@ ctest --test-dir build --output-on-failure
 
 ## Common validated step API
 
-Include `ariadne-integration.hpp` and use `ValidatedStepIntegratorInterface::step`
+Every native validated solver derives from `IntegratorBase`, which owns the
+function-patch factory used by clients. `IntegratorInterface` is the abstract
+contract; `SingleFlowIntegratorBase` adds the specialized `flow_step` API for
+algorithms that certify a single ordinary flow patch. Exponential and posterior
+solvers and native inclusion solvers do not inherit that restriction.
+The approximate Runge–Kutta solver remains outside the validated hierarchy.
+
+Include `ariadne-integration.hpp` and use `IntegratorInterface::step`
 with a `ValidatedIntegrationRequest`. Every successful call returns a
 `ValidatedIntegrationStep` with physical start/end times and independently
 certified `reach()` and `evolve()` boxes.
@@ -101,9 +108,9 @@ the adaptive constructors as `ValidatedIntegrationRequest.with_maximum_step(...)
 
 | Adapter | Numerical field | Structured result |
 |---|---|---|
-| `FlowStepIntegratorAdapter` | Single-valued, autonomous or explicit time with fixed parameters | Reach patches and endpoint map |
+| `SingleFlowIntegratorBase` implementations | Single-valued, autonomous or explicit time with fixed parameters | Reach patches and endpoint map |
 | `MultiflowStepIntegratorAdapter` | Box multifunction; timed fields require a timed backend | Boxes |
-| `StructuredInclusionStepIntegratorAdapter` | Multifunction with the chosen backend's structural capability | Reach patches and endpoint map |
+| `SelectedParametricMultifunctionIntegrator` | Multifunction with the chosen backend's structural capability | Reach patches and endpoint map |
 
 Construct the chosen backend and adapter explicitly. For structured inclusions,
 configure exactly one reach approximation and one evolve approximation through

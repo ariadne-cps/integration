@@ -53,7 +53,7 @@ def tutorial_integration():
     initial = exact_box([(0.0, 0.125)])
     bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
     h1, h2 = Dyadic("0.03125"), Dyadic("0.015625")
-    solver = FlowStepIntegratorAdapter(integrator)
+    solver = integrator
     constant = EffectiveVectorMultivariateFunction([
         EffectiveScalarMultivariateFunction.constant(1, 1)])
     first = solver.step(ValidatedIntegrationRequest(constant, initial, h1, bound))
@@ -69,10 +69,9 @@ def tutorial_integration():
         EffectiveVectorMultivariateFunction([u]),
         BoxDomainType(exact_box([(-1.0, 1.0)])),
         BoxDomainType(exact_box([(-1.0, 1.0)])))
-    inclusion_solver = StructuredInclusionStepIntegratorAdapter(
-        SelectedParametricMultifunctionIntegrator(
+    inclusion_solver = SelectedParametricMultifunctionIntegrator(
             integrator, InputApproximation(ZeroApproximation()),
-            InputApproximation(ConstantApproximation())))
+            InputApproximation(ConstantApproximation()))
     first = inclusion_solver.step(ValidatedIntegrationRequest(field, initial, h1, bound))
     second = inclusion_solver.step(ValidatedIntegrationRequest(field, first, h2, bound))
     show("inclusion endpoint", second.evolve())

@@ -84,8 +84,8 @@ int main() {
         {-1.0_x, 1.0_x}
     });
     const StepSizeType h1(0.03125_x), h2(0.015625_x);
-    const FlowStepIntegratorAdapter flow_adapter(integrator);
-    const ValidatedStepIntegratorInterface& equation_solver = flow_adapter;
+    const IntegratorInterface& flow_adapter = integrator;
+    const IntegratorInterface& equation_solver = flow_adapter;
     const EffectiveVectorMultivariateFunction constant = {
         EffectiveScalarMultivariateFunction::constant(1u, 1)};
     const auto first = equation_solver.step(ValidatedIntegrationRequest(constant, initial, h1, bound));
@@ -108,8 +108,8 @@ int main() {
                                               BoxDomainType({{-1.0_x, 1.0_x}}));
     SelectedParametricMultifunctionIntegrator selected(integrator,
                                                        InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
-    const StructuredInclusionStepIntegratorAdapter inclusion_adapter(selected);
-    const ValidatedStepIntegratorInterface& inclusion_solver = inclusion_adapter;
+    const IntegratorInterface& inclusion_adapter = selected;
+    const IntegratorInterface& inclusion_solver = inclusion_adapter;
     const auto inclusion_first = inclusion_solver.step(ValidatedIntegrationRequest(inclusion, initial, h1, bound));
     const auto inclusion_second = inclusion_solver.step(ValidatedIntegrationRequest(inclusion, inclusion_first, h2, bound));
     show("inclusion endpoint", inclusion_second.evolve());

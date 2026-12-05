@@ -53,10 +53,10 @@ class TestIntegrator : public Ariadne::Testing::ContextFixture {
     typedef Vector<ExactIntervalType> ExactIntervalVectorType;
 
   private:
-    std::unique_ptr<IntegratorInterface> integrator_ptr;
+    std::unique_ptr<SingleFlowIntegratorBase> integrator_ptr;
 
   public:
-    TestIntegrator(Ariadne::Testing::Context& context, const IntegratorInterface& i)
+    TestIntegrator(Ariadne::Testing::Context& context, const SingleFlowIntegratorBase& i)
         : ContextFixture(context), integrator_ptr(i.clone()) {}
 
     Void test_constant_derivative() {

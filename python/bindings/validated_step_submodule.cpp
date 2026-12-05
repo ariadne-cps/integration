@@ -119,16 +119,13 @@ Void export_validated_steps(pybind11::module& module) {
 
     py::class_<MultifunctionIntegratorInterface>(module, "MultifunctionIntegratorInterface");
     py::class_<TimedMultifunctionIntegratorInterface>(module, "TimedMultifunctionIntegratorInterface");
-    py::class_<FirstOrderMultifunctionIntegrator, IntegratorInterface, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "FirstOrderMultifunctionIntegrator")
+    py::class_<FirstOrderMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "FirstOrderMultifunctionIntegrator")
         .def(py::init<>());
-    py::class_<SelectedParametricMultifunctionIntegrator, IntegratorInterface, MultifunctionIntegratorInterface>(module, "SelectedParametricMultifunctionIntegrator")
-        .def(py::init<const IntegratorBase&, const InputApproximation&, const InputApproximation&>(),
+    py::class_<SelectedParametricMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface>(module, "SelectedParametricMultifunctionIntegrator")
+        .def(py::init<const SingleFlowIntegratorBase&, const InputApproximation&, const InputApproximation&>(),
              py::arg("integrator"), py::arg("reach_approximation"), py::arg("evolve_approximation"))
         .def("reach_index", &SelectedParametricMultifunctionIntegrator::reach_index)
         .def("evolve_index", &SelectedParametricMultifunctionIntegrator::evolve_index);
-
-    // A type alias is not a second pybind11 registration of the same C++ type.
-    module.attr("ValidatedStepIntegratorInterface") = module.attr("IntegratorInterface");
 
     py::enum_<ExponentialResidualConstruction>(module, "ExponentialResidualConstruction")
         .value("INTERPOLATION", ExponentialResidualConstruction::INTERPOLATION)
@@ -136,7 +133,7 @@ Void export_validated_steps(pybind11::module& module) {
     py::enum_<ExponentialGradedCandidatePolicy>(module, "ExponentialGradedCandidatePolicy")
         .value("BASELINE_AND_GRADED", ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED)
         .value("GRADED_ONLY", ExponentialGradedCandidatePolicy::GRADED_ONLY);
-    py::class_<ExponentialSeriesIntegrator, IntegratorInterface>(module, "ExponentialSeriesIntegrator")
+    py::class_<ExponentialSeriesIntegrator, IntegratorBase>(module, "ExponentialSeriesIntegrator")
         .def(py::init([](double tolerance, DegreeType spatial, DegreeType slab,
                          SizeType maximum_patches, const ExactDouble& minimum_step,
                          DegreeType residual, unsigned refinements,
@@ -153,7 +150,7 @@ Void export_validated_steps(pybind11::module& module) {
             py::arg("residual_construction") = ExponentialResidualConstruction::INTERPOLATION,
             py::arg("graded_policy") = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED,
             py::arg("defect_order") = 0u, py::arg("compress_output") = false);
-    py::class_<PosteriorTaylorIntegrator, IntegratorInterface>(module, "PosteriorTaylorIntegrator")
+    py::class_<PosteriorTaylorIntegrator, IntegratorBase>(module, "PosteriorTaylorIntegrator")
         .def(py::init([](double tolerance, DegreeType spatial, DegreeType temporal,
                          const ExactDouble& minimum_step) {
             return PosteriorTaylorIntegrator(StepMaximumError(tolerance), SpacialOrder(spatial),
@@ -161,10 +158,6 @@ Void export_validated_steps(pybind11::module& module) {
         }), py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 6u,
             py::arg("temporal_degree") = 6u,
             py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
-    py::class_<FlowStepIntegratorAdapter, IntegratorInterface>(module, "FlowStepIntegratorAdapter")
-        .def(py::init<const IntegratorInterface&>(), py::keep_alive<1, 2>());
-    py::class_<MultiflowStepIntegratorAdapter, IntegratorInterface>(module, "MultiflowStepIntegratorAdapter")
+    py::class_<MultiflowStepIntegratorAdapter, IntegratorBase>(module, "MultiflowStepIntegratorAdapter")
         .def(py::init<const MultifunctionIntegratorInterface&>(), py::keep_alive<1, 2>());
-    py::class_<StructuredInclusionStepIntegratorAdapter, IntegratorInterface>(module, "StructuredInclusionStepIntegratorAdapter")
-        .def(py::init<const SelectedParametricMultifunctionIntegrator&>(), py::keep_alive<1, 2>());
 }

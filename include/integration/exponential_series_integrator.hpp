@@ -94,7 +94,7 @@ enum class ExponentialGradedCandidatePolicy {
 //! Symbolic remainder propagation (Section III of the RTSS paper)
 //! is independent of the local solver; see compose_symbolic_flow_step().
 //! \see exponential_polynomial_step
-class ExponentialSeriesIntegrator final : public IntegratorInterface {
+class ExponentialSeriesIntegrator final : public IntegratorBase {
   public:
     explicit ExponentialSeriesIntegrator(
         StepMaximumError tolerance = StepMaximumError(1e-8),

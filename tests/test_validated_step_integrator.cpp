@@ -56,15 +56,22 @@ static_assert(not std::is_constructible_v<ValidatedIntegrationRequest,
                                           ValidatedTimedInputFieldBoxAdapterDP&&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>);
 static_assert(not std::is_constructible_v<ValidatedIntegrationRequest,
                                           ValidatedTimedInputFieldBoxAdapterDP&&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>);
-static_assert(std::is_same_v<IntegratorInterface, ValidatedStepIntegratorInterface>);
+static_assert(std::is_abstract_v<IntegratorInterface>);
+static_assert(std::is_abstract_v<IntegratorBase>);
+static_assert(std::is_abstract_v<SingleFlowIntegratorBase>);
+static_assert(std::is_base_of_v<IntegratorBase, TaylorSeriesIntegrator>);
+static_assert(std::is_base_of_v<IntegratorBase, ExponentialSeriesIntegrator>);
+static_assert(std::is_base_of_v<IntegratorBase, PosteriorTaylorIntegrator>);
+static_assert(std::is_base_of_v<IntegratorBase, FirstOrderMultifunctionIntegrator>);
+static_assert(std::is_base_of_v<IntegratorBase, SelectedParametricMultifunctionIntegrator>);
+static_assert(not std::is_base_of_v<SingleFlowIntegratorBase, ExponentialSeriesIntegrator>);
+static_assert(not std::is_base_of_v<SingleFlowIntegratorBase, PosteriorTaylorIntegrator>);
 static_assert(std::is_base_of_v<IntegratorInterface, TaylorSeriesIntegrator>);
 static_assert(std::is_base_of_v<IntegratorInterface, ExponentialSeriesIntegrator>);
 static_assert(std::is_base_of_v<IntegratorInterface, PosteriorTaylorIntegrator>);
 static_assert(std::is_base_of_v<IntegratorInterface, FirstOrderMultifunctionIntegrator>);
 static_assert(std::is_base_of_v<IntegratorInterface, SelectedParametricMultifunctionIntegrator>);
-static_assert(not std::is_constructible_v<FlowStepIntegratorAdapter, TaylorSeriesIntegrator&&>);
 static_assert(not std::is_constructible_v<MultiflowStepIntegratorAdapter, FirstOrderMultifunctionIntegrator&&>);
-static_assert(not std::is_constructible_v<StructuredInclusionStepIntegratorAdapter, SelectedParametricMultifunctionIntegrator&&>);
 
 // Exercise both sides of the legacy suggestion contract deterministically.
 class ControlledStepIntegrator : public TaylorPicardIntegrator {
@@ -131,7 +138,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType maximum(0.125_x), origin(2u);
         for (const StepSizeType& factor: {StepSizeType(0.5_x), StepSizeType(2u)}) {
             ControlledStepIntegrator native(factor);
-            FlowStepIntegratorAdapter adapter(native);
+            const IntegratorInterface& adapter = native;
             const ValidatedIntegrationRequest request(field, initial, suggest(maximum), origin);
             ARIADNE_TESTING_PROVE(request.step_size_is_maximum());
             ARIADNE_TESTING_PROVE(!request.has_bounding_box());
@@ -157,7 +164,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             {0.0_x, 0.125_x}
         });
         ControlledStepIntegrator failing(StepSizeType(0u));
-        FlowStepIntegratorAdapter adapter(failing);
+        const IntegratorInterface& adapter = failing;
         const ValidatedIntegrationRequest request(field, initial, suggest(StepSizeType(0.125_x)));
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, adapter.step(request));
         ARIADNE_TESTING_EXPECT_EQUAL(failing.calls, 1u);
@@ -193,11 +200,11 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
 
         TaylorSeriesIntegrator taylor(step_maximum_error = 1e-6, order = 8);
         FirstOrderMultifunctionIntegrator low_order;
-        const FlowStepIntegratorAdapter flow_solver(taylor);
+        const IntegratorInterface& flow_solver = taylor;
         const MultiflowStepIntegratorAdapter inclusion_solver(low_order);
 
         // The caller only depends on this one numerical step interface.
-        const ValidatedStepIntegratorInterface* const solvers[2] = {&flow_solver, &inclusion_solver};
+        const IntegratorInterface* const solvers[2] = {&flow_solver, &inclusion_solver};
         const auto ordinary_step = solvers[0]->step(function_request);
         const auto inclusion_step = solvers[1]->step(multifunction_request);
         const IntegratorInterface& direct_taylor = taylor;
@@ -255,18 +262,16 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.03125_x);
         const ValidatedIntegrationRequest request(field, initial, h, bound);
         // Clone before the configured solvers leave scope, then exercise the
-        // clones after their destruction (including the borrowing adapter).
+        // clones after their destruction (including the common base configuration).
         std::vector<std::unique_ptr<IntegratorInterface>> solvers;
         {
             const TaylorSeriesIntegrator taylor(step_maximum_error = 1e-6, order = 8);
             const ExponentialSeriesIntegrator exponential(StepMaximumError(1e-6));
             const PosteriorTaylorIntegrator posterior(StepMaximumError(1e-6));
-            const FlowStepIntegratorAdapter bridge(taylor);
             for (const IntegratorInterface* solver:
                  {static_cast<const IntegratorInterface*>(&taylor),
                   static_cast<const IntegratorInterface*>(&exponential),
-                  static_cast<const IntegratorInterface*>(&posterior),
-                  static_cast<const IntegratorInterface*>(&bridge)}) {
+                  static_cast<const IntegratorInterface*>(&posterior)}) {
                 solvers.emplace_back(solver->clone());
                 const auto direct = solver->step(request);
                 const auto copy = solvers.back()->step(request);
@@ -285,8 +290,6 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             configuration << *solver;
             ARIADNE_TESTING_PROVE(!configuration.str().empty());
         }
-        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, solvers[1]->flow_step(field, initial, h));
-        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, solvers[2]->flow_step(field, initial, h));
     }
 
     Void test_structured_inclusion_retains_native_maps() {
@@ -311,8 +314,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator selected(
             base, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const StructuredInclusionStepIntegratorAdapter solver(selected);
-        const ValidatedStepIntegratorInterface& common = solver;
+        const IntegratorInterface& solver = selected;
+        const IntegratorInterface& common = solver;
         const ValidatedIntegrationRequest request(field, initial, h, bound);
         const auto step = common.step(request);
         const IntegratorInterface& native = selected;
@@ -326,7 +329,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(cast_exact_box(copied.evolve()) == cast_exact_box(step.evolve()));
         const auto cloned_adapter = [&]() {
             const auto backend = selected;
-            const StructuredInclusionStepIntegratorAdapter adapter(backend);
+            const IntegratorInterface& adapter = backend;
             return std::unique_ptr<IntegratorInterface>(adapter.clone());
         }();
         const auto owned = cloned_adapter->step(request);
@@ -380,8 +383,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator selected(
             base, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const StructuredInclusionStepIntegratorAdapter adapter(selected);
-        const ValidatedStepIntegratorInterface& solver = adapter;
+        const IntegratorInterface& adapter = selected;
+        const IntegratorInterface& solver = adapter;
         const auto first = solver.step(
             ValidatedIntegrationRequest(field, initial, h1, bound));
         const auto second = solver.step(
@@ -432,7 +435,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h2(0.015625_x);
         FirstOrderMultifunctionIntegrator low;
         const MultiflowStepIntegratorAdapter adapter(low);
-        const ValidatedStepIntegratorInterface& solver = adapter;
+        const IntegratorInterface& solver = adapter;
         const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h1, bound));
         const auto second = solver.step(ValidatedIntegrationRequest(field, first, h2, bound));
 
@@ -474,7 +477,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator selected(
             base, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const StructuredInclusionStepIntegratorAdapter high(selected);
+        const IntegratorInterface& high = selected;
         const auto first = high.step(ValidatedIntegrationRequest(field, initial, h, bound));
         FirstOrderMultifunctionIntegrator low;
         const MultiflowStepIntegratorAdapter box_adapter(low);
@@ -501,8 +504,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h1(0.03125_x);
         const StepSizeType h2(0.015625_x);
         TaylorSeriesIntegrator taylor(step_maximum_error = 1e-6, order = 8);
-        const FlowStepIntegratorAdapter adapter(taylor);
-        const ValidatedStepIntegratorInterface& solver = adapter;
+        const IntegratorInterface& adapter = taylor;
+        const IntegratorInterface& solver = adapter;
 
         const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h1, bound));
         const auto second = solver.step(ValidatedIntegrationRequest(field, first, h2, bound));
@@ -572,8 +575,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator inclusion(
             taylor, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const StructuredInclusionStepIntegratorAdapter first_solver(inclusion);
-        const FlowStepIntegratorAdapter second_solver(taylor);
+        const IntegratorInterface& first_solver = inclusion;
+        const IntegratorInterface& second_solver = taylor;
         const auto first = first_solver.step(
             ValidatedIntegrationRequest(inclusion_field, initial, h1, bound));
         const auto second = second_solver.step(
@@ -617,8 +620,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h1(0.0625_x);
         const StepSizeType h2(0.03125_x);
         TaylorSeriesIntegrator taylor(step_maximum_error = 1e-6, order = 8);
-        const FlowStepIntegratorAdapter adapter(taylor);
-        const ValidatedStepIntegratorInterface& solver = adapter;
+        const IntegratorInterface& adapter = taylor;
+        const IntegratorInterface& solver = adapter;
         const auto first = solver.step(ValidatedIntegrationRequest(
             field, initial, t0, h1, ExactBoxType(0u), bound));
         const auto second = solver.step(ValidatedIntegrationRequest(
@@ -664,8 +667,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h1(0.0625_x);
         const StepSizeType h2(0.03125_x);
         TaylorSeriesIntegrator taylor(step_maximum_error = 1e-6, order = 8);
-        const FlowStepIntegratorAdapter adapter(taylor);
-        const ValidatedStepIntegratorInterface& solver = adapter;
+        const IntegratorInterface& adapter = taylor;
+        const IntegratorInterface& solver = adapter;
 
         const auto first = solver.step(ValidatedIntegrationRequest(
             field, initial, t0, h1, parameters, bound));
@@ -718,7 +721,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h2(0.03125_x);
         const FirstOrderMultifunctionIntegrator numerical_solver;
         const MultiflowStepIntegratorAdapter adapter(numerical_solver);
-        const ValidatedStepIntegratorInterface& solver = adapter;
+        const IntegratorInterface& solver = adapter;
 
         const auto first = solver.step(ValidatedIntegrationRequest(
             field, initial, t0, h1, parameters, bound));
@@ -830,8 +833,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator high(
             taylor, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const StructuredInclusionStepIntegratorAdapter adapter(high);
-        const ValidatedStepIntegratorInterface& integrator = adapter;
+        const IntegratorInterface& adapter = high;
+        const IntegratorInterface& integrator = adapter;
         const auto first = integrator.step(ValidatedIntegrationRequest(
             field, initial, t0, h1, parameters, bound));
         const auto second = integrator.step(ValidatedIntegrationRequest(
@@ -964,7 +967,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator high(
             taylor, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const StructuredInclusionStepIntegratorAdapter adapter(high);
+        const IntegratorInterface& adapter = high;
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       adapter.step(ValidatedIntegrationRequest(
                                           field, ExactBoxType({
@@ -1010,8 +1013,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h2(0.015625_x);
 
         TaylorSeriesIntegrator equation_solver(step_maximum_error = 1e-6, order = 8);
-        const FlowStepIntegratorAdapter equation_adapter(equation_solver);
-        const ValidatedStepIntegratorInterface& first_solver = equation_adapter;
+        const IntegratorInterface& equation_adapter = equation_solver;
+        const IntegratorInterface& first_solver = equation_adapter;
         const auto first = first_solver.step(ValidatedIntegrationRequest(
             equation, initial, t0, h1, parameters, bound));
 
@@ -1020,8 +1023,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator high_inclusion(
             high_taylor, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const StructuredInclusionStepIntegratorAdapter inclusion_adapter(high_inclusion);
-        const ValidatedStepIntegratorInterface& second_solver = inclusion_adapter;
+        const IntegratorInterface& inclusion_adapter = high_inclusion;
+        const IntegratorInterface& second_solver = inclusion_adapter;
         const auto second = second_solver.step(ValidatedIntegrationRequest(
             set_valued, first, h2, bound));
 
@@ -1088,7 +1091,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         auto copy = request;
         const auto moved = std::move(copy);
         TaylorSeriesIntegrator base(step_maximum_error = 1e-6, order = 8);
-        const FlowStepIntegratorAdapter solver(base);
+        const IntegratorInterface& solver = base;
         const auto step = solver.step(moved);
         ARIADNE_TESTING_PROVE(definitely(subset(
             ExactBoxType({

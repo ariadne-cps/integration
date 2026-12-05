@@ -341,27 +341,7 @@ ValidatedIntegrationStep compose_validated_flow_step(
         local.has_explicit_time(), parameters, local.reach_time_offset());
 }
 
-FlowStepIntegratorAdapter::FlowStepIntegratorAdapter(const IntegratorInterface& integrator) : _integrator(integrator) {}
-
 MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator) : _integrator(integrator) {}
-
-StructuredInclusionStepIntegratorAdapter::StructuredInclusionStepIntegratorAdapter(
-    const SelectedParametricMultifunctionIntegrator& integrator) : _integrator(integrator) {}
-
-FlowStepIntegratorAdapter::FlowStepIntegratorAdapter(std::shared_ptr<const IntegratorInterface> owned)
-    : _owned(std::move(owned)), _integrator(*_owned) {}
-
-FlowStepIntegratorAdapter* FlowStepIntegratorAdapter::clone() const {
-    return new FlowStepIntegratorAdapter(std::shared_ptr<const IntegratorInterface>(_integrator.clone()));
-}
-
-Void FlowStepIntegratorAdapter::_write(OutputStream& os) const {
-    os << _integrator;
-}
-
-ValidatedIntegrationStep FlowStepIntegratorAdapter::step(const ValidatedIntegrationRequest& request) const {
-    return _integrator.step(request);
-}
 
 MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(
     std::shared_ptr<const MultifunctionIntegratorInterface> owned)
@@ -387,21 +367,6 @@ Void MultiflowStepIntegratorAdapter::_write(OutputStream& os) const {
     }
 }
 
-StructuredInclusionStepIntegratorAdapter::StructuredInclusionStepIntegratorAdapter(
-    std::shared_ptr<const SelectedParametricMultifunctionIntegrator> owned)
-    : _owned(std::move(owned)), _integrator(*_owned) {}
-
-StructuredInclusionStepIntegratorAdapter* StructuredInclusionStepIntegratorAdapter::clone() const {
-    return new StructuredInclusionStepIntegratorAdapter(
-        std::shared_ptr<const SelectedParametricMultifunctionIntegrator>(_integrator.clone()));
-}
-
-Void StructuredInclusionStepIntegratorAdapter::_write(OutputStream& os) const {
-    os << "StructuredInclusionStepIntegratorAdapter("
-       << "reach_index=" << _integrator.reach_index()
-       << ", evolve_index=" << _integrator.evolve_index() << ")";
-}
-
 FirstOrderMultifunctionIntegrator* FirstOrderMultifunctionIntegrator::clone() const {
     return new FirstOrderMultifunctionIntegrator(*this);
 }
@@ -410,10 +375,7 @@ Void FirstOrderMultifunctionIntegrator::_write(OutputStream& os) const {
     os << "FirstOrderMultifunctionIntegrator";
 }
 
-ValidatedIntegrationStep FirstOrderMultifunctionIntegrator::step(
-    const ValidatedIntegrationRequest& request) const {
-    return MultiflowStepIntegratorAdapter(*this).step(request);
-}
+
 
 SelectedParametricMultifunctionIntegrator* SelectedParametricMultifunctionIntegrator::clone() const {
     return new SelectedParametricMultifunctionIntegrator(*this);
@@ -424,12 +386,9 @@ Void SelectedParametricMultifunctionIntegrator::_write(OutputStream& os) const {
        << ", evolve_index=" << evolve_index() << ")";
 }
 
-ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::step(
-    const ValidatedIntegrationRequest& request) const {
-    return StructuredInclusionStepIntegratorAdapter(*this).step(request);
-}
 
-ValidatedIntegrationStep IntegratorInterface::step(const ValidatedIntegrationRequest& request) const {
+
+ValidatedIntegrationStep SingleFlowIntegratorBase::step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (field == nullptr) {
         throw std::invalid_argument("This flow integrator requires a validated single-valued vector field");
@@ -496,7 +455,9 @@ ValidatedIntegrationStep IntegratorInterface::step(const ValidatedIntegrationReq
                                       explicit_time, request.constant_parameter_domain());
 }
 
-ValidatedIntegrationStep MultiflowStepIntegratorAdapter::step(const ValidatedIntegrationRequest& request) const {
+namespace {
+ValidatedIntegrationStep box_inclusion_step(const MultifunctionIntegratorInterface& integrator,
+                                           const ValidatedIntegrationRequest& request) {
     if (request.step_size_is_maximum()) {
         throw std::invalid_argument("This inclusion adapter requires an exact step and a state bound");
     }
@@ -504,7 +465,7 @@ ValidatedIntegrationStep MultiflowStepIntegratorAdapter::step(const ValidatedInt
         throw std::invalid_argument("Box-only integration cannot discard a structured endpoint map");
     }
     if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
-        const auto* solver = dynamic_cast<const TimedMultifunctionIntegratorInterface*>(&_integrator);
+        const auto* solver = dynamic_cast<const TimedMultifunctionIntegratorInterface*>(&integrator);
         if (solver == nullptr) {
             throw std::invalid_argument("The configured inclusion integrator lacks timed-field capability");
         }
@@ -520,13 +481,23 @@ ValidatedIntegrationStep MultiflowStepIntegratorAdapter::step(const ValidatedInt
     if (request.constant_parameter_domain().dimension() != 0u) {
         throw std::invalid_argument("Autonomous box field cannot consume fixed equation parameters");
     }
-    return validated_integration_step(_integrator.flow_step(
+    return validated_integration_step(integrator.flow_step(
                                           *field, request.initial(), request.time_step(), request.bounding_box()),
                                       request.initial_time(), request.has_explicit_time(),
                                       request.constant_parameter_domain());
 }
 
-ValidatedIntegrationStep StructuredInclusionStepIntegratorAdapter::step(const ValidatedIntegrationRequest& request) const {
+} // namespace
+
+ValidatedIntegrationStep FirstOrderMultifunctionIntegrator::step(const ValidatedIntegrationRequest& request) const {
+    return box_inclusion_step(*this, request);
+}
+
+ValidatedIntegrationStep MultiflowStepIntegratorAdapter::step(const ValidatedIntegrationRequest& request) const {
+    return box_inclusion_step(_integrator, request);
+}
+
+ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::step(const ValidatedIntegrationRequest& request) const {
     if (request.step_size_is_maximum()) {
         throw std::invalid_argument("This inclusion adapter requires an exact step and a state bound");
     }
@@ -534,7 +505,7 @@ ValidatedIntegrationStep StructuredInclusionStepIntegratorAdapter::step(const Va
         const auto* previous = request.has_initial_mapping()
                                  ? &request.initial_mapping()
                                  : nullptr;
-        const auto native = _integrator.timed_structured_step(
+        const auto native = this->timed_structured_step(
             *timed, request.initial(), request.initial_time(), request.time_step(),
             request.constant_parameter_domain(), request.bounding_box(), previous);
         const SizeType time_index =
@@ -548,13 +519,13 @@ ValidatedIntegrationStep StructuredInclusionStepIntegratorAdapter::step(const Va
         throw std::invalid_argument("Structured inclusion integration requires a validated box multifunction");
     }
     if (request.has_initial_mapping()) {
-        return validated_integration_step(_integrator.structured_step(
+        return validated_integration_step(this->structured_step(
                                               *field, request.initial(), request.initial_mapping(),
                                               request.initial_time(), request.time_step(), request.bounding_box()),
                                           request.initial_time(), request.has_explicit_time(),
                                           request.constant_parameter_domain());
     }
-    return validated_integration_step(_integrator.structured_step(
+    return validated_integration_step(this->structured_step(
                                           *field, request.initial(), request.initial_time(),
                                           request.time_step(), request.bounding_box()),
                                       request.initial_time(), request.has_explicit_time(),

@@ -55,7 +55,7 @@ class TestAffineIntegrator : public Ariadne::Testing::ContextFixture {
         AffineIntegrator integrator(SpacialOrder(1u), TemporalOrder(6u));
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.spacial_order(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.temporal_order(), 6u);
-        std::unique_ptr<IntegratorInterface> clone(integrator.clone());
+        std::unique_ptr<SingleFlowIntegratorBase> clone(integrator.clone());
         std::ostringstream text;
         text << *clone;
         ARIADNE_TESTING_PROVE(text.str().find("AffineIntegrator") != std::string::npos);
@@ -151,7 +151,7 @@ class TestAffineIntegrator : public Ariadne::Testing::ContextFixture {
         };
         AffineIntegrator affine(SpacialOrder(1), TemporalOrder(4));
         GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-6);
-        for (const IntegratorInterface *integrator: {static_cast<const IntegratorInterface *>(&affine), static_cast<const IntegratorInterface *>(&graded)}) {
+        for (const SingleFlowIntegratorBase *integrator: {static_cast<const SingleFlowIntegratorBase *>(&affine), static_cast<const SingleFlowIntegratorBase *>(&graded)}) {
             auto flow = integrator->flow_step(field, domain, time, parameters, bound);
             for (ExactDouble t: {1.0_x, 1.125_x}) {
                 FloatDPBounds elapsed = FloatDPBounds(t, dp) - 1;

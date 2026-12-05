@@ -162,7 +162,7 @@ struct BenchmarkCommandLineSelection {
 struct NamedIntegrator {
     std::string key;
     std::string name;
-    std::unique_ptr<IntegratorInterface> integrator;
+    std::unique_ptr<SingleFlowIntegratorBase> integrator;
 };
 
 /** @brief Perform the integration operation. */
