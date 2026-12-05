@@ -37,7 +37,7 @@
 #include "function/symbolic_function.hpp"
 #include "function/taylor_multifunction.hpp"
 #include "geometry/box.hpp"
-#include "integration/integrator_interface.hpp"
+#include "integration/integrator_base.hpp"
 #include "numeric/numeric.hpp"
 
 namespace Ariadne {
@@ -137,8 +137,7 @@ struct ValidatedMultiflowStep {
 };
 
 /** @brief Contract for validated integration of autonomous differential inclusions.
- *  Unlike IntegratorInterface, this returns independently meaningful reach
- *  and evolve enclosures, not a single ordinary-function flow patch.
+ *  This specialized capability exposes the native box-only certificate.
  */
 class MultifunctionIntegratorInterface {
   public:
@@ -234,11 +233,10 @@ class TimedMultifunctionIntegratorInterface {
  *  The selection of uncertain coefficients is allowed to vary with time.
  *  No enclosure is returned when the strict continuation test fails.
  */
-class FirstOrderMultifunctionIntegrator : public IntegratorInterface,
+class FirstOrderMultifunctionIntegrator : public IntegratorBase,
                                           public MultifunctionIntegratorInterface,
                                           public TimedMultifunctionIntegratorInterface {
   public:
-    using IntegratorInterface::flow_step;
     //! \brief Common validated box-only integration.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     FirstOrderMultifunctionIntegrator* clone() const override;

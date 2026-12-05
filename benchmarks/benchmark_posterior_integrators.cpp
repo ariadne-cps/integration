@@ -122,7 +122,7 @@ struct Solvers {
 //! \details Do not supply an analytic a priori box or use the adaptive
 //! maximum-step interface. A shorter returned domain is a rejection of
 //! this workload, not a successful faster full step.
-ValidatedIntegrationStep legacy_step(const IntegratorInterface& solver,
+ValidatedIntegrationStep legacy_step(const SingleFlowIntegratorBase& solver,
         const Workload& problem, const StepSizeType& h) {
     const auto flow = solver.flow_step(problem.field, problem.domain, h);
     const auto domain = flow.domain();

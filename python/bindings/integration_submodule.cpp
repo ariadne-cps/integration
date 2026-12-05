@@ -38,29 +38,7 @@
 
 using namespace Ariadne;
 
-namespace Ariadne {
 
-class IntegratorWrapper
-    : public pybind11::wrapper<IntegratorInterface> {
-  public:
-    IntegratorInterface* clone() const {
-        return this->get_override("clone")();
-    }
-    FlowStepModelType flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D) const {
-        return this->get_override("flow_step")(vf, D);
-    }
-    FlowStepModelType flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const StepSizeType& h) const {
-        return this->get_override("flow_step")(vf, D, h);
-    }
-    FlowStepModelType flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const StepSizeType& h, const UpperBoxType& B) const {
-        return this->get_override("flow_step")(vf, D, h, B);
-    }
-    Void _write(OutputStream& os) const {
-        this->get_override("_write")(os);
-    }
-};
-
-} // namespace Ariadne
 
 Void export_integrators(pybind11::module& module) {
     pybind11::class_<FlowStepModelType, pybind11::bases<ValidatedVectorMultivariateFunctionPatch>> flow_step_model_class(module, "FlowStepModelType");
@@ -77,16 +55,17 @@ Void export_integrators(pybind11::module& module) {
     flow_model_class.def("__getitem__", &__getitem__<FlowModelType, SizeType>);
     flow_model_class.def("__str__", &__cstr__<FlowModelType>);
 
-    pybind11::class_<IntegratorInterface, IntegratorWrapper> integrator_interface_class(module, "IntegratorInterface");
-    integrator_interface_class.def("flow_step", (FlowStepModelType (IntegratorInterface::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&) const) & IntegratorInterface::flow_step);
-    integrator_interface_class.def("flow_step", (FlowStepModelType (IntegratorInterface::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & IntegratorInterface::flow_step);
-    integrator_interface_class.def("flow_step", (FlowStepModelType (IntegratorInterface::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&) const) & IntegratorInterface::flow_step);
+    pybind11::class_<IntegratorInterface> integrator_interface_class(module, "IntegratorInterface");
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);
 
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase");
+    pybind11::class_<SingleFlowIntegratorBase, IntegratorBase> single_flow_class(module, "SingleFlowIntegratorBase");
+    single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&) const) & SingleFlowIntegratorBase::flow_step);
+    single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & SingleFlowIntegratorBase::flow_step);
+    single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&) const) & SingleFlowIntegratorBase::flow_step);
 
-    pybind11::class_<TaylorPicardIntegrator, IntegratorBase> taylor_picard_integrator_class(module, "TaylorPicardIntegrator");
+    pybind11::class_<TaylorPicardIntegrator, SingleFlowIntegratorBase> taylor_picard_integrator_class(module, "TaylorPicardIntegrator");
     taylor_picard_integrator_class.def(pybind11::init<ApproximateDouble>());
     taylor_picard_integrator_class.def("minimum_temporal_order", &TaylorPicardIntegrator::minimum_temporal_order);
     taylor_picard_integrator_class.def("maximum_temporal_order", &TaylorPicardIntegrator::maximum_temporal_order);
@@ -95,7 +74,7 @@ Void export_integrators(pybind11::module& module) {
     taylor_picard_integrator_class.def("set_maximum_temporal_order", &TaylorPicardIntegrator::set_maximum_temporal_order);
     taylor_picard_integrator_class.def("set_step_maximum_error", &TaylorPicardIntegrator::set_step_maximum_error);
 
-    pybind11::class_<GradedTaylorPicardIntegrator, IntegratorBase> unbounded_taylor_picard_integrator_class(module, "GradedTaylorPicardIntegrator");
+    pybind11::class_<GradedTaylorPicardIntegrator, SingleFlowIntegratorBase> unbounded_taylor_picard_integrator_class(module, "GradedTaylorPicardIntegrator");
     unbounded_taylor_picard_integrator_class.def(pybind11::init<ApproximateDouble, Order>());
     unbounded_taylor_picard_integrator_class.def("order", &GradedTaylorPicardIntegrator::order);
     unbounded_taylor_picard_integrator_class.def("step_maximum_error", &GradedTaylorPicardIntegrator::step_maximum_error);
@@ -104,7 +83,7 @@ Void export_integrators(pybind11::module& module) {
     unbounded_taylor_picard_integrator_class.def("set_step_maximum_error", &GradedTaylorPicardIntegrator::set_step_maximum_error);
     unbounded_taylor_picard_integrator_class.def("set_error_refinement_minimum_improvement_percentage", &GradedTaylorPicardIntegrator::set_error_refinement_minimum_improvement_percentage);
 
-    pybind11::class_<TaylorSeriesIntegrator, IntegratorBase> taylor_series_integrator_class(module, "TaylorSeriesIntegrator");
+    pybind11::class_<TaylorSeriesIntegrator, SingleFlowIntegratorBase> taylor_series_integrator_class(module, "TaylorSeriesIntegrator");
     taylor_series_integrator_class.def(pybind11::init<ApproximateDouble, Nat>());
     taylor_series_integrator_class.def("order", &TaylorSeriesIntegrator::order);
     taylor_series_integrator_class.def("has_step_maximum_error", &TaylorSeriesIntegrator::has_step_maximum_error);
@@ -112,7 +91,7 @@ Void export_integrators(pybind11::module& module) {
     taylor_series_integrator_class.def("set_order", &TaylorSeriesIntegrator::set_order);
     taylor_series_integrator_class.def("set_step_maximum_error", &TaylorSeriesIntegrator::set_step_maximum_error);
 
-    pybind11::class_<GradedTaylorSeriesIntegrator, IntegratorBase> graded_taylor_series_integrator_class(module, "GradedTaylorSeriesIntegrator");
+    pybind11::class_<GradedTaylorSeriesIntegrator, SingleFlowIntegratorBase> graded_taylor_series_integrator_class(module, "GradedTaylorSeriesIntegrator");
     graded_taylor_series_integrator_class.def(pybind11::init<ApproximateDouble>());
     graded_taylor_series_integrator_class.def("maximum_spacial_order", &GradedTaylorSeriesIntegrator::maximum_spacial_order);
     graded_taylor_series_integrator_class.def("maximum_temporal_order", &GradedTaylorSeriesIntegrator::maximum_temporal_order);

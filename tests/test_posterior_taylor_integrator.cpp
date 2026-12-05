@@ -150,7 +150,7 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.125_x);
         const UpperBoxType bound{{-1, 1}};
         const PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
-        const ValidatedStepIntegratorInterface& common = solver;
+        const IntegratorInterface& common = solver;
         const auto first = symbolic_flow_step(common, field, initial, start, h, parameters, bound);
         const auto second = symbolic_flow_step(common, field, first.evolve_model(), first.final_time(), h, parameters, bound);
         ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);

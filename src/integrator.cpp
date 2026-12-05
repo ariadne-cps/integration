@@ -109,8 +109,17 @@ IncompleteFlowException::IncompleteFlowException(const IncompleteFlowException& 
       _computed_model(new FlowStepModelType(other.computed_model())) {
 }
 
+IntegratorBase::IntegratorBase()
+    : IntegratorBase(ThresholdSweeper<FloatDP>(dp, 1e-10)) {}
+
 IntegratorBase::IntegratorBase(Sweeper<FloatDP> s)
     : _function_factory(make_taylor_function_patch_factory(s)) {}
+
+IntegratorBase::IntegratorBase(const ValidatedFunctionPatchFactory& factory)
+    : _function_factory(factory) {}
+
+SingleFlowIntegratorBase::SingleFlowIntegratorBase(Sweeper<FloatDP> s)
+    : IntegratorBase(s) {}
 
 Void IntegratorBase::set_function_factory(const ValidatedFunctionPatchFactory& factory) {
     this->_function_factory = factory;
@@ -121,7 +130,7 @@ const ValidatedFunctionPatchFactory&
     return this->_function_factory;
 }
 
-BoundedIntegratorBase::BoundedIntegratorBase(Sweeper<FloatDP> sweeper, LipschitzTolerance lipschitz) : IntegratorBase(sweeper), _bounder_ptr(new EulerBounder(lipschitz)) {
+BoundedIntegratorBase::BoundedIntegratorBase(Sweeper<FloatDP> sweeper, LipschitzTolerance lipschitz) : SingleFlowIntegratorBase(sweeper), _bounder_ptr(new EulerBounder(lipschitz)) {
     ARIADNE_PRECONDITION(lipschitz > 0.0_x)
 }
 
@@ -150,13 +159,13 @@ Pair<StepSizeType, UpperBoxType>
 }
 
 FlowStepModelType
-    IntegratorBase::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx) const {
+    SingleFlowIntegratorBase::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx) const {
     StepSizeType hsug = 1.0_dy;
     return this->flow_step(vf, dx, suggest(hsug));
 }
 
 FlowStepModelType
-    IntegratorBase::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx, const Suggestion<StepSizeType>& hsug) const {
+    SingleFlowIntegratorBase::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx, const Suggestion<StepSizeType>& hsug) const {
     StepSizeType h = static_cast<const StepSizeType&>(hsug);
     StepSizeType hprev = h * 1.5_dy;
     for (;;) {
@@ -172,7 +181,7 @@ FlowStepModelType
 }
 
 FlowStepModelType
-    IntegratorBase::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx, const StepSizeType& h) const {
+    SingleFlowIntegratorBase::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx, const StepSizeType& h) const {
     // The Picard implementation works on the centred auxiliary time domain
     // [-h,+h] and only restricts the returned model to [0,h] at the end.
     // Hence its a-priori state bound must enclose both the forward and backward
@@ -194,7 +203,7 @@ FlowStepModelType
                                   << " flow_range=" << phi.range());
         if (reduction_count >= 32u) {
             std::stringstream msg;
-            msg << "IntegratorBase::flow_step(vf,dx,h): flow range did not fit the "
+            msg << "SingleFlowIntegratorBase::flow_step(vf,dx,h): flow range did not fit the "
                 << "fixed bounding box after " << reduction_count
                 << " step halvings; bx=" << bx << ", last_range=" << phi.range();
             throw IncompleteFlowException(msg.str(), phi);
@@ -349,7 +358,7 @@ GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator(StepMaximumError err,
     : GradedTaylorPicardIntegrator(err, order, step_sweep_threshold = 0.0) {}
 
 GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator(StepMaximumError err, Order order, StepSweepThreshold threshold)
-    : IntegratorBase(GradedThresholdSweeper<FloatDP>(
+    : SingleFlowIntegratorBase(GradedThresholdSweeper<FloatDP>(
           DoublePrecision(), order, FloatDP(cast_exact(threshold.value()), DoublePrecision()))),
       _step_maximum_error(cast_exact(err.value())),
       _sweeper(GradedThresholdSweeper<FloatDP>(

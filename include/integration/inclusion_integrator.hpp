@@ -37,7 +37,7 @@
 #include "function/function_model.hpp"
 #include "function/function_patch.hpp"
 #include "function/symbolic_function.hpp"
-#include "integration/integrator_interface.hpp"
+#include "integration/integrator.hpp"
 #include "logging/logging.hpp"
 #include "utility/typedefs.hpp"
 
@@ -331,10 +331,10 @@ class InclusionIntegratorInterface;
 
 /** @brief Factory for differential-inclusion integration strategies. */
 class InclusionIntegratorFactory {
-    SharedPointer<IntegratorInterface> _integrator;
+    SharedPointer<SingleFlowIntegratorBase> _integrator;
 
   public:
-    InclusionIntegratorFactory(const IntegratorInterface& integrator);
+    InclusionIntegratorFactory(const SingleFlowIntegratorBase& integrator);
     /** @brief Perform the integration operation. */
     InclusionIntegrator create(const EffectiveVectorMultivariateFunction& f, const BoxDomainType& inputs, const InputApproximation& approximation) const;
     InclusionIntegratorFactory* clone() const;
@@ -447,9 +447,9 @@ class InclusionIntegratorImpl : public InclusionIntegratorInterface {
   protected:
     const EffectiveVectorMultivariateFunction& _f;
     const BoxDomainType& _inputs;
-    SharedPointer<IntegratorInterface> _integrator;
+    SharedPointer<SingleFlowIntegratorBase> _integrator;
     SharedPointer<ApproximationErrorProcessorInterface<A>> _processor;
-    InclusionIntegratorImpl(const EffectiveVectorMultivariateFunction& f, const BoxDomainType& inputs, const SharedPointer<IntegratorInterface>& integrator) : _f(f), _inputs(inputs), _integrator(integrator), _processor(ApproximationErrorProcessorFactory<A>().create(f, inputs)), _num_params_per_input(const_num_params_per_input<A>()) {}
+    InclusionIntegratorImpl(const EffectiveVectorMultivariateFunction& f, const BoxDomainType& inputs, const SharedPointer<SingleFlowIntegratorBase>& integrator) : _f(f), _inputs(inputs), _integrator(integrator), _processor(ApproximationErrorProcessorFactory<A>().create(f, inputs)), _num_params_per_input(const_num_params_per_input<A>()) {}
 
   private:
     const Nat _num_params_per_input;

@@ -328,7 +328,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const UpperBoxType bound{{-1, 1}};
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-8), SpacialOrder(4u),
             TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
-        const ValidatedStepIntegratorInterface& common_solver = solver;
+        const IntegratorInterface& common_solver = solver;
         const auto first = symbolic_flow_step(common_solver, field, initial, start, h, parameters, bound);
         const auto second = symbolic_flow_step(common_solver, field, first.evolve_model(),
                                                first.final_time(), h, parameters, bound);

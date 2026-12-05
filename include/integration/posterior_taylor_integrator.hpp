@@ -61,7 +61,7 @@ namespace Ariadne {
 //! model inclusion algorithm. Symbolic remainder propagation (Section
 //! III of the paper) is independently available through the common step
 //! interface.
-class PosteriorTaylorIntegrator final : public IntegratorInterface {
+class PosteriorTaylorIntegrator final : public IntegratorBase {
   public:
     //! \brief Fixed spatial and temporal orders; initial temporal range 1..9.
     explicit PosteriorTaylorIntegrator(

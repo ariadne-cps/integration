@@ -326,7 +326,7 @@ struct Result {
 //! All local and composition costs, including failed attempts, are timed.
 //! Mass checks and progress output are outside these stage timers.
 template<class State>
-Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
+Result run_trajectory(const IntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, const Options& options,
         State& current, const std::string& diagnostic) {
     Result result;
@@ -431,7 +431,7 @@ Result run_trajectory(const ValidatedStepIntegratorInterface& solver,
 }
 
 template<class State>
-void measure(const ValidatedStepIntegratorInterface& solver,
+void measure(const IntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, unsigned instance,
         const std::string& method, const std::string& policy, const State& initial,
         const Options& options, const Bench::Runner& runner,
@@ -518,7 +518,7 @@ void measure(const ValidatedStepIntegratorInterface& solver,
         scientific(mass.upper_raw().get_d()),scientific(mass_width.get_d()),verified?"yes":"no"});
 }
 
-void compare(const ValidatedStepIntegratorInterface& solver,
+void compare(const IntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field, unsigned instance,
         const std::string& method, const Options& options, const Bench::Runner& runner,
         Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
@@ -662,10 +662,10 @@ int main(int argc, const char* argv[]) {
         }));
         if (!command_line.acquire(argc,argv)) { return 0; }
         const GradedTaylorSeriesIntegrator series{StepMaximumError(tolerance_value)};
-        const FlowStepIntegratorAdapter adapter(series);
+        const IntegratorInterface& adapter = series;
         const GradedTaylorPicardIntegrator picard{StepMaximumError(tolerance_value),
             Order(static_cast<DegreeType>(options.picard_order))};
-        const FlowStepIntegratorAdapter picard_adapter(picard);
+        const IntegratorInterface& picard_adapter = picard;
         const PosteriorTaylorIntegrator posterior{StepMaximumError(tolerance_value)};
         const ExponentialSeriesIntegrator graded{StepMaximumError(tolerance_value),
             SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,

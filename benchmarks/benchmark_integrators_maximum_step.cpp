@@ -59,7 +59,7 @@ struct MaximumStepResult {
 };
 
 FlowStepModelType run_integrator_step(
-    const IntegratorInterface& integrator,
+    const SingleFlowIntegratorBase& integrator,
     const BenchmarkCase& benchmark_case,
     const StepSizeType& step) {
     Logger::instance().increase_level(3);

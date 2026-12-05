@@ -130,7 +130,7 @@ PiecewiseApproximation *PiecewiseApproximation::clone() const { return new Piece
 
 bool InputApproximation::is_reach_rigorous() const { return this->_ptr->is_reach_rigorous(); }
 
-InclusionIntegratorFactory::InclusionIntegratorFactory(const IntegratorInterface &integrator) : _integrator(integrator.clone()) {}
+InclusionIntegratorFactory::InclusionIntegratorFactory(const SingleFlowIntegratorBase &integrator) : _integrator(integrator.clone()) {}
 
 InclusionIntegratorFactory *InclusionIntegratorFactory::clone() const { return new InclusionIntegratorFactory(*this); }
 

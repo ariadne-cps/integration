@@ -203,7 +203,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
             PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
             integrator.set_preconditioning(mode);
-            const IntegratorInterface& erased = integrator;
+            const SingleFlowIntegratorBase& erased = integrator;
             for (Nat kind: {0u, 1u, 2u}) {
                 const bool timed = kind != 0u, parameterised = kind != 1u;
                 const SizeType arguments = 1u + (timed ? 1u : 0u) + (parameterised ? 1u : 0u);
@@ -340,7 +340,6 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
         const auto c = EffectiveScalarMultivariateFunction::coordinates(3u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[1u] + c[2u]});
-        FlowStepIntegratorAdapter adapter(integrator);
         const ExactBoxType initial({
             {0, 0.125_x}
         }),
@@ -351,12 +350,12 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.0625_x), origin(2u);
         const auto request = ValidatedIntegrationRequest(field, initial, origin, h, parameters, bound);
         const auto first = integrator.step(request);
-        const auto adapted = adapter.step(request);
+        const auto adapted = static_cast<const IntegratorInterface&>(integrator).step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), adapted.time_step());
         // Compare the exact dyadic bounds, not the uncertain interval values.
         ARIADNE_TESTING_PROVE(cast_exact_box(first.reach()) == cast_exact_box(adapted.reach()));
         ARIADNE_TESTING_PROVE(cast_exact_box(first.evolve()) == cast_exact_box(adapted.evolve()));
-        const auto second = adapter.step(ValidatedIntegrationRequest(field, first, h, bound));
+        const auto second = integrator.step(ValidatedIntegrationRequest(field, first, h, bound));
         ARIADNE_TESTING_EXPECT_EQUAL(second.constant_parameter_domain(), parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), origin + h);
         ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), origin + 2 * h);

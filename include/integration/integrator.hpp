@@ -45,7 +45,7 @@
 #include "function/taylor_function.decl.hpp"
 #include "geometry/declarations.hpp"
 #include "integration/bounder.hpp"
-#include "integration/integrator_interface.hpp"
+#include "integration/integrator_base.hpp"
 #include "logging/logging.hpp"
 #include "numeric/declarations.hpp"
 #include "numeric/dyadic.hpp"
@@ -140,18 +140,16 @@ class FlowModelType : public List<ValidatedVectorMultivariateFunctionPatch> {
     friend OutputStream& operator<<(OutputStream& os, const FlowModelType& flwm);
 };
 
-/** @brief Type representing integrator base in integration algorithms. */
-class IntegratorBase
-    : public IntegratorInterface {
+/** @brief Base for algorithms that certify one ordinary flow patch. */
+class SingleFlowIntegratorBase
+    : public IntegratorBase {
   protected:
     //! \brief Construct with a sweeper for the function factory
-    IntegratorBase(Sweeper<FloatDP> sweeper);
+    SingleFlowIntegratorBase(Sweeper<FloatDP> sweeper);
 
   public:
-    //! \brief The class which constructs functions for representing the flow.
-    const ValidatedFunctionPatchFactory& function_factory() const;
-    //! \brief Set the class which constructs functions for representing the flow.
-    Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
+    SingleFlowIntegratorBase* clone() const override = 0;
+    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
@@ -180,12 +178,10 @@ class IntegratorBase
                   const ExactBoxType& parameter_domain,
                   const UpperBoxType& bounding_box) const = 0;
 
-  private:
-    ValidatedFunctionPatchFactory _function_factory;
 };
 
 /** @brief Type representing bounded integrator base in integration algorithms. */
-class BoundedIntegratorBase : public IntegratorBase {
+class BoundedIntegratorBase : public SingleFlowIntegratorBase {
   protected:
     /** @brief Construct the integration object. */
     BoundedIntegratorBase(Sweeper<FloatDP> sweeper, LipschitzTolerance lipschitz_tolerance);
@@ -224,7 +220,7 @@ class BoundedIntegratorBase : public IntegratorBase {
                   const ExactBoxType& state_domain,
                   const Suggestion<StepSizeType>& suggested_time_step) const override;
 
-    using IntegratorBase::flow_step;
+    using SingleFlowIntegratorBase::flow_step;
 
   private:
     BounderPointer _bounder_ptr;
@@ -275,7 +271,7 @@ class TaylorPicardIntegrator
                   const ExactBoxType& parameter_domain,
                   const UpperBoxType& bounding_box) const;
 
-    using IntegratorBase::flow_step;
+    using SingleFlowIntegratorBase::flow_step;
 
   private:
     FlowStepModelType
@@ -288,7 +284,7 @@ class TaylorPicardIntegrator
 
 //! \ingroup DifferentialEquationSubModule
 class GradedTaylorPicardIntegrator
-    : public IntegratorBase {
+    : public SingleFlowIntegratorBase {
     ExactDouble _step_maximum_error;
     GradedThresholdSweeper<FloatDP> _sweeper;
     ExactDouble _error_refinement_minimum_improvement_percentage;
@@ -334,7 +330,7 @@ class GradedTaylorPicardIntegrator
                   const ExactBoxType& parameter_domain,
                   const UpperBoxType& bounding_box) const;
 
-    using IntegratorBase::flow_step;
+    using SingleFlowIntegratorBase::flow_step;
 
   private:
     FlowStepModelType

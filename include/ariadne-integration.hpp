@@ -36,6 +36,7 @@
 #include "integration/posterior_taylor_integrator.hpp"
 #include "integration/inclusion_integrator.hpp"
 #include "integration/integrator.hpp"
+#include "integration/integrator_base.hpp"
 #include "integration/integrator_interface.hpp"
 #include "integration/runge_kutta_integrator.hpp"
 // Public numerical step API shared by equation and inclusion solvers.

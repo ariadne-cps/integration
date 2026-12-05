@@ -145,19 +145,17 @@ class ValidatedInputFieldBoxAdapterDP : public ValidatedBoxMultifunctionInterfac
  *  The optional structured step retains parameter correlations for downstream
  *  evolution and reconditioning. flow_step() exposes the common box result.
  */
-class SelectedParametricMultifunctionIntegrator : public IntegratorInterface,
+class SelectedParametricMultifunctionIntegrator : public IntegratorBase,
                                                   public MultifunctionIntegratorInterface {
     InclusionIntegratorFactory _factory;
-    ValidatedFunctionPatchFactory _function_factory;
     InputApproximation _reach_approximation;
     InputApproximation _evolve_approximation;
 
   public:
-    SelectedParametricMultifunctionIntegrator(const IntegratorBase& integrator,
+    SelectedParametricMultifunctionIntegrator(const SingleFlowIntegratorBase& integrator,
                                               const InputApproximation& reach_approximation,
                                               const InputApproximation& evolve_approximation);
 
-    using IntegratorInterface::flow_step;
     //! \brief Common integration preserving all certified reach and endpoint maps.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     SelectedParametricMultifunctionIntegrator* clone() const override;
