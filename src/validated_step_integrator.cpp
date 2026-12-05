@@ -360,19 +360,21 @@ MultiflowStepIntegratorAdapter* MultiflowStepIntegratorAdapter::clone() const {
     return new MultiflowStepIntegratorAdapter(std::move(owned));
 }
 
-Void MultiflowStepIntegratorAdapter::_write(OutputStream& os) const {
+OutputStream& MultiflowStepIntegratorAdapter::_write(OutputStream& os) const {
     os << "MultiflowStepIntegratorAdapter";
     if (const auto* common = dynamic_cast<const IntegratorInterface*>(&_integrator)) {
         os << "(" << *common << ")";
     }
+    return os;
 }
 
 FirstOrderMultifunctionIntegrator* FirstOrderMultifunctionIntegrator::clone() const {
     return new FirstOrderMultifunctionIntegrator(*this);
 }
 
-Void FirstOrderMultifunctionIntegrator::_write(OutputStream& os) const {
+OutputStream& FirstOrderMultifunctionIntegrator::_write(OutputStream& os) const {
     os << "FirstOrderMultifunctionIntegrator";
+    return os;
 }
 
 
@@ -381,9 +383,10 @@ SelectedParametricMultifunctionIntegrator* SelectedParametricMultifunctionIntegr
     return new SelectedParametricMultifunctionIntegrator(*this);
 }
 
-Void SelectedParametricMultifunctionIntegrator::_write(OutputStream& os) const {
+OutputStream& SelectedParametricMultifunctionIntegrator::_write(OutputStream& os) const {
     os << "SelectedParametricMultifunctionIntegrator(reach_index=" << reach_index()
        << ", evolve_index=" << evolve_index() << ")";
+    return os;
 }
 
 

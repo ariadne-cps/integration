@@ -518,7 +518,7 @@ ExponentialSeriesIntegrator* ExponentialSeriesIntegrator::clone() const {
     return new ExponentialSeriesIntegrator(*this);
 }
 
-Void ExponentialSeriesIntegrator::_write(OutputStream& os) const {
+OutputStream& ExponentialSeriesIntegrator::_write(OutputStream& os) const {
     os << "ExponentialSeriesIntegrator(tolerance=" << _tolerance.value()
        << ", spatial_degree=" << static_cast<unsigned>(_spatial_degree.value())
        << ", slab_degree=" << static_cast<unsigned>(_slab_degree.value())
@@ -531,6 +531,7 @@ Void ExponentialSeriesIntegrator::_write(OutputStream& os) const {
        << ", defect_order=" << _defect_order
        << ", compress_output=" << (_compress_output ? "true" : "false")
        << ")";
+    return os;
 }
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(

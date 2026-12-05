@@ -99,7 +99,7 @@ class IntegratorInterface {
     virtual const ValidatedFunctionPatchFactory& function_factory() const = 0;
 
     //! \brief Write to an output stream.
-    virtual Void _write(OutputStream& os) const = 0;
+    virtual OutputStream& _write(OutputStream& os) const = 0;
 
     //! \brief Write to an output stream.
     friend OutputStream& operator<<(OutputStream& os, const IntegratorInterface& integrator);

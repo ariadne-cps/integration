@@ -240,7 +240,7 @@ class FirstOrderMultifunctionIntegrator : public IntegratorBase,
     //! \brief Common validated box-only integration.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     FirstOrderMultifunctionIntegrator* clone() const override;
-    Void _write(OutputStream& os) const override;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,
                                              const ExactBoxType& initial,

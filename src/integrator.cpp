@@ -344,7 +344,7 @@ FlowStepModelType
     return restriction(phi, dom);
 }
 
-Void TaylorPicardIntegrator::_write(OutputStream& os) const {
+OutputStream& TaylorPicardIntegrator::_write(OutputStream& os) const {
     os << "TaylorPicardIntegrator"
        << ", function_factory = " << this->function_factory()
        << ", step_maximum_error = " << this->step_maximum_error()
@@ -352,6 +352,7 @@ Void TaylorPicardIntegrator::_write(OutputStream& os) const {
        << ", minimum_temporal_order = " << this->minimum_temporal_order()
        << ", maximum_temporal_order = " << this->maximum_temporal_order()
        << " )";
+    return os;
 }
 
 GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator(StepMaximumError err, Order order)
@@ -498,12 +499,13 @@ FlowStepModelType
     return restriction(phi, dom);
 }
 
-Void GradedTaylorPicardIntegrator::_write(OutputStream& os) const {
+OutputStream& GradedTaylorPicardIntegrator::_write(OutputStream& os) const {
     os << "GradedTaylorPicardIntegrator"
        << "(step_maximum_error = " << this->step_maximum_error()
        << ", function_factory = " << this->function_factory()
        << ", order = " << this->order()
        << " )";
+    return os;
 }
 
 } // namespace Ariadne
@@ -1670,7 +1672,7 @@ FlowStepModelType
     return tphi;
 }
 
-Void TaylorSeriesIntegrator::_write(OutputStream& os) const {
+OutputStream& TaylorSeriesIntegrator::_write(OutputStream& os) const {
     os << "TaylorSeriesIntegrator"
        << "( function_factory = " << this->function_factory();
     if (this->has_step_maximum_error()) {
@@ -1679,6 +1681,7 @@ Void TaylorSeriesIntegrator::_write(OutputStream& os) const {
     os << ", sweeper = " << this->sweeper()
        << ", order = " << this->order()
        << " )";
+    return os;
 }
 
 namespace {
@@ -1734,13 +1737,14 @@ FlowStepModelType
     }
 }
 
-Void TaylorSeriesBounderIntegrator::_write(OutputStream& os) const {
+OutputStream& TaylorSeriesBounderIntegrator::_write(OutputStream& os) const {
     os << "TaylorSeriesBounderIntegrator"
        << "( function_factory = " << this->function_factory()
        << ", step_maximum_error = " << this->_step_maximum_error
        << ", sweeper = " << this->sweeper()
        << ", order = " << this->order()
        << " )";
+    return os;
 }
 
 FlowStepModelType
@@ -1772,7 +1776,7 @@ FlowStepModelType
     return tphi;
 }
 
-Void GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
+OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
     os << "GradedTaylorSeriesIntegrator"
        << "( function_factory = " << this->function_factory()
        << ", step_maximum_error = " << this->step_maximum_error()
@@ -1782,6 +1786,7 @@ Void GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", maximum_temporal_order = " << this->maximum_temporal_order()
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
        << " )";
+    return os;
 }
 
 PreconditionedGradedTaylorSeriesIntegrator::PreconditionedGradedTaylorSeriesIntegrator(
@@ -1793,7 +1798,7 @@ PreconditionedGradedTaylorSeriesIntegrator::PreconditionedGradedTaylorSeriesInte
           MinimumSpacialOrder(5), MinimumTemporalOrder(5),
           MaximumSpacialOrder(5), MaximumTemporalOrder(5)) {}
 
-Void PreconditionedGradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
+OutputStream& PreconditionedGradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
     os << "PreconditionedGradedTaylorSeriesIntegrator"
        << "( function_factory = " << this->function_factory()
        << ", step_maximum_error = " << this->step_maximum_error()
@@ -1805,6 +1810,7 @@ Void PreconditionedGradedTaylorSeriesIntegrator::_write(OutputStream& os) const 
        << ", preconditioning = "
        << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
        << " )";
+    return os;
 }
 
 namespace {
@@ -2855,12 +2861,13 @@ FlowStepModelType
                                             this->spacial_order(), this->temporal_order());
 }
 
-Void AffineIntegrator::_write(OutputStream& os) const {
+OutputStream& AffineIntegrator::_write(OutputStream& os) const {
     os << "AffineIntegrator"
        << "( function_factory = " << this->function_factory()
        << ", spacial_order = " << this->spacial_order()
        << ", temporal_order = " << this->temporal_order()
        << " )";
+    return os;
 }
 
 } // namespace Ariadne

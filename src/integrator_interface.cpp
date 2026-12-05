@@ -21,8 +21,7 @@ FlowTimeStepException::FlowTimeStepException(const StringType& what) : std::runt
 const FlowStepModelType& IncompleteFlowException::computed_model() const { return *this->_computed_model; }
 
 OutputStream& operator<<(OutputStream& os, const IntegratorInterface& integrator) {
-    integrator._write(os);
-    return os;
+    return integrator._write(os);
 }
 
 } // namespace Ariadne

@@ -159,7 +159,7 @@ class SelectedParametricMultifunctionIntegrator : public IntegratorBase,
     //! \brief Common integration preserving all certified reach and endpoint maps.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     SelectedParametricMultifunctionIntegrator* clone() const override;
-    Void _write(OutputStream& os) const override;
+    OutputStream& _write(OutputStream& os) const override;
 
     Nat reach_index() const;
     Nat evolve_index() const;
