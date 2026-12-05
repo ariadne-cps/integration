@@ -201,3 +201,43 @@ The change addresses a plausible dispatch limitation, not yet
 a measured CVDP speedup. Compare local and compose times,
 accepted steps, widths and remainders before adopting further
 changes. No Integration algorithm or benchmark changes here.
+
+## 2026-12-05 — Retained-degree workspace benchmark result
+
+Integration 2cdc8fe, Function b408c62. Same CVDP baseline
+configuration, one measured sample, profile off.
+
+| Metric | Original cutoff (bb86c0f) | Retained-degree workspace (b408c62) |
+|---|---:|---:|
+| Local (s) | 15.043223747 | .359560131 |
+| Compose (s) | 5.760786669 | 5.613564083 |
+| Total (s) | 20.804010416 | 5.973124214 |
+| Steps / patches | 26 / 26 | 26 / 26 |
+| Extra retries | 0 | 0 |
+| Max local error | 4.5213983263e-8 | 4.9036387317e-8 |
+| Endpoint remainder | 1.6393788921e-6 | 1.7594819280e-6 |
+| Max width | .52544263558 | .52544287578 |
+
+Same horizon and printed step checkpoints, including final exact
+clock closing step 1.9081958236e-17. Both meet local tolerance.
+Local speedup 41.84x, total speedup 3.48x. Local reduction
+97.61%, total reduction 71.29%. The larger tail charge is
+consistent with conservative early truncation; remainder rises
+7.33%, max local error 8.45%. No independent actual-error oracle.
+Single samples, no estimate of timing variability.
+
+The workspace extension is retained. The result strongly supports
+the prior dispatch hypothesis, without measuring actual dispatch
+counts. Global composition is now 93.98% of total. Local cost
+.35956 s is close to preconditioned series .31703 s, but global
+compose cost is 8.42x its .66700 s. Overall exponential remains
+6.07x slower than the preconditioned reference. Even eliminating
+local cost entirely would leave a large gap.
+
+Next investigate global continuation: actual operand degrees,
+term counts, sweeper policies, and costs of reach versus endpoint
+composition. The latter must preserve the independent endpoint.
+Do not reduce polynomial orders or change the error policy
+silently. A profile-on repeat can confirm the new local distribution,
+but global composition is the priority. Keep ROBE25 regression
+checks and the separate ROBE25 reference construction opportunity.

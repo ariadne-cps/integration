@@ -660,3 +660,31 @@ acceptance. Picard validation and transient behavior remain a separate
 investigation. Next milestone: exponential reference construction
 and graded forcing, followed by reassessment of the remaining defect
 cost. Evolution remains unchanged.
+
+## 2026-12-05 — ROBE25 regression check after retained-degree workspace extension
+
+Integration 2cdc8fe, Function b408c62. Same ROBE25-3 interval
+configuration as the early-cutoff-on baseline: T=1/8, cap 1/32,
+tolerance 1e-10, history growth 4, graded-only residual degree 3,
+three measured samples, profile off.
+
+| Defect degree | Local mean (s) | Compose mean (s) | Combined mean (s) | Combined min (s) | Combined max (s) | Combined MAD (s) |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 | 1.452008391 | .326520842 | 1.778529232 | 1.771662994 | 1.787978289 | .004283420 |
+| 14 | 3.080854582 | .307177789 | 3.388032371 | 3.384279999 | 3.391819833 | .003717282 |
+
+Compared with the experimental cutoff-on baseline
+(1.756017777/3.347333331 s), combined time increases
+1.28%/1.22%; local increases 1.43%/1.25%, composition
+.65%/.87%. This is a small observed cross-session timing
+difference, not an isolated causal measurement of the rank change.
+The historical timing baseline predates the permanent cleanup.
+Degree 5: 175 steps, 285 patches, max width 4.1639339476e-9,
+mass width 6.2426896985e-9. Degree 14: 139 steps, 270 patches,
+max width 8.0657707180e-9, mass width 1.2125694449e-8.
+Both reach T, zero outer extra retries, verification yes.
+Printed endpoint widths and work counts unchanged.
+
+The CVDP repeat demonstrates a substantial benefit of the extension;
+retain it despite the small ROBE25 cross-session timing difference.
+No numerical changes in this entry.
