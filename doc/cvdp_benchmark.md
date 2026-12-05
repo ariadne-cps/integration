@@ -628,3 +628,26 @@ Composition dominates the combined time; the single profiled
 combined sample is slower than d57a592 despite faster local
 integration. Next fuse the reference recurrence. Test status
 for 8f4cd29 not independently checked.
+
+
+## 2026-12-05 — Fused reference recurrence measurements
+
+Integration 7bec667, Function b408c62, Release, same CVDP
+settings. Three profile-off samples: local .165070681 s,
+compose .575439957 s, combined .740510638 s,
+combined min/max .737915498/.745683623, MAD .000017294.
+26 steps/patches, zero extra retries, maximum local error
+5.0389210807e-8, final remainder 1.7663148809e-6,
+max width .52544288591. Local/combined reductions versus
+8f4cd29: 7.10%/1.65%. One profiled sample:
+local/compose/combined .162439667/.573701501/.736141168 s.
+26 accepted and 6 rejected attempts, 32 accepted slabs.
+Reference .041192418 s, direct sections .009890751 s,
+phi .003471625 s, temporal assembly .009020500 s,
+recurrence .010435085 s (weights .000329871, fused product
+.010037675; 288 calls each). Defect .052673040 s, graded
+forcing .051663837 s. Recurrence speedup 2.40x versus 8f4cd29.
+Historical original local speedup 2.08x with profiling caveat.
+Composition accounts for 77.7% of the profile-off combined
+time. Next fuse direct section block action. Benchmark
+execution succeeded; CI status not independently checked.

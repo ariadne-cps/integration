@@ -892,3 +892,28 @@ analytic reference tests. No changes to dependencies or Function.
 Compare reference coefficient recurrence inclusive time against
 8f4cd29, not the old individual product or forcing stages.
 No local compilation, CI or apply-format.
+
+
+## 2026-12-05 — Fuse direct reference section assembly
+
+The 7bec667 fused recurrence benchmark reduces the inclusive recurrence
+from .197721291/.025069585 s to .057695418/.010435085 s on
+ROBE25-3/CVDP (3.43x/2.40x). Local profile-off times are
+.749737485/.165070681 s; enclosure quality and acceptance counts are
+essentially unchanged. The reference is no longer the dominant local
+stage. Complete the reference optimization by applying the same
+block-action kernel to polynomial_at. With s=t/h, use the interval
+blocks [phi_0(tL), t*phi_1(tL), t*s*phi_2(tL), ...] acting on the
+identity and original forcing coefficient patches. Compute the scalar
+factors by the existing validated recurrence; fold scaling into the
+matrix entries before the coefficient action. The component accessor
+avoids materializing a concatenated patch. Preserve the exact zero-time
+return, independent sections, phi construction, normalized spatial
+domain, tail certificate and recurrence. This removes intermediate
+Taylor products, scalings and additions in polynomial_at. All existing
+analytic section, stiff forcing, nonrepresentable-time and block
+action tests remain unchanged. The reference section profile remains
+inclusive of MatrixPhi; compare it with .060006714/.009890751 s
+from 7bec667. No dependency changes, local compilation, CI or
+apply-format. After verifying this final reference experiment, turn
+to global error propagation rather than further local micro-optimization.
