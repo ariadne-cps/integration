@@ -29,7 +29,9 @@ class TestValidatedSteps(unittest.TestCase):
         initial = exact_box([(0.0, 0.125)])
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         h = Dyadic("0.03125")
-        request = ValidatedIntegrationRequest(field, initial, h, bound)
+        origin = Dyadic(2)
+        request = ValidatedIntegrationRequest(field, initial, h, bound, initial_time=origin)
+        self.assertFalse(request.has_explicit_time())
         solvers = (TaylorSeriesIntegrator(1e-6, 8),
                    ExponentialSeriesIntegrator(tolerance=1e-6),
                    PosteriorTaylorIntegrator(tolerance=1e-6))
@@ -37,6 +39,9 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertIsInstance(solver, IntegratorInterface)
             result = solver.step(request)
             self.assertEqual(result.time_step(), h)
+            self.assertEqual(result.initial_time(), origin)
+            self.assertEqual(result.final_time(), origin + h)
+            self.assertFalse(result.has_explicit_time())
             self.assertTrue(result.has_evolve_model())
             self.assertTrue(result.has_reach_models())
             self.assert_encloses(result.evolve(), 0.03125, 0.15625)

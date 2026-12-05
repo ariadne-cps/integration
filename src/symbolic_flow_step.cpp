@@ -212,17 +212,6 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
                                         const ValidatedVectorMultivariateFunction& field,
                                         const SymbolicTaylorState& previous,
-                                        const Suggestion<StepSizeType>& maximum_step,
-                                        const StepSizeType& initial_time) {
-    const FlowStepIntegratorAdapter adapter(integrator);
-    const auto local = adapter.step(ValidatedIntegrationRequest(
-        field, symbolic_flow_domain(previous), maximum_step, initial_time));
-    return compose_symbolic_flow_step(local, previous);
-}
-
-SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
                                         const StepSizeType& time_step,
                                         const UpperBoxType& bounding_box,
                                         const StepSizeType& initial_time) {
@@ -230,30 +219,12 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
     if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
         throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
     }
-    const auto flow = integrator.flow_step(field, domain, time_step, bounding_box);
-    const auto local = validated_integration_step(
-        flow, Interval<StepSizeType>(StepSizeType(0u), time_step), initial_time);
+    const auto local = integrator.step(ValidatedIntegrationRequest(
+        field, domain, time_step, bounding_box, initial_time));
     return compose_symbolic_flow_step(local, previous);
 }
 
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const StepSizeType& initial_time,
-                                        const StepSizeType& time_step,
-                                        const ExactBoxType& constant_parameters,
-                                        const UpperBoxType& bounding_box) {
-    const auto domain = symbolic_flow_domain(previous);
-    if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
-        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
-    }
-    const FlowStepIntegratorAdapter adapter(integrator);
-    const auto local = adapter.step(ValidatedIntegrationRequest(
-        field, domain, initial_time, time_step, constant_parameters, bounding_box));
-    return compose_symbolic_flow_step(local, previous);
-}
-
-SymbolicTaylorFlowStep symbolic_flow_step(const ValidatedStepIntegratorInterface& integrator,
                                         const ValidatedVectorMultivariateFunction& field,
                                         const SymbolicTaylorState& previous,
                                         const Suggestion<StepSizeType>& maximum_step,
@@ -263,7 +234,7 @@ SymbolicTaylorFlowStep symbolic_flow_step(const ValidatedStepIntegratorInterface
     return compose_symbolic_flow_step(local, previous);
 }
 
-SymbolicTaylorFlowStep symbolic_flow_step(const ValidatedStepIntegratorInterface& integrator,
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
                                         const ValidatedVectorMultivariateFunction& field,
                                         const SymbolicTaylorState& previous,
                                         const StepSizeType& initial_time,

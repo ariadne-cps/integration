@@ -87,10 +87,14 @@ class ValidatedIntegrationRequest {
                                 const ValidatedIntegrationStep& previous,
                                 const Suggestion<StepSizeType>& maximum_step);
 
+    /** @brief Prescribed autonomous equation step with an optional absolute start.
+     *  The start is metadata, not an additional argument of the field.
+     */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ExactBoxType& initial,
                                 const StepSizeType& time_step,
-                                const UpperBoxType& bounding_box);
+                                const UpperBoxType& bounding_box,
+                                const StepSizeType& initial_time = StepSizeType(0u));
 
     ValidatedIntegrationRequest(std::reference_wrapper<const ValidatedBoxMultifunctionInterface> field,
                                 const ExactBoxType& initial,
