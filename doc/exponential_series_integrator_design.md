@@ -823,3 +823,32 @@ issue is separate; do not modify Function or its gitlink in this
 Integration correction. The measurements of e2b6839 were obtained
 before the graded cutoff was correctly selected and must be repeated
 once the regressions pass. No local build or apply-format.
+
+
+## 2026-12-05 — Reuse the coefficient matrix kernel in direct reference sections
+
+The user reports all tests green at d57a592, including the two graded
+matrix regressions. Repeated benchmarks with the correct scalar sweep
+policy confirm the performance improvement; see ROBE25 and CVDP journals.
+The previous local times before the cutoff correction were .942259441/
+.193172318 s; the corrected ones are .923089992/.186755347 s. Endpoint
+quality and accepted/rejected counts are unchanged at printed precision.
+Compared with bd3d0c6, the corrected defect linear product is 7.99x/
+11.24x faster (single profiled runs). Retain the explicit cutoff kernel.
+
+The direct-section profile still includes .093913710/.016567377 s,
+of which .029874576/.003713417 s is matrix phi evaluation. Reuse the
+same validated coefficient matrix kernel in polynomial_at for the
+initial state and each phi-forcing contribution. This is safe with
+the actual trivial scalar sweepers installed by exponential_polynomial_step,
+even when the vector zero element still has its original properties.
+Retain the factor recurrence, separate scaling and addition, exact time
+sections, independently computed endpoint, and the same matrix phi
+functions. No additional arithmetic kernel, change to forcing recurrence,
+affine-only path, truncation policy or global continuation. Existing
+singular, stiff, parametric and nonrepresentable-time analytic reference
+tests exercise this operation; retain them unchanged. Repeat the four
+standard measurements with the same options. Direct section includes
+MatrixPhi; the inclusive times must not be added together. The Function
+zero-element property synchronization issue remains a separate task.
+No local compilation, CI, dependency changes or apply-format.

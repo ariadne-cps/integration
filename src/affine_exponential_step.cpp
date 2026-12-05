@@ -280,9 +280,10 @@ AffineFlowPatch polynomial_at(const Matrix<FloatDPBounds>& linear,
     const FloatDPBounds t(elapsed, dp);
     const FloatDPBounds fraction = t / FloatDPBounds(duration, dp);
     FloatDPBounds factor = t;
-    auto result = functions[0u] * identity;
+    auto result = IntegrationDetail::coefficient_matrix_product(functions[0u], identity);
     for (SizeType j = 0u; j != forcing.size(); ++j) {
-        result = result + factor * (functions[j + 1u] * forcing[j]);
+        const auto contribution = IntegrationDetail::coefficient_matrix_product(functions[j + 1u], forcing[j]);
+        result = result + factor * contribution;
         factor *= fraction;
     }
     return result;
