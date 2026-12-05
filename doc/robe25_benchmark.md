@@ -1089,3 +1089,32 @@ where continuation dominates. For algorithmic improvement,
 separate local reference/defect/correction failure reasons
 and investigate cancellation before independent truncation
 of the defect contributions. No algorithm or default change.
+
+
+## 2026-12-05 — Intermediate defect orders
+
+Same d8bfaa3 ROBE25-3 interval settings, graded residual order 3,
+three profile-off samples per case. Both completed T=1/8,
+zero extra retries, verified yes.
+
+| Defect order | Steps | Patches | Mean local (s) | Mean compose (s) | Mean combined (s) | Max width | Mass width |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 6 | 152 | 268 | .757679471 | .019421281 | .777100752 | 6.3123955368e-9 | 9.4719680988e-9 |
+| 7 | 124 | 292 | .880493682 | .021211167 | .901704849 | 9.9101401529e-9 | 1.4923414171e-8 |
+
+Combined min/max/MAD: order 6 .768531874/.793791469/.000447038 s;
+order 7 .898022918/.906803503/.002265207 s. Both minimum steps
+1.5258789062e-5, maximum 1.953125e-3; mean steps
+8.2236842105e-4 and 1.0080645161e-3 respectively.
+
+Order 6 has the lowest observed mean combined time in the order
+sweep, but only 2.31% below the six-sample 3/5 mean, and .30%
+below the earlier three-sample 3/5 mean; timing ranges overlap.
+Relative to 3/5, steps decrease 14.61%, patches decrease 5.63%,
+and mass width increases 57.99%. Order 7 has the same number
+of steps as order 8 but more reference patches. Keep 3/5 as
+the working accuracy/cost reference; order 6 is an alternative
+if the wider enclosure is acceptable. No robust speedup from
+raising defect degree has been established. The next structural
+experiment should examine cancellation before independent
+truncation in f(Y)-L*Y-p. No algorithm or default change.
