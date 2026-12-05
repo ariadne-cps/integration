@@ -59,3 +59,49 @@ Use --max-step for a dyadic fraction if overriding the default cap,
 --max-steps to bound accepted steps, and --progress 1 for checkpoints.
 The step limit does not bound work within a single native attempt.
 Record measurements here; no measurements yet.
+
+
+## 2026-12-05 — First interval-policy comparison
+
+Integration 8ab79c8, Function bb86c0f, user-run log at 08:18 UTC.
+DP, b=1, mu=2, full initial box, T=1/8, cap 0.02 rounded down,
+tolerance 1e-7, history growth 4, one measured sample per method,
+profiling off, exponential graded residual order 3, graded-only,
+defect order 5.
+
+| Method | Local (s) | Compose (s) | Total (s) | Steps | Max local error | Endpoint remainder | Max width |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| graded-series | 2.377805206 | .489818708 | 2.867623914 | 21 | 9.9842447429e-8 | 1.7536257018e-6 | .52544282831 |
+| preconditioned-series | .317031165 | .666998500 | .984029665 | 29 | 2.3422988344e-8 | 2.6357399848e-7 | .52543985792 |
+| exponential-graded-3 | 15.043223747 | 5.760786669 | 20.804010416 | 26 | 4.5213983263e-8 | 1.6393788921e-6 | .52544263558 |
+
+All reach T, one patch per step, zero outer common-tolerance retries.
+Min/mean/max h: series .003125/.0059523809524/.0075;
+preconditioned .00375/.0043103448276/.005625;
+exponential 1.9081958236e-17/.0048076923077/.005.
+The exponential minimum is the last exact-clock closing step,
+not evidence of an unstable adaptive reduction. Its first 25
+steps have duration approximately .005.
+
+Preconditioned series is 2.91x faster overall and 7.50x faster
+locally than conventional series, with a 6.65x smaller final uniform
+remainder. Exponential is 21.14x slower than preconditioned and
+7.25x slower than conventional series; its final remainder is
+6.22x larger than preconditioned. Average total cost per accepted
+step (including failed attempts and closing step) is 136.55,
+33.93, 800.15 ms respectively. The exponential composition cost
+alone exceeds both other methods' total costs. The endpoint widths
+are dominated by initial uncertainty and do not measure numerical
+error. Single-sample timings are provisional, and smaller remainder
+does not by itself prove a smaller actual error.
+
+Use preconditioned and conventional series as references. Before
+changing the exponential algorithm, run the same short CVDP case
+with exponential profiling on to attribute local cost. Investigate
+composition cost and polynomial term counts separately from the
+local reference/forcing bottleneck already identified on ROBE25.
+Do not infer the cause of the CVDP cost from dimensionality alone.
+A short run with an exact dyadic cap (e.g. 1/64) can avoid the
+non-dyadic ARCH cap's tiny closing step but is a different setting;
+keep this baseline intact. No need yet to extend to T=7 or introduce
+safety checks. No algorithm changes in this entry.
