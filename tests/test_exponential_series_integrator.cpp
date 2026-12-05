@@ -237,6 +237,30 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).error().raw(), FloatDP(0.0625_x, dp));
     }
 
+    //! \brief Apply one block matrix to scalar models from distinct vector patches.
+    void test_coefficient_matrix_block_action() {
+        const ExactBoxType domain{{-1, 1}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto identity = P::identity(domain, sweeper);
+        auto state = X(2u, dp)*identity;
+        state.model(0u).set_error(P::ErrorType(FloatDP(0.125_x, dp)));
+        auto forcing = P::constant(domain, Vector<X>(1u, X(4u, dp)), sweeper);
+        forcing.model(0u).set_error(P::ErrorType(FloatDP(0.0625_x, dp)));
+        Matrix<X> weights(1u, 2u, X(0u, dp));
+        weights[0u][0u] = X(-0.5_x, dp);
+        weights[0u][1u] = X(0.25_x, dp);
+        const auto result = IntegrationDetail::coefficient_matrix_product(weights, domain, 2u,
+            [&](SizeType j) -> const ValidatedTaylorModelDP& {
+                return j == 0u ? state.model(0u) : forcing.model(0u);
+            });
+        const auto& model = result.model(0u);
+        ARIADNE_TESTING_EXPECT_EQUAL((model[{1}]), FloatDP(-1, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((model[{0}]), FloatDP(1u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(model.error().raw(), FloatDP(0.078125_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(state.model(0u).error().raw(), FloatDP(0.125_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(forcing.model(0u).error().raw(), FloatDP(0.0625_x, dp));
+    }
+
     //! \brief Direct normalized basis transform with exact cancellation and input errors.
     void test_normalized_temporal_polynomial() {
         using M = ValidatedTaylorModelDP;
@@ -334,9 +358,8 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().size(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceSection).calls, 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrence).calls, 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceLinearProduct).calls, 5u);
-        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceForcing).calls, 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceScaling).calls, 5u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceWeights).calls, 5u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceProduct).calls, 5u);
         ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceTemporalAssembly).calls, 1u);
         // y=x0*(1+t+t^2/h)=1/4 at x0=1/8, t=h=1/2.
         const auto value = evaluate_scalar(step.evolve_model(), X(0.125_x, dp));
@@ -1075,6 +1098,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_interval_tail);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_block_action);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_high_degree);

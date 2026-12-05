@@ -900,3 +900,26 @@ Graded forcing .251629794 s. Defect matrix product speedup
 7.99x versus bd3d0c6. Historical original local reduction 36.89%,
 subject to cross-session variability. Next reuse the coefficient
 matrix kernel in direct polynomial reference sections.
+
+
+## 2026-12-05 — Direct reference section matrix action measurements
+
+Integration 8f4cd29, Function b408c62, Release, same ROBE25-3
+settings. Three profile-off samples: local .889382055 s,
+compose .019821233 s, combined .909203288 s,
+combined min/max .904173081/.919115200, MAD .000148501.
+175 steps, 285 patches, no outer retries, verified,
+mass width 6.2456324557e-9, maximum width 4.1645024651e-9.
+Compared with d57a592, local/combined decrease 3.65%/3.58%;
+mass width increases about .0464%. One profiled sample:
+local/compose/combined .904113248/.020321370/.924434618 s.
+175 accepted and 39 rejected attempts, 353 accepted and 139
+rejected slabs. Reference .339162075 s, direct sections
+.061263712 s (706 calls), phi .030439963 s, temporal assembly
+.035359547 s, recurrence .197721291 s (linear product
+.037454677, forcing .106800318, scaling .052787591).
+Defect .246091058 s, linear product .019873749 s; graded
+forcing .252275175 s. Section time falls 34.77% versus d57a592.
+Next fuse the entire spatial coefficient recurrence, including
+forcing derivative weights and final division. The benchmark
+runs succeeded; test status for 8f4cd29 not independently checked.

@@ -852,3 +852,43 @@ standard measurements with the same options. Direct section includes
 MatrixPhi; the inclusive times must not be added together. The Function
 zero-element property synchronization issue remains a separate task.
 No local compilation, CI, dependency changes or apply-format.
+
+
+## 2026-12-05 — Fuse the reference coefficient recurrence
+
+The 8f4cd29 direct-section experiment reduces inclusive section time
+34.77%/37.14% on ROBE25-3/CVDP, local profile-off time 3.65%/4.86%.
+Counts are unchanged; small enclosure differences are documented in
+the benchmark journals. The recurrence still costs .197721291/
+.025069585 s, largely forcing evaluation and scalar division.
+The next experiment eliminates repeated polynomial Horner operations
+in forcing_derivative and the separate scaling of each Taylor model.
+
+Let a=left/h, b=dt/h, w_k=b^k/k!, and r_j be the original
+divided-power coefficients. In the native spatial chart,
+
+C_(k+1) = ((dt*L)/(k+1))*C_k
+          + sum_(j>=k) (dt*w_k*a^(j-k)/((k+1)*(j-k)!))*r_j.
+
+Build one interval block matrix with the linear block and diagonal
+forcing blocks; scalar weights are computed using validated interval
+arithmetic. Use the already validated coefficient matrix kernel
+over a scalar-component accessor, without concatenating/copying input
+Taylor models. The single-patch overload delegates to the same core.
+Both inputs and forcing share the same exact domain, established by
+exponential_polynomial_step. The core retains checks of the actual
+scalar sweep policies and checks each input argument dimension.
+For k beyond the forcing degree, only the linear block remains.
+The derivative weight update is the same as before. Preserve the
+independent reference sections, tail certificate, time basis,
+defect and correction. The exact recurrence is unchanged; different
+rounding bounds may change step acceptance. Replace the three
+obsolete recurrence substages by weights and fused product; update
+the profile-count regression to match the actual operations, keeping
+the one-slab analytic endpoint assertion intact. Add a block-action
+test with distinct input patches and independent dyadic remainder
+expectation. Retain the graded and interval matrix tests and all
+analytic reference tests. No changes to dependencies or Function.
+Compare reference coefficient recurrence inclusive time against
+8f4cd29, not the old individual product or forcing stages.
+No local compilation, CI or apply-format.

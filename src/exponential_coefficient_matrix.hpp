@@ -20,8 +20,9 @@
 
 namespace Ariadne::IntegrationDetail {
 
-//! \brief Apply an interval matrix directly to the coefficients of a native Taylor patch.
-//! \pre All scalar expansions are sorted and use the same trivial or graded sweeper.
+//! \brief Apply an interval matrix to scalar Taylor models on a common normalized domain.
+//! \pre The accessor supplies columns scalar models on domain, with sorted
+//! expansions and the same trivial or graded sweeper.
 //! \details Merge the spatial indices across the input components once.
 //! At each monomial apply the same matrix to the vector of point coefficients.
 //! Batch nearest and upward rounding across all dot products. The interval
@@ -38,21 +39,21 @@ namespace Ariadne::IntegrationDetail {
 //! monomials. The retained coefficients use the usual validated centres.
 //! A trivial sweeper keeps the full expansion. Preserve the input policy.
 //! This is private to the exponential integration kernels.
+template<class ComponentAccessor>
 inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_product(
-    const Matrix<FloatDPBounds>& matrix,
-    const ValidatedVectorMultivariateTaylorFunctionModelDP& patch) {
+    const Matrix<FloatDPBounds>& matrix, const ExactBoxType& domain,
+    SizeType columns, const ComponentAccessor& component_at) {
     using M = ValidatedTaylorModelDP;
     using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    const SizeType columns = patch.result_size();
     const SizeType rows = matrix.row_size();
-    const SizeType as = patch.argument_size();
+    const SizeType as = domain.dimension();
     if (columns == 0u || rows == 0u || matrix.column_size() != columns) {
         throw std::invalid_argument("Incompatible exponential reference matrix product");
     }
     // Read the actual scalar policy. VectorScaledFunctionPatch::set_properties
     // updates the components, but properties() reads the vector's zero element,
     // which can still carry the original policy.
-    const auto sweeper = patch.model(0u).sweeper();
+    const auto sweeper = component_at(0u).sweeper();
     const auto* graded = dynamic_cast<const GradedSweeper<FloatDP>*>(sweeper.raw_const_pointer());
     if (graded == nullptr &&
         dynamic_cast<const TrivialSweeper<FloatDP>*>(sweeper.raw_const_pointer()) == nullptr) {
@@ -88,7 +89,10 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     input_errors.reserve(columns);
     SizeType largest_expansion = 0u;
     for (SizeType j = 0u; j != columns; ++j) {
-        const auto& component = patch.model(j);
+        const auto& component = component_at(j);
+        if (component.argument_size() != as) {
+            throw std::invalid_argument("Incompatible exponential coefficient matrix argument dimension");
+        }
         const auto component_sweeper = component.sweeper();
         if (graded != nullptr) {
             const auto* component_graded =
@@ -223,7 +227,7 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
         }
     }
 
-    P result(rows, patch.domain(), sweeper);
+    P result(rows, domain, sweeper);
     for (SizeType i = 0u; i != rows; ++i) {
         if (!is_finite(errors[i])) {
             throw std::overflow_error("Nonfinite exponential reference matrix remainder");
@@ -240,6 +244,14 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
         result.model(i) = std::move(component);
     }
     return result;
+}
+
+//! \brief Apply the coefficient matrix action to one native vector patch.
+inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_product(
+    const Matrix<FloatDPBounds>& matrix,
+    const ValidatedVectorMultivariateTaylorFunctionModelDP& patch) {
+    return coefficient_matrix_product(matrix, patch.domain(), patch.result_size(),
+        [&](SizeType j) -> const ValidatedTaylorModelDP& { return patch.model(j); });
 }
 
 } // namespace Ariadne::IntegrationDetail

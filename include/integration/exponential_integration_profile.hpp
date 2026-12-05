@@ -64,9 +64,8 @@ enum class ExponentialProfileStage : std::size_t {
     ReferenceTemporalAssembly,
     ReferenceSection,
     ReferenceRecurrence,
-    ReferenceRecurrenceLinearProduct,
-    ReferenceRecurrenceForcing,
-    ReferenceRecurrenceScaling,
+    ReferenceRecurrenceWeights,
+    ReferenceRecurrenceProduct,
     Count
 };
 
