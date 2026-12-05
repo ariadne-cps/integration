@@ -353,8 +353,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto first = integrator.step(request);
         const auto adapted = adapter.step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), adapted.time_step());
-        ARIADNE_TESTING_PROVE(first.reach() == adapted.reach());
-        ARIADNE_TESTING_PROVE(first.evolve() == adapted.evolve());
+        // Compare the exact dyadic bounds, not the uncertain interval values.
+        ARIADNE_TESTING_PROVE(cast_exact_box(first.reach()) == cast_exact_box(adapted.reach()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(first.evolve()) == cast_exact_box(adapted.evolve()));
         const auto second = adapter.step(ValidatedIntegrationRequest(field, first, h, bound));
         ARIADNE_TESTING_EXPECT_EQUAL(second.constant_parameter_domain(), parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), origin + h);
