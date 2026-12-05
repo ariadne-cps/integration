@@ -945,3 +945,58 @@ Recurrence speedup 3.43x versus 8f4cd29. Historical original
 local speedup 1.95x; cross-session variability applies.
 Next fuse the direct section block action. Benchmark execution
 succeeded; CI status not independently checked.
+
+
+## 2026-12-05 — Geometric affine generator budget sweep, ROBE25-3
+
+User-supplied Release results, same numerical settings as the previous
+ROBE25-3 optimization campaign: DP, T=1/8, cap 1/32, tolerance
+1e-10, exponential-graded-3, graded-only, defect order 5, compression
+on, history growth 4, profile off, three samples per case. Current
+dependency chain Geometry 5887ace, Function 9d3bc75; numerical
+Integration revision inferred from the preceding propagation, not
+printed by the executable. All seven cases reached the horizon,
+175 steps, 285 patches, zero extra retries, verified yes.
+
+| Policy | Retained | Mean local (s) | Mean compose (s) | Mean combined (s) | Max width | Mass width |
+|---|---:|---:|---:|---:|---:|---:|
+| interval | — | .767232376 | .020772524 | .788004900 | 4.1645478593e-9 | 6.2458385131e-9 |
+| symbolic/32 | 32 | .751702014 | .074549888 | .826251902 | 4.1573790938e-9 | 6.2366013465e-9 |
+| symbolic/64 | 64 | .771074334 | .117413360 | .888487693 | 4.1568436054e-9 | 6.2359836184e-9 |
+| symbolic/128 | 128 | .784683862 | .200237778 | .984921640 | 4.1567840281e-9 | 6.2358912478e-9 |
+| symbolic/256 | 256 | .758909157 | .342697194 | 1.101606350 | 4.1567488340e-9 | 6.2358423980e-9 |
+| symbolic/512 | 512 | .760387197 | .604976286 | 1.365363483 | 4.1567175674e-9 | 6.2358068709e-9 |
+| symbolic/4096 | 1420 | .768725942 | .919940333 | 1.688666275 | 4.1567175674e-9 | 6.2358068709e-9 |
+
+| Policy | Combined min (s) | Combined max (s) | Combined MAD (s) |
+|---|---:|---:|---:|
+| interval | .779524247 | .795295909 | .006101364 |
+| symbolic/32 | .809391503 | .841334083 | .013303962 |
+| symbolic/64 | .881977166 | .895673706 | .005835042 |
+| symbolic/128 | .967271544 | 1.011514872 | .008706961 |
+| symbolic/256 | 1.098287618 | 1.107413972 | .000829843 |
+| symbolic/512 | 1.361825586 | 1.370508744 | .001930534 |
+| symbolic/4096 | 1.685867159 | 1.693194167 | .001070340 |
+
+Combined overheads relative to interval: 4.85%, 12.75%, 24.99%,
+39.80%, 73.27%, 114.30%. Full-budget mass width improvement
+only .1606%, maximum coordinate width improvement .1880%.
+Budget 32 recovers 92.08% of the observed full-budget mass width
+improvement; 512 and 4096 agree at printed precision. The large
+cap is not saturated at the endpoint. Thus increasing the budget
+is not a promising remedy at this horizon. Composition costs
+44.29x the interval cost at budget 4096; local stage times
+remain similar. All configurations already satisfy the mass
+width criterion by a wide margin. These are endpoint enclosure
+widths, not actual errors or independent trajectory validation.
+Contrast with CVDP where the symbolic improvement is materially
+larger, but the problems, metrics and horizons differ.
+
+Possible explanation: local componentwise certificates and
+nonlinear/interval remainder contributions may dominate here.
+This has not been measured. Test longer ROBE25-3 horizons with
+interval and a small symbolic budget (32, optionally 128)
+before deciding whether symbolic continuation is worthwhile
+for the full problem. Inspect mass-direction support versus
+coordinatewise support and local versus propagated errors
+if the weak benefit persists. No algorithm or default change.
