@@ -559,3 +559,104 @@ regressions before enabling the optimization permanently; keep
 temporary selector/profiling until the broader review is complete.
 Exponential-specific reference construction/forcing remains the next
 performance milestone. No new numerical change in this entry.
+
+
+## 2026-12-05 — ROBE25-3 extended comparison (partial)
+
+Same numerical sources as b6c13e3 / Function 432684e. DP, tolerance
+1e-10, T=1/8, interval, cap 1/32, history growth 4, Picard order 8.
+Profiling off. Three samples except Picard on (one sample, progress
+enabled and accepted-step limit 10000).
+
+| Method | Early cutoff | Samples | Local mean (s) | Compose mean (s) | Total mean (s) | Steps | Max width | Mass width |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| graded-series | off | 3 | 1.196592365 | .090141917 | 1.286734282 | 992 | 9.9167361295e-8 | 1.0153198382e-7 |
+| graded-series | on | 3 | 1.161302417 | .086964040 | 1.248266456 | 992 | 9.9167361295e-8 | 1.0153198382e-7 |
+| graded-picard-8 | off | 3 | 93.754285080 | 4.455323821 | 98.209608901 | 5740 | 3.6537439740e-12 | 3.8479219810e-12 |
+| graded-picard-8 | on | 1 | 40.101036739 | 4.053084845 | 44.154121584 | 4889 | 3.1132874057e-12 | 3.2956970486e-12 |
+
+All completed with one patch per step, zero extra retries and verified
+mass-width criterion. The controlled comparison is limited by the
+unequal sample counts; no profile-on ROBE25-3 Picard comparison yet.
+Picard total speedup 2.22x, steps down 14.8%, total time per accepted
+step down 47.2% (17.11 to 9.03 ms), mass width down 14.4%.
+Unlike ROBE25-1, the final width improves with early cutoff.
+Series unchanged printed quality; timing difference is small.
+
+Picard ON progress: step 1 T=3.8147e-6 (proposal .03125);
+step 512 T=.000434007, h=1.43512e-7; step 2048 T=.000660485;
+step 4096 T=.00261716, local 27.0237 s, compose 3.40394 s;
+step 4889 reaches .125. 83.8% of steps cover the first 2.09% of
+the time horizon. The reported minimum duration 1.2083454388e-20
+is the final step (progress explicitly shows h=proposed=1.20835e-20),
+consistent with rounding the cap down to DP while maintaining an
+exact dyadic clock. Do not interpret that minimum as a pathological
+reduction or as evidence of unsoundness. OFF minimum 4.6057416507e-21
+has no progress trace to establish its location. The meaningful
+issue is the expensive initial transient, not the closing step.
+No conclusion about which native rejection condition caused
+the initial reductions; zero extra retries excludes only the
+benchmark's outer common-tolerance retry loop.
+
+The author's stated Picard design is candidate construction without
+an initial validated enclosure, followed by posterior Picard
+validation and refinement. Absence of an initial certified bounding
+box is therefore not in itself a soundness defect. The current
+implementation uses the errors from the candidate-building iterations
+as the validation radii and checks componentwise error refinement.
+Review whether the polynomial part is identical across the validation
+iteration even under rounding and threshold sweeping; otherwise use
+a validated bound on the polynomial difference plus the new radius
+for a sufficient self-inclusion test. Distinguish such a test from a
+mere reduction of radii. An explicitly inflated validation radius
+could be explored separately before reducing h, without weakening
+the inclusion test. Neither changed step counts nor mass widths
+establish unsoundness or prove it absent. Fixed-domain fixed-step
+diagnostics and independent analytic trajectory tests are appropriate
+for a separate Picard investigation.
+
+Finish the extended experiment with a single sample ON/OFF for
+Posterior Taylor on ROBE25-3 with progress, then decide whether more
+profiling is useful. Do not require repeating the expensive Picard
+trajectory merely for precision of timing estimates. Preserve the
+general exact arithmetic tests and correctness review before permanent
+adoption. Exponential-specific reference construction/forcing remains
+the next performance milestone. No numerical changes in this entry.
+
+## 2026-12-05 — Complete extended comparison and adopt permanent cutoff
+
+ROBE25-3 posterior Taylor, same numerical revisions, T=1/8,
+interval, cap 1/32, tolerance 1e-10, history growth 4, spatial and
+temporal orders 6/6, one profile-off sample per setting:
+
+| Early cutoff | Local (s) | Compose (s) | Total (s) | Steps | Patches | Extra retries | Max width | Mass width |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| off | 16.826334295 | .933675271 | 17.760009566 | 537 | 537 | 0 | 1.0314555321e-9 | 1.5318510904e-9 |
+| on | 9.672124338 | .928626368 | 10.600750706 | 537 | 537 | 0 | 1.0314555321e-9 | 1.5318510904e-9 |
+
+Both runs reached the horizon, passed the benchmark width criterion,
+and printed identical checkpoint times, durations and endpoint bounds.
+Total speedup 1.675x; local reduction 42.5%, total reduction 40.3%.
+Single samples do not establish variability. Printed equality is not
+a bitwise comparison or an independent enclosure proof.
+
+The extended campaign supports adopting certified early truncation:
+ROBE25-1/3 speedups 1.01/1.03 for graded series, 7.91/2.22 for
+graded Picard (different step schedules), and 1.62/1.68 for posterior
+Taylor; ROBE25-3 exponential speedups 1.98/1.36 for defect orders 5/14.
+Function 616fb0f makes the eligible dense validated DP cached-product
+cutoff permanent, retains independent exact arithmetic tests, extends
+them to multivariate, graded-threshold and affine sweeper cases,
+and removes the experimental profiling infrastructure. Pin its
+formatted successor bb86c0f.
+
+Remove the ROBE25 temporary early-truncation CLI, multiplication
+profile scopes, counters, reports and related parameters. Retain all
+integrator selections, trajectory/quality reporting, and the
+exponential-specific --profile 0/1 option. Historical benchmark
+commands with --early-truncation apply only to experimental revisions.
+No changes to local integration, continuation, tolerance or step
+acceptance. Picard validation and transient behavior remain a separate
+investigation. Next milestone: exponential reference construction
+and graded forcing, followed by reassessment of the remaining defect
+cost. Evolution remains unchanged.
