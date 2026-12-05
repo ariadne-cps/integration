@@ -132,6 +132,7 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::Semigroup: return "semigroup convolution";
         case ExponentialProfileStage::Correction: return "correction and patch assembly";
         case ExponentialProfileStage::OutputCompression: return "certified output compression";
+        case ExponentialProfileStage::ReferenceTemporalAssembly: return "reference temporal assembly";
         case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
         case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
         case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";
