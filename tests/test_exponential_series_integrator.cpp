@@ -144,6 +144,33 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(result.error().raw() < FloatDP(Dyadic(1, 45u), dp));
     }
 
+    //! \brief Count the new reference stages on a single exact polynomial slab.
+    void test_reference_profile() {
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto identity = P::identity(domain, sweeper);
+        const Matrix<X> linear(1u, 1u, X(0u, dp));
+        const std::vector<P> forcing{identity, X(2u, dp)*identity};
+        const StepSizeType duration(0.5_x);
+        ExponentialIntegrationProfile collection;
+        const auto step = [&]() {
+            const ScopedExponentialIntegrationProfile scope(&collection);
+            return exponential_polynomial_step(linear, forcing, duration,
+                StepMaximumError(1e-8), TemporalOrder(4u), 16u);
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceSection).calls, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrence).calls, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceLinearProduct).calls, 5u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceForcing).calls, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceRecurrenceScaling).calls, 5u);
+        ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceTemporalAssembly).calls, 1u);
+        // y=x0*(1+t+t^2/h)=1/4 at x0=1/8, t=h=1/2.
+        const auto value = evaluate_scalar(step.evolve_model(), X(0.125_x, dp));
+        ARIADNE_TESTING_PROVE(value.lower_raw() <= FloatDP(0.25_x, dp));
+        ARIADNE_TESTING_PROVE(value.upper_raw() >= FloatDP(0.25_x, dp));
+    }
+
     //! \brief Divided-power forcing with a singular L and exact dyadic references.
     void test_polynomial_forcing() {
         const ExactBoxType domain{{-0.125_x, 0.125_x}};
@@ -874,6 +901,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_high_degree);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_profile);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_polynomial_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_stiff_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonrepresentable_slab_midpoints);

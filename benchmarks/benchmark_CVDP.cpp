@@ -132,6 +132,11 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::Correction: return "correction and patch assembly";
         case ExponentialProfileStage::OutputCompression: return "certified output compression";
         case ExponentialProfileStage::ReferenceTemporalAssembly: return "reference temporal assembly";
+        case ExponentialProfileStage::ReferenceSection: return "reference direct section";
+        case ExponentialProfileStage::ReferenceRecurrence: return "reference coefficient recurrence";
+        case ExponentialProfileStage::ReferenceRecurrenceLinearProduct: return "reference recurrence linear product";
+        case ExponentialProfileStage::ReferenceRecurrenceForcing: return "reference recurrence forcing";
+        case ExponentialProfileStage::ReferenceRecurrenceScaling: return "reference recurrence scaling";
         case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
         case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
         case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";
