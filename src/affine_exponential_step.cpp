@@ -289,19 +289,6 @@ AffineFlowPatch polynomial_at(const Matrix<FloatDPBounds>& linear,
     return result;
 }
 
-//! \brief Evaluate a derivative of the divided-power forcing polynomial.
-//! \details The derivative is with respect to the normalized time t/h.
-AffineFlowPatch forcing_derivative(const std::vector<AffineFlowPatch>& forcing,
-                                   SizeType derivative_index,
-                                   const FloatDPBounds& fraction) {
-    auto result = forcing.back();
-    for (SizeType j = forcing.size() - 1u; j > derivative_index; --j) {
-        result = forcing[j - 1u] +
-            (fraction / FloatDPBounds(static_cast<unsigned>(j - derivative_index), dp)) * result;
-    }
-    return result;
-}
-
 //! \brief Represent an exact polynomial-forced reference on one time slab.
 //! \details For u=(t-a)/d, C_k=y^(k)(a)*d^k/k!, and Q_k is the
 //! coefficient of u^k in r(x0,a+d*u). Then
@@ -331,21 +318,50 @@ std::optional<AffineFlowPatch> polynomial_slab(
     coefficients.push_back(polynomial_at(linear, identity, forcing, duration, left));
     {
         ExponentialProfileTimer recurrence(ExponentialProfileStage::ReferenceRecurrence);
+        const SizeType dimension = identity.result_size();
         FloatDPBounds derivative_weight(1u, dp);
         for (unsigned k = 0u; k <= slab_degree; ++k) {
-            auto next = [&]() {
-                ExponentialProfileTimer product_timing(ExponentialProfileStage::ReferenceRecurrenceLinearProduct);
-                return IntegrationDetail::coefficient_matrix_product(scaled, coefficients.back());
+            const SizeType forcing_count = k < forcing.size() ? forcing.size() - k : 0u;
+            const SizeType columns = dimension * (1u + forcing_count);
+            const auto weights = [&]() {
+                ExponentialProfileTimer weight_timing(ExponentialProfileStage::ReferenceRecurrenceWeights);
+                const FloatDPBounds divisor(k + 1u, dp);
+                Matrix<FloatDPBounds> result(dimension, columns, FloatDPBounds(0u, dp));
+                for (SizeType i = 0u; i != dimension; ++i) {
+                    for (SizeType j = 0u; j != dimension; ++j) {
+                        result[i][j] = scaled[i][j] / divisor;
+                    }
+                }
+                if (forcing_count != 0u) {
+                    // For r(s)=sum_j r_j*s^j/j!, its k-th derivative
+                    // at fraction is sum_(j>=k) r_j*fraction^(j-k)/(j-k)!.
+                    // Incorporate dt, fraction_step^k/k! and the final
+                    // division into the same validated matrix action.
+                    FloatDPBounds weight = (dt * derivative_weight) / divisor;
+                    for (SizeType j = 0u; j != forcing_count; ++j) {
+                        for (SizeType i = 0u; i != dimension; ++i) {
+                            result[i][(j + 1u)*dimension + i] = weight;
+                        }
+                        if (j + 1u != forcing_count) {
+                            weight *= fraction / FloatDPBounds(j + 1u, dp);
+                        }
+                    }
+                    derivative_weight *= fraction_step / divisor;
+                }
+                return result;
             }();
-            if (static_cast<SizeType>(k) < forcing.size()) {
-                ExponentialProfileTimer forcing_timing(ExponentialProfileStage::ReferenceRecurrenceForcing);
-                next = next + (dt * derivative_weight) * forcing_derivative(forcing, k, fraction);
-                derivative_weight *= fraction_step / FloatDPBounds(k + 1u, dp);
-            }
-            {
-                ExponentialProfileTimer scaling(ExponentialProfileStage::ReferenceRecurrenceScaling);
-                coefficients.push_back(next / FloatDPBounds(k + 1u, dp));
-            }
+            auto next = [&]() {
+                ExponentialProfileTimer product_timing(ExponentialProfileStage::ReferenceRecurrenceProduct);
+                return IntegrationDetail::coefficient_matrix_product(
+                    weights, identity.domain(), columns,
+                    [&](SizeType j) -> const ValidatedTaylorModelDP& {
+                        if (j < dimension) {
+                            return coefficients.back().model(j);
+                        }
+                        return forcing[k + j/dimension - 1u].model(j%dimension);
+                    });
+            }();
+            coefficients.push_back(std::move(next));
         }
     }
     const auto last_range = coefficients.back().range();

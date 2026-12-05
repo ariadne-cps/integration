@@ -604,3 +604,27 @@ Graded forcing .054746793 s. Defect matrix product speedup
 with the earlier profiled baseline caveat. Next reuse the
 coefficient matrix kernel in direct reference sections. Composition
 still dominates combined CVDP time.
+
+
+## 2026-12-05 — Direct reference section matrix action measurements
+
+Integration 8f4cd29, Function b408c62, Release, same CVDP
+settings. Three profile-off samples: local .177684250 s,
+compose .575241474 s, combined .752925724 s,
+combined min/max .751515293/.754856464, MAD .000890123.
+26 steps/patches, zero extra retries; maximum local error
+5.0389210821e-8, final remainder 1.7663148809e-6,
+max width .52544288591. Compared with d57a592 local/combined
+decrease 4.86%/1.39%; final remainder increases 5.15e-14.
+One profiled sample: local/compose/combined .183099286/
+.592437500/.775536786 s. 26 accepted and 6 rejected attempts,
+32 accepted slabs. Reference .056997667 s, direct sections
+.010414840 s (64 calls), phi .003617250 s, temporal assembly
+.009260584 s, recurrence .025069585 s (linear product
+.006218126, forcing .011152787, scaling .007645959).
+Defect .055007916 s, linear product .005465169 s,
+graded forcing .053337418 s. Section cost falls 37.14%.
+Composition dominates the combined time; the single profiled
+combined sample is slower than d57a592 despite faster local
+integration. Next fuse the reference recurrence. Test status
+for 8f4cd29 not independently checked.
