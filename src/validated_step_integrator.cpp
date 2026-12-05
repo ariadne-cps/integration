@@ -8,6 +8,12 @@
  *  @brief Validated numerical integration requests and solver bridges.
  */
 
+#include <algorithm>
+#include <chrono>
+#include <sstream>
+
+#include "function/taylor_function.hpp"
+#include "integration/flow_composition_profile.hpp"
 #include "integration/validated_step_integrator.hpp"
 
 namespace Ariadne {
@@ -211,6 +217,51 @@ ValidatedVectorMultivariateFunctionPatch ordinary_flow_arguments(
     return arguments;
 }
 
+//! \brief Time the actual production operation only when diagnostics are active.
+template<class Operation>
+auto measured_composition_operation(double* seconds, Operation operation) {
+    if (seconds == nullptr) {
+        return operation();
+    }
+    const auto start = std::chrono::steady_clock::now();
+    auto result = operation();
+    *seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return result;
+}
+
+//! \brief Inspect stored polynomials, never simplify or modify them.
+void observe_composition_shape(FlowCompositionProfile& profile, const char* role,
+                               const ValidatedVectorMultivariateFunctionPatch& patch) {
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto* native = dynamic_cast<const Native*>(patch.raw_pointer());
+    if (native == nullptr) {
+        ++profile.nonnative_patches;
+        return;
+    }
+    for (SizeType i = 0u; i != native->result_size(); ++i) {
+        const auto& model = native->model(i);
+        std::ostringstream sweeper;
+        sweeper << model.sweeper();
+        auto& shape = profile.shapes[{role, sweeper.str()}];
+        const auto arguments = static_cast<std::size_t>(model.argument_size());
+        const auto degree = static_cast<std::size_t>(model.degree());
+        const auto terms = static_cast<std::size_t>(model.number_of_terms());
+        if (shape.components == 0u) {
+            shape.minimum_arguments = arguments;
+            shape.minimum_degree = degree;
+            shape.minimum_terms = terms;
+        }
+        shape.minimum_arguments = std::min(shape.minimum_arguments, arguments);
+        shape.maximum_arguments = std::max(shape.maximum_arguments, arguments);
+        shape.minimum_degree = std::min(shape.minimum_degree, degree);
+        shape.maximum_degree = std::max(shape.maximum_degree, degree);
+        shape.minimum_terms = std::min(shape.minimum_terms, terms);
+        shape.maximum_terms = std::max(shape.maximum_terms, terms);
+        shape.total_terms += terms;
+        ++shape.components;
+    }
+}
+
 } // namespace
 
 ValidatedIntegrationStep compose_validated_flow_step(
@@ -237,6 +288,7 @@ ValidatedIntegrationStep compose_validated_flow_step(
     if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
         throw std::invalid_argument("Local endpoint has incompatible state or parameter coordinates");
     }
+    auto* profile = ScopedFlowCompositionProfile::current();
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
     for (const auto& model: local.reach_models()) {
@@ -244,15 +296,46 @@ ValidatedIntegrationStep compose_validated_flow_step(
             throw std::invalid_argument("Local reach has incompatible state, time or parameter coordinates");
         }
         const auto domain = model.domain();
-        const auto arguments = ordinary_flow_arguments(previous, parameters, domain[index], index);
-        const ValidatedVectorMultivariateFunctionPatch reach(compose(model, arguments));
-        const UpperBoxType box(reach.range());
+        const auto arguments = measured_composition_operation(
+            profile ? &profile->reach.arguments_seconds : nullptr, [&] {
+                return ordinary_flow_arguments(previous, parameters, domain[index], index);
+            });
+        const auto reach = measured_composition_operation(
+            profile ? &profile->reach.composition_seconds : nullptr, [&] {
+                return ValidatedVectorMultivariateFunctionPatch(compose(model, arguments));
+            });
+        const auto box = measured_composition_operation(
+            profile ? &profile->reach.range_seconds : nullptr, [&] {
+                return UpperBoxType(reach.range());
+            });
+        if (profile) {
+            ++profile->reach.calls;
+            observe_composition_shape(*profile, "reach outer", model);
+            observe_composition_shape(*profile, "reach inner", arguments);
+            observe_composition_shape(*profile, "reach result", reach);
+        }
         tube = tube.has_value() ? hull(tube.value(), box) : box;
         reaches.append(reach);
     }
-    const auto arguments = ordinary_flow_arguments(previous, parameters, std::nullopt, n);
-    const ValidatedVectorMultivariateFunctionPatch evolve(compose(endpoint, arguments));
-    return ValidatedIntegrationStep(local.time_step(), tube.value(), UpperBoxType(evolve.range()),
+    const auto arguments = measured_composition_operation(
+        profile ? &profile->endpoint.arguments_seconds : nullptr, [&] {
+            return ordinary_flow_arguments(previous, parameters, std::nullopt, n);
+        });
+    const auto evolve = measured_composition_operation(
+        profile ? &profile->endpoint.composition_seconds : nullptr, [&] {
+            return ValidatedVectorMultivariateFunctionPatch(compose(endpoint, arguments));
+        });
+    const auto endpoint_box = measured_composition_operation(
+        profile ? &profile->endpoint.range_seconds : nullptr, [&] {
+            return UpperBoxType(evolve.range());
+        });
+    if (profile) {
+        ++profile->endpoint.calls;
+        observe_composition_shape(*profile, "endpoint outer", endpoint);
+        observe_composition_shape(*profile, "endpoint inner", arguments);
+        observe_composition_shape(*profile, "endpoint result", evolve);
+    }
+    return ValidatedIntegrationStep(local.time_step(), tube.value(), endpoint_box,
         {}, std::move(reaches), evolve, local.initial_time(), previous.argument_size(),
         local.has_explicit_time(), parameters, local.reach_time_offset());
 }
