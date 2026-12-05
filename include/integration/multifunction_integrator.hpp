@@ -234,9 +234,16 @@ class TimedMultifunctionIntegratorInterface {
  *  The selection of uncertain coefficients is allowed to vary with time.
  *  No enclosure is returned when the strict continuation test fails.
  */
-class FirstOrderMultifunctionIntegrator : public MultifunctionIntegratorInterface,
+class FirstOrderMultifunctionIntegrator : public IntegratorInterface,
+                                          public MultifunctionIntegratorInterface,
                                           public TimedMultifunctionIntegratorInterface {
   public:
+    using IntegratorInterface::flow_step;
+    //! \brief Common validated box-only integration.
+    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
+    FirstOrderMultifunctionIntegrator* clone() const override;
+    Void _write(OutputStream& os) const override;
+
     virtual ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,
                                              const ExactBoxType& initial,
                                              const StepSizeType& time_step,

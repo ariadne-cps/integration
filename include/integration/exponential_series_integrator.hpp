@@ -94,7 +94,7 @@ enum class ExponentialGradedCandidatePolicy {
 //! Symbolic remainder propagation (Section III of the RTSS paper)
 //! is independent of the local solver; see compose_symbolic_flow_step().
 //! \see exponential_polynomial_step
-class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterface {
+class ExponentialSeriesIntegrator final : public IntegratorInterface {
   public:
     explicit ExponentialSeriesIntegrator(
         StepMaximumError tolerance = StepMaximumError(1e-8),
@@ -127,6 +127,11 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
 
     //! \brief Common step contract; adaptive autonomous requests retry smaller dyadic steps.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
+
+    //! \brief Copy the configured solver for polymorphic ownership.
+    ExponentialSeriesIntegrator* clone() const override;
+    //! \brief Write the numerical configuration.
+    Void _write(OutputStream& os) const override;
 
   private:
     //! \brief Shared single-valued solver with explicit-time metadata.

@@ -25,9 +25,12 @@
  *  @brief Exercise one polymorphic integration interface with distinct fields.
  */
 
+#include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "function/symbolic_function.hpp"
 // Compile the shared step contract through the public module entry point.
@@ -53,6 +56,12 @@ static_assert(not std::is_constructible_v<ValidatedIntegrationRequest,
                                           ValidatedTimedInputFieldBoxAdapterDP&&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>);
 static_assert(not std::is_constructible_v<ValidatedIntegrationRequest,
                                           ValidatedTimedInputFieldBoxAdapterDP&&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>);
+static_assert(std::is_same_v<IntegratorInterface, ValidatedStepIntegratorInterface>);
+static_assert(std::is_base_of_v<IntegratorInterface, TaylorSeriesIntegrator>);
+static_assert(std::is_base_of_v<IntegratorInterface, ExponentialSeriesIntegrator>);
+static_assert(std::is_base_of_v<IntegratorInterface, PosteriorTaylorIntegrator>);
+static_assert(std::is_base_of_v<IntegratorInterface, FirstOrderMultifunctionIntegrator>);
+static_assert(std::is_base_of_v<IntegratorInterface, SelectedParametricMultifunctionIntegrator>);
 static_assert(not std::is_constructible_v<FlowStepIntegratorAdapter, TaylorSeriesIntegrator&&>);
 static_assert(not std::is_constructible_v<MultiflowStepIntegratorAdapter, FirstOrderMultifunctionIntegrator&&>);
 static_assert(not std::is_constructible_v<StructuredInclusionStepIntegratorAdapter, SelectedParametricMultifunctionIntegrator&&>);
@@ -191,6 +200,22 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const ValidatedStepIntegratorInterface* const solvers[2] = {&flow_solver, &inclusion_solver};
         const auto ordinary_step = solvers[0]->step(function_request);
         const auto inclusion_step = solvers[1]->step(multifunction_request);
+        const IntegratorInterface& direct_taylor = taylor;
+        const IntegratorInterface& direct_box = low_order;
+        const auto native_ordinary = direct_taylor.step(function_request);
+        const auto native_box = direct_box.step(multifunction_request);
+        ARIADNE_TESTING_PROVE(cast_exact_box(native_ordinary.reach()) == cast_exact_box(ordinary_step.reach()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(native_ordinary.evolve()) == cast_exact_box(ordinary_step.evolve()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(native_box.reach()) == cast_exact_box(inclusion_step.reach()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(native_box.evolve()) == cast_exact_box(inclusion_step.evolve()));
+        const auto clone_box_adapter = []() {
+            const FirstOrderMultifunctionIntegrator backend;
+            const MultiflowStepIntegratorAdapter adapter(backend);
+            return std::unique_ptr<IntegratorInterface>(adapter.clone());
+        }();
+        const auto cloned_box = clone_box_adapter->step(multifunction_request);
+        ARIADNE_TESTING_PROVE(not cloned_box.has_evolve_model());
+        ARIADNE_TESTING_PROVE(cast_exact_box(cloned_box.evolve()) == cast_exact_box(inclusion_step.evolve()));
 
         ARIADNE_TESTING_EXPECT_EQUAL(ordinary_step.time_step(), h);
         ARIADNE_TESTING_EXPECT_EQUAL(inclusion_step.time_step(), h);
@@ -221,6 +246,49 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                       solvers[1]->step(function_request));
     }
 
+    //! \brief All equation solvers use the common type, including owned clones.
+    Void test_native_equation_solvers_and_clone() {
+        const ValidatedVectorMultivariateFunction field = {
+            ValidatedScalarMultivariateFunction::constant(1u, 1)};
+        const ExactBoxType initial{{0.0_x, 0.125_x}};
+        const UpperBoxType bound{{-1.0_x, 1.0_x}};
+        const StepSizeType h(0.03125_x);
+        const ValidatedIntegrationRequest request(field, initial, h, bound);
+        // Clone before the configured solvers leave scope, then exercise the
+        // clones after their destruction (including the borrowing adapter).
+        std::vector<std::unique_ptr<IntegratorInterface>> solvers;
+        {
+            const TaylorSeriesIntegrator taylor(step_maximum_error = 1e-6, order = 8);
+            const ExponentialSeriesIntegrator exponential(StepMaximumError(1e-6));
+            const PosteriorTaylorIntegrator posterior(StepMaximumError(1e-6));
+            const FlowStepIntegratorAdapter bridge(taylor);
+            for (const IntegratorInterface* solver:
+                 {static_cast<const IntegratorInterface*>(&taylor),
+                  static_cast<const IntegratorInterface*>(&exponential),
+                  static_cast<const IntegratorInterface*>(&posterior),
+                  static_cast<const IntegratorInterface*>(&bridge)}) {
+                solvers.emplace_back(solver->clone());
+                const auto direct = solver->step(request);
+                const auto copy = solvers.back()->step(request);
+                ARIADNE_TESTING_PROVE(cast_exact_box(direct.reach()) == cast_exact_box(copy.reach()));
+                ARIADNE_TESTING_PROVE(cast_exact_box(direct.evolve()) == cast_exact_box(copy.evolve()));
+            }
+        }
+        for (const auto& solver: solvers) {
+            const auto result = solver->step(request);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+            ARIADNE_TESTING_PROVE(result.has_reach_models());
+            ARIADNE_TESTING_PROVE(result.has_evolve_model());
+            ARIADNE_TESTING_PROVE(definitely(subset(
+                ExactBoxType{{0.03125_x, 0.15625_x}}, cast_exact_box(result.evolve()))));
+            std::ostringstream configuration;
+            configuration << *solver;
+            ARIADNE_TESTING_PROVE(!configuration.str().empty());
+        }
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, solvers[1]->flow_step(field, initial, h));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, solvers[2]->flow_step(field, initial, h));
+    }
+
     Void test_structured_inclusion_retains_native_maps() {
         const auto u = EffectiveFormula::coordinate(1u);
         const EffectiveVectorMultivariateFunction f =
@@ -245,7 +313,25 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             InputApproximation(ConstantApproximation()));
         const StructuredInclusionStepIntegratorAdapter solver(selected);
         const ValidatedStepIntegratorInterface& common = solver;
-        const auto step = common.step(ValidatedIntegrationRequest(field, initial, h, bound));
+        const ValidatedIntegrationRequest request(field, initial, h, bound);
+        const auto step = common.step(request);
+        const IntegratorInterface& native = selected;
+        const auto direct = native.step(request);
+        const std::unique_ptr<IntegratorInterface> cloned(native.clone());
+        const auto copied = cloned->step(request);
+        ARIADNE_TESTING_PROVE(direct.has_evolve_model());
+        ARIADNE_TESTING_EXPECT_EQUAL(direct.reach_models().size(), step.reach_models().size());
+        ARIADNE_TESTING_PROVE(cast_exact_box(direct.reach()) == cast_exact_box(step.reach()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(direct.evolve()) == cast_exact_box(step.evolve()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(copied.evolve()) == cast_exact_box(step.evolve()));
+        const auto cloned_adapter = [&]() {
+            const auto backend = selected;
+            const StructuredInclusionStepIntegratorAdapter adapter(backend);
+            return std::unique_ptr<IntegratorInterface>(adapter.clone());
+        }();
+        const auto owned = cloned_adapter->step(request);
+        ARIADNE_TESTING_PROVE(owned.has_evolve_model());
+        ARIADNE_TESTING_PROVE(cast_exact_box(owned.evolve()) == cast_exact_box(step.evolve()));
 
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
         ARIADNE_TESTING_PROVE(definitely(subset(
@@ -1049,6 +1135,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_equation_solvers_and_clone);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_structured_inclusion_retains_native_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_structured_two_step_continuation_uses_common_result);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_box_only_continuation_keeps_hull_and_time);
