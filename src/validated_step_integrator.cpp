@@ -244,17 +244,17 @@ void observe_composition_shape(FlowCompositionProfile& profile, const char* role
         sweeper << model.sweeper();
         auto& shape = profile.shapes[{role, sweeper.str()}];
         const auto arguments = static_cast<std::size_t>(model.argument_size());
-        const auto degree = static_cast<std::size_t>(model.degree());
+        const auto model_degree = static_cast<std::size_t>(model.degree());
         const auto terms = static_cast<std::size_t>(model.number_of_terms());
         if (shape.components == 0u) {
             shape.minimum_arguments = arguments;
-            shape.minimum_degree = degree;
+            shape.minimum_degree = model_degree;
             shape.minimum_terms = terms;
         }
         shape.minimum_arguments = std::min(shape.minimum_arguments, arguments);
         shape.maximum_arguments = std::max(shape.maximum_arguments, arguments);
-        shape.minimum_degree = std::min(shape.minimum_degree, degree);
-        shape.maximum_degree = std::max(shape.maximum_degree, degree);
+        shape.minimum_degree = std::min(shape.minimum_degree, model_degree);
+        shape.maximum_degree = std::max(shape.maximum_degree, model_degree);
         shape.minimum_terms = std::min(shape.minimum_terms, terms);
         shape.maximum_terms = std::max(shape.maximum_terms, terms);
         shape.total_terms += terms;
