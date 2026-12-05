@@ -514,6 +514,25 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
     }
 }
 
+ExponentialSeriesIntegrator* ExponentialSeriesIntegrator::clone() const {
+    return new ExponentialSeriesIntegrator(*this);
+}
+
+Void ExponentialSeriesIntegrator::_write(OutputStream& os) const {
+    os << "ExponentialSeriesIntegrator(tolerance=" << _tolerance.value()
+       << ", spatial_degree=" << static_cast<unsigned>(_spatial_degree.value())
+       << ", slab_degree=" << static_cast<unsigned>(_slab_degree.value())
+       << ", maximum_patches=" << _maximum_patches
+       << ", minimum_step=" << _minimum_step.value()
+       << ", residual_order=" << static_cast<unsigned>(_residual_order.value())
+       << ", refinement_iterations=" << _refinement_iterations
+       << ", residual_construction=" << (_residual_construction == ExponentialResidualConstruction::GRADED ? "graded" : "interpolation")
+       << ", graded_policy=" << (_graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY ? "graded-only" : "both")
+       << ", defect_order=" << _defect_order
+       << ", compress_output=" << (_compress_output ? "true" : "false")
+       << ")";
+}
+
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const StepSizeType& duration, const StepSizeType& initial_time) const {

@@ -1,0 +1,69 @@
+# Common validated numerical integration interface
+
+## 2026-12-05 — Phase 1: unify the public polymorphic contract
+
+The old IntegratorInterface exposes five virtual single-patch flow_step
+overloads. The validated step API was introduced to retain arbitrary
+certified time slabs, an independently certified endpoint, actual
+duration and field/time/parameter capabilities. Keeping two public
+polymorphic families prevents using the exponential solver in the
+current continuous evolver. A reverse conversion to FlowStepModelType
+would lose representation or certification information.
+
+Adopt IntegratorInterface as the common base, with step(request)
+returning ValidatedIntegrationStep. The old ValidatedStepIntegratorInterface
+name is temporarily a type alias, including in Python, not a second
+class or a second registration. Preserve clone and configuration output.
+Expose ExponentialSeriesIntegrator and PosteriorTaylorIntegrator,
+including their public configuration enums, in the module umbrella
+header and Python. The approximate RK4 solver is outside this validated
+contract.
+
+For compatibility, keep the old virtual single-flow methods temporarily
+on IntegratorInterface. Their default rejects unsupported single-flow
+requests explicitly. The default step implementation is exactly the
+previous FlowStepIntegratorAdapter bridge, dispatching to the same
+native virtual methods in the same order, including restriction and
+continuation. Legacy Taylor, Picard, affine and preconditioned backends
+inherit this operation; their numerical construction is unchanged.
+The forward adapter delegates to the common step operation. Exponential
+and posterior methods override step directly; never collapse their slabs.
+
+FirstOrderMultifunctionIntegrator and SelectedParametricMultifunctionIntegrator
+also implement the common base. Their step methods delegate to the
+existing box and structured inclusion bridges respectively. The
+older specialized multiflow interfaces and adapters remain during the
+transition for compatibility. In particular a box-only adapter must
+not silently start returning a structured map just because the backend
+also supports one. The existing field-capability checks, parameter
+maps and failure behavior remain in force. No solver selection or
+retry-policy changes.
+
+The three compatibility adapters still borrow lvalues at construction
+(Python keeps the source alive). A polymorphic clone owns a backend
+clone, preserves the wrapper's numerical semantics, and remains usable
+after source destruction. The legacy box adapter cannot clone an
+external backend which has no common clone contract; it rejects such
+cloning explicitly, without slicing or retaining a dangling reference.
+Native solvers have configuration-preserving clones.
+
+Tests exercise direct and adapter calls, clone lifetime, exact equality
+of deterministic reach/endpoint boxes, independent model availability,
+unsupported legacy calls, Python type identity and native solver access.
+Keep all existing analytic, continuation, adaptive and inclusion tests.
+No numerical arithmetic, sweepers, error budgets, candidate selection,
+or defaults changed. The experimental output compression remains opt-in.
+
+Next phase, after functional tests: migrate ContinuousTimeEvolver
+to consume the common result rather than requiring a legacy single
+flow. Retain all time slabs and the independent endpoint; preserve
+the specialized carried preconditioning path and rigorous inclusion
+capabilities. Use the actual accepted duration and preserve existing
+state/parameter/time conventions, explicit solver selection, splitting
+and reconditioning. Audit the other clients, bindings and tutorials
+of the legacy methods before removing them from the common base.
+Keep a temporary legacy capability where the specialized implementation
+actually needs it; do not broaden the public API with lossy conversions.
+Eventually remove the compatibility alias and wrappers, and propagate
+all affected dependency paths only after validation. Evolution and
+higher repositories are not modified in this phase.

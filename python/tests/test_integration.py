@@ -22,6 +22,30 @@ class TestValidatedSteps(unittest.TestCase):
         actual = FloatDPBounds(box[0].lower_bound(), box[0].upper_bound())
         self.assertTrue(refines(expected, actual))
 
+    def test_single_integrator_interface_and_native_solvers(self):
+        self.assertIs(ValidatedStepIntegratorInterface, IntegratorInterface)
+        field = EffectiveVectorMultivariateFunction([
+            EffectiveScalarMultivariateFunction.constant(1, 1)])
+        initial = exact_box([(0.0, 0.125)])
+        bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
+        h = Dyadic("0.03125")
+        request = ValidatedIntegrationRequest(field, initial, h, bound)
+        solvers = (TaylorSeriesIntegrator(1e-6, 8),
+                   ExponentialSeriesIntegrator(tolerance=1e-6),
+                   PosteriorTaylorIntegrator(tolerance=1e-6))
+        for solver in solvers:
+            self.assertIsInstance(solver, IntegratorInterface)
+            result = solver.step(request)
+            self.assertEqual(result.time_step(), h)
+            self.assertTrue(result.has_evolve_model())
+            self.assertTrue(result.has_reach_models())
+            self.assert_encloses(result.evolve(), 0.03125, 0.15625)
+        self.assertIsInstance(FirstOrderMultifunctionIntegrator(), IntegratorInterface)
+        self.assertIsInstance(SelectedParametricMultifunctionIntegrator(
+            TaylorSeriesIntegrator(1e-6, 8),
+            InputApproximation(ZeroApproximation()),
+            InputApproximation(ConstantApproximation())), IntegratorInterface)
+
     def test_adaptive_request_preserves_origin_and_mapping(self):
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])

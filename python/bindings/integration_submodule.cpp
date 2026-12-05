@@ -30,6 +30,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "integration/runge_kutta_integrator.hpp"
 #include "pybind11.hpp"
 
@@ -81,6 +82,7 @@ Void export_integrators(pybind11::module& module) {
     integrator_interface_class.def("flow_step", (FlowStepModelType (IntegratorInterface::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & IntegratorInterface::flow_step);
     integrator_interface_class.def("flow_step", (FlowStepModelType (IntegratorInterface::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&) const) & IntegratorInterface::flow_step);
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
+    integrator_interface_class.def("step", &IntegratorInterface::step);
 
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase");
 

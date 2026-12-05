@@ -61,7 +61,7 @@ namespace Ariadne {
 //! model inclusion algorithm. Symbolic remainder propagation (Section
 //! III of the paper) is independently available through the common step
 //! interface.
-class PosteriorTaylorIntegrator final : public ValidatedStepIntegratorInterface {
+class PosteriorTaylorIntegrator final : public IntegratorInterface {
   public:
     //! \brief Fixed spatial and temporal orders; initial temporal range 1..9.
     explicit PosteriorTaylorIntegrator(
@@ -87,6 +87,11 @@ class PosteriorTaylorIntegrator final : public ValidatedStepIntegratorInterface 
 
     //! \brief Implement the common step and ordinary continuation contract.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
+
+    //! \brief Copy the configured solver for polymorphic ownership.
+    PosteriorTaylorIntegrator* clone() const override;
+    //! \brief Write the numerical configuration.
+    Void _write(OutputStream& os) const override;
 
   private:
     //! \brief Shared local step, independent of carried-map propagation.

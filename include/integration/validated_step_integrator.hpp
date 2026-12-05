@@ -29,6 +29,7 @@
 #define ARIADNE_VALIDATED_STEP_INTEGRATOR_HPP
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -174,17 +175,9 @@ class ValidatedIntegrationRequest {
     void validate() const;
 };
 
-/** @brief Common step operation for all supported validated solvers.
- *
- *  A concrete adapter accepts only capabilities the underlying algorithm
- *  implements. Unsupported numerical inputs fail explicitly; no algorithm
- *  is selected, retried or substituted by this interface.
- */
-class ValidatedStepIntegratorInterface {
-  public:
-    virtual ~ValidatedStepIntegratorInterface() = default;
-    virtual ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const = 0;
-};
+//! \brief Transitional spelling of the common interface, not a second base type.
+//! \details Remove after downstream clients have migrated to IntegratorInterface.
+using ValidatedStepIntegratorInterface = IntegratorInterface;
 
 //! \brief Compose a certified local single-valued flow with a carried ordinary map.
 //! \details The local endpoint arguments are [state, fixed parameters];
@@ -201,8 +194,10 @@ ValidatedIntegrationStep compose_validated_flow_step(
     const ValidatedVectorMultivariateFunctionPatch& previous);
 
 /** @brief Bridge the existing ordinary flow API to the common result. */
-class FlowStepIntegratorAdapter : public ValidatedStepIntegratorInterface {
+class FlowStepIntegratorAdapter : public IntegratorInterface {
+    std::shared_ptr<const IntegratorInterface> _owned;
     const IntegratorInterface& _integrator;
+    explicit FlowStepIntegratorAdapter(std::shared_ptr<const IntegratorInterface> owned);
 
   public:
     explicit FlowStepIntegratorAdapter(const IntegratorInterface& integrator);
@@ -210,12 +205,18 @@ class FlowStepIntegratorAdapter : public ValidatedStepIntegratorInterface {
     /** @brief The borrowed solver must outlive this adapter; temporaries are rejected. */
     FlowStepIntegratorAdapter(const IntegratorInterface&&) = delete;
 
+    //! \brief Own a clone of the backend, preserving the adapter's contract.
+    FlowStepIntegratorAdapter* clone() const override;
+    Void _write(OutputStream& os) const override;
+
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 };
 
 /** @brief Bridge an inclusion box integrator to the common result. */
-class MultiflowStepIntegratorAdapter : public ValidatedStepIntegratorInterface {
+class MultiflowStepIntegratorAdapter : public IntegratorInterface {
+    std::shared_ptr<const MultifunctionIntegratorInterface> _owned;
     const MultifunctionIntegratorInterface& _integrator;
+    explicit MultiflowStepIntegratorAdapter(std::shared_ptr<const MultifunctionIntegratorInterface> owned);
 
   public:
     explicit MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator);
@@ -223,12 +224,18 @@ class MultiflowStepIntegratorAdapter : public ValidatedStepIntegratorInterface {
     /** @brief The borrowed solver must outlive this adapter; temporaries are rejected. */
     MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface&&) = delete;
 
+    //! \brief Own a cloned backend; reject external backends without the common clone contract.
+    MultiflowStepIntegratorAdapter* clone() const override;
+    Void _write(OutputStream& os) const override;
+
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 };
 
 /** @brief Retain high-order reach and endpoint patches via the common result. */
-class StructuredInclusionStepIntegratorAdapter : public ValidatedStepIntegratorInterface {
+class StructuredInclusionStepIntegratorAdapter : public IntegratorInterface {
+    std::shared_ptr<const SelectedParametricMultifunctionIntegrator> _owned;
     const SelectedParametricMultifunctionIntegrator& _integrator;
+    explicit StructuredInclusionStepIntegratorAdapter(std::shared_ptr<const SelectedParametricMultifunctionIntegrator> owned);
 
   public:
     explicit StructuredInclusionStepIntegratorAdapter(
@@ -236,6 +243,10 @@ class StructuredInclusionStepIntegratorAdapter : public ValidatedStepIntegratorI
 
     /** @brief The borrowed solver must outlive this adapter; temporaries are rejected. */
     StructuredInclusionStepIntegratorAdapter(const SelectedParametricMultifunctionIntegrator&&) = delete;
+
+    //! \brief Clone and own the configured structured backend.
+    StructuredInclusionStepIntegratorAdapter* clone() const override;
+    Void _write(OutputStream& os) const override;
 
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 };

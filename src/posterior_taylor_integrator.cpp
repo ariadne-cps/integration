@@ -165,6 +165,18 @@ PosteriorTaylorIntegrator::PosteriorTaylorIntegrator(
     }
 }
 
+PosteriorTaylorIntegrator* PosteriorTaylorIntegrator::clone() const {
+    return new PosteriorTaylorIntegrator(*this);
+}
+
+Void PosteriorTaylorIntegrator::_write(OutputStream& os) const {
+    os << "PosteriorTaylorIntegrator(tolerance=" << _tolerance.value()
+       << ", spatial_degree=" << static_cast<unsigned>(_spatial_degree.value())
+       << ", temporal_degree=" << static_cast<unsigned>(_temporal_degree.value())
+       << ", minimum_step=" << _minimum_step.value()
+       << ")";
+}
+
 ValidatedIntegrationStep PosteriorTaylorIntegrator::step(
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const StepSizeType& duration, const StepSizeType& initial_time) const {

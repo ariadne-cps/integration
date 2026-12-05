@@ -347,7 +347,88 @@ MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const Multifuncti
 StructuredInclusionStepIntegratorAdapter::StructuredInclusionStepIntegratorAdapter(
     const SelectedParametricMultifunctionIntegrator& integrator) : _integrator(integrator) {}
 
+FlowStepIntegratorAdapter::FlowStepIntegratorAdapter(std::shared_ptr<const IntegratorInterface> owned)
+    : _owned(std::move(owned)), _integrator(*_owned) {}
+
+FlowStepIntegratorAdapter* FlowStepIntegratorAdapter::clone() const {
+    return new FlowStepIntegratorAdapter(std::shared_ptr<const IntegratorInterface>(_integrator.clone()));
+}
+
+Void FlowStepIntegratorAdapter::_write(OutputStream& os) const {
+    os << _integrator;
+}
+
 ValidatedIntegrationStep FlowStepIntegratorAdapter::step(const ValidatedIntegrationRequest& request) const {
+    return _integrator.step(request);
+}
+
+MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(
+    std::shared_ptr<const MultifunctionIntegratorInterface> owned)
+    : _owned(std::move(owned)), _integrator(*_owned) {}
+
+MultiflowStepIntegratorAdapter* MultiflowStepIntegratorAdapter::clone() const {
+    const auto* common = dynamic_cast<const IntegratorInterface*>(&_integrator);
+    if (!common) {
+        throw std::logic_error("Cannot clone an external multiflow backend without the common integrator contract");
+    }
+    const std::shared_ptr<const IntegratorInterface> cloned(common->clone());
+    auto owned = std::dynamic_pointer_cast<const MultifunctionIntegratorInterface>(cloned);
+    if (!owned) {
+        throw std::logic_error("Cloned solver does not implement the original multiflow capability");
+    }
+    return new MultiflowStepIntegratorAdapter(std::move(owned));
+}
+
+Void MultiflowStepIntegratorAdapter::_write(OutputStream& os) const {
+    os << "MultiflowStepIntegratorAdapter";
+    if (const auto* common = dynamic_cast<const IntegratorInterface*>(&_integrator)) {
+        os << "(" << *common << ")";
+    }
+}
+
+StructuredInclusionStepIntegratorAdapter::StructuredInclusionStepIntegratorAdapter(
+    std::shared_ptr<const SelectedParametricMultifunctionIntegrator> owned)
+    : _owned(std::move(owned)), _integrator(*_owned) {}
+
+StructuredInclusionStepIntegratorAdapter* StructuredInclusionStepIntegratorAdapter::clone() const {
+    return new StructuredInclusionStepIntegratorAdapter(
+        std::shared_ptr<const SelectedParametricMultifunctionIntegrator>(_integrator.clone()));
+}
+
+Void StructuredInclusionStepIntegratorAdapter::_write(OutputStream& os) const {
+    os << "StructuredInclusionStepIntegratorAdapter("
+       << "reach_index=" << _integrator.reach_index()
+       << ", evolve_index=" << _integrator.evolve_index() << ")";
+}
+
+FirstOrderMultifunctionIntegrator* FirstOrderMultifunctionIntegrator::clone() const {
+    return new FirstOrderMultifunctionIntegrator(*this);
+}
+
+Void FirstOrderMultifunctionIntegrator::_write(OutputStream& os) const {
+    os << "FirstOrderMultifunctionIntegrator";
+}
+
+ValidatedIntegrationStep FirstOrderMultifunctionIntegrator::step(
+    const ValidatedIntegrationRequest& request) const {
+    return MultiflowStepIntegratorAdapter(*this).step(request);
+}
+
+SelectedParametricMultifunctionIntegrator* SelectedParametricMultifunctionIntegrator::clone() const {
+    return new SelectedParametricMultifunctionIntegrator(*this);
+}
+
+Void SelectedParametricMultifunctionIntegrator::_write(OutputStream& os) const {
+    os << "SelectedParametricMultifunctionIntegrator(reach_index=" << reach_index()
+       << ", evolve_index=" << evolve_index() << ")";
+}
+
+ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::step(
+    const ValidatedIntegrationRequest& request) const {
+    return StructuredInclusionStepIntegratorAdapter(*this).step(request);
+}
+
+ValidatedIntegrationStep IntegratorInterface::step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (field == nullptr) {
         throw std::invalid_argument("This flow integrator requires a validated single-valued vector field");
@@ -368,7 +449,7 @@ ValidatedIntegrationStep FlowStepIntegratorAdapter::step(const ValidatedIntegrat
     }
     const auto local = [&]() -> FlowStepModelType {
         if (request.step_size_is_maximum()) {
-            auto flow = _integrator.flow_step(*field, current, suggest(request.time_step()));
+            auto flow = this->flow_step(*field, current, suggest(request.time_step()));
             auto domain = flow.domain();
             const StepSizeType h = min(request.time_step(), StepSizeType(domain[n].upper_bound()));
             if (!(h > StepSizeType(0u)) || domain[n].lower_bound() > 0) {
@@ -378,11 +459,11 @@ ValidatedIntegrationStep FlowStepIntegratorAdapter::step(const ValidatedIntegrat
             return restriction(flow, domain);
         }
         if (explicit_time) {
-            return _integrator.flow_step(*field, current,
+            return this->flow_step(*field, current,
                                          Interval<StepSizeType>(request.initial_time(), request.initial_time() + request.time_step()),
                                          request.constant_parameter_domain(), request.bounding_box());
         }
-        return _integrator.flow_step(*field, current, request.time_step(), request.bounding_box());
+        return this->flow_step(*field, current, request.time_step(), request.bounding_box());
     }();
     const Interval<StepSizeType> time_domain = request.step_size_is_maximum()
                                                  ? Interval<StepSizeType>(StepSizeType(0u), StepSizeType(local.domain()[n].upper_bound()))

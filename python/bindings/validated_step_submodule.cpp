@@ -27,6 +27,8 @@
 
 #include "function/taylor_function.hpp"
 #include "integration/validated_step_integrator.hpp"
+#include "integration/exponential_series_integrator.hpp"
+#include "integration/posterior_taylor_integrator.hpp"
 #include "pybind11.hpp"
 
 using namespace Ariadne;
@@ -116,20 +118,52 @@ Void export_validated_steps(pybind11::module& module) {
 
     py::class_<MultifunctionIntegratorInterface>(module, "MultifunctionIntegratorInterface");
     py::class_<TimedMultifunctionIntegratorInterface>(module, "TimedMultifunctionIntegratorInterface");
-    py::class_<FirstOrderMultifunctionIntegrator, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "FirstOrderMultifunctionIntegrator")
+    py::class_<FirstOrderMultifunctionIntegrator, IntegratorInterface, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "FirstOrderMultifunctionIntegrator")
         .def(py::init<>());
-    py::class_<SelectedParametricMultifunctionIntegrator, MultifunctionIntegratorInterface>(module, "SelectedParametricMultifunctionIntegrator")
+    py::class_<SelectedParametricMultifunctionIntegrator, IntegratorInterface, MultifunctionIntegratorInterface>(module, "SelectedParametricMultifunctionIntegrator")
         .def(py::init<const IntegratorBase&, const InputApproximation&, const InputApproximation&>(),
              py::arg("integrator"), py::arg("reach_approximation"), py::arg("evolve_approximation"))
         .def("reach_index", &SelectedParametricMultifunctionIntegrator::reach_index)
         .def("evolve_index", &SelectedParametricMultifunctionIntegrator::evolve_index);
 
-    py::class_<ValidatedStepIntegratorInterface>(module, "ValidatedStepIntegratorInterface")
-        .def("step", &ValidatedStepIntegratorInterface::step);
-    py::class_<FlowStepIntegratorAdapter, ValidatedStepIntegratorInterface>(module, "FlowStepIntegratorAdapter")
+    // A type alias is not a second pybind11 registration of the same C++ type.
+    module.attr("ValidatedStepIntegratorInterface") = module.attr("IntegratorInterface");
+
+    py::enum_<ExponentialResidualConstruction>(module, "ExponentialResidualConstruction")
+        .value("INTERPOLATION", ExponentialResidualConstruction::INTERPOLATION)
+        .value("GRADED", ExponentialResidualConstruction::GRADED);
+    py::enum_<ExponentialGradedCandidatePolicy>(module, "ExponentialGradedCandidatePolicy")
+        .value("BASELINE_AND_GRADED", ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED)
+        .value("GRADED_ONLY", ExponentialGradedCandidatePolicy::GRADED_ONLY);
+    py::class_<ExponentialSeriesIntegrator, IntegratorInterface>(module, "ExponentialSeriesIntegrator")
+        .def(py::init([](double tolerance, DegreeType spatial, DegreeType slab,
+                         SizeType maximum_patches, const ExactDouble& minimum_step,
+                         DegreeType residual, unsigned refinements,
+                         ExponentialResidualConstruction construction,
+                         ExponentialGradedCandidatePolicy policy,
+                         unsigned defect_order, bool compress_output) {
+            return ExponentialSeriesIntegrator(StepMaximumError(tolerance), SpacialOrder(spatial),
+                TemporalOrder(slab), maximum_patches, MinimumStepSize(minimum_step),
+                TemporalOrder(residual), refinements, construction, policy, defect_order, compress_output);
+        }), py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 4u,
+            py::arg("slab_degree") = 8u, py::arg("maximum_patches") = 4096u,
+            py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value(),
+            py::arg("residual_order") = 0u, py::arg("refinement_iterations") = 2u,
+            py::arg("residual_construction") = ExponentialResidualConstruction::INTERPOLATION,
+            py::arg("graded_policy") = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED,
+            py::arg("defect_order") = 0u, py::arg("compress_output") = false);
+    py::class_<PosteriorTaylorIntegrator, IntegratorInterface>(module, "PosteriorTaylorIntegrator")
+        .def(py::init([](double tolerance, DegreeType spatial, DegreeType temporal,
+                         const ExactDouble& minimum_step) {
+            return PosteriorTaylorIntegrator(StepMaximumError(tolerance), SpacialOrder(spatial),
+                TemporalOrder(temporal), MinimumStepSize(minimum_step));
+        }), py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 6u,
+            py::arg("temporal_degree") = 6u,
+            py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
+    py::class_<FlowStepIntegratorAdapter, IntegratorInterface>(module, "FlowStepIntegratorAdapter")
         .def(py::init<const IntegratorInterface&>(), py::keep_alive<1, 2>());
-    py::class_<MultiflowStepIntegratorAdapter, ValidatedStepIntegratorInterface>(module, "MultiflowStepIntegratorAdapter")
+    py::class_<MultiflowStepIntegratorAdapter, IntegratorInterface>(module, "MultiflowStepIntegratorAdapter")
         .def(py::init<const MultifunctionIntegratorInterface&>(), py::keep_alive<1, 2>());
-    py::class_<StructuredInclusionStepIntegratorAdapter, ValidatedStepIntegratorInterface>(module, "StructuredInclusionStepIntegratorAdapter")
+    py::class_<StructuredInclusionStepIntegratorAdapter, IntegratorInterface>(module, "StructuredInclusionStepIntegratorAdapter")
         .def(py::init<const SelectedParametricMultifunctionIntegrator&>(), py::keep_alive<1, 2>());
 }
