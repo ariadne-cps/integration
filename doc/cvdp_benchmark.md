@@ -442,3 +442,29 @@ graded-only, interval, three samples each. Do not equate identical
 printed step counts with identical arithmetic. Preserve the
 uncompressed fallback and numerical tests. No algorithm change
 in this entry.
+
+
+## 2026-12-05 — Specialized temporal Horner assembly measurements
+
+Integration a15b335, Function b408c62. CVDP, T=1/8, interval,
+cap .02, tolerance 1e-7, history growth 4, graded-only residual
+order 3, defect order 5, compression on. Three profile-off samples:
+local .375716903 s, compose .578325194 s, combined .954042097 s,
+combined min/max .945641247/.964845791, MAD .005998007.
+26 steps/patches, zero extra retries, max local error
+5.0389209357e-8, endpoint remainder 1.7663148292e-6,
+max width .52544288591. Historical one profiled sample
+local/combined .344041331/.920912000 s; observed increases
+9.21%/3.60%, not a controlled comparison.
+
+Single profiled run (composition profiling off): local/compose/
+combined .383173583/.575832166/.959005749 s, 26 successful and
+6 rejected local attempts, 32 accepted slabs. Reference .196507754 s,
+temporal assembly .091008960 s (32 calls), phi .003719915 s,
+graded forcing .054163793 s, defect .114869415 s. Temporal assembly
+is 23.8% of local time, nested within reference, phi .97%.
+Printed endpoints, patch counts and final remainder match the prior
+compression-on result; max local error changes only in the last
+reported digits. No evidence of a speedup yet; compare the fused
+ordered-stream Horner operation and original implementation with
+matched profile-off runs.

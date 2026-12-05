@@ -73,18 +73,45 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         model._append(MultiIndex{1, 0}, FloatDP(2u, dp));
         model._append(MultiIndex{0, 0}, FloatDP(6u, dp));
         model.set_error(M::ErrorType(FloatDP(0.125_x, dp)));
-        const auto result = IntegrationDetail::multiply_by_normalized_unit_time(model, 1u);
-        // (2*x+4*v+6)*(1+v)/2 = x*v+x+2*v^2+5*v+3.
-        // Multiplication by a factor in [0,1] preserves the error bound.
+        M seed(2u, sweeper);
+        seed._append(MultiIndex{1, 0}, FloatDP(-1, dp));
+        seed._append(MultiIndex{0, 0}, FloatDP(1u, dp));
+        seed.set_error(M::ErrorType(FloatDP(0.0625_x, dp)));
+        const auto result = IntegrationDetail::normalized_time_horner(seed, model, 1u);
+        // (2*x+4*v+6)*(1+v)/2 + 1-x = x*v+2*v^2+5*v+4.
+        // Exact cancellation and the sum of the two uniform errors.
         ARIADNE_TESTING_EXPECT_EQUAL((result[{0, 2}]), FloatDP(2u, dp));
         ARIADNE_TESTING_EXPECT_EQUAL((result[{1, 1}]), FloatDP(1u, dp));
         ARIADNE_TESTING_EXPECT_EQUAL((result[{0, 1}]), FloatDP(5u, dp));
-        ARIADNE_TESTING_EXPECT_EQUAL((result[{1, 0}]), FloatDP(1u, dp));
-        ARIADNE_TESTING_EXPECT_EQUAL((result[{0, 0}]), FloatDP(3u, dp));
-        ARIADNE_TESTING_EXPECT_EQUAL(result.error().raw(), FloatDP(0.125_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((result[{1, 0}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((result[{0, 0}]), FloatDP(4u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.error().raw(), FloatDP(0.1875_x, dp));
         ARIADNE_TESTING_EXPECT_EQUAL(model.error().raw(), FloatDP(0.125_x, dp));
         const auto handle = result.sweeper();
         ARIADNE_TESTING_PROVE(dynamic_cast<const TrivialSweeper<FloatDP>*>(handle.raw_const_pointer()) != nullptr);
+    }
+
+    //! \brief Bound the rounding from overlapping coefficients, including cancellation.
+    void test_normalized_time_horner_roundoff() {
+        using M = ValidatedTaylorModelDP;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        M model(2u, sweeper);
+        model._append(MultiIndex{0, 1}, FloatDP(2u, dp));
+        model._append(MultiIndex{0, 0}, FloatDP(Dyadic(1, 52u), dp));
+        M seed(2u, sweeper);
+        seed._append(MultiIndex{0, 1}, FloatDP(-1, dp));
+        seed._append(MultiIndex{0, 0}, FloatDP(1u, dp));
+        const auto result = IntegrationDetail::normalized_time_horner(seed, model, 1u);
+        // Compare every stored coefficient to its exact dyadic value,
+        // then sum the absolute discrepancies on the normalized box.
+        const Dyadic tiny(1, 53u);
+        Dyadic difference(0u);
+        difference += abs(Dyadic(result[{0, 2}]) - Dyadic(1u));
+        difference += abs(Dyadic(result[{0, 1}]) - tiny);
+        difference += abs(Dyadic(result[{0, 0}]) - (Dyadic(1u) + tiny));
+        ARIADNE_TESTING_PROVE(Dyadic(result.error().raw()) >= difference);
+        ARIADNE_TESTING_PROVE(result.error().raw() > FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(result.error().raw() < FloatDP(Dyadic(1, 45u), dp));
     }
 
     //! \brief Divided-power forcing with a singular L and exact dyadic references.
@@ -815,6 +842,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_unit_time_product);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_time_horner_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_polynomial_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_stiff_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonrepresentable_slab_midpoints);

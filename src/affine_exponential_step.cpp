@@ -369,8 +369,8 @@ std::optional<AffineFlowPatch> polynomial_slab(
         for (unsigned j = slab_degree; j != 0u; --j) {
             auto next = embed(coefficients[j - 1u], time_domain);
             for (SizeType i = 0u; i != series.result_size(); ++i) {
-                next.model(i) += IntegrationDetail::multiply_by_normalized_unit_time(
-                    series.model(i), time_index);
+                next.model(i) = IntegrationDetail::normalized_time_horner(
+                    next.model(i), series.model(i), time_index);
             }
             series = std::move(next);
         }

@@ -734,3 +734,29 @@ Retain numerical tests, remove temporary continuation
 instrumentation and experiment selector only once validated.
 Uninstrumented CVDP repetitions and broader horizons remain
 useful follow-up checks. No change to numerical code in this entry.
+
+
+## 2026-12-05 — Specialized temporal Horner assembly measurements
+
+Integration a15b335, Function b408c62. ROBE25-3, T=1/8, interval,
+cap 1/32, tolerance 1e-10, history growth 4, graded-only residual
+order 3, defect order 5, compression on. Three profile-off samples:
+local 1.571459223 s, compose .020206751 s, combined 1.591665974 s,
+combined min/max 1.584482748/1.603079836, MAD .002952589.
+175 steps, 285 patches, no outer retries, mass width 6.2426922520e-9,
+maximum width 4.1639358073e-9, verified. Printed endpoint/step
+statistics unchanged from a4e7996. Historical mean local/combined
+1.462767736/1.482779209 s; observed increases 7.43%/7.34% across
+sessions, not an isolated causal measurement.
+
+One profiled run local/compose/combined 1.606654507/.020550041/
+1.627204548 s. 175 successful and 39 rejected local attempts,
+353 accepted and 139 rejected slabs (including rejected attempts).
+Reference .881313122 s, temporal assembly .340545045 s (353 calls),
+phi .031141794 s, graded forcing .256270712 s, defect .400794005 s,
+defect linear product .160571423 s, field composition .136197790 s.
+Temporal assembly is 21.2% of local time, nested within reference;
+phi is 1.94%. No change in printed quality with profiling enabled.
+Next compare fused ordered-stream Horner assembly with a15b335
+and original b4789f8 under matched conditions. No performance gain
+established yet.
