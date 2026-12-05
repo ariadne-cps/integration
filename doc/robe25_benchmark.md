@@ -1000,3 +1000,92 @@ before deciding whether symbolic continuation is worthwhile
 for the full problem. Inspect mass-direction support versus
 coordinatewise support and local versus propagated errors
 if the weak benefit persists. No algorithm or default change.
+
+
+## 2026-12-05 — Sequential slab correction experiment
+
+Integration d8bfaa3, same ROBE25-3 numerical configuration as
+the preceding interval baseline (T=1/8, cap 1/32, tolerance
+1e-10, graded residual order 3, defect order 5, compression on,
+history growth 4). User-supplied Release measurements.
+Three profile-off samples: local .759729264 s, compose
+.019671908 s, combined .779401172 s, combined min/max
+.770417883/.797310503, MAD .000057247. All runs completed,
+178 steps, 284 patches, zero extra retries, verified yes,
+min/mean/max h 1.5258789062e-5/7.0224719101e-4/1.953125e-3.
+Mass width 5.9952369735e-9, maximum coordinate width
+4.0035846860e-9. Relative to the immediately preceding
+interval run: steps +1.71%, patches -.35%, local -.98%,
+compose -5.30%, combined -1.09%, mass width -4.01%,
+maximum width -3.87%. Combined timing ranges overlap,
+so no robust speedup is established. The adaptive trajectory
+changed; fewer steps were not achieved. The tighter endpoint
+width is an enclosure improvement, not an actual-error estimate
+or a fixed-initial-domain ablation of the certificate.
+
+One profiled sample: local .779090791 s, compose .020158249 s,
+combined .799249040 s, same counts and endpoint widths.
+178 accepted and 40 rejected attempts (218 total), 364
+accepted and 146 rejected reference slabs. Graded forcing
+.261476996 s, refined reference .188280707 s, successful
+certification .244215001 s, unsuccessful .062365751 s.
+Defect .262033715 s (field composition .138631717,
+preparation .013785674, linear product .020647368,
+forcing .054870947, subtraction/range .033800033).
+Residual Jacobian .015125295 s, semigroup .000513087 s,
+correction/assembly .028551296 s, output compression
+.015587954 s. Reference direct sections .042054424 s,
+temporal assembly .036986379 s, coefficient recurrence
+.061392001 s. Nested profile stages are not additive.
+No per-rejection reason counters or sequential-only success
+counts yet; do not infer which certificate was limiting
+from aggregate attempts. Keep sequential certificate pending
+functional validation. Next sweep the existing graded residual
+and defect orders (3/4/5 and 5/8) at unchanged tolerance and
+step cap before modifying candidate arithmetic; higher order
+may permit longer steps but increase local cost.
+
+
+## 2026-12-05 — Graded forcing and defect order sweep
+
+Same d8bfaa3 ROBE25-3 interval settings as the sequential-correction
+experiment except the graded/defect orders. Two complete sweeps,
+three profile-off samples each, six samples per configuration.
+All twelve groups completed T=1/8, zero extra retries, verified yes.
+Counts and numerical widths agree at printed precision between
+the two sweeps. Group mean times in seconds:
+
+| Graded / defect | Steps | Patches | Local A | Compose A | Combined A | Local B | Compose B | Combined B | Combined mean (6) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 / 5 | 178 | 284 | .788937494 | .020757536 | .809695031 | .761625707 | .019695629 | .781321336 | .795508184 |
+| 3 / 8 | 124 | 286 | 1.021641387 | .021548126 | 1.043189514 | 1.017841333 | .021359777 | 1.039201110 | 1.041195312 |
+| 4 / 5 | 157 | 259 | 1.075551421 | .019059402 | 1.094610823 | 1.093214818 | .019445512 | 1.112660330 | 1.103635577 |
+| 4 / 8 | 116 | 261 | 1.322257858 | .019520568 | 1.341778427 | 1.348549140 | .019875205 | 1.368424345 | 1.355101386 |
+| 5 / 5 | 146 | 249 | 1.461812201 | .017680250 | 1.479492451 | 1.514408409 | .018899835 | 1.533308245 | 1.506400348 |
+| 5 / 8 | 118 | 229 | 1.714269150 | .016929779 | 1.731198929 | 1.754460848 | .017516567 | 1.771977415 | 1.751588172 |
+
+| Graded / defect | Min h | Mean h | Max h | Maximum coordinate width | Mass width |
+|---|---:|---:|---:|---:|---:|
+| 3 / 5 | 1.5258789062e-5 | 7.0224719101e-4 | 1.953125e-3 | 4.0035846860e-9 | 5.9952369735e-9 |
+| 3 / 8 | 1.5258789062e-5 | 1.0080645161e-3 | 1.953125e-3 | 8.9310945861e-9 | 1.3447390312e-8 |
+| 4 / 5 | 3.0517578125e-5 | 7.9617834395e-4 | 1.953125e-3 | 3.7133055242e-9 | 5.5794989740e-9 |
+| 4 / 8 | 3.0517578125e-5 | 1.0775862069e-3 | 1.953125e-3 | 9.0783925377e-9 | 1.3584046110e-8 |
+| 5 / 5 | 6.1035156250e-5 | 8.5616438356e-4 | 1.953125e-3 | 3.1677149653e-9 | 4.7613263332e-9 |
+| 5 / 8 | 6.1035156250e-5 | 1.0593220339e-3 | 1.953125e-3 | 6.4315486825e-9 | 9.7142706101e-9 |
+
+All higher-order configurations are slower than 3/5. For 3/8,
+steps decrease 30.34% but reference patches increase from 284 to
+286, combined time increases 30.88% and mass width increases
+124.30%. For 5/5, steps decrease 17.98%, patches decrease
+12.32%, mass width decreases 20.58%, time increases 89.36%.
+The 4/8 case has the fewest steps (116), the 5/8 case the fewest
+patches (229). A higher defect order improves step acceptance
+but does not ensure better final enclosure on a different
+adaptive trajectory. Do not equate fewer external steps with
+less local reference work. Keep 3/5 as the fastest measured
+ROBE25-3 working setting, not a universal optimum. Consider
+intermediate defect degrees 6/7 and the analogous CVDP test
+where continuation dominates. For algorithmic improvement,
+separate local reference/defect/correction failure reasons
+and investigate cancellation before independent truncation
+of the defect contributions. No algorithm or default change.
