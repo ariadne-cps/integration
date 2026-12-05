@@ -586,3 +586,38 @@ timing, accepted/rejected slabs, local errors and final widths; repeat
 profile-off timings before interpreting the result. No local build,
 apply-format or dependency changes. Global error propagation stays
 separate.
+
+
+## 2026-12-05 — Fuse normalized temporal Horner addition
+
+User-run Release measurements of a15b335 do not establish an improvement
+over the previous reference implementation. See the ROBE25 and CVDP
+benchmark journals for uninstrumented repetitions and instrumented
+reference/assembly costs. Temporal assembly accounts for 21.2% / 23.8%
+of local time, matrix phi calls for 1.94% / 0.97%. Previous comparisons
+span sessions, and the historical CVDP baseline had profiling enabled.
+Do not infer a causal slowdown without paired measurements.
+
+The first specialization still allocated a shifted half-model, a sum of
+the two halves and a second sum with the seed. Fuse the addition of the
+seed and both half streams. Retain the existing validated scaling by
+1/2, but merge sorted coefficient indices directly; compute nearest
+centres and directed upper/negative-lower sums in two batched rounding
+passes using Numeric's RoundingSession. Bound the distance from the
+actual centre to both directed endpoints, sum absolute coefficient
+errors and add the seed and both half-model remainders outward.
+Zero centres can be omitted only after accounting for their roundoff.
+The new code does not truncate any nonzero centre. Do not retain a
+shifted copy or invoke the general convolution. This is a private
+TrivialSweeper-only reference operation, not a general Taylor API.
+The exact mathematical reference and certificate remain unchanged.
+Extend the exact coefficient/error test with a seed and cancellation,
+and independently compare a rounding case against exact dyadic
+coefficients. Retain all analytic reference tests. No changes to
+the defect, tolerances, continuation, compression or dependencies.
+
+Compare this revision against a15b335 and the original b4789f8 in
+Release on the same machine, with the same options and numerical
+dependencies. Repeat timings without profiling; use a single profiled
+run per configuration for reference/assembly attribution. No local
+build, apply-format or performance conclusion yet.
