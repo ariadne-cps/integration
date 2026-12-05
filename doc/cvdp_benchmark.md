@@ -277,3 +277,68 @@ using --profile 0 --composition-profile 1. Determine whether the
 outer polynomials, inner model complexity, sweeper choice or
 reach/endpoint asymmetry explain the remaining cost before selecting
 an optimization. Keep the prior uninstrumented timing baseline.
+
+## 2026-12-05 — Global continuation profile results
+
+Integration 3b9d761, Function b408c62. CVDP DP b=1, mu=2,
+T=1/8, interval, tolerance 1e-7, cap .02, history growth 4,
+graded-only, defect order 5, one sample, exponential profile off,
+composition profile on. All reach T, zero outer extra retries,
+same printed endpoint quality and work counts as their most
+recent respective baseline. All observed patches are native.
+
+| Method | Local (s) | Compose (s) | Total (s) | Steps/patches |
+|---|---:|---:|---:|---:|
+| graded-series | 2.238877210 | .460227043 | 2.699104253 | 21/21 |
+| preconditioned-series | .297101003 | .628500331 | .925601334 | 29/29 |
+| exponential-graded-3 | .354486708 | 5.658571871 | 6.013058579 | 26/26 |
+
+| Method | Reach arguments (s) | Reach compose (s) | Reach range (s) | Endpoint arguments (s) | Endpoint compose (s) | Endpoint range (s) |
+|---|---:|---:|---:|---:|---:|---:|
+| graded-series | .002442459 | .367702585 | .002026168 | .000119002 | .083474540 | .001008622 |
+| preconditioned-series | .003235497 | .495047163 | .002814788 | .000162086 | .121194416 | .001414667 |
+| exponential-graded-3 | .003202915 | 5.107116709 | .002795876 | .000222458 | .538995705 | .001341083 |
+
+| Method | Outer reach degree/terms (min-max, mean terms) | Outer endpoint degree/terms (min-max, mean terms) |
+|---|---|---|
+| graded-series | 6-7 / 40-101, 72.476190476 | 3-4 / 11-23, 17.238095238 |
+| preconditioned-series | 6-8 / 37-108, 67.689655172 | 3-5 / 10-27, 17.224137931 |
+| exponential-graded-3 | 14-14 / 666-666, 666 | 6-6 / 74-74, 74 |
+
+The two series outer sweepers are ThresholdSweeper with threshold
+9.765625e-11 (tolerance/1024); exponential outer uses TrivialSweeper.
+All inner and result models use GradedSweeper degree 6. Mean inner
+terms for reach 152.45714286/156.13793103/157.81538462 and endpoint
+190.07142857/194.67241379/196.76923077. Mean result terms for reach
+436.38095238/435.72413793/453.61538462 and endpoint
+199.97619048/201.84482759/204.76923077. The much larger exponential
+outer expansion is the principal observed distinguishing factor;
+the profile does not count arithmetic operations or coefficient
+magnitudes. The 666 stored terms equal 74*9, consistent with the
+degree-eight temporal slab construction. Stored terms need not all
+be nonzero. Reach composition alone costs 84.93% of total exponential
+time, 196.43 ms per step vs 17.07 ms for preconditioned; endpoint
+20.73 vs 4.18 ms. Shape inspection and other overhead are not
+included in individual exclusive timings. No claim of timing
+variability from one sample.
+
+Next experiment: post-certificate output sparsification. Preserve
+the exact deterministic reference, residual construction, defect
+evaluation, posterior correction and independent endpoint. Only
+after successful certification, try a separate copy of the
+corrected patch with an absolute coefficient threshold, explicitly
+charging every removed coefficient to its outward-rounded model
+error on the normalized unit box. A natural initial comparison is
+the series threshold tolerance/1024, but it is a proposal, not
+an established optimal choice. Accept a compressed patch only if
+its actual resulting error is finite and <= local tolerance,
+otherwise retain the original or choose a smaller threshold.
+Keep reach and endpoint separate, record retained terms and
+added remainder, recompute ranges, preserve all original metadata.
+Do not reduce nominal spatial/temporal order or sweep the
+reference before defect certification. Test the enclosure of
+the original corrected model, exact omitted coefficient charges,
+fallback on exhausted budget, and independent endpoint semantics.
+Measure the additional compression cost and total speed/quality.
+No numerical change in this entry; threshold/budget policy
+requires evaluation before permanent adoption.
