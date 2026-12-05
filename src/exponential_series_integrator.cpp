@@ -39,6 +39,7 @@
 #include "integration/posterior_correction.hpp"
 #include "state_jacobian_bound.hpp"
 #include "graded_flow_candidate.hpp"
+#include "exponential_output_compression.hpp"
 
 namespace Ariadne {
 namespace {
@@ -278,6 +279,49 @@ ValidatedVectorMultivariateFunctionPatch corrected(
     return ValidatedVectorMultivariateFunctionPatch(result);
 }
 
+//! \brief Sparsify only the selected, independently certified output maps.
+//! \details Preserve original sweepers, domain, time metadata and independent
+//! endpoint. Rebuild bounds from the compressed models. A request's explicit
+//! bounding box is checked by the caller before replacing the original step.
+ValidatedIntegrationStep compress_certified_output(
+    const ValidatedIntegrationStep& original, const FloatDP& limit) {
+    ExponentialProfileTimer timing(ExponentialProfileStage::OutputCompression);
+    const FloatDP threshold = (X(limit)/X(1024u, dp)).lower_raw();
+    if (!(threshold > FloatDP(0u, dp))) {
+        return original;
+    }
+    const auto compress = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+        auto result = native_reference(patch);
+        bool changed = false;
+        for (SizeType i = 0u; i != result.result_size(); ++i) {
+            if (IntegrationDetail::compress_exponential_output_model(result.model(i), threshold, limit)) {
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return patch;
+        }
+        try {
+            (void)range_radius(result);
+        } catch (const FlowTimeStepException&) {
+            return patch;
+        }
+        return ValidatedVectorMultivariateFunctionPatch(result);
+    };
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube;
+    for (const auto& patch: original.reach_models()) {
+        const auto reach = compress(patch);
+        const UpperBoxType box(reach.range());
+        tube = tube ? hull(*tube, box) : box;
+        reaches.append(reach);
+    }
+    const auto endpoint = compress(original.evolve_model());
+    return ValidatedIntegrationStep(original.time_step(), tube.value(), UpperBoxType(endpoint.range()),
+        {}, std::move(reaches), endpoint, original.initial_time(), original.reach_time_index(),
+        original.has_explicit_time(), original.constant_parameter_domain(), original.reach_time_offset());
+}
+
 //! \brief Propagate nonnegative convolution bounds with outward arithmetic.
 //! \details For an upper bound W(a) at the left endpoint and a local
 //! integrand bound w, W(t) <= M*W(a)+K*w throughout the slab;
@@ -444,12 +488,12 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
     SizeType maximum_patches, MinimumStepSize minimum_step,
     TemporalOrder residual_order, unsigned refinement_iterations,
     ExponentialResidualConstruction residual_construction,
-    ExponentialGradedCandidatePolicy graded_policy, unsigned defect_order)
+    ExponentialGradedCandidatePolicy graded_policy, unsigned defect_order, bool compress_output)
     : _tolerance(tolerance), _spatial_degree(spatial_degree), _slab_degree(slab_degree),
       _maximum_patches(maximum_patches), _minimum_step(minimum_step),
       _residual_order(residual_order), _refinement_iterations(refinement_iterations),
       _residual_construction(residual_construction), _graded_policy(graded_policy),
-      _defect_order(defect_order) {
+      _defect_order(defect_order), _compress_output(compress_output) {
     const FloatDP limit(cast_exact(tolerance.value()), dp);
     const FloatDP retry_limit(minimum_step.value(), dp);
     if (!is_finite(limit) || !(limit > FloatDP(0u, dp)) ||
@@ -473,14 +517,22 @@ ExponentialSeriesIntegrator::ExponentialSeriesIntegrator(
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const StepSizeType& duration, const StepSizeType& initial_time) const {
-    return _step(field, initial, duration, initial_time, ExactBoxType(0u), false);
+    auto result = _step(field, initial, duration, initial_time, ExactBoxType(0u), false);
+    if (_compress_output) {
+        return compress_certified_output(result, FloatDP(cast_exact(_tolerance.value()), dp));
+    }
+    return result;
 }
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::step(
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const StepSizeType& initial_time, const StepSizeType& duration,
     const ExactBoxType& constant_parameters) const {
-    return _step(field, initial, duration, initial_time, constant_parameters, true);
+    auto result = _step(field, initial, duration, initial_time, constant_parameters, true);
+    if (_compress_output) {
+        return compress_certified_output(result, FloatDP(cast_exact(_tolerance.value()), dp));
+    }
+    return result;
 }
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
@@ -629,6 +681,13 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::step(const ValidatedIntegr
             if (request.has_bounding_box()) {
                 if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
                     throw FlowTimeStepException("Exponential flow exceeds the supplied state bound");
+                }
+            }
+            if (_compress_output) {
+                auto compressed = compress_certified_output(result, FloatDP(cast_exact(_tolerance.value()), dp));
+                if (!request.has_bounding_box() ||
+                    definitely(subset(cast_exact_box(compressed.reach()), cast_exact_box(request.bounding_box())))) {
+                    result = std::move(compressed);
                 }
             }
             if (request.has_initial_mapping()) {

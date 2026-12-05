@@ -342,3 +342,36 @@ fallback on exhausted budget, and independent endpoint semantics.
 Measure the additional compression cost and total speed/quality.
 No numerical change in this entry; threshold/budget policy
 requires evaluation before permanent adoption.
+
+## 2026-12-05 — Experimental certified output compression
+
+Add an opt-in final constructor argument compress_output (default false)
+and --compress-output 0/1 to both CVDP and ROBE25. The selected certified
+step is first constructed with the original unswept reference and
+candidate ranking. Only the output copies are swept. Use the existing
+validated ThresholdSweeper with threshold rounded downward from
+tolerance/1024, which charges each removed coefficient to the original
+error. The strict comparison retains coefficients equal to the threshold.
+Do not install this sweeper as a persistent arithmetic policy; preserve
+the original output model properties. Retain each original scalar
+component if the swept error is nonfinite, exceeds the tolerance, or
+no term is removed. Retain an original patch if the compressed range
+is nonfinite. Recompute the reach hull and independent endpoint range
+with the compressed maps, preserving domains, time/parameter metadata.
+For a request with an explicit bounding box, check the original result
+first as before; if compression would violate the supplied bound,
+keep the original certified result rather than reducing the step.
+Apply compression before ordinary continuation, not to the propagated
+map. No change to the reference, residual, defect, contraction or
+candidate selection. Later trajectory step schedules may differ because
+carried maps differ. Add an inclusive OutputCompression timing outside
+the successful local certification attempt, included in total local time.
+
+Tests cover exact omitted mass and threshold equality, budget rejection,
+disabled compression, preservation of the sweeper, exact coefficient
+difference and original-error enclosure for an analytic flow with
+actual term removal, same time metadata and independent endpoint.
+Compare the same CVDP configurations with compression off/on and
+composition profiling enabled for term counts and stage split; repeat
+profile-off timings, then ROBE25-3 defect orders 5/14. Also compare
+quality and local errors; no assumption of improvement until measured.

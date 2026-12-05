@@ -84,6 +84,7 @@ struct Options {
     unsigned graded_order = 3u;
     unsigned picard_order = 8u;
     unsigned defect_order = 0u;
+    bool compress_output = false;
     std::string graded_candidates = "both";
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
@@ -129,6 +130,7 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::Defect: return "polynomial defect";
         case ExponentialProfileStage::Semigroup: return "semigroup convolution";
         case ExponentialProfileStage::Correction: return "correction and patch assembly";
+        case ExponentialProfileStage::OutputCompression: return "certified output compression";
         case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
         case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
         case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";
@@ -627,6 +629,12 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.graded_candidates = selected; };
                 }),
+            make_valued_argument_parser("","compress-output","Exponential certified output compression 0=off, 1=on",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected > 1u) { throw std::invalid_argument("Output compression must be 0 or 1"); }
+                    return [&options,selected] { options.compress_output = selected == 1u; };
+                }),
             make_valued_argument_parser("","defect-order","Defect total degree 0..128 (0: automatic, default 14 for this benchmark)",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -689,12 +697,12 @@ int main(int argc, const char* argv[]) {
             TemporalOrder(static_cast<DegreeType>(options.graded_order)),0u,
             ExponentialResidualConstruction::GRADED,
             options.graded_candidates == "graded-only" ? ExponentialGradedCandidatePolicy::GRADED_ONLY :
-                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order};
+                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order, options.compress_output};
         const ExponentialSeriesIntegrator interpolated{StepMaximumError(tolerance_value),
             SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,
             TemporalOrder(static_cast<DegreeType>(options.interpolation_order)),2u,
             ExponentialResidualConstruction::INTERPOLATION,
-            ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order};
+            ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order, options.compress_output};
         const Bench::Runner runner(command_line,2u);
         auto style = Bench::TableOptions::ruled();
         style.group_columns = {0u};
@@ -713,6 +721,7 @@ int main(int argc, const char* argv[]) {
             " | picard order="+std::to_string(options.picard_order)+
             " | posterior orders=6/6"+
             " | graded candidates="+options.graded_candidates+
+            " | compress output="+std::string(options.compress_output ? "on" : "off")+
             " | defect order="+(options.defect_order == 0u ? std::string("14 (auto)") :
                 std::to_string(options.defect_order)));
         Bench::Table quality({{"Method"},{"Policy"},{"Status"},{"Reached T"},{"Steps"},
