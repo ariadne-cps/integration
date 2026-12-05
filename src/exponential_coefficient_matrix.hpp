@@ -21,7 +21,7 @@
 namespace Ariadne::IntegrationDetail {
 
 //! \brief Apply an interval matrix directly to the coefficients of a native Taylor patch.
-//! \pre All scalar expansions are sorted and use the same sweeper.
+//! \pre All scalar expansions are sorted and use the same trivial or graded sweeper.
 //! \details Merge the spatial indices across the input components once.
 //! At each monomial apply the same matrix to the vector of point coefficients.
 //! Batch nearest and upward rounding across all dot products. The interval
@@ -30,11 +30,13 @@ namespace Ariadne::IntegrationDetail {
 //! coefficient sign. Every coefficient discrepancy is added to its row's
 //! uniform error together with sum_j sup(abs(A_ij))*E_j. This covers
 //! all matrix values and every input remainder on the normalized box.
-//! No intermediate scalar products or vector sums. After all contributions
-//! to each coefficient have been accumulated, apply the original sweeper
-//! once to the complete row, charging discarded terms to its error. A
-//! trivial sweeper keeps the full expansion; a graded sweeper retains
-//! its configured total-degree cutoff, also for the defect evaluation.
+//! No intermediate scalar products or vector sums. With a graded policy,
+//! classify the merged indices by total degree before the arithmetic.
+//! For each excluded coefficient, evaluate the complete directed dot
+//! product and charge its maximum absolute endpoint to the remainder.
+//! This permits cancellation before truncation and never inserts excluded
+//! monomials. The retained coefficients use the usual validated centres.
+//! A trivial sweeper keeps the full expansion. Preserve the input policy.
 //! This is private to the exponential integration kernels.
 inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_product(
     const Matrix<FloatDPBounds>& matrix,
@@ -46,6 +48,12 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     const SizeType as = patch.argument_size();
     if (columns == 0u || rows == 0u || matrix.column_size() != columns) {
         throw std::invalid_argument("Incompatible exponential reference matrix product");
+    }
+    const auto sweeper = patch.properties();
+    const auto* graded = dynamic_cast<const GradedSweeper<FloatDP>*>(sweeper.raw_const_pointer());
+    if (graded == nullptr &&
+        dynamic_cast<const TrivialSweeper<FloatDP>*>(sweeper.raw_const_pointer()) == nullptr) {
+        throw std::invalid_argument("Unsupported exponential coefficient matrix sweep policy");
     }
     const FloatDP nil(0u, dp);
     struct Weight {
@@ -128,12 +136,25 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     }
 
     const SizeType count = indices.size();
+    std::vector<bool> retained(count, true);
+    SizeType retained_count = count;
+    if (graded != nullptr) {
+        for (SizeType s = 0u; s != count; ++s) {
+            if (indices[s].degree() > graded->degree()) {
+                retained[s] = false;
+                --retained_count;
+            }
+        }
+    }
     std::vector<FloatDP> centres(count * rows, nil);
     std::vector<FloatDP> errors(rows, nil);
     {
         RoundingSession<FloatDP> rounding;
         rounding.set(near);
         for (SizeType s = 0u; s != count; ++s) {
+            if (!retained[s]) {
+                continue;
+            }
             const SizeType offset = s * columns;
             for (SizeType i = 0u; i != rows; ++i) {
                 FloatDP centre(0u, dp);
@@ -176,37 +197,33 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
                 if (!is_finite(upper) || !is_finite(negative_lower)) {
                     throw std::overflow_error("Nonfinite exponential reference matrix coefficient bound");
                 }
-                const auto& centre = centres[s * rows + i];
-                const FloatDP above = sub(rounded, upper, centre);
-                const FloatDP below = add(rounded, negative_lower, centre);
-                errors[i] = add(rounded, errors[i], above < below ? below : above);
+                if (!retained[s]) {
+                    errors[i] = add(rounded, errors[i],
+                                    upper < negative_lower ? negative_lower : upper);
+                } else {
+                    const auto& centre = centres[s * rows + i];
+                    const FloatDP above = sub(rounded, upper, centre);
+                    const FloatDP below = add(rounded, negative_lower, centre);
+                    errors[i] = add(rounded, errors[i], above < below ? below : above);
+                }
             }
         }
     }
 
-    const auto sweeper = patch.properties();
-    const bool requires_sweep =
-        dynamic_cast<const TrivialSweeper<FloatDP>*>(sweeper.raw_const_pointer()) == nullptr;
     P result(rows, patch.domain(), sweeper);
     for (SizeType i = 0u; i != rows; ++i) {
         if (!is_finite(errors[i])) {
             throw std::overflow_error("Nonfinite exponential reference matrix remainder");
         }
         M component(as, sweeper);
-        component.expansion().reserve(count);
+        component.expansion().reserve(retained_count);
         for (SizeType s = 0u; s != count; ++s) {
             const auto& centre = centres[s * rows + i];
-            if (centre != nil) {
+            if (retained[s] && centre != nil) {
                 component._append(indices[s], centre);
             }
         }
         component.set_error(M::ErrorType(errors[i]));
-        if (requires_sweep) {
-            component.sweep();
-            if (!is_finite(component.error().raw())) {
-                throw std::overflow_error("Nonfinite exponential matrix sweep remainder");
-            }
-        }
         result.model(i) = std::move(component);
     }
     return result;

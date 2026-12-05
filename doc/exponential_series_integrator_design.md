@@ -751,3 +751,43 @@ roundoff tests. Repeat the four matched benchmark runs, focusing on
 DefectLinearProduct and quality; new arithmetic bounds can alter
 the accepted step sequence. No local compilation, dependency changes
 or apply-format.
+
+
+## 2026-12-05 — Enforce the graded cutoff during coefficient matrix assembly
+
+The e2b6839 benchmark results show a 6.45x/8.91x reduction of
+the defect linear matrix product on ROBE25-3/CVDP, respectively,
+with unchanged step and patch counts. Three-sample local reductions
+versus bd3d0c6 are 12.56%/21.16%. See benchmark journals.
+However, the user reports test_exponential_series_integrator failing
+coefficient_matrix_graded_sweep: sum.degree() is 2 instead of 1.
+The successful benchmarks do not establish structural compliance
+with the intended cutoff. Do not weaken the regression or infer
+the exact internal cause of the unexpected sweep output from that
+one assertion.
+
+Replace post-assembly compaction for the two policies actually used
+by this private kernel with explicit construction: for GradedSweeper,
+classify the union of input monomial indices by their total degree
+against the existing policy's cutoff. Skip the nearest centre for
+excluded indices, but evaluate the full signed interval dot product
+using upward upper and negative-lower endpoints, just as for
+retained indices. Charge max(upper, negative_lower) directly to the
+row's uniform error for each excluded coefficient, since normalized
+monomials have absolute value at most one. This includes coefficient
+interval uncertainty, roundoff and cancellation across all columns
+before truncation. For retained terms charge the discrepancy from
+the computed centre as before. Preserve the magnitude-weighted
+input error and original policy; never insert excluded indices.
+TrivialSweeper keeps every nonzero centre. Reject other policies
+rather than invent a truncation contract for them. The generic
+Algebra sweeper is not modified; this is a direct implementation of
+the exact graded policy within the coefficient matrix kernel.
+Keep the original failing degree assertion and all original error
+assertions, add explicit retained-term counts, and add an independent
+mixed monomial interval test (degree two, cutoff one) checking the
+omitted interval radius and propagated error. The graded truncation
+formula is valid without relying on the behaviour of in-place
+sweep compaction. No other numeric optimization in this correction.
+Functional regression must pass before moving to direct sections.
+No local compilation, dependencies, or apply-format changes.
