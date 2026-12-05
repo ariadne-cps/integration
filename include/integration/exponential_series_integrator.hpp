@@ -62,6 +62,10 @@ enum class ExponentialGradedCandidatePolicy {
 //! sets the total-degree sweeper for defect evaluation; zero selects the
 //! original sum of spatial and slab degrees. Reference construction is
 //! unaffected. All swept terms enter validated remainders.
+//! Optional compress_output (off by default) applies a separate absolute
+//! coefficient sweep at tolerance/1024 to the selected certified output.
+//! Each component keeps its original model if the sweep exceeds tolerance.
+//! No change to the reference, defect certificate or candidate ranking.
 //! Each candidate is certified separately
 //! using validated per-slab defects and semigroup convolution bounds on a
 //! continuous-path correction ball. The best successful candidate is retained.
@@ -102,7 +106,8 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
         unsigned refinement_iterations = 2u,
         ExponentialResidualConstruction residual_construction = ExponentialResidualConstruction::INTERPOLATION,
         ExponentialGradedCandidatePolicy graded_policy = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED,
-        unsigned defect_order = 0u);
+        unsigned defect_order = 0u,
+        bool compress_output = false);
 
     //! \brief Independently certify the requested full autonomous step or throw.
     ValidatedIntegrationStep step(
@@ -141,6 +146,7 @@ class ExponentialSeriesIntegrator final : public ValidatedStepIntegratorInterfac
     ExponentialResidualConstruction _residual_construction;
     ExponentialGradedCandidatePolicy _graded_policy;
     unsigned _defect_order;
+    bool _compress_output;
 };
 
 } // namespace Ariadne

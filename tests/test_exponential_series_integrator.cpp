@@ -28,6 +28,7 @@
 
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/exponential_integration_profile.hpp"
+#include "../src/exponential_output_compression.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -621,6 +622,105 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, make_solver(129u));
     }
 
+    //! \brief Exact omitted coefficient mass, equality at threshold and budget fallback.
+    void test_output_compression_budget() {
+        using M = ValidatedTaylorModelDP;
+        const Sweeper<FloatDP> trivial = TrivialSweeper<FloatDP>(dp);
+        M model(2u, trivial);
+        model._append(MultiIndex{0, 3}, FloatDP(-0.0078125_x, dp));
+        model._append(MultiIndex{0, 2}, FloatDP(0.015625_x, dp));
+        model._append(MultiIndex{1, 0}, FloatDP(0.03125_x, dp));
+        model._append(MultiIndex{0, 0}, FloatDP(1u, dp));
+        model.set_error(M::ErrorType(FloatDP(0.03125_x, dp)));
+        const auto original = model;
+        const FloatDP threshold(0.03125_x, dp);
+        const bool rejected = IntegrationDetail::compress_exponential_output_model(
+            model, threshold, FloatDP(0.046875_x, dp));
+        ARIADNE_TESTING_PROVE(!rejected);
+        ARIADNE_TESTING_EXPECT_EQUAL(model.number_of_terms(), original.number_of_terms());
+        ARIADNE_TESTING_EXPECT_EQUAL(model.error().raw(), original.error().raw());
+        ARIADNE_TESTING_EXPECT_EQUAL((model[{0, 3}]), FloatDP(-0.0078125_x, dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+            model, FloatDP(0u, dp), FloatDP(0.0625_x, dp)));
+        const bool accepted = IntegrationDetail::compress_exponential_output_model(
+            model, threshold, FloatDP(0.0625_x, dp));
+        ARIADNE_TESTING_PROVE(accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(model.number_of_terms(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL((model[{0, 3}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((model[{0, 2}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((model[{1, 0}]), threshold);
+        ARIADNE_TESTING_EXPECT_EQUAL((model[{0, 0}]), FloatDP(1u, dp));
+        // Independent exact charge: 1/32 + 1/64 + 1/128 = 7/128.
+        ARIADNE_TESTING_EXPECT_EQUAL(model.error().raw(), FloatDP(0.0546875_x, dp));
+        const auto handle = model.sweeper();
+        ARIADNE_TESTING_PROVE(dynamic_cast<const TrivialSweeper<FloatDP>*>(handle.raw_const_pointer()) != nullptr);
+    }
+
+    //! \brief Compress a validated flow without losing its independent endpoint.
+    void test_output_compression_flow() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {x};
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType duration(0.125_x);
+        const StepSizeType start(0.25_x);
+        const auto solver = [](bool compression) {
+            return ExponentialSeriesIntegrator(StepMaximumError(1e-5), SpacialOrder(4u),
+                TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(0u), 2u,
+                ExponentialResidualConstruction::INTERPOLATION,
+                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, 0u, compression);
+        };
+        const auto ordinary = solver(false).step(field, domain, duration, start);
+        const auto compressed = solver(true).step(field, domain, duration, start);
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed.time_step(), ordinary.time_step());
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed.initial_time(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_time_index(), ordinary.reach_time_index());
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_time_offset(), ordinary.reach_time_offset());
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_models().size(), ordinary.reach_models().size());
+        ARIADNE_TESTING_PROVE(compressed.evolve_model().domain() == domain);
+        bool reduced = false;
+        const auto verify = [&](const auto& before, const auto& after) {
+            const auto* old = dynamic_cast<const P*>(before.raw_pointer());
+            const auto* sparse = dynamic_cast<const P*>(after.raw_pointer());
+            if (!old || !sparse) { throw std::runtime_error("Expected native Taylor patches"); }
+            ARIADNE_TESTING_PROVE(old->domain() == sparse->domain());
+            const auto& a = old->model(0u);
+            const auto& b = sparse->model(0u);
+            ARIADNE_TESTING_PROVE(b.number_of_terms() <= a.number_of_terms());
+            if (b.number_of_terms() < a.number_of_terms()) { reduced = true; }
+            // Exact coefficient difference plus old remainder, independently of
+            // the threshold and its upward floating-point accumulation.
+            Dyadic required(a.error().raw());
+            for (auto iter = a.begin(); iter != a.end(); ++iter) {
+                const MultiIndex index(iter->index());
+                required += abs(Dyadic(FloatDP(iter->coefficient()))-Dyadic(FloatDP(b[index])));
+            }
+            for (auto iter = b.begin(); iter != b.end(); ++iter) {
+                const MultiIndex index(iter->index());
+                ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(iter->coefficient()), FloatDP(a[index]));
+            }
+            ARIADNE_TESTING_PROVE(required <= Dyadic(b.error().raw()));
+            ARIADNE_TESTING_PROVE(b.error().raw() <= FloatDP(cast_exact(StepMaximumError(1e-5).value()), dp));
+        };
+        for (SizeType i = 0u; i != ordinary.reach_models().size(); ++i) {
+            verify(ordinary.reach_models()[i], compressed.reach_models()[i]);
+        }
+        verify(ordinary.evolve_model(), compressed.evolve_model());
+        ARIADNE_TESTING_PROVE(reduced);
+        for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            const auto exact = initial*exp(X(duration, dp));
+            const auto end = evaluate_scalar(compressed.evolve_model(), initial);
+            ARIADNE_TESTING_PROVE(end.lower_raw() <= exact.lower_raw());
+            ARIADNE_TESTING_PROVE(end.upper_raw() >= exact.upper_raw());
+            const StepSizeType middle(0.0625_x);
+            const auto exact_middle = initial*exp(X(middle, dp));
+            for (const auto& section: compressed.reach_sections(start+middle)) {
+                const auto actual = evaluate_scalar(section, initial);
+                ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact_middle.lower_raw());
+                ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact_middle.upper_raw());
+            }
+        }
+    }
+
     //! \brief Count failed and successful attempts without changing the certified result.
     void test_profile() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -705,6 +805,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_defect_order);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_budget);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_flow);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_profile);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

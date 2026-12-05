@@ -60,6 +60,7 @@ enum class ExponentialProfileStage : std::size_t {
     DefectLinearProduct,
     DefectForcing,
     DefectRange,
+    OutputCompression,
     Count
 };
 
