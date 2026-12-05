@@ -684,3 +684,36 @@ The next experiment is profile-on ROBE25-3/CVDP with exactly the same
 parameters, to choose a targeted recurrence optimization (or direct
 section optimization if that dominates). No local build, dependency,
 Evolution or apply-format changes.
+
+
+## 2026-12-05 — Direct validated reference matrix product
+
+The 41c62d6 profile attributes .228745667/.056148013 s to the
+recurrence's matrix product on ROBE25-3/CVDP, respectively 57.8%/
+71.6% of the coefficient recurrence and 17.7%/18.2% of local time.
+The separate defect matrix product costs .159005576/.062248960 s.
+See benchmark journals. Replace only the untruncated polynomial
+reference recurrence's matrix action, leaving the defect evaluation
+sweeper and truncation unchanged. For each normalized spatial
+monomial gather the vector of point coefficients across components;
+multiply it by the same validated matrix. Merge input expansions once,
+emit each output expansion once. Use nearest dot products with the
+lower endpoints of the matrix entries as point weights, and upward
+dot products for the upper/negative-lower bounds, choosing interval
+endpoints by sign of the input coefficient. Charge the absolute
+distance to the computed centre and add the directed sum of matrix
+entry magnitudes times input remainder radii for each output row.
+This is valid for interval-valued scaled matrices, not just point
+matrices. Preserve the trivial sweeper, exact reference recurrence,
+forcing, tail, endpoint, direct temporal assembly and defect proof.
+Zero coefficients are omitted only after their error is accounted
+for. Do not change the generic Function matrix product or enable
+this operation for graded sweeper evaluation. Regression checks
+exact cancellation, rectangular matrix dimensions, mixed signs,
+nonzero input errors, all four interval matrix corners, a zero row,
+and nonrepresentable exact dot product against a dyadic oracle.
+Retain existing analytic and profile count tests. Repeat the four
+ROBE25-3/CVDP runs, comparing with 41c62d6 and e2f236d.
+Only consider the defect product after the untruncated kernel is
+validated and measured; graded truncation must be preserved.
+No local compilation, dependency changes or apply-format.

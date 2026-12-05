@@ -30,6 +30,7 @@
 #include "integration/exponential_integration_profile.hpp"
 #include "../src/exponential_output_compression.hpp"
 #include "../src/exponential_temporal_polynomial.hpp"
+#include "../src/exponential_coefficient_matrix.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -63,6 +64,73 @@ X evaluate_parametric(const ValidatedVectorMultivariateFunctionPatch& patch, con
 class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
+
+    //! \brief Check rectangular interval matrix action, cancellation and uniform errors.
+    void test_reference_matrix_product() {
+        using M = ValidatedTaylorModelDP;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        M first(2u, sweeper), second(2u, sweeper);
+        first._append(MultiIndex{0, 1}, FloatDP(3u, dp));
+        first._append(MultiIndex{1, 0}, FloatDP(2u, dp));
+        first._append(MultiIndex{0, 0}, FloatDP(1u, dp));
+        first.set_error(M::ErrorType(FloatDP(0.0625_x, dp)));
+        second._append(MultiIndex{0, 1}, FloatDP(-2, dp));
+        second._append(MultiIndex{1, 0}, FloatDP(2u, dp));
+        second._append(MultiIndex{0, 0}, FloatDP(4u, dp));
+        second.set_error(M::ErrorType(FloatDP(0.03125_x, dp)));
+        P patch(2u, domain, sweeper);
+        patch.model(0u) = first;
+        patch.model(1u) = second;
+        Matrix<X> matrix(3u, 2u, X(0u, dp));
+        matrix[0u][0u] = X(1u, dp);
+        matrix[0u][1u] = X(-1, dp);
+        matrix[1u][0u] = X(FloatDP(-0.5_x, dp), FloatDP(-0.25_x, dp));
+        matrix[1u][1u] = X(FloatDP(0.5_x, dp), FloatDP(0.75_x, dp));
+        const auto result = IntegrationDetail::reference_matrix_product(matrix, patch);
+        ARIADNE_TESTING_PROVE(result.domain() == domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.result_size(), 3u);
+        const auto& exact = result.model(0u);
+        ARIADNE_TESTING_EXPECT_EQUAL((exact[{0, 1}]), FloatDP(5u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((exact[{1, 0}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((exact[{0, 0}]), FloatDP(-3, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(exact.error().raw(), FloatDP(0.09375_x, dp));
+        // Independent exact corner calculation for the interval row.
+        // The coefficient discrepancy plus propagated remainder is convex
+        // in each matrix entry, so the four corners bound the whole row.
+        const auto& interval = result.model(1u);
+        for (const auto& aa: {Dyadic(-1, 1u), Dyadic(-1, 2u)}) {
+            for (const auto& bb: {Dyadic(1, 1u), Dyadic(3, 2u)}) {
+                Dyadic discrepancy(0u);
+                discrepancy += abs(Dyadic(interval[{0, 1}]) - (Dyadic(3u)*aa-Dyadic(2u)*bb));
+                discrepancy += abs(Dyadic(interval[{1, 0}]) - (Dyadic(2u)*aa+Dyadic(2u)*bb));
+                discrepancy += abs(Dyadic(interval[{0, 0}]) - (aa+Dyadic(4u)*bb));
+                discrepancy += abs(aa)*Dyadic(1, 4u) + abs(bb)*Dyadic(1, 5u);
+                ARIADNE_TESTING_PROVE(Dyadic(interval.error().raw()) >= discrepancy);
+            }
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(result.model(2u).number_of_terms(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.model(2u).error().raw(), FloatDP(0u, dp));
+        const auto handle = exact.sweeper();
+        ARIADNE_TESTING_PROVE(dynamic_cast<const TrivialSweeper<FloatDP>*>(handle.raw_const_pointer()) != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).error().raw(), first.error().raw());
+    }
+
+    //! \brief Bound a nonrepresentable exact matrix dot product.
+    void test_reference_matrix_roundoff() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ExactBoxType domain{{-1, 1}};
+        const Dyadic tiny(1, 53u);
+        const auto patch = P::constant(domain,
+            Vector<X>({X(1u, dp), X(tiny, dp)}), sweeper);
+        const Matrix<X> matrix(1u, 2u, X(1u, dp));
+        const auto result = IntegrationDetail::reference_matrix_product(matrix, patch);
+        const auto& model = result.model(0u);
+        const Dyadic discrepancy = abs(Dyadic(model[{0}]) - (Dyadic(1u)+tiny));
+        ARIADNE_TESTING_PROVE(discrepancy > Dyadic(0u));
+        ARIADNE_TESTING_PROVE(Dyadic(model.error().raw()) >= discrepancy);
+        ARIADNE_TESTING_PROVE(model.error().raw() < FloatDP(Dyadic(1, 45u), dp));
+    }
 
     //! \brief Direct normalized basis transform with exact cancellation and input errors.
     void test_normalized_temporal_polynomial() {
@@ -898,6 +966,8 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_high_degree);

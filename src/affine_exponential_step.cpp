@@ -38,6 +38,7 @@
 #include "integration/exponential_polynomial_step.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "exponential_temporal_polynomial.hpp"
+#include "exponential_coefficient_matrix.hpp"
 
 namespace Ariadne {
 namespace {
@@ -333,7 +334,7 @@ std::optional<AffineFlowPatch> polynomial_slab(
         for (unsigned k = 0u; k <= slab_degree; ++k) {
             auto next = [&]() {
                 ExponentialProfileTimer product_timing(ExponentialProfileStage::ReferenceRecurrenceLinearProduct);
-                return scaled * coefficients.back();
+                return IntegrationDetail::reference_matrix_product(scaled, coefficients.back());
             }();
             if (static_cast<SizeType>(k) < forcing.size()) {
                 ExponentialProfileTimer forcing_timing(ExponentialProfileStage::ReferenceRecurrenceForcing);
