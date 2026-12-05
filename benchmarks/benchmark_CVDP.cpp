@@ -39,6 +39,7 @@
 #include "integration/posterior_taylor_integrator.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
+#include "integration/flow_composition_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
 
 namespace {
@@ -87,6 +88,7 @@ struct Options {
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
     bool profile_enabled = false;
+    bool composition_profile_enabled = false;
     std::string step_strategy = "history";
     unsigned growth_interval = 4u;
 };
@@ -425,24 +427,29 @@ void measure(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field,
         const std::string& method, const std::string& policy, const State& initial,
         const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
+        Bench::Table& composition_report, Bench::Table& shape_report) {
     const std::string label = "CVDP/"+method+"/"+policy;
     State current(initial);
     Result measured;
     std::optional<Result> expected;
     Bench::Samples local_samples, compose_samples, combined_samples;
     ExponentialIntegrationProfile profile_collection;
+    FlowCompositionProfile composition_collection;
     unsigned round_index = 0u;
     (void)runner.run(label,options.samples,
         [&] {
             current = initial;
             profile_collection = ExponentialIntegrationProfile{};
+            composition_collection = FlowCompositionProfile{};
             if (options.progress != 0u) {
                 std::cerr << label << " round " << round_index+1u << " started" << std::endl;
             }
         },
         [&] {
             const ScopedExponentialIntegrationProfile profile_scope(options.profile_enabled ? &profile_collection : nullptr);
+            const ScopedFlowCompositionProfile composition_scope(
+                options.composition_profile_enabled && std::is_same_v<State,P> ? &composition_collection : nullptr);
             measured = run_trajectory(solver,field,options,current,label);
         },
         [&] {
@@ -469,6 +476,26 @@ void measure(const ValidatedStepIntegratorInterface& solver,
                         profile_report.add_row({method,policy,
                             std::to_string(round_index-runner.warmups()+1u),profile_stage_name(stage),
                             std::to_string(record.calls),scientific(record.seconds)});
+                    }
+                }
+                if (options.composition_profile_enabled && std::is_same_v<State,P>) {
+                    const auto round = std::to_string(round_index-runner.warmups()+1u);
+                    const auto report = [&](const char* role, const FlowCompositionMeasurement& record) {
+                        composition_report.add_row({method,policy,round,role,
+                            std::to_string(record.calls),scientific(record.arguments_seconds),
+                            scientific(record.composition_seconds),scientific(record.range_seconds),
+                            std::to_string(composition_collection.nonnative_patches)});
+                    };
+                    report("reach",composition_collection.reach);
+                    report("endpoint",composition_collection.endpoint);
+                    for (const auto& entry: composition_collection.shapes) {
+                        const auto& shape = entry.second;
+                        shape_report.add_row({method,policy,round,entry.first.first,entry.first.second,
+                            std::to_string(shape.components),
+                            std::to_string(shape.minimum_arguments),std::to_string(shape.maximum_arguments),
+                            std::to_string(shape.minimum_degree),std::to_string(shape.maximum_degree),
+                            std::to_string(shape.minimum_terms),std::to_string(shape.maximum_terms),
+                            scientific(static_cast<double>(shape.total_terms)/static_cast<double>(shape.components))});
                     }
                 }
             }
@@ -513,16 +540,17 @@ void measure(const ValidatedStepIntegratorInterface& solver,
 void compare(const ValidatedStepIntegratorInterface& solver,
         const ValidatedVectorMultivariateFunction& field,
         const std::string& method, const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
+        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
+        Bench::Table& composition_report, Bench::Table& shape_report) {
     const auto initial = initial_state();
     if (options.policy != "symbolic") {
-        measure(solver,field,method,"interval",initial,options,runner,timings,quality,profile_report);
+        measure(solver,field,method,"interval",initial,options,runner,timings,quality,profile_report,composition_report,shape_report);
     }
     if (options.policy != "interval") {
         const auto symbolic = make_taylor_function_with_remainder(initial,
             SymbolicRemainderPolicy(options.generator_budget));
         measure(solver,field,method,"symbolic/"+std::to_string(options.generator_budget),
-            symbolic,options,runner,timings,quality,profile_report);
+            symbolic,options,runner,timings,quality,profile_report,composition_report,shape_report);
     }
 }
 
@@ -631,6 +659,12 @@ int main(int argc, const char* argv[]) {
                     if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
                     return [&options,selected] { options.profile_enabled = selected == 1u; };
                 }),
+            make_valued_argument_parser("","composition-profile","Ordinary interval continuation diagnostics 0=off, 1=on",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected > 1u) { throw std::invalid_argument("Composition profile must be 0 or 1"); }
+                    return [&options,selected] { options.composition_profile_enabled = selected == 1u; };
+                }),
             make_valued_argument_parser("","progress","Benchmark progress 0=off, 1=checkpoints, 2=every step",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -639,6 +673,9 @@ int main(int argc, const char* argv[]) {
                 })
         }));
         if (!command_line.acquire(argc,argv)) { return 0; }
+        if (options.composition_profile_enabled && options.policy != "interval") {
+            throw std::invalid_argument("Composition profiling requires --policy interval");
+        }
         const GradedTaylorSeriesIntegrator series{StepMaximumError(tolerance_value)};
         const FlowStepIntegratorAdapter adapter(series);
         const PreconditionedGradedTaylorSeriesIntegrator preconditioned{StepMaximumError(tolerance_value)};
@@ -670,6 +707,7 @@ int main(int argc, const char* argv[]) {
             " | symbolic budget="+std::to_string(options.generator_budget)+
             " | samples="+std::to_string(options.samples)+
             " | profile="+std::string(options.profile_enabled ? "on" : "off")+
+            " | composition profile="+std::string(options.composition_profile_enabled ? "on" : "off")+
             " | step strategy="+options.step_strategy+
             " | growth interval="+std::to_string(options.growth_interval)+
             " | picard order="+std::to_string(options.picard_order)+
@@ -683,27 +721,31 @@ int main(int argc, const char* argv[]) {
             {"Max width"},{"Max local error"},{"Endpoint remainder"}},style);
         Bench::Table profile_report({{"Method"},{"Policy"},{"Round"},{"Inclusive stage"},
             {"Calls"},{"Seconds"}},style);
+        Bench::Table composition_report({{"Method"},{"Policy"},{"Round"},{"Role"},{"Calls"},
+            {"Arguments (s)"},{"Composition (s)"},{"Range (s)"},{"Nonnative patches (round)"}},style);
+        Bench::Table shape_report({{"Method"},{"Policy"},{"Round"},{"Role"},{"Sweeper"},{"Components"},
+            {"Min args"},{"Max args"},{"Min degree"},{"Max degree"},{"Min terms"},{"Max terms"},{"Mean terms"}},style);
         const auto field = coupled_van_der_pol();
         if (options.integrator == "all" || options.integrator == "graded-series") {
-            compare(adapter,field,"graded-series",options,runner,timings,quality,profile_report);
+            compare(adapter,field,"graded-series",options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         if (options.integrator == "all" || options.integrator == "preconditioned-series") {
-            compare(preconditioned_adapter,field,"preconditioned-series",options,runner,timings,quality,profile_report);
+            compare(preconditioned_adapter,field,"preconditioned-series",options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         if (options.integrator == "all" || options.integrator == "graded-picard") {
             compare(picard_adapter,field,"graded-picard-"+std::to_string(options.picard_order),
-                options,runner,timings,quality,profile_report);
+                options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         if (options.integrator == "all" || options.integrator == "posterior-taylor") {
-            compare(posterior,field,"posterior-taylor-6-6",options,runner,timings,quality,profile_report);
+            compare(posterior,field,"posterior-taylor-6-6",options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         if (options.integrator == "all" || options.integrator == "exponential-graded") {
             compare(graded,field,"exponential-graded-"+std::to_string(options.graded_order),
-                options,runner,timings,quality,profile_report);
+                options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         if (options.integrator == "all" || options.integrator == "exponential-interp") {
             compare(interpolated,field,"exponential-interp-"+std::to_string(options.interpolation_order),
-                options,runner,timings,quality,profile_report);
+                options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         timings.print();
         LOGGING_PRINTLN("CVDP endpoint quality: width includes initial uncertainty; remainder bounds representation error")
@@ -712,6 +754,12 @@ int main(int argc, const char* argv[]) {
             options.integrator == "exponential-graded" || options.integrator == "exponential-interp")) {
             LOGGING_PRINTLN("Exponential internal profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(profile_report.str())
+        }
+        if (options.composition_profile_enabled) {
+            LOGGING_PRINTLN("CVDP ordinary continuation: exclusive successful-operation timings")
+            LOGGING_PRINTLN(composition_report.str())
+            LOGGING_PRINTLN("CVDP ordinary continuation: actual scalar model shapes by role and sweeper")
+            LOGGING_PRINTLN(shape_report.str())
         }
         return 0;
     } catch (const std::exception& error) {

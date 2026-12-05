@@ -241,3 +241,39 @@ Do not reduce polynomial orders or change the error policy
 silently. A profile-on repeat can confirm the new local distribution,
 but global composition is the priority. Keep ROBE25 regression
 checks and the separate ROBE25 reference construction opportunity.
+
+## 2026-12-05 — Diagnose global composition without changing arithmetic
+
+Source review: ordinary continuation constructs the lifted inner
+arguments (including local time for each reach patch), calls
+compose(outer, arguments), obtains a range, and separately
+composes the independent endpoint. Function's native scaled
+patch composition unscales the inner models to the outer domain;
+vector Taylor composition calls scalar Horner evaluation for
+each output, then adds the corresponding outer error. The
+polynomial size and sweeper of the actual operands matter, not
+just the requested integrator orders. The exponential's corrected
+reference preserves the native polynomial and sweeper.
+
+Add temporary opt-in ordinary-continuation diagnostics in
+Integration, exposed only by benchmark_CVDP --composition-profile 1
+with --policy interval. Measure argument preparation, composition
+and range separately for reach and endpoint, using the actual
+production calls, and aggregate observed scalar argument counts,
+total degrees, term counts and actual sweeper representations
+for the outer, lifted inner, and composed result models. Report
+min/max degree and min/max/mean terms grouped by role and sweeper.
+Count nonnative patches rather than guessing their shapes.
+The scope is thread-local and reset per round; no clock reads or
+shape inspections with the option off. Shape scans and formatting
+are excluded from the three subphase timings but included in the
+benchmark's enclosing compose time. Failed operations are not
+included in the successful subphase timings. No symbolic profiling
+or numerical changes, no Function instrumentation.
+
+Compare graded-series, preconditioned-series, exponential-graded
+under the same T=1/8, interval, defect order 5, graded-only settings
+using --profile 0 --composition-profile 1. Determine whether the
+outer polynomials, inner model complexity, sweeper choice or
+reach/endpoint asymmetry explain the remaining cost before selecting
+an optimization. Keep the prior uninstrumented timing baseline.
