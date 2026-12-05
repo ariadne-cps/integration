@@ -25,6 +25,9 @@
  *  @brief Exercise one polymorphic integration interface with distinct fields.
  */
 
+// Check that the standalone history header supplies its own type definitions.
+#include "integration/adaptive_step_proposal.hpp"
+
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -37,7 +40,6 @@
 #include "logging/test_runner.hpp"
 
 #include "ariadne-integration.hpp"
-#include "integration/adaptive_step_proposal.hpp"
 #include "ariadne-testing.hpp"
 
 using namespace Ariadne;

@@ -30,6 +30,7 @@
 
 #include <stdexcept>
 #include "integration/integrator_interface.hpp"
+#include "numeric/dyadic.hpp"
 
 namespace Ariadne {
 
