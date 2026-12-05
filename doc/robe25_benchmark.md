@@ -760,3 +760,25 @@ phi is 1.94%. No change in printed quality with profiling enabled.
 Next compare fused ordered-stream Horner assembly with a15b335
 and original b4789f8 under matched conditions. No performance gain
 established yet.
+
+
+## 2026-12-05 — Fused temporal Horner measurements
+
+Integration fa08be2, same ROBE25-3 settings as the previous entry.
+Three profile-off samples: local 1.542787595 s, compose .021003987 s,
+combined 1.563791582 s, combined min/max 1.552784075/1.576354124,
+MAD .009452472. 175 steps, 285 patches, no outer retries, verified,
+mass width 6.2426971370e-9, maximum width 4.1639394294e-9.
+Relative to a15b335, local/combined reductions 1.82%/1.75%;
+mass width increases about .000078%. Historical original a4e7996
+combined 1.482779209 s remains lower (cross-session comparison).
+
+One profile-on sample: local/compose/combined 1.556383588/
+.020983259/1.577366847 s. 175 accepted and 39 rejected attempts,
+353 accepted and 139 rejected slabs, unchanged counts. Reference
+.819910001 s, temporal assembly .272991580 s, phi .031327878 s,
+graded forcing .260842667 s, defect .405664078 s. Relative to the
+first specialization, assembly falls 19.84%, reference 6.97%.
+Next try direct normalized basis transformation, not more repeated
+Horner model arithmetic; compare against the original under matched
+build and session conditions before retaining the optimization.

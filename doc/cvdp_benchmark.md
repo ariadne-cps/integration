@@ -468,3 +468,22 @@ compression-on result; max local error changes only in the last
 reported digits. No evidence of a speedup yet; compare the fused
 ordered-stream Horner operation and original implementation with
 matched profile-off runs.
+
+
+## 2026-12-05 — Fused temporal Horner measurements
+
+Integration fa08be2, same CVDP settings as the previous entry.
+Three profile-off samples: local .367082820 s, compose .591294221 s,
+combined .958377040 s, combined min/max .945454831/.968080417,
+MAD .006484544. 26 steps/patches, zero extra retries, maximum local
+error 5.0389209506e-8, final remainder 1.7663148292e-6,
+max width .52544288591. Compared with a15b335, local decreases
+2.30%, combined increases .45%; the combined ranges overlap.
+Historical original .920912000 s was a profiled single sample.
+One profile-on sample: local/compose/combined .375747955/
+.594597377/.970345332 s; 26 accepted and 6 rejected attempts,
+32 accepted slabs. Reference .182996582 s, temporal assembly
+.075374961 s, phi .003787708 s, graded forcing .056419001 s,
+defect .117998000 s. Assembly and reference fall 17.18%/6.88%
+versus a15b335. No demonstrated overall speedup versus original.
+Proceed with direct basis transform and matched baseline checks.

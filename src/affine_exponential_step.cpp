@@ -359,22 +359,23 @@ std::optional<AffineFlowPatch> polynomial_slab(
     if (!is_finite(tail) || tail > tolerance) {
         return std::nullopt;
     }
-    // The local variable u=(t-left)/(right-left) is exactly (1+v)/2
-    // in the native normalized time coordinate v. Avoid generic
-    // multivariate products and physical-coordinate rescaling in Horner.
+    // In the normalized time coordinate v, u=(1+v)/2 exactly.
+    // Transform the spatial coefficients directly to powers of v,
+    // without building intermediate multivariate Horner models.
     auto patch = [&]() {
         ExponentialProfileTimer assembly(ExponentialProfileStage::ReferenceTemporalAssembly);
-        auto series = embed(coefficients[slab_degree], time_domain);
-        const SizeType time_index = identity.argument_size();
-        for (unsigned j = slab_degree; j != 0u; --j) {
-            auto next = embed(coefficients[j - 1u], time_domain);
-            for (SizeType i = 0u; i != series.result_size(); ++i) {
-                next.model(i) = IntegrationDetail::normalized_time_horner(
-                    next.model(i), series.model(i), time_index);
+        AffineFlowPatch result(identity.result_size(),
+            product(identity.domain(), ExactBoxType(1u, time_domain)), identity.properties());
+        std::vector<const ValidatedTaylorModelDP*> scalar_coefficients;
+        scalar_coefficients.reserve(static_cast<SizeType>(slab_degree) + 1u);
+        for (SizeType i = 0u; i != result.result_size(); ++i) {
+            scalar_coefficients.clear();
+            for (unsigned j = 0u; j <= slab_degree; ++j) {
+                scalar_coefficients.push_back(&coefficients[j].model(i));
             }
-            series = std::move(next);
+            result.model(i) = IntegrationDetail::assemble_normalized_temporal_polynomial(scalar_coefficients);
         }
-        return series;
+        return result;
     }();
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
         patch.model(i).set_error(patch.model(i).error() + AffineFlowPatch::ErrorType(tail));
