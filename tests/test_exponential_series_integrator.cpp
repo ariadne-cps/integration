@@ -29,6 +29,7 @@
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "../src/exponential_output_compression.hpp"
+#include "../src/exponential_temporal_polynomial.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -62,6 +63,29 @@ X evaluate_parametric(const ValidatedVectorMultivariateFunctionPatch& patch, con
 class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
+
+    //! \brief Exact normalized-time multiplication with a nonzero validated remainder.
+    void test_normalized_unit_time_product() {
+        using M = ValidatedTaylorModelDP;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        M model(2u, sweeper);
+        model._append(MultiIndex{0, 1}, FloatDP(4u, dp));
+        model._append(MultiIndex{1, 0}, FloatDP(2u, dp));
+        model._append(MultiIndex{0, 0}, FloatDP(6u, dp));
+        model.set_error(M::ErrorType(FloatDP(0.125_x, dp)));
+        const auto result = IntegrationDetail::multiply_by_normalized_unit_time(model, 1u);
+        // (2*x+4*v+6)*(1+v)/2 = x*v+x+2*v^2+5*v+3.
+        // Multiplication by a factor in [0,1] preserves the error bound.
+        ARIADNE_TESTING_EXPECT_EQUAL((result[{0, 2}]), FloatDP(2u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((result[{1, 1}]), FloatDP(1u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((result[{0, 1}]), FloatDP(5u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((result[{1, 0}]), FloatDP(1u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((result[{0, 0}]), FloatDP(3u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.error().raw(), FloatDP(0.125_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(model.error().raw(), FloatDP(0.125_x, dp));
+        const auto handle = result.sweeper();
+        ARIADNE_TESTING_PROVE(dynamic_cast<const TrivialSweeper<FloatDP>*>(handle.raw_const_pointer()) != nullptr);
+    }
 
     //! \brief Divided-power forcing with a singular L and exact dyadic references.
     void test_polynomial_forcing() {
@@ -790,6 +814,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_unit_time_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_polynomial_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_stiff_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonrepresentable_slab_midpoints);

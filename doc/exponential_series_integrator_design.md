@@ -552,3 +552,37 @@ Debug failed. User-supplied log identifies C4459 at line 581 of
 `test_exponential_series_integrator.cpp` (C2220 with /WX). Rename
 lambda parameter `order` to `selected_defect_order` and its only use.
 No change to tested cases, numerical logic or dependencies.
+
+
+## 2026-12-05 — Specialized normalized temporal Horner assembly
+
+Resume the reference-construction milestone after the common interface and
+adaptive-proposal propagation to Evolution/ARCH. In polynomial_slab,
+the generic Taylor-model product by (t-left)/(right-left) is unnecessary.
+The native Function scaling.hpp defines the exact midpoint and radius in
+Dyadic arithmetic: if v is the final normalized coordinate, the local
+unit time is exactly (1+v)/2 even when the physical midpoint is not DP
+representable. Retain the same spatial coefficient recurrence, phi
+convolution, tail and tolerances. Replace each Horner multiplication
+with a validated half scaling, monomial index shift in the final
+coordinate, and validated addition. The shift preserves index ordering
+and coefficient values; since |v|<=1, it also preserves the uniform
+remainder of the half model. Both half-errors and addition rounding are
+charged through the existing validated arithmetic. Use only native
+TrivialSweeper reference models. No coefficient truncation, no change to
+the deterministic forced reference, no change to the independent endpoint,
+defect, correction, or output compression. Ordinary affine_slab remains
+unchanged. Numerical representation bounds and slab counts may differ;
+do not claim bitwise equality or performance gain without measurements.
+
+Add a direct exact polynomial regression with nonzero uniform error,
+preservation of the sweeper and original model, and retain the existing
+singular, stiff and nonrepresentable-split analytic reference tests.
+Add inclusive ReferenceTemporalAssembly timing to ROBE25/CVDP profiles.
+Compare to parent b4789f8, with compression enabled, graded-only residual
+order 3, defect order 5, history growth 4, using the existing CVDP and
+ROBE25-3 protocols. Inspect full reference timing, new temporal assembly
+timing, accepted/rejected slabs, local errors and final widths; repeat
+profile-off timings before interpreting the result. No local build,
+apply-format or dependency changes. Global error propagation stays
+separate.

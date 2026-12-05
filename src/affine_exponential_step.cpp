@@ -37,6 +37,7 @@
 #include "integration/affine_exponential_step.hpp"
 #include "integration/exponential_polynomial_step.hpp"
 #include "integration/exponential_integration_profile.hpp"
+#include "exponential_temporal_polynomial.hpp"
 
 namespace Ariadne {
 namespace {
@@ -358,15 +359,23 @@ std::optional<AffineFlowPatch> polynomial_slab(
     if (!is_finite(tail) || tail > tolerance) {
         return std::nullopt;
     }
-    const auto embedded = embed(coefficients[0u], time_domain);
-    const auto time = AffineTimePatch::coordinate(embedded.domain(), identity.argument_size(),
-                                                  identity.properties());
-    const auto unit_time = (time - FloatDPBounds(left, dp)) / dt;
-    auto series = embed(coefficients[slab_degree], time_domain);
-    for (unsigned j = slab_degree - 1u; j != 0u; --j) {
-        series = embed(coefficients[j], time_domain) + unit_time * series;
-    }
-    auto patch = embedded + unit_time * series;
+    // The local variable u=(t-left)/(right-left) is exactly (1+v)/2
+    // in the native normalized time coordinate v. Avoid generic
+    // multivariate products and physical-coordinate rescaling in Horner.
+    auto patch = [&]() {
+        ExponentialProfileTimer assembly(ExponentialProfileStage::ReferenceTemporalAssembly);
+        auto series = embed(coefficients[slab_degree], time_domain);
+        const SizeType time_index = identity.argument_size();
+        for (unsigned j = slab_degree; j != 0u; --j) {
+            auto next = embed(coefficients[j - 1u], time_domain);
+            for (SizeType i = 0u; i != series.result_size(); ++i) {
+                next.model(i) += IntegrationDetail::multiply_by_normalized_unit_time(
+                    series.model(i), time_index);
+            }
+            series = std::move(next);
+        }
+        return series;
+    }();
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
         patch.model(i).set_error(patch.model(i).error() + AffineFlowPatch::ErrorType(tail));
     }
