@@ -80,7 +80,7 @@ auto integrate_with_diagnostics(
     integrator.set_diagnostics(true);
     return capture_diagnostics([&] {
         const auto initial = integrator.function_factory().create_identity(domain);
-        return integrator.step(field, integrator.precondition(initial),
+        return integrator.preconditioned_step(field, integrator.precondition(initial),
                                suggest(StepSizeType(0.00390625_x)));
     },
                                verbosity);

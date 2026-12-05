@@ -594,9 +594,9 @@ class PreconditionedGradedTaylorSeriesIntegrator
     //! \brief Propagate a preconditioned local initial set for one validated
     //! time step, retaining its parameter dependence.
     PreconditionedTaylorSeriesStep
-        step(const ValidatedVectorMultivariateFunction& vector_field,
-             const PreconditionedTaylorSeriesState& state,
-             const Suggestion<StepSizeType>& suggested_time_step) const;
+        preconditioned_step(const ValidatedVectorMultivariateFunction& vector_field,
+                            const PreconditionedTaylorSeriesState& state,
+                            const Suggestion<StepSizeType>& suggested_time_step) const;
 
     //! \brief Propagate x'=f(x,t,p) or x'=f(x,p) with correlated external
     //! initial time and trajectory-constant parameter maps on the SAME
@@ -606,11 +606,11 @@ class PreconditionedGradedTaylorSeriesIntegrator
     //! the same parameter map and advance initial_time by time_step() when
     //! continuing with final_state().
     PreconditionedTaylorSeriesStep
-        step(const ValidatedVectorMultivariateFunction& vector_field,
-             const PreconditionedTaylorSeriesState& state,
-             const ValidatedScalarMultivariateFunctionPatch& initial_time,
-             const ValidatedVectorMultivariateFunctionPatch& constant_parameters,
-             const Suggestion<StepSizeType>& suggested_time_step) const;
+        preconditioned_step(const ValidatedVectorMultivariateFunction& vector_field,
+                            const PreconditionedTaylorSeriesState& state,
+                            const ValidatedScalarMultivariateFunctionPatch& initial_time,
+                            const ValidatedVectorMultivariateFunctionPatch& constant_parameters,
+                            const Suggestion<StepSizeType>& suggested_time_step) const;
 
     //! \brief Compute a graded Taylor flow after diagonal affine
     //! preconditioning of the state domain to the unit box.

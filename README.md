@@ -38,7 +38,7 @@ in physical coordinates, including the final composition. Singleton state
 axes are supported without switching to an unpreconditioned algorithm.
 
 For correlated local-initial continuation, use
-`step(field, state, initial_time_map, constant_parameter_map, suggest(h))`.
+`preconditioned_step(field, state, initial_time_map, constant_parameter_map, suggest(h))`.
 The maps share `state.parameter_domain()`; the flowpipe is parameterised by
 those original coordinates and elapsed time. Reuse the same physical parameter
 map at the next step and advance the clock map by the returned `time_step()`.
