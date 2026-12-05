@@ -530,3 +530,28 @@ of which linear matrix product .062248960 s. Graded forcing
 .055393458 s. Next isolate a validated coefficient matrix product
 in the reference recurrence, without changing graded defect
 evaluation or continuation.
+
+
+## 2026-12-05 — Direct reference coefficient matrix product measurements
+
+Integration bd3d0c6, Function b408c62, Release, same CVDP settings.
+Three profile-off samples: local .245008028 s, compose .576843748 s,
+combined .821851776 s, combined min/max .814593748/.836313790,
+MAD .000054041. 26 steps/patches, zero extra retries, maximum local
+error 5.0389211082e-8, endpoint remainder 1.7663148302e-6,
+max width .52544288591. Relative to e2f236d local/combined
+decrease 16.68%/5.72%; final remainder and width unchanged
+at printed precision.
+
+One profiled sample: local/compose/combined .251878915/
+.572029001/.823907916 s; 26 accepted and 6 rejected attempts,
+32 accepted slabs. Reference .063648127 s, direct section
+.016539081 s, temporal assembly .009333252 s, recurrence
+.025552414 s. Recurrence matrix product .006370924 s (288 calls),
+forcing .011312667 s, scaling .007811797 s. Matrix product
+speedup 8.81x versus 41c62d6, reference falls 45.81%.
+Defect .116053544 s, its matrix product .062158460 s and field
+composition .030324753 s; graded forcing .054226462 s.
+Next use the same coefficient action with a validated final
+graded sweep for the defect linear product. Continuation remains
+the dominant combined CVDP cost.

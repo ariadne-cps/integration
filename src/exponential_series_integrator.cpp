@@ -40,6 +40,7 @@
 #include "state_jacobian_bound.hpp"
 #include "graded_flow_candidate.hpp"
 #include "exponential_output_compression.hpp"
+#include "exponential_coefficient_matrix.hpp"
 
 namespace Ariadne {
 namespace {
@@ -405,7 +406,7 @@ std::optional<CertifiedCandidate> certify_reference(
             }();
             const auto linear_patch = [&]() {
                 ExponentialProfileTimer linear_timing(ExponentialProfileStage::DefectLinearProduct);
-                return linear * polynomial;
+                return IntegrationDetail::coefficient_matrix_product(linear, polynomial);
             }();
             // Preserve the original left-associated validated subtraction.
             // Keep the forcing's original validated arithmetic and errors.

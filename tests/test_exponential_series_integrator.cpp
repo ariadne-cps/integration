@@ -87,7 +87,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         matrix[0u][1u] = X(-1, dp);
         matrix[1u][0u] = X(FloatDP(-0.5_x, dp), FloatDP(-0.25_x, dp));
         matrix[1u][1u] = X(FloatDP(0.5_x, dp), FloatDP(0.75_x, dp));
-        const auto result = IntegrationDetail::reference_matrix_product(matrix, patch);
+        const auto result = IntegrationDetail::coefficient_matrix_product(matrix, patch);
         ARIADNE_TESTING_PROVE(result.domain() == domain);
         ARIADNE_TESTING_EXPECT_EQUAL(result.result_size(), 3u);
         const auto& exact = result.model(0u);
@@ -124,12 +124,65 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const auto patch = P::constant(domain,
             Vector<X>({X(1u, dp), X(tiny, dp)}), sweeper);
         const Matrix<X> matrix(1u, 2u, X(1u, dp));
-        const auto result = IntegrationDetail::reference_matrix_product(matrix, patch);
+        const auto result = IntegrationDetail::coefficient_matrix_product(matrix, patch);
         const auto& model = result.model(0u);
         const Dyadic discrepancy = abs(Dyadic(model[{0}]) - (Dyadic(1u)+tiny));
         ARIADNE_TESTING_PROVE(discrepancy > Dyadic(0u));
         ARIADNE_TESTING_PROVE(Dyadic(model.error().raw()) >= discrepancy);
         ARIADNE_TESTING_PROVE(model.error().raw() < FloatDP(Dyadic(1, 45u), dp));
+    }
+
+    //! \brief Aggregate before graded truncation and account for every omitted term.
+    void test_coefficient_matrix_graded_sweep() {
+        using M = ValidatedTaylorModelDP;
+        const Sweeper<FloatDP> trivial = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> graded = GradedSweeper<FloatDP>(dp, 1u);
+        const ExactBoxType domain{{-1, 1}};
+        M first(1u, trivial), second(1u, trivial);
+        first._append(MultiIndex{3}, FloatDP(3u, dp));
+        first._append(MultiIndex{2}, FloatDP(2u, dp));
+        first._append(MultiIndex{1}, FloatDP(1u, dp));
+        first._append(MultiIndex{0}, FloatDP(1u, dp));
+        first.set_error(M::ErrorType(FloatDP(0.0625_x, dp)));
+        second._append(MultiIndex{3}, FloatDP(-3, dp));
+        second._append(MultiIndex{2}, FloatDP(4u, dp));
+        second._append(MultiIndex{1}, FloatDP(2u, dp));
+        second._append(MultiIndex{0}, FloatDP(-1, dp));
+        second.set_error(M::ErrorType(FloatDP(0.03125_x, dp)));
+        P patch(2u, domain, trivial);
+        patch.model(0u) = first;
+        patch.model(1u) = second;
+        // The defect preparation selects a new policy without sweeping
+        // the input; the matrix product must perform the validated sweep.
+        patch.set_properties(graded);
+        ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).degree(), 3u);
+        Matrix<X> matrix(2u, 2u, X(1u, dp));
+        matrix[1u][1u] = X(-1, dp);
+        const auto result = IntegrationDetail::coefficient_matrix_product(matrix, patch);
+        ARIADNE_TESTING_PROVE(result.domain() == domain);
+        // Sum: 6*x^2 + 3*x, cubic terms cancel before truncation.
+        const auto& sum = result.model(0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(sum.degree(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL((sum[{3}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((sum[{2}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((sum[{1}]), FloatDP(3u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((sum[{0}]), FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(sum.error().raw(), FloatDP(6.09375_x, dp));
+        // Difference: 6*x^3 - 2*x^2 - x + 2, both high terms
+        // must be charged, in addition to the propagated input errors.
+        const auto& difference = result.model(1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(difference.degree(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL((difference[{1}]), FloatDP(-1, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL((difference[{0}]), FloatDP(2u, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(difference.error().raw(), FloatDP(8.09375_x, dp));
+        const auto handle = sum.sweeper();
+        const auto* policy = dynamic_cast<const GradedSweeper<FloatDP>*>(handle.raw_const_pointer());
+        ARIADNE_TESTING_PROVE(policy != nullptr);
+        if (policy != nullptr) {
+            ARIADNE_TESTING_EXPECT_EQUAL(policy->degree(), 1u);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).degree(), 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(patch.model(0u).error().raw(), first.error().raw());
     }
 
     //! \brief Direct normalized basis transform with exact cancellation and input errors.
@@ -968,6 +1021,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_high_degree);
