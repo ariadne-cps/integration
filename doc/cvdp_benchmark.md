@@ -746,3 +746,46 @@ large-budget reference at T=2, checking successful completion
 and generator count. Extend to the ARCH horizon 7 if useful,
 where a fixed 4096 cap need not be nonbinding. No numerical
 algorithm or default change.
+
+
+## 2026-12-05 — Geometric generator budget at T=2
+
+Same numerical settings as the previous sweep, horizon 2, three
+measured trajectories per case. All cases completed 197 steps/patches
+with zero extra retries, min/mean/max h
+3.0531133177e-16/.010152284264/.02. The tiny final step closes
+the exact dyadic clock after rounded-down step caps.
+User-supplied Release measurements.
+
+| Policy / budget | Retained | Mean local (s) | Mean compose (s) | Mean combined (s) | Endpoint remainder | Max local error | Max width |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| interval | — | 1.139883516 | 4.681010414 | 5.820893930 | 3.7246746515e-5 | 7.4016741950e-8 | .19966806451 |
+| symbolic/64 | 64 | 1.156972847 | 4.854425110 | 6.011397958 | 2.7801044267e-5 | 7.3998776566e-8 | .19965392693 |
+| symbolic/128 | 128 | 1.143892066 | 4.889414807 | 6.033306873 | 2.7201852019e-5 | 7.3997304135e-8 | .19965275322 |
+| symbolic/256 | 256 | 1.148106916 | 5.029539945 | 6.177646861 | 2.7092905791e-5 | 7.3997036689e-8 | .19965254005 |
+| symbolic/4096 | 2358 | 1.160396832 | 5.900097076 | 7.060493908 | 2.7062297073e-5 | 7.3996962286e-8 | .19965248146 |
+
+| Policy / budget | Combined min (s) | Combined max (s) | Combined MAD (s) |
+|---|---:|---:|---:|
+| interval | 5.815700241 | 5.830154672 | .001126635 |
+| symbolic/64 | 5.970255664 | 6.035819964 | .007701719 |
+| symbolic/128 | 6.030374125 | 6.035731671 | .001916848 |
+| symbolic/256 | 6.160616467 | 6.211500871 | .000206778 |
+| symbolic/4096 | 7.055249588 | 7.070027725 | .000954823 |
+
+Remainder reductions relative to interval are 25.36/26.97/27.26/27.34%
+for the four budgets, combined overheads 3.27/3.65/6.13/21.30%.
+128 recovers 98.63% of the observed full-budget improvement,
+with remainder .516% above the full-budget result.
+256 recovers 99.70%, with remainder .113% above full budget.
+Relative benefit is not monotone in horizon: the full-budget
+reduction was 33.45% at T=1/2, 40.46% at T=1, 27.34% at T=2.
+Absolute remainder advantage increases. From T=1 to T=2, interval
+remainder increases about 4.38x and symbolic/128 about 5.30x.
+No independent actual-error oracle or causal attribution of
+the residual growth. 64 and 128 combined timing ranges overlap.
+Keep 128 as experimental working cap; test the full ARCH horizon
+T=7, including interval and symbolic/128 and /256. A large-budget
+reference is optional, with a cap chosen high enough to avoid
+reduction if feasible; report any saturation. No algorithm or
+default change.
