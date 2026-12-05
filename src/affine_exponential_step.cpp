@@ -279,14 +279,31 @@ AffineFlowPatch polynomial_at(const Matrix<FloatDPBounds>& linear,
     const auto functions = affine_functions(linear, elapsed, static_cast<unsigned>(forcing.size()));
     const FloatDPBounds t(elapsed, dp);
     const FloatDPBounds fraction = t / FloatDPBounds(duration, dp);
+    const SizeType dimension = identity.result_size();
+    const SizeType columns = dimension * (1u + forcing.size());
+    Matrix<FloatDPBounds> weights(dimension, columns, FloatDPBounds(0u, dp));
+    for (SizeType i = 0u; i != dimension; ++i) {
+        for (SizeType j = 0u; j != dimension; ++j) {
+            weights[i][j] = functions[0u][i][j];
+        }
+    }
     FloatDPBounds factor = t;
-    auto result = IntegrationDetail::coefficient_matrix_product(functions[0u], identity);
-    for (SizeType j = 0u; j != forcing.size(); ++j) {
-        const auto contribution = IntegrationDetail::coefficient_matrix_product(functions[j + 1u], forcing[j]);
-        result = result + factor * contribution;
+    for (SizeType k = 0u; k != forcing.size(); ++k) {
+        for (SizeType i = 0u; i != dimension; ++i) {
+            for (SizeType j = 0u; j != dimension; ++j) {
+                weights[i][(k + 1u)*dimension + j] = factor * functions[k + 1u][i][j];
+            }
+        }
         factor *= fraction;
     }
-    return result;
+    return IntegrationDetail::coefficient_matrix_product(
+        weights, identity.domain(), columns,
+        [&](SizeType j) -> const ValidatedTaylorModelDP& {
+            if (j < dimension) {
+                return identity.model(j);
+            }
+            return forcing[j/dimension - 1u].model(j%dimension);
+        });
 }
 
 //! \brief Represent an exact polynomial-forced reference on one time slab.

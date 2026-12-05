@@ -923,3 +923,25 @@ forcing .252275175 s. Section time falls 34.77% versus d57a592.
 Next fuse the entire spatial coefficient recurrence, including
 forcing derivative weights and final division. The benchmark
 runs succeeded; test status for 8f4cd29 not independently checked.
+
+
+## 2026-12-05 — Fused reference recurrence measurements
+
+Integration 7bec667, Function b408c62, Release, same ROBE25-3
+settings. Three profile-off samples: local .749737485 s,
+compose .019725634 s, combined .769463119 s,
+combined min/max .761613952/.784895200, MAD .000266254.
+175 steps, 285 patches, zero extra retries, verified,
+mass width 6.2456324557e-9, maximum width 4.1645025067e-9.
+Local/combined reductions versus 8f4cd29: 15.70%/15.37%.
+One profiled sample: local/compose/combined .753245331/
+.020034216/.773279547 s. 175 accepted and 39 rejected attempts,
+353 accepted and 139 rejected slabs. Reference .196799409 s,
+direct sections .060006714 s, phi .029861915 s, temporal
+assembly .035190342 s, recurrence .057695418 s
+(weights .002198650, fused product .054572119; 4428 calls each).
+Defect .242532700 s, graded forcing .248922952 s.
+Recurrence speedup 3.43x versus 8f4cd29. Historical original
+local speedup 1.95x; cross-session variability applies.
+Next fuse the direct section block action. Benchmark execution
+succeeded; CI status not independently checked.
