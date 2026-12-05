@@ -621,3 +621,33 @@ Release on the same machine, with the same options and numerical
 dependencies. Repeat timings without profiling; use a single profiled
 run per configuration for reference/assembly attribution. No local
 build, apply-format or performance conclusion yet.
+
+
+## 2026-12-05 — Direct normalized temporal basis transform
+
+The fused Horner experiment fa08be2 reduces profiled assembly cost
+by 19.84% on ROBE25-3 and 17.18% on CVDP versus a15b335, but the
+historical original remains faster overall. See the benchmark journals.
+The previous approach still scales/merges a growing expansion at every
+temporal degree. Replace that operation with a single basis transform:
+for each spatial monomial, the coefficient of v^j is
+sum_(k=j)^m C_k * binom(k,j)/2^k, because u=(1+v)/2 exactly.
+Gather the union of sorted spatial expansions once per component,
+compute the transformed coefficients with batched nearest-rounded
+and directed dot products, and emit the sorted output once. Use an
+immutable table of outward-enclosed nonnegative Pascal weights through
+degree 64; do not assume high-order binomial coefficients fit binary64.
+For a negative input coefficient use the opposite weight endpoint
+when evaluating the upper and negative-lower dot products. Charge
+the actual centre discrepancy for each output coefficient and the
+sum of all original spatial model errors, using 0<=u<=1. No coefficient
+truncation, unchanged exact forced reference, derivative recurrence,
+tail certificate, endpoint, defect and output compression. The fused
+Horner implementation is removed rather than retained as another
+configuration. Extend the exact tests to the complete transform,
+rounding/cancellation and degree-64 independently computed dyadic
+coefficients. Retain the earlier analytic tests and profiling stage.
+Compare the same four benchmark runs, and rerun the original parent
+b4789f8 under matched conditions before adopting the optimization.
+No local compilation, performance proof, dependency or Evolution
+changes. Do not execute apply-format.
