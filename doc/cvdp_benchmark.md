@@ -375,3 +375,70 @@ Compare the same CVDP configurations with compression off/on and
 composition profiling enabled for term counts and stage split; repeat
 profile-off timings, then ROBE25-3 defect orders 5/14. Also compare
 quality and local errors; no assumption of improvement until measured.
+
+## 2026-12-05 — Output compression ON/OFF on CVDP
+
+Integration a4e7996, Function b408c62. Same T=1/8, interval,
+tolerance 1e-7, cap .02, history growth 4, graded-only residual
+order 3, defect order 5. One measured sample per setting;
+both exponential and composition profiling enabled.
+
+| Metric | OFF | ON |
+|---|---:|---:|
+| Local (s) | .354949666 | .344041331 |
+| Compose (s) | 5.513916753 | .576870669 |
+| Combined (s) | 5.868866419 | .920912000 |
+| Reach compose (s) | 4.978328788 | .443144543 |
+| Endpoint compose (s) | .525508875 | .124576122 |
+| Compression (s) | — | .004257417 |
+| Steps / patches | 26/26 | 26/26 |
+| Native rejected attempts / extra retries | 6/0 | 6/0 |
+| Maximum local error | 4.9036387317e-8 | 5.0389209379e-8 |
+| Endpoint remainder | 1.7594819280e-6 | 1.7663148292e-6 |
+| Max width | .52544287578 | .52544288591 |
+
+Both reach T; h min 1.9081958236e-17, mean 4.8076923077e-3,
+max .005. Compressed endpoint intervals, repeated for each
+oscillator: x=[1.5064798221,1.7894660012],
+y=[1.2901221516,1.8155650375].
+Total speedup 6.37x, compose speedup 9.56x,
+reach composition 11.23x, endpoint composition 4.22x.
+Compression takes .004257417 s over 26 calls, about 164 us/step.
+The observed local timing decrease despite extra work is not
+evidence of a local optimization. Endpoint remainder rises
+.3883%, max local error 2.76%, width 1.013e-8 absolute.
+
+| Role | OFF degree min-max / terms min-max / mean | ON degree min-max / terms min-max / mean |
+|---|---|---|
+| Reach outer | 14-14 / 666-666 / 666 | 1-7 / 2-98 / 68.076923077 |
+| Endpoint outer | 6-6 / 74-74 / 74 | 1-5 / 2-28 / 19.480769231 |
+
+Outer properties remain TrivialSweeper; inner and result
+properties remain GradedSweeper degree 6. No nonnative patches.
+Mean reach inner terms 157.81538462/155.73846154, endpoint inner
+196.76923077/194.17307692; mean reach result terms
+453.61538462/429.30769231, endpoint result 204.76923077/202.17307692.
+Stored outer reach terms fall 89.78%; endpoint 73.67%.
+Comparable to profiled preconditioned-series (.925601334 s total,
+.628500331 s compose, 67.689655172/17.224137931 mean outer terms,
+29 steps), but not a demonstrated superiority: one sample and
+different session. Preconditioned endpoint remainder
+2.6357399848e-7 remains about 6.70x smaller.
+
+Local OFF/ON inclusive timings (32 attempts in each setting):
+graded forcing .054761920/.051995458 s, refined reference
+.171150291/.163265624 s, polynomial defect .115029703/.111397498 s,
+defect field composition .030376169/.029148665 s, defect linear
+matrix product .061414123/.059781126 s. Reference construction
+is again the largest local stage. Do not sum overlapping stages.
+The compression is an output operation, not a local defect
+optimization. No actual-error oracle for CVDP.
+
+Keep the experiment selector until regression and uninstrumented
+timing checks. Repeat CVDP OFF/ON with both profiles disabled,
+three samples each. Compare ROBE25-3 defect orders 5 and 14,
+OFF/ON, tolerance 1e-10, T=1/8, max step 1/32, history growth 4,
+graded-only, interval, three samples each. Do not equate identical
+printed step counts with identical arithmetic. Preserve the
+uncompressed fallback and numerical tests. No algorithm change
+in this entry.
