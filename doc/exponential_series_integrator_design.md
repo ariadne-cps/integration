@@ -1532,3 +1532,19 @@ existing pointer-taking constructor, as in IntegratorBase. The
 wrapper owns the factory and provides create_identity/create_zeros
 and the argument type required by precondition_taylor_state.
 No numerical or coverage changes. Compilation not yet reverified.
+
+#### Compare the actual outer box in the shear regression
+
+macOS ab2f246: 13/14 cases in test_preconditioned_integrator
+pass; only the new standalone case fails at subset of the exact
+interval [-2,2] in local[0]. The analytic image remains
+[-2,2] x [-1,1]. Interval subset compares one-sided bounds
+as uncertain numbers, not the stored outward endpoints of the
+outer enclosure; definite containment in this direction is not
+established by that comparison. Use refines of the analytic
+FloatDPBounds against cast_singleton of the computed interval.
+Verified the pinned Interval and Numeric implementations:
+cast_singleton retains the outward endpoints and Bounds::refines
+compares both stored raw endpoints in the containment direction.
+No weaker analytic expectations, tolerance, or production change.
+The correction remains to be tested.

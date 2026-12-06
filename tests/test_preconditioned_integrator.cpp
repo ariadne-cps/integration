@@ -124,8 +124,10 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         Matrix<FloatDP> map = Matrix<FloatDP>::identity(2u, dp);
         map[0u][1u] = FloatDP(1, dp);
         const auto local = precondition_state_box(UpperBoxType{{0, 2}, {1, 3}}, centre, map);
-        ARIADNE_TESTING_PROVE(definitely(subset(ExactIntervalType(-2, 2), local[0u])));
-        ARIADNE_TESTING_PROVE(definitely(subset(ExactIntervalType(-1, 1), local[1u])));
+        // Check containment in the actual outer enclosure, not a
+        // validated comparison against unknown one-sided endpoints.
+        ARIADNE_TESTING_PROVE(refines(X(-2, 2, dp), cast_singleton(local[0u])));
+        ARIADNE_TESTING_PROVE(refines(X(-1, 1, dp), cast_singleton(local[1u])));
 
         const auto v = EffectiveScalarMultivariateFunction::coordinates(4u);
         const ValidatedVectorMultivariateFunction field =
