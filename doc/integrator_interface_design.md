@@ -124,3 +124,35 @@ integrators implement IntegratorInterface directly through IntegratorBase.
 Box field extensions remain valid numerical inputs; output maps remain
 structured. Interval projections of structured certificates are not an
 alternative solver interface. No alias or downstream compatibility shim.
+
+## 2026-12-06 — Configuration and reconditioning ownership
+
+The public configuration must expose every numerical and geometric
+choice introduced by this campaign in C++ and Python. Integration owns
+the numerical method, accuracy and step control, input approximations,
+optional affine preconditioning, optional directional certification,
+remainder representation/propagation and compatible reconditioning
+strategy (HOW to recondition, including representation-specific
+generator reduction). Evolution owns the reconditioning activation
+policy (WHETHER and WHEN to recondition: enablement, cadence and
+thresholds) and splitting. Evolution must not duplicate the integration
+configuration or infer activation from a concrete integrator type.
+
+Function implements the mathematical primitives for each representation.
+Integration exposes the configured reconditioning operation through a
+common contract, independently of the concrete numerical solver.
+Evolution invokes that operation according to its policy and coordinates
+the same parameter transformation across state, clock, fixed parameter,
+dwell-time and constraint maps. Preserve shared generators, certified
+directional correlations and the applicable UPPER/LOWER enclosure
+semantics. No implicit activation/deactivation or numerical fallback
+based on preconditioning, directional certification or remainder choice.
+Reject and document genuinely unsupported combinations explicitly.
+
+Document defaults and ensure clone() preserves every configuration
+choice. Exercise compatible strategy combinations through the public
+integrator/evolver APIs, not only helper functions. The carried
+preconditioning operation is not complete until it is accessible from
+the configured integrator without manual orchestration. This is a
+design requirement for subsequent migration, not a claim that the
+configuration API has already been implemented.

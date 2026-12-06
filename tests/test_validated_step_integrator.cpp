@@ -730,7 +730,6 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     Void test_taylor_multifunction_stationary_and_switching() {
-        using X = FloatDPBounds;
         const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const auto zero = EffectiveScalarMultivariateFunction::constant(3u, 0);
