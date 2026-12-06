@@ -89,6 +89,12 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertEqual(second.final_time(), h + h)
             self.assertEqual(second.evolve_model().domain(), BoxDomainType(initial))
             self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+            third = solver.step(ValidatedIntegrationRequest.with_maximum_step(
+                field, second.evolve_model(), h, second.final_time()))
+            self.assertTrue(third.has_affine_continuation())
+            self.assertEqual(third.final_time(), h + h + h)
+            self.assertEqual(third.evolve_model().domain(), BoxDomainType(initial))
+            self.assert_encloses(third.evolve(), 0.09375, 0.21875)
             solver.clear_affine_preconditioning()
             self.assertIsNone(solver.affine_preconditioning())
 

@@ -41,6 +41,7 @@
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "../src/directional_flow_chart.hpp"
+#include "carried_affine_comparison.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -782,10 +783,10 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.instance = selected; };
                 }),
-            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp or all",
+            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison or all",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "graded-series" &&
+                    if (selected != "all" && selected != "affine-comparison" && selected != "graded-series" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
                         throw std::invalid_argument("Unknown ROBE25 integrator");
@@ -907,6 +908,28 @@ int main(int argc, const char* argv[]) {
                 })
         }));
         if (!command_line.acquire(argc,argv)) { return 0; }
+        if (options.integrator == "affine-comparison") {
+            if (options.policy != "interval" || options.profile_enabled || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {
+                throw std::invalid_argument("Affine comparison requires --policy interval and diagnostics disabled");
+            }
+            const Bench::Runner affine_runner(command_line,2u);
+            Bench::Report affine_timings("Carried QR comparison: combined step cost", command_line.summary_fields());
+            affine_timings.set_dimension_columns({{"Problem"},{"Method"},{"Status"},{"Reached T"}});
+            affine_timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
+            affine_timings.set_parameter_header("DP | fixed orders 5/5 | QR | tolerance="+
+                AffineBenchmark::number(tolerance_value)+" | horizon="+AffineBenchmark::number(options.horizon.get_d())+
+                " | max step="+AffineBenchmark::number(options.maximum_step.get_d())+
+                " | step strategy="+options.step_strategy+" | growth interval="+std::to_string(options.growth_interval));
+            auto affine_quality = AffineBenchmark::quality_table();
+            for (unsigned instance: {1u,2u,3u}) {
+                if (options.instance != 0u && options.instance != instance) { continue; }
+                AffineBenchmark::compare("ROBE25-"+std::to_string(instance), robertson(instance),
+                    initial_state(), options, affine_runner, tolerance_value, true, affine_timings, affine_quality);
+            }
+            affine_timings.print();
+            LOGGING_PRINTLN(affine_quality.str())
+            return 0;
+        }
         const GradedTaylorSeriesIntegrator series{StepMaximumError(tolerance_value)};
         const IntegratorInterface& adapter = series;
         const GradedTaylorPicardIntegrator picard{StepMaximumError(tolerance_value),

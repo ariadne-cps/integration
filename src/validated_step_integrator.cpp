@@ -29,6 +29,20 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
     this->validate();
 }
 
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& initial,
+    const Suggestion<StepSizeType>& maximum_step, const StepSizeType& initial_time)
+    : _field(field), _initial(0u), _time_step(maximum_step.suggestion()),
+      _initial_time(initial_time), _initial_mapping(initial), _maximum_step(true) {
+    const SizeType n = initial.result_size();
+    if (n == 0u || initial.argument_size() < n) {
+        throw std::invalid_argument("Initial state mapping has too few state coordinates");
+    }
+    _initial = ExactBoxType(initial.domain()[range(0u, n)]);
+    this->validate();
+}
+
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                                          const ValidatedIntegrationStep& previous,
                                                          const Suggestion<StepSizeType>& maximum_step)

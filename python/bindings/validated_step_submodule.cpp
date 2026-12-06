@@ -97,6 +97,12 @@ Void export_validated_steps(pybind11::module& module) {
         .def(py::init<const ValidatedTimedBoxMultifunctionInterface&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def(py::init<const ValidatedTimedBoxMultifunctionInterface&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial, const StepSizeType& maximum, const StepSizeType& origin) { return ValidatedIntegrationRequest(field, initial, suggest(maximum), origin); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time") = StepSizeType(0u))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field,
+                const ValidatedVectorMultivariateFunctionPatch& initial, const StepSizeType& maximum,
+                const StepSizeType& origin) {
+            return ValidatedIntegrationRequest(field, initial, suggest(maximum), origin);
+        }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"),
+           py::arg("initial_time") = StepSizeType(0u))
         .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ValidatedIntegrationStep& previous, const StepSizeType& maximum) { return ValidatedIntegrationRequest(field, previous, suggest(maximum)); }, py::arg("field"), py::arg("previous"), py::arg("maximum_step"))
         .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field,
                 const ValidatedVectorMultivariateFunctionPatch& initial,

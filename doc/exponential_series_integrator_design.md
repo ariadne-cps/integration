@@ -2067,3 +2067,52 @@ migration validated before CI. The specialized Graded path is unchanged.
 No dependency or default numerical method change; no assistant build/test.
 Batch source, tests and journals into one commit rather than one per
 field capability.
+
+#### Carried QR performance comparison before retiring the specialized solver
+
+73dc197 is the current branch head; all five workflows were still running
+at inspection. Add one opt-in comparison mode to the existing CVDP and
+ROBE25 benchmark executables, sharing the same harness. The historical
+preconditioned-series comparison called the old single-flow interface:
+it was not a comparison of carried affine states. Here the legacy
+preconditioned_step carries final_state and the generic configured
+IntegratorBase::step carries its result into the next common request.
+Never compose a second time or restart from a physical box. Add the
+public adaptive autonomous initial-map request (C++ and Python) so the
+identical original benchmark map, including the ROBE25 singleton state
+on a non-singleton parameter domain, is used by both paths. Extend the
+configured rotation and Python continuation regressions to this request.
+
+Compare legacy QR (historical Gronwall with its ordinary SERIES fallback),
+configured QR with strict GRONWALL, and configured QR with SERIES as a
+control. All use fixed spatial/temporal orders 5/5, identical constructor
+tolerance and default sweep threshold and Lipschitz setting; each uses
+the existing problem-specific tolerance (CVDP 1e-7, ROBE25 1e-10).
+The generic path also checks the local-coordinate error against its
+numerical tolerance, and uses independent local bounding, unlike the
+legacy physical-box bound transformation; the old fallback policy is
+not the same as the explicit strict new certificate. These are deliberate
+production-path comparisons, not an isolated timing of identical proof
+operations. The geometric strategy is QR in all cases (same initial map;
+subsequent charts may differ because certified endpoints differ).
+Report combined measured time including initial factorization, solver
+dispatch, retries and composition; do not mislabel it as local integration
+time. Report reached horizon, steps/patches, step sizes, endpoint box,
+maximum width and accumulated endpoint remainder. ROBE25 additionally
+checks mass containment and width at the historical probe. Check every
+reach/endpoint's parameter domain and finite range, and reproducibility
+across rounds. A failure to reach the horizon is not a speed improvement.
+No comparison of cumulative remainder against a local tolerance.
+
+Run in Release, diagnostics disabled, e.g.
+```sh
+benchmark_CVDP --integrator affine-comparison --policy interval --horizon 2 --trajectory-samples 3
+benchmark_robe25 --integrator affine-comparison --policy interval --instance 3 --horizon 1/8 --trajectory-samples 3
+benchmark_robe25 --integrator affine-comparison --policy interval --instance 3 --horizon 1 --trajectory-samples 3
+```
+For a full sweep omit --instance or select all. Run shorter horizons
+first; the old specialized internal retry loop has not been changed.
+Do not infer performance equivalence or remove the specialized class
+until measured results and functional validation are available.
+Existing benchmark modes remain unchanged. No dependency changes;
+no assistant build or benchmark execution.

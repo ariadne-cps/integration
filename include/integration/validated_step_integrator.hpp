@@ -90,6 +90,15 @@ class ValidatedIntegrationRequest {
                                 const Suggestion<StepSizeType>& maximum_step,
                                 const StepSizeType& initial_time = StepSizeType(0u));
 
+    /** @brief Start an adaptive autonomous equation from a validated state map.
+     *  Preserve the caller's original parameterization, including singleton
+     *  physical states represented on non-singleton parameter domains.
+     */
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const ValidatedVectorMultivariateFunctionPatch& initial,
+                                const Suggestion<StepSizeType>& maximum_step,
+                                const StepSizeType& initial_time = StepSizeType(0u));
+
     /** @brief Adaptive autonomous continuation retaining the previous map. */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ValidatedIntegrationStep& previous,

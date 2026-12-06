@@ -176,7 +176,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                                                   plain.function_factory(), mode);
             const auto reference1 = preconditioned_flow_step(plain, field, state, suggest(h),
                                                              mode, tolerance, origin);
-            const auto first = solver.step(ValidatedIntegrationRequest(field, domain, suggest(h), origin));
+            const auto initial_map = plain.function_factory().create_identity(domain);
+            const auto first = solver.step(ValidatedIntegrationRequest(field, initial_map, suggest(h), origin));
             ARIADNE_TESTING_PROVE(first.has_affine_continuation());
             ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), reference1.physical.time_step());
             ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), domain);
@@ -210,6 +211,16 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             const auto ordinary = solver.step(ValidatedIntegrationRequest(field, second, suggest(h)));
             ARIADNE_TESTING_PROVE(!ordinary.has_affine_continuation());
             ARIADNE_TESTING_EXPECT_EQUAL(ordinary.evolve_model().domain(), domain);
+            // Start from a non-identity parameterization, rather than a box restart.
+            owned->set_affine_preconditioning(mode, tolerance);
+            const auto restarted = solver.step(ValidatedIntegrationRequest(field,
+                second.evolve_model(), suggest(h), second.final_time()));
+            ARIADNE_TESTING_PROVE(restarted.has_affine_continuation());
+            ARIADNE_TESTING_EXPECT_EQUAL(restarted.evolve_model().domain(), domain);
+            const X restarted_elapsed(restarted.final_time()-origin, dp);
+            const auto restarted_endpoint = restarted.evolve_model()(point);
+            ARIADNE_TESTING_PROVE(refines(point[0u]*cos(restarted_elapsed), restarted_endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(point[0u]*sin(restarted_elapsed), restarted_endpoint[1u]));
         }
     }
 
