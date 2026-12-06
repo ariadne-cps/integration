@@ -1298,8 +1298,10 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     if (!definitely(subset(candidate.range(), exact_bound))) {
         return std::nullopt;
     }
-    const auto initial_defect = partial_evaluate(candidate, n, StepSizeType(time.lower_bound()))
-        - factory.create_identity(initial);
+    const ValidatedVectorMultivariateFunctionPatch initial_polynomial =
+        partial_evaluate(candidate, n, StepSizeType(time.lower_bound()));
+    const ValidatedVectorMultivariateFunctionPatch initial_defect =
+        initial_polynomial - factory.create_identity(initial);
     const auto initial_ranges = initial_defect.range();
     const Vector<ValidatedTaylorModelDP> field_models = f(candidate.models());
     const Vector<ValidatedNumericType> bound_values = cast_singleton(bound);

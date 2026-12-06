@@ -1941,3 +1941,13 @@ and reject adaptive orders in GRONWALL mode. Python exercises the public
 configuration and constant flow. No dependency changes, no assistant
 build/test. Do not remove the specialized class until corrected
 certificates, generic path, configuration and benchmarks are validated.
+
+#### Resolve the Gronwall initial-defect patch overload
+
+fcefd5b failed macOS compilation because partial_evaluate on the native
+scaled Taylor patch was subtracted directly from a type-erased factory
+identity, leaving several operator- overloads viable. Store the initial
+polynomial in the common ValidatedVectorMultivariateFunctionPatch type
+before subtraction, as already done in the specialized path. The
+validated arithmetic and numerical certificate are unchanged. No test,
+configuration or dependency changes; no assistant build/test.
