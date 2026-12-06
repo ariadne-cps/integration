@@ -2451,3 +2451,60 @@ benchmarks/benchmark_robe25 --integrator affine-series-physical-endpoint --polic
 ```
 Profile results must precede further numerical changes. No local
 build, benchmark or profiling execution by assistant.
+
+#### Paired ROBE25-3 profiling results and migration priorities
+
+User-reported paired profiles from 4bdff7d, ROBE25-3, T=1/8
+(seconds rounded to milliseconds):
+
+| Stage | Legacy | Generic SERIES, physical endpoint |
+| --- | ---: | ---: |
+| Combined | 2.264 | 5.938 |
+| Bounding | 0.137 | 0.129 |
+| Field preparation | 0.181 | 0.065 |
+| Local numerical attempts | 1.775 | 5.468 |
+| Composition | 0.069 | 0.072 |
+| Transition | 0.101 | 0.098 |
+
+Generic: 1012 accepted steps and 15 rejected attempts (1027 total).
+The numerical attempts account for 92.08% of combined time.
+Exclusive attribution within the numerical work: SERIES recurrence
+excluding Taylor model construction 4.162 s (70.1% of combined),
+Taylor model construction 1.233 s (20.8%), other numerical work
+0.072 s (1.2%). Bounding and field preparation together 0.194 s;
+physical reconstruction, composition and transition together 0.266 s
+(4.49%). Procedure preparation is only 0.35% of combined time, about
+20 ms; this is an upper bound on the savings from eliminating that
+measured stage, not a measured caching speedup.
+
+Legacy reports 48 SERIES fallback calls in 1029 attempts (4.66%).
+The generic numerical-attempt group costs 3.693 s more, whereas
+combined time differs by 3.674 s. The inclusive local-attempt scopes
+are not identical (legacy includes physical reconstruction and
+acceptance); do not add nested stages or equate their counts with
+identical operations. These single paired profiles support focusing
+on the numerical strategy rather than rewriting the common affine
+continuation or prioritizing Procedure caching. They do not prove
+that the generic and legacy certificate acceptance rates will match.
+
+Next recover the useful legacy combination of materialized vector
+field, centre recurrence with Gronwall certification and validated
+SERIES fallback in the configured generic path. Retain the original
+Procedure SERIES path as a candidate fallback. Separate proposal
+construction from certification: a Taylor patch with a bounded
+value remainder does not in general certify derivatives of the
+original field. Residual and derivative/Jacobian bounds must refer
+to the original transformed dynamics (or have an independently
+justified enclosure), with the relevant domain and coordinate
+changes accounted for. Inspect existing Gronwall mechanisms and
+previous stiff regression before selecting an implementation.
+Keep the common continuation and existing default numerical
+configuration unchanged until explicitly justified by regression
+and paired benchmark results. Compare runtime, fallback/acceptance
+counts, endpoint remainder and verified mass; repeat for CVDP as
+appropriate. No local build or benchmark by assistant.
+
+Build-only follow-up 5285a14 adds the missing default label in
+`affine_profile_stage_name` without changing numerical behavior.
+Ubuntu, macOS, Coverage and Sanitizers passed; Windows was still
+running at the time of this record.
