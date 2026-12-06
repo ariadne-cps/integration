@@ -89,6 +89,7 @@ struct Options {
     unsigned interpolation_order = 2u;
     unsigned progress = 0u;
     bool profile_enabled = false;
+    unsigned mass_diagnostics = 0u;
     std::string step_strategy = "history";
     unsigned growth_interval = 4u;
 };
@@ -273,6 +274,48 @@ X mass_enclosure(const State& state) {
     }
 }
 
+//! \brief Width of a reported directional enclosure, rounded upwards.
+FloatDP mass_width(const X& mass) {
+    return sub(up, mass.upper_raw(), mass.lower_raw());
+}
+
+//! \brief Width of the independent local endpoint remainder in direction (1,1,1).
+//! \details This is the support width of the native error box, not the
+//! width of the actual local flow or a bound on total propagated error.
+FloatDP local_mass_injection_width(const P& endpoint) {
+    X radius(0u, dp);
+    for (SizeType i = 0u; i != endpoint.result_size(); ++i) {
+        radius += X(endpoint.model(i).error().raw());
+    }
+    return (X(2u, dp)*radius).upper_raw();
+}
+
+//! \brief Directional observations for a single diagnostic step.
+struct MassDiagnostics {
+    FloatDP previous_width;
+    FloatDP polynomial_drift;
+    FloatDP propagated_width;
+};
+
+//! \brief Inspect the point-polynomial endpoint without its fresh error box.
+//! \details The ordinary and symbolic compositions here are diagnostics
+//! of the polynomial map only, NOT alternative certified ODE flow maps.
+//! They are never carried to the next step. The drift is evaluated over
+//! the entire local physical domain, not only its centre. No mass
+//! conservation information is passed to the actual integration.
+template<class State>
+MassDiagnostics inspect_mass_propagation(const P& endpoint, const State& previous) {
+    P polynomial(endpoint);
+    polynomial.clobber();
+    const auto identity = P::identity(polynomial.domain(), polynomial.properties());
+    const auto change = polynomial - identity;
+    const auto drift_model = change.model(0u) + change.model(1u) + change.model(2u);
+    const X drift = cast_singleton(drift_model.range());
+    const auto propagated = compose(polynomial, previous);
+    return {mass_width(mass_enclosure(previous)), abs(drift).upper_raw(),
+            mass_width(mass_enclosure(propagated))};
+}
+
 template<class State>
 void verify_state(const State& state, const ExactBoxType& original) {
     if (not(state.domain() == original) || state.result_size() != 3u) {
@@ -324,6 +367,7 @@ struct Result {
     SizeType extra_retries = 0u;
     double local_ns = 0.0;
     double compose_ns = 0.0;
+    FloatDP cumulative_local_mass_width{0u, dp};
     std::string status = "ok";
 };
 
@@ -396,6 +440,20 @@ Result run_trajectory(const IntegratorInterface& solver,
             break;
         }
         const auto duration = local.value().time_step();
+        const SizeType next_step = result.steps + 1u;
+        const bool diagnostic_checkpoint = options.mass_diagnostics >= 2u ||
+            (options.mass_diagnostics == 1u &&
+             ((next_step & (next_step-1u)) == 0u ||
+              result.elapsed + duration == options.horizon));
+        FloatDP local_injection(0u, dp);
+        std::optional<MassDiagnostics> mass_diagnostic;
+        if (options.mass_diagnostics != 0u) {
+            const auto& endpoint = native_patch(local.value().evolve_model());
+            local_injection = local_mass_injection_width(endpoint);
+            if (diagnostic_checkpoint) {
+                mass_diagnostic = inspect_mass_propagation(endpoint, current);
+            }
+        }
         std::string compose_status;
         result.compose_ns += Bench::measure_ns([&] {
             compose_status = numerical_status([&] {
@@ -413,6 +471,10 @@ Result run_trajectory(const IntegratorInterface& solver,
         result.elapsed += duration;
         ++result.steps;
         result.patches += local.value().reach_models().size();
+        if (options.mass_diagnostics != 0u) {
+            result.cumulative_local_mass_width =
+                (X(result.cumulative_local_mass_width) + X(local_injection)).upper_raw();
+        }
         if (result.steps == 1u || duration < result.minimum_step) {
             result.minimum_step = duration;
         }
@@ -420,6 +482,22 @@ Result run_trajectory(const IntegratorInterface& solver,
             result.maximum_step = duration;
         }
         verify_state(current,original);
+        if (mass_diagnostic.has_value()) {
+            const auto& observation = mass_diagnostic.value();
+            const auto mass = mass_enclosure(current);
+            std::cerr << diagnostic << " mass-diagnostic"
+                      << " steps=" << result.steps
+                      << " T=" << scientific(result.elapsed.get_d())
+                      << " h=" << scientific(duration.get_d())
+                      << " previous_width=" << scientific(observation.previous_width.get_d())
+                      << " local_box_width=" << scientific(local_injection.get_d())
+                      << " local_polynomial_drift=" << scientific(observation.polynomial_drift.get_d())
+                      << " propagated_polynomial_width=" << scientific(observation.propagated_width.get_d())
+                      << " actual_width=" << scientific(mass_width(mass).get_d())
+                      << " cumulative_local_box_width="
+                      << scientific(result.cumulative_local_mass_width.get_d())
+                      << std::endl;
+        }
         if (options.progress >= 2u ||
             (options.progress == 1u && ((result.steps & (result.steps-1u)) == 0u ||
                 result.elapsed == options.horizon))) {
@@ -660,6 +738,12 @@ int main(int argc, const char* argv[]) {
                     if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
                     return [&options,selected] { options.profile_enabled = selected == 1u; };
                 }),
+            make_valued_argument_parser("","mass-diagnostics","Mass error diagnostics 0=off, 1=checkpoints, 2=every step",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected > 2u) { throw std::invalid_argument("Mass diagnostics must be 0,1,2"); }
+                    return [&options,selected] { options.mass_diagnostics = selected; };
+                }),
             make_valued_argument_parser("","progress","Benchmark progress 0=off, 1=checkpoints, 2=every step",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -697,6 +781,7 @@ int main(int argc, const char* argv[]) {
             " | symbolic budget="+std::to_string(options.generator_budget)+
             " | samples="+std::to_string(options.samples)+
             " | profile="+std::string(options.profile_enabled ? "on" : "off")+
+            " | mass diagnostics="+std::to_string(options.mass_diagnostics)+
             " | step strategy="+options.step_strategy+
             " | growth interval="+std::to_string(options.growth_interval)+
             " | picard order="+std::to_string(options.picard_order)+

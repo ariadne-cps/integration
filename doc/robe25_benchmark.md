@@ -1274,3 +1274,64 @@ correlations are preserved. Compare time-resolved mass widths
 and investigate conservation-aware or correlated error geometry
 separately. No algorithm or default change; do not propagate
 this journal-only commit solely to repeat the measurement.
+
+
+## 2026-12-06 — Directional error diagnostics before correlated correction
+
+The ARCH-COMP26 nonlinear category report, Table 2
+(doi:10.29007/f5l7, July 3 2026), records JuliaReach ROBE25 mass
+widths 1.5e-8, 1.1e-9, 6.5e-10 and steps 33430, 170575, 320181.
+The current Ariadne research widths are still about 44, 259 and
+313 times larger, respectively. JuliaReach uses TMJets21b with
+instance-specific temporal orders and adaptive absolute tolerances
+(also changed during some trajectories), so this is not a
+controlled comparison of remainder geometry. Reported run times
+on different machines do not establish a hardware-normalized speedup.
+
+The mass plot on the narrowed vertical interval
+[0.999996, 1.000004] still shows widening in the new full-horizon
+ROBE25 run. Conservation makes mass a neutral direction, not a
+contractive one. Previously, symbolic continuation of the scalar
+certificate gave only a small mass-width improvement in the short
+ROBE25 case. That observation does not establish that the same is
+true with the new componentwise local certificate.
+
+Add an opt-in standalone benchmark observation, --mass-diagnostics
+0/1/2 (off / power-of-two and final accepted steps / every accepted
+step). Preserve all solver inputs, actual tube and endpoint maps,
+controller settings and continuation operations. For the accepted
+local endpoint polynomial P and its native component radii E_i,
+report:
+
+- previous_width: incoming carried mass enclosure width at the probe;
+- local_box_width: 2*sum_i E_i, the independent local endpoint
+  error-box width in direction (1,1,1);
+- local_polynomial_drift: outward absolute upper bound on
+  sum_i(P_i(x)-x_i), over the complete local physical domain,
+  with the original error radii removed from a diagnostic copy;
+- propagated_polynomial_width: mass width obtained by composing
+  that point polynomial with the unchanged previous state using the
+  same interval or symbolic policy; this polynomial-only composition
+  is not a certified ODE step and is never carried;
+- actual_width: mass width of the normal certified composed endpoint;
+- cumulative_local_box_width: upward arithmetic sum of
+  local_box_width over accepted steps (not a rigorous global error
+  bound; subsequent propagation may amplify, damp or correlate it).
+
+All diagnostics are outside the measured local/compose stage timers;
+disable diagnostics for clean performance measurements. Recomposition
+can add substantial overhead to wall time. Neither differences of
+these upper bounds nor their arithmetic sums constitute an exact
+decomposition of the true numerical error. No invariant is fed to
+the solver, no projection or correction is applied. Distinguish the
+local polynomial drift from the width of the actual state remainder.
+
+First run the short ROBE25-3 interval and symbolic/128 cases at
+unchanged tolerance, orders, horizon 1/8 and cap 1/32, then extend
+to horizon 1 (same settings). Use --policy all --generator-budget
+128 --mass-diagnostics 1 --trajectory-samples 1 --profile 0.
+The intent is to decide whether to prioritize a correlation-aware
+local defect enclosure (fresh error injection) or cross-step
+remainder propagation. A generic method should not hard-code
+Robertson's invariant. No solver, Function, Geometry, Evolution or
+ARCH changes, no compilation or test execution by the assistant.
