@@ -356,7 +356,9 @@ ValidatedVectorMultivariateFunctionPatch physical_flow_patch(
     for (SizeType i = 0u; i != n; ++i) {
         physical[i] = factory.create_constant(local.domain(), previous.centre()[i]);
         for (SizeType j = 0u; j != n; ++j) {
-            physical[i] = physical[i] + local[j] * FloatDPBounds(previous.linear_map()[i][j]);
+            if (previous.linear_map()[i][j].get_d() != 0.0) {
+                physical[i] = physical[i] + local[j] * FloatDPBounds(previous.linear_map()[i][j]);
+            }
         }
     }
     return physical;
@@ -389,6 +391,85 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
     }
 }
 
+// Certify exact zero physical derivatives over a whole physical tube.
+Vector<Bool> stationary_physical_components(
+    const ValidatedVectorMultivariateFunction& field,
+    const UpperBoxType& tube,
+    const ValidatedIntegrationStep& step) {
+    const auto domain = step.has_explicit_time()
+        ? product(product(cast_exact_box(tube),
+            ExactIntervalType(step.initial_time(), step.final_time())),
+            step.constant_parameter_domain())
+        : cast_exact_box(tube);
+    const auto ranges = apply(field, domain);
+    Vector<Bool> stationary(tube.dimension(), false);
+    for (SizeType i = 0u; i != tube.dimension(); ++i) {
+        stationary[i] = definitely(subset(ranges[i], ExactIntervalType(0, 0)));
+    }
+    return stationary;
+}
+
+// On the complete local initial box a stationary physical coordinate
+// equals its INITIAL affine expression, not necessarily a singleton.
+void restore_local_stationary_components(
+    ValidatedVectorMultivariateFunctionPatch& physical,
+    const Vector<Bool>& stationary,
+    const PreconditionedTaylorSeriesState& previous,
+    const ValidatedFunctionPatchFactory& factory) {
+    const auto domain = physical.domain();
+    const SizeType n = previous.centre().size();
+    for (SizeType i = 0u; i != n; ++i) {
+        if (!stationary[i]) {
+            continue;
+        }
+        auto initial = factory.create_constant(domain, previous.centre()[i]);
+        for (SizeType j = 0u; j != n; ++j) {
+            if (previous.linear_map()[i][j].get_d() != 0.0) {
+                initial = initial + factory.create_coordinate(domain, j) *
+                    FloatDPBounds(previous.linear_map()[i][j]);
+            }
+        }
+        physical[i] = initial;
+    }
+}
+
+// A singleton in the original physical map may be narrower than the
+// local initial box. Specialize ONLY the carried transition, after the
+// full local certificate and its error have been checked.
+void specialize_carried_constants(
+    ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const Vector<Bool>& stationary,
+    const PreconditionedTaylorSeriesState& previous,
+    const ValidatedFunctionPatchFactory& factory) {
+    if (!previous.has_physical_mapping()) {
+        return;
+    }
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto* original = dynamic_cast<const Native*>(previous.physical_mapping().raw_pointer());
+    if (original == nullptr) {
+        return;
+    }
+    for (SizeType i = 0u; i != original->result_size(); ++i) {
+        if (!stationary[i]) {
+            continue;
+        }
+        const auto& model = original->model(i);
+        if (model.error().raw().get_d() != 0.0) {
+            continue;
+        }
+        bool constant = true;
+        for (auto it = model.expansion().begin(); it != model.expansion().end(); ++it) {
+            if (it->index().degree() != 0u && it->coefficient().get_d() != 0.0) {
+                constant = false;
+                break;
+            }
+        }
+        if (constant) {
+            endpoint[i] = factory.create_constant(endpoint.domain(), model.value().raw());
+        }
+    }
+}
+
 // A zero physical derivative on the complete certified tube proves that
 // the corresponding original physical map is valid at every time.
 // Do not infer this property from a local coordinate or a midpoint.
@@ -403,16 +484,9 @@ ValidatedIntegrationStep preserve_stationary_components(
     if (!(original.domain() == physical.evolve_model().domain())) {
         throw std::invalid_argument("Original physical map has incompatible continuation domain");
     }
-    const auto field_domain = physical.has_explicit_time()
-        ? product(product(cast_exact_box(physical.reach()),
-            ExactIntervalType(physical.initial_time(), physical.final_time())),
-            physical.constant_parameter_domain())
-        : cast_exact_box(physical.reach());
-    const auto ranges = apply(field, field_domain);
-    Vector<Bool> stationary(original.result_size(), false);
+    const auto stationary = stationary_physical_components(field, physical.reach(), physical);
     bool any_stationary = false;
     for (SizeType i = 0u; i != original.result_size(); ++i) {
-        stationary[i] = definitely(subset(ranges[i], ExactIntervalType(0, 0)));
         any_stationary = any_stationary || stationary[i];
     }
     if (!any_stationary) {
@@ -456,10 +530,20 @@ PreconditionedFlowStep finish_preconditioned_flow(
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Preconditioned equation step requires structured local certificates");
     }
-    List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    std::optional<UpperBoxType> tube;
+    List<ValidatedVectorMultivariateFunctionPatch> raw_reaches;
+    std::optional<UpperBoxType> raw_tube;
     for (const auto& model: local.reach_models()) {
         const auto physical = physical_flow_patch(model, previous, factory);
+        const UpperBoxType box(physical.range());
+        raw_tube = raw_tube.has_value() ? hull(*raw_tube, box) : box;
+        raw_reaches.append(physical);
+    }
+    const auto stationary = stationary_physical_components(field, *raw_tube, local);
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube;
+    for (const auto& raw: raw_reaches) {
+        auto physical = raw;
+        restore_local_stationary_components(physical, stationary, previous, factory);
         if (!definitely(physical.error() <= tolerance)) {
             throw FlowTimeStepException("Preconditioned local reach exceeds physical error tolerance");
         }
@@ -467,7 +551,8 @@ PreconditionedFlowStep finish_preconditioned_flow(
         tube = tube.has_value() ? hull(*tube, box) : box;
         reaches.append(physical);
     }
-    const auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
+    auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
+    restore_local_stationary_components(endpoint, stationary, previous, factory);
     if (!definitely(endpoint.error() <= tolerance)) {
         throw FlowTimeStepException("Preconditioned local endpoint exceeds physical error tolerance");
     }
@@ -481,7 +566,9 @@ PreconditionedFlowStep finish_preconditioned_flow(
 
     // Factor the fresh local transition before carrying the old map.
     // The local endpoint's argument domain is [old local state, parameters].
-    const auto transition = precondition_taylor_state(endpoint, factory, strategy);
+    auto carried_endpoint = endpoint;
+    specialize_carried_constants(carried_endpoint, stationary, previous, factory);
+    const auto transition = precondition_taylor_state(carried_endpoint, factory, strategy);
     const auto arguments = ordinary_flow_arguments(previous.normalised_mapping(),
         parameters, std::nullopt, previous.centre().size());
     auto next_mapping = ValidatedVectorMultivariateFunctionPatch(

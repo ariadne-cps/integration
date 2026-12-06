@@ -1619,3 +1619,29 @@ stationary coefficients/remainder and the analytic moving component.
 The generic path still needs the old specialized constant local
 coordinate optimization, external correlated clocks/parameters,
 and inclusion capability. No Function pin change or assistant build.
+
+#### Stationary local flows and carried singletons
+
+7121b55 passed all five numerical CI workflows. Check zero physical
+derivatives over the full reconstructed LOCAL tube before checking
+physical local tolerance. A stationary local output equals the
+initial affine expression c_i+A_i*y, even for an enlarged local
+box. Do not erroneously replace it by a constant merely because
+the actual carried initial enclosure is a singleton. Restore the
+certified affine expression over every local reach and endpoint;
+check tolerance on these full-domain maps. After composing the
+physical common step, specialize the private carried transition
+only for stationary components with structurally constant original
+Taylor models (zero remainder, no nonconstant coefficients).
+This specialization is only used on the carried state, not published
+as a flow for all points of the local box. Keep the two-layer
+factorization. Skip exact zero multipliers in the output transform.
+Add three-step singleton regression with both ordinary solvers and
+orientations, checking exact physical maps, next frame centre and
+analytic moving component. The earlier correlated stationary
+regression guards against collapsing nonconstant components.
+The shared infrastructure should eventually transport c+A*(P+R)
+without imposing any common strategy selection; directional
+certification must remain independent of orientation. External
+clock/parameter and inclusion support are still pending. No local
+build or test by assistant; no changes to Function or main.
