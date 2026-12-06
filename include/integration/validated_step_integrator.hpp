@@ -70,6 +70,7 @@ class ValidatedIntegrationRequest {
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const DirectionalContinuation> _directional_continuation;
+    std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
     struct ExternalConditioning {
         ValidatedScalarMultivariateFunctionPatch clock;
         ValidatedVectorMultivariateFunctionPatch parameters;

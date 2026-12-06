@@ -248,6 +248,79 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(fixed_end[1u].lower_raw() <= FloatDP(-0.0625_x, dp));
         ARIADNE_TESTING_PROVE(fixed_end[1u].upper_raw() >= FloatDP(0u, dp));
     }
+    //! \brief Transport the same uncertain x through two shears via the common result.
+    void test_configured_symbolic_remainder() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction field = {0 * x, x};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
+        const FloatDP radius(0.03125_x, dp);
+        auto initial = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        initial.model(0u).set_error(P::ErrorType(radius));
+        const ValidatedVectorMultivariateFunctionPatch mapping(initial);
+        const StepSizeType h(0.125_x), start(2u);
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        const IntegratorInterface& common = solver;
+        const ValidatedIntegrationRequest request(field, mapping, suggest(h), start);
+        ARIADNE_TESTING_PROVE(std::holds_alternative<IntervalRemainderPolicy>(solver.remainder_policy()));
+        ARIADNE_TESTING_PROVE(common.step(request).symbolic_continuation() == nullptr);
+
+        solver.set_remainder_policy(SymbolicRemainderPolicy(8u));
+        const auto first = common.step(request);
+        ARIADNE_TESTING_PROVE(first.symbolic_continuation() != nullptr);
+        std::unique_ptr<IntegratorBase> continued(solver.clone());
+        ARIADNE_TESTING_PROVE(std::holds_alternative<SymbolicRemainderPolicy>(continued->remainder_policy()));
+        const auto second = continued->step(ValidatedIntegrationRequest(field, first, h, bound));
+        const auto* symbolic = second.symbolic_continuation();
+        ARIADNE_TESTING_PROVE(symbolic != nullptr);
+        if (symbolic == nullptr) {
+            return;
+        }
+        ARIADNE_TESTING_PROVE(second.directional_continuation() == nullptr);
+        ARIADNE_TESTING_PROVE(!second.has_affine_continuation());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(symbolic->reach_models().size(), second.reach_models().size());
+        ARIADNE_TESTING_PROVE(symbolic->evolve_model().domain() == domain);
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
+        ARIADNE_TESTING_PROVE(!symbolic->reach_sections(second.initial_time() + hlf(h)).empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().remainder_policy().max_generators, 8u);
+
+        const auto elapsed = FloatDP(first.time_step() + second.time_step(), dp);
+        const Vector<FloatDP> difference({-elapsed, FloatDP(1u, dp)});
+        const auto& remainder = symbolic->evolve_model().symbolic_remainder();
+        ARIADNE_TESTING_PROVE(remainder.number_of_generators() > 0u);
+        const Vector<FloatDP> x_row({FloatDP(1u, dp), FloatDP(0u, dp)});
+        ARIADNE_TESTING_PROVE(remainder.support(x_row).raw() >= radius);
+        const auto difference_support = remainder.support(difference);
+        ARIADNE_TESTING_PROVE(difference_support.raw() < FloatDP(0.0009765625_x, dp));
+        const auto boxed_endpoint = second.evolve_model()(Vector<X>(2u, X(0u, dp)));
+        const auto boxed_difference = boxed_endpoint[1u] - X(elapsed) * boxed_endpoint[0u];
+        ARIADNE_TESTING_PROVE(boxed_difference.upper_raw() > FloatDP(0.0009765625_x, dp));
+
+        continued->set_remainder_policy(SymbolicRemainderPolicy(0u));
+        const auto reduced = continued->step(ValidatedIntegrationRequest(field, second, h, bound));
+        const auto* reduced_symbolic = reduced.symbolic_continuation();
+        ARIADNE_TESTING_PROVE(reduced_symbolic != nullptr);
+        if (reduced_symbolic != nullptr) {
+            ARIADNE_TESTING_EXPECT_EQUAL(reduced_symbolic->evolve_model().symbolic_remainder().number_of_generators(), 0u);
+        }
+        continued->set_remainder_policy(IntervalRemainderPolicy{});
+        const auto ordinary = continued->step(ValidatedIntegrationRequest(field, second, h, bound));
+        ARIADNE_TESTING_PROVE(ordinary.symbolic_continuation() == nullptr);
+        ARIADNE_TESTING_PROVE(ordinary.evolve_model().domain() == domain);
+
+        // The explicit helper keeps its caller's budget even on a configured solver.
+        const auto explicit_step = symbolic_flow_step(solver, field, initial_state(), h, bound);
+        ARIADNE_TESTING_EXPECT_EQUAL(explicit_step.evolve_model().remainder_policy().max_generators, 32u);
+    }
+
     //! \brief Test nonlinear continuation against x'=y^2, y'=0 with a shared initial error.
     //! \details At the centre of the original polynomial domain, initial states
     //! (r,r) evolve to (r+t*r^2,r). The projected error must cover these
@@ -329,6 +402,26 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(common.has_explicit_time());
         ARIADNE_TESTING_PROVE(common.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(common.reach_time_index().value(), 2u);
+
+        TaylorSeriesIntegrator configured(solver);
+        configured.set_remainder_policy(SymbolicRemainderPolicy(32u));
+        const ExactBoxType states{
+            {-0.125_x, 0.125_x}
+        };
+        const auto first_configured = configured.step(
+            ValidatedIntegrationRequest(field, states, start, h, parameters, bound));
+        const auto second_configured = configured.step(
+            ValidatedIntegrationRequest(field, first_configured, h, bound));
+        ARIADNE_TESTING_PROVE(second_configured.has_explicit_time());
+        ARIADNE_TESTING_PROVE(second_configured.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(second_configured.final_time(), StepSizeType(0.75_x));
+        const auto* symbolic = second_configured.symbolic_continuation();
+        ARIADNE_TESTING_PROVE(symbolic != nullptr);
+        if (symbolic != nullptr) {
+            ARIADNE_TESTING_PROVE(symbolic->evolve_model().domain() == domain);
+            ARIADNE_TESTING_PROVE(refines(X(0.21875_x, dp), symbolic->evolve_model()(low)[0u]));
+            ARIADNE_TESTING_PROVE(refines(X(0.28125_x, dp), symbolic->evolve_model()(high)[0u]));
+        }
     }
 
     //! \brief Exercise Chen continuation through the common solver interface.
@@ -401,6 +494,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_exponential_solver);

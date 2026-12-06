@@ -369,6 +369,29 @@ Unsupported capabilities or inconsistent domains raise `std::invalid_argument`
 structured output, configured affine continuation, timed equations with fixed
 parameters, and explicit failure handling.
 
+### Configured remainder representation
+
+The common `IntegratorBase` configuration uses `IntervalRemainderPolicy()`
+by default. Select `SymbolicRemainderPolicy(max_generators)` via
+`set_remainder_policy` to carry correlated remainders between common equation
+steps. Use the same `ValidatedIntegrationRequest` and
+`ValidatedIntegrationStep` types. The symbolic path requires structured native
+DP Taylor patches and supports autonomous and prescribed explicit-time
+equations, including fixed parameters. Affine and directional continuation
+must be disabled for this combination.
+
+`symbolic_continuation()` exposes the symbolic reach patches and independent
+endpoint. The existing physical accessors give interval materializations for
+ordinary clients. A request using the previous step retrieves its native
+symbolic endpoint. A request using only the ordinary endpoint patch starts
+from its scalar errors. A change to the generator budget applies to the
+carried remainder and cannot reconstruct previously reduced correlations.
+
+The solver certifies the local numerical flow over the carried state's
+perturbation domain. The common continuation then composes each slab and the
+endpoint independently with the symbolic state. Reconditioning remains a
+separate configuration and operation as described above.
+
 ### Configured directional continuation
 
 Enable `set_directional_continuation(true)` on a native solver and submit

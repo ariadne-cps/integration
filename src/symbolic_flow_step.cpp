@@ -28,6 +28,10 @@
 
 #include "integration/symbolic_flow_step.hpp"
 
+#include <memory>
+
+#include "integration/integrator_base.hpp"
+
 namespace Ariadne {
 namespace {
 
@@ -88,6 +92,25 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     return SymbolicTaylorState(std::move(polynomial),
                                previous.symbolic_remainder().linear_image(lift),
                                previous.remainder_policy());
+}
+
+void check_symbolic_initial_bound(const ExactBoxType& domain, const UpperBoxType& bound) {
+    if (!definitely(subset(domain, cast_exact_box(bound)))) {
+        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
+    }
+}
+
+// The explicit symbolic helper owns its carried state and its budget. Its
+// backend must produce ordinary local maps even when configured symbolically.
+ValidatedIntegrationStep ordinary_local_step(const IntegratorInterface& integrator,
+                                             const ValidatedIntegrationRequest& request) {
+    const auto* base = dynamic_cast<const IntegratorBase*>(&integrator);
+    if (base != nullptr && std::holds_alternative<SymbolicRemainderPolicy>(base->remainder_policy())) {
+        std::unique_ptr<IntegratorBase> local(base->clone());
+        local->set_remainder_policy(IntervalRemainderPolicy{});
+        return local->step(request);
+    }
+    return integrator.step(request);
 }
 
 } // namespace
@@ -217,12 +240,9 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
                                           const UpperBoxType& bounding_box,
                                           const StepSizeType& initial_time) {
     const auto domain = symbolic_flow_domain(previous);
-    if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
-        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
-    }
-    const auto local = integrator.step(ValidatedIntegrationRequest(
-        field, domain, time_step, bounding_box, initial_time));
-    return compose_symbolic_flow_step(local, previous);
+    check_symbolic_initial_bound(domain, bounding_box);
+    const ValidatedIntegrationRequest request(field, domain, time_step, bounding_box, initial_time);
+    return compose_symbolic_flow_step(ordinary_local_step(integrator, request), previous);
 }
 
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
@@ -230,9 +250,8 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
                                           const SymbolicTaylorState& previous,
                                           const Suggestion<StepSizeType>& maximum_step,
                                           const StepSizeType& initial_time) {
-    const auto local = integrator.step(ValidatedIntegrationRequest(
-        field, symbolic_flow_domain(previous), maximum_step, initial_time));
-    return compose_symbolic_flow_step(local, previous);
+    const ValidatedIntegrationRequest request(field, symbolic_flow_domain(previous), maximum_step, initial_time);
+    return compose_symbolic_flow_step(ordinary_local_step(integrator, request), previous);
 }
 
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
@@ -243,12 +262,51 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
                                           const ExactBoxType& constant_parameters,
                                           const UpperBoxType& bounding_box) {
     const auto domain = symbolic_flow_domain(previous);
-    if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
-        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
+    check_symbolic_initial_bound(domain, bounding_box);
+    const ValidatedIntegrationRequest request(field, domain, initial_time, time_step, constant_parameters, bounding_box);
+    return compose_symbolic_flow_step(ordinary_local_step(integrator, request), previous);
+}
+
+ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,
+                                                        SymbolicRemainderPolicy policy) const {
+    if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+        request.has_external_conditioning() || request.has_affine_local_bound()) {
+        throw std::invalid_argument("Symbolic continuation requires a single-valued equation with native conditioning");
     }
-    const auto local = integrator.step(ValidatedIntegrationRequest(
-        field, domain, initial_time, time_step, constant_parameters, bounding_box));
-    return compose_symbolic_flow_step(local, previous);
+
+    const auto previous = [&]() {
+        if (request._symbolic_continuation) {
+            auto carried = request._symbolic_continuation->evolve_model();
+            if (carried.remainder_policy().max_generators != policy.max_generators) {
+                carried.reduce_remainder(policy.max_generators);
+            }
+            return carried;
+        }
+        const auto initial = request.has_initial_mapping() ? request.initial_mapping()
+                                                           : this->function_factory().create_projection(
+                                                                 product(request.initial(), request.constant_parameter_domain()),
+                                                                 range(0u, request.initial().dimension()));
+        return make_taylor_function_with_remainder(taylor_patch(initial), policy);
+    }();
+
+    // Certify a fresh local flow on all of the carried perturbation segments.
+    // The local solver receives the original numerical request and no history.
+    auto numerical = request;
+    numerical._initial = symbolic_flow_domain(previous);
+    if (request.has_bounding_box()) {
+        check_symbolic_initial_bound(numerical._initial, request.bounding_box());
+    }
+    numerical._initial_mapping.reset();
+    numerical._affine_continuation.reset();
+    numerical._directional_continuation.reset();
+    numerical._symbolic_continuation.reset();
+    numerical.validate();
+
+    const auto local = this->_unconditioned_step(numerical);
+    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous));
+    auto result = symbolic->materialize();
+    result._symbolic_continuation = std::move(symbolic);
+    return result;
 }
 
 } // namespace Ariadne

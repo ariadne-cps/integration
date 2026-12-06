@@ -133,6 +133,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuation(previous._directional_continuation),
+                                                                                             _symbolic_continuation(previous._symbolic_continuation),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -1593,6 +1594,12 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 } // namespace
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
+    if (const auto* symbolic = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy)) {
+        if (_affine_configuration || _directional_continuation_enabled) {
+            throw std::invalid_argument("Symbolic continuation currently requires affine and directional continuation to be disabled");
+        }
+        return this->_symbolic_step(request, *symbolic);
+    }
     if (!_affine_configuration) {
         if (request.has_external_conditioning() || request.has_affine_local_bound()) {
             throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");

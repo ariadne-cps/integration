@@ -29,9 +29,11 @@
 #define ARIADNE_INTEGRATOR_BASE_HPP
 
 #include <optional>
+#include <variant>
 
 #include "algebra/sweeper.hpp"
 #include "function/function_patch.hpp"
+#include "function/taylor_remainder_policy.hpp"
 #include "integration/bounder.hpp"
 #include "integration/integrator_interface.hpp"
 #include "integration/preconditioning.hpp"
@@ -53,6 +55,13 @@ class IntegratorBase : public IntegratorInterface {
     IntegratorBase* clone() const override = 0;
     //! \brief Dispatch the configured continuation around the native numerical step.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const final;
+
+    //! \brief Select how the remainder is carried by common equation steps.
+    //! \details Interval is the default. Symbolic continuation currently
+    //! requires native DP Taylor maps with directional and affine configuration disabled.
+    using RemainderPolicy = std::variant<IntervalRemainderPolicy, SymbolicRemainderPolicy>;
+    Void set_remainder_policy(RemainderPolicy policy) { _remainder_policy = policy; }
+    RemainderPolicy remainder_policy() const { return _remainder_policy; }
 
     //! \brief Enable continuation of a certified physical linear observable.
     //! \details Disabled by default. Available for autonomous equation steps
@@ -133,6 +142,9 @@ class IntegratorBase : public IntegratorInterface {
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
 
   private:
+    ValidatedIntegrationStep _symbolic_step(
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
+
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result) const;
 
@@ -143,6 +155,7 @@ class IntegratorBase : public IntegratorInterface {
         MinimumStepSize minimum_step;
     };
     ValidatedFunctionPatchFactory _function_factory;
+    RemainderPolicy _remainder_policy = IntervalRemainderPolicy{};
     std::optional<AffineConfiguration> _affine_configuration;
     std::shared_ptr<const BounderInterface> _affine_bounder_override;
     AffineBoundingCoordinates _affine_bounding_coordinates = AffineBoundingCoordinates::NATIVE;

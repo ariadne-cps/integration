@@ -28,6 +28,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/posterior_taylor_integrator.hpp"
+#include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_step_integrator.hpp"
 #include "pybind11.hpp"
 
@@ -53,6 +54,11 @@ Void export_validated_steps(pybind11::module& module) {
         })
         .def_property_readonly("evolve_model", [](const DirectionalContinuation& data) { return data.evolve_model; });
 
+    py::class_<SymbolicTaylorFlowStep>(module, "SymbolicTaylorFlowStep")
+        .def("reach_models", &SymbolicTaylorFlowStep::reach_models, py::return_value_policy::copy)
+        .def("reach_sections", &SymbolicTaylorFlowStep::reach_sections)
+        .def("evolve_model", &SymbolicTaylorFlowStep::evolve_model, py::return_value_policy::copy);
+
     py::class_<ValidatedIntegrationStep>(module, "ValidatedIntegrationStep")
         .def("time_step", &ValidatedIntegrationStep::time_step, py::return_value_policy::copy)
         .def("initial_time", &ValidatedIntegrationStep::initial_time, py::return_value_policy::copy)
@@ -70,6 +76,7 @@ Void export_validated_steps(pybind11::module& module) {
         })
         .def("has_affine_continuation", &ValidatedIntegrationStep::has_affine_continuation)
         .def("directional_continuation", &ValidatedIntegrationStep::directional_continuation, py::return_value_policy::reference_internal)
+        .def("symbolic_continuation", &ValidatedIntegrationStep::symbolic_continuation, py::return_value_policy::reference_internal)
         .def("has_evolve_model", &ValidatedIntegrationStep::has_evolve_model)
         .def("evolve_model", &ValidatedIntegrationStep::evolve_model, py::return_value_policy::copy);
 

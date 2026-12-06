@@ -97,6 +97,30 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertGreater(observed.lower().raw(), ordinary_sum.lower().raw())
         self.assertLess(observed.upper().raw(), ordinary_sum.upper().raw())
 
+    def test_configured_symbolic_remainder(self):
+        field = EffectiveVectorMultivariateFunction([
+            EffectiveScalarMultivariateFunction.constant(1, 1)])
+        initial = exact_box([(0.0, 0.125)])
+        bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
+        h, origin = Dyadic("0.03125"), Dyadic(2)
+        solver = TaylorSeriesIntegrator(1e-6, 8)
+        self.assertIsInstance(solver.remainder_policy(), IntervalRemainderPolicy)
+        solver.set_remainder_policy(SymbolicRemainderPolicy(8))
+        self.assertEqual(solver.remainder_policy().max_generators, 8)
+        request = ValidatedIntegrationRequest(field, initial, h, bound, initial_time=origin)
+        first = solver.step(request)
+        second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
+        self.assertIsInstance(second, ValidatedIntegrationStep)
+        self.assertEqual(second.initial_time(), first.final_time())
+        self.assertFalse(second.has_affine_continuation())
+        self.assertIsNone(second.directional_continuation())
+        symbolic = second.symbolic_continuation()
+        self.assertIsNotNone(symbolic)
+        self.assertEqual(symbolic.evolve_model().domain(), second.evolve_model().domain())
+        self.assertEqual(len(symbolic.reach_models()), len(second.reach_models()))
+        self.assertEqual(symbolic.evolve_model().remainder_policy().max_generators, 8)
+        self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+
     def test_configured_affine_continuation(self):
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])

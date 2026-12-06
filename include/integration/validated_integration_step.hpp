@@ -40,6 +40,8 @@
 
 namespace Ariadne {
 
+class SymbolicTaylorFlowStep;
+
 //! \brief Certified scalar maps for one physical linear observable.
 //! \details Each map encloses the same trajectory and uses the same arguments
 //! as the corresponding physical map. Reach patches follow the physical
@@ -78,6 +80,7 @@ class ValidatedIntegrationStep {
     std::any _representation;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const DirectionalContinuation> _directional_continuation;
+    std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
     friend class IntegratorBase;
     friend class ValidatedIntegrationRequest;
 
@@ -156,6 +159,9 @@ class ValidatedIntegrationStep {
 
     //! \brief The certified physical observable, or nullptr if unavailable.
     const DirectionalContinuation* directional_continuation() const { return _directional_continuation.get(); }
+
+    //! \brief The native symbolic tube and endpoint, or nullptr for ordinary results.
+    const SymbolicTaylorFlowStep* symbolic_continuation() const { return _symbolic_continuation.get(); }
 
     bool has_representation() const;
 

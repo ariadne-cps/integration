@@ -77,6 +77,8 @@ Void export_integrators(pybind11::module& module) {
         .value("NATIVE_ENDPOINT", AffineEndpointEvaluation::NATIVE_ENDPOINT)
         .value("PHYSICAL_FLOW_SECTION", AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
+        .def("set_remainder_policy", &IntegratorBase::set_remainder_policy, pybind11::arg("policy"))
+        .def("remainder_policy", &IntegratorBase::remainder_policy)
         .def("set_directional_continuation", &IntegratorBase::set_directional_continuation, pybind11::arg("enabled"))
         .def("directional_continuation_enabled", &IntegratorBase::directional_continuation_enabled)
         .def("set_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) { integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step)); }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
