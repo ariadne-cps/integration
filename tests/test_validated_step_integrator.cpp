@@ -255,6 +255,48 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief All equation solvers use the common type, including owned clones.
+    //! \brief Coupled defects must propagate even into a row with zero direct residual.
+    Void test_graded_gronwall_configuration_and_coupling() {
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto z = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field = {y, z,
+            EffectiveScalarMultivariateFunction::constant(3u, 1)};
+        const ExactBoxType initial{{0, 0}, {0, 0}, {0, 0}};
+        const UpperBoxType bound{{-1, 1}, {-1, 1}, {-1, 1}};
+        const StepSizeType h(0.0625_x);
+        GradedTaylorSeriesIntegrator solver(step_maximum_error = 0.01);
+        ARIADNE_TESTING_PROVE(solver.correction() == GradedTaylorSeriesCorrection::SERIES);
+        solver.set_minimum_spacial_order(1u);
+        solver.set_maximum_spacial_order(1u);
+        solver.set_minimum_temporal_order(1u);
+        solver.set_maximum_temporal_order(1u);
+        solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+        const std::unique_ptr<GradedTaylorSeriesIntegrator> copy(solver.clone());
+        ARIADNE_TESTING_PROVE(copy->correction() == GradedTaylorSeriesCorrection::GRONWALL);
+        const IntegratorInterface& common = *copy;
+        const auto result = common.step(ValidatedIntegrationRequest(field, initial, h, bound));
+        ARIADNE_TESTING_PROVE(result.has_reach_models());
+        ARIADNE_TESTING_PROVE(result.has_evolve_model());
+        for (const auto& t: {StepSizeType(0.03125_x), h}) {
+            const FloatDPBounds H(t, dp);
+            const auto expected_x = H*H*H/6;
+            const auto expected_y = H*H/2;
+            for (const auto& section: result.reach_sections(t)) {
+                const UpperBoxType image(section.range());
+                ARIADNE_TESTING_PROVE(refines(expected_x, cast_singleton(image[0u])));
+                ARIADNE_TESTING_PROVE(refines(expected_y, cast_singleton(image[1u])));
+                ARIADNE_TESTING_PROVE(refines(H, cast_singleton(image[2u])));
+            }
+        }
+        const FloatDPBounds H(h, dp);
+        ARIADNE_TESTING_PROVE(refines(H*H*H/6, cast_singleton(result.evolve()[0u])));
+        ARIADNE_TESTING_PROVE(refines(H*H/2, cast_singleton(result.evolve()[1u])));
+        ARIADNE_TESTING_PROVE(refines(H, cast_singleton(result.evolve()[2u])));
+        solver.set_maximum_temporal_order(2u);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            solver.step(ValidatedIntegrationRequest(field, initial, h, bound)));
+    }
+
     Void test_native_equation_solvers_and_clone() {
         // Stream output must work at every static type of the hierarchy.
         const TaylorSeriesIntegrator printable(step_maximum_error = 1e-6, order = 8);
@@ -1600,6 +1642,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_equation_solvers_and_clone);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_graded_gronwall_configuration_and_coupling);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_structured_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_timed_structured_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_stationary_inclusions);

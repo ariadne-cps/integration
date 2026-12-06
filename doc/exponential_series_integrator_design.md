@@ -1897,3 +1897,47 @@ slightly narrower than the intended 1e-6 and preserves the semantic
 check of dependence on the original initial-state coordinate. No
 algorithm, scenario, assertion predicate or dependency changes. No
 assistant build/test; CI must evaluate the corrected assertion.
+
+#### Migrate fixed-order graded Gronwall certification
+
+9047edf passed Ubuntu and macOS; other workflows were still running
+at inspection. Start the Graded optimization migration without removing
+the specialized class or changing the default ordinary series solver.
+Expose GradedTaylorSeriesCorrection::{SERIES,GRONWALL} on the ordinary
+GradedTaylorSeriesIntegrator (C++ and Python, clone by value, stream
+configuration). SERIES remains the default. GRONWALL is an explicit
+choice for fixed spatial/temporal orders and autonomous equations;
+unsupported requests are rejected, and an uncertified candidate or
+excessive error throws FlowTimeStepException rather than silently
+choosing another numerical certificate. The common affine continuation
+can use the ordinary configured backend. Physical tolerance integration
+with public preconditioning configuration remains a subsequent step.
+
+Source audit: the specialized path used exp(L*h)*(a_i+h*d_i) per row
+with L an infinity-norm Lipschitz bound. That is not valid for coupled
+components: a row with zero direct defect can receive error from another
+row. Also, the recurrence-field defect has a truncation question already
+noted by its exact-polynomial diagnostic. Do not migrate either as a
+production proof. Treat only the retained polynomial P as exact (clear
+its unknown Taylor remainder), evaluate f(P) with validated Taylor-model
+arithmetic, and compute the derivative of that exact polynomial. Check
+that P and the certified exact flow stay in the same convex bounding
+box. For each row form q_i=a_i+h*d_i with upward rounding, R_i an upper
+Jacobian absolute row sum, L=max R_i, U=exp(L*h)*max q_i. Gronwall bounds
+the entire infinity-norm error by U; integration of the componentwise
+inequality gives min(U,q_i+h*R_i*U) for each row, including off-diagonal
+error transmission. Attach those validated radii to P. The former
+specialized path uses this same proof, retaining its historical lazy
+ordinary fallback and diagnostic comparison. No performance equivalence
+claimed: direct Taylor evaluation and the conservative coupled bound
+must be benchmarked before retiring the specialized path. The earlier
+recurrence optimization remains useful for proposing P; its defect is
+not accepted as a certificate without an independent truncation proof.
+
+Regression uses x'=y, y'=z, z'=1 from zero with first temporal order:
+exact x=t^3/6 is nonzero despite zero direct first-row defect. Check
+reach sections, independent endpoint, explicit configuration and clone,
+and reject adaptive orders in GRONWALL mode. Python exercises the public
+configuration and constant flow. No dependency changes, no assistant
+build/test. Do not remove the specialized class until corrected
+certificates, generic path, configuration and benchmarks are validated.

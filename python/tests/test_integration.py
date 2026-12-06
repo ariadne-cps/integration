@@ -122,6 +122,23 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertTrue(second.has_reach_models())
         self.assertGreaterEqual(len(second.reach_sections(second.final_time())), 1)
 
+    def test_graded_gronwall_configuration(self):
+        solver = GradedTaylorSeriesIntegrator(0.01)
+        self.assertEqual(solver.correction(), GradedTaylorSeriesCorrection.SERIES)
+        solver.set_minimum_spacial_order(1)
+        solver.set_maximum_spacial_order(1)
+        solver.set_minimum_temporal_order(1)
+        solver.set_maximum_temporal_order(1)
+        solver.set_correction(GradedTaylorSeriesCorrection.GRONWALL)
+        self.assertEqual(solver.correction(), GradedTaylorSeriesCorrection.GRONWALL)
+        field = EffectiveVectorMultivariateFunction([
+            EffectiveScalarMultivariateFunction.constant(1, 1)])
+        initial = exact_box([(0.0, 0.125)])
+        bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
+        result = solver.step(ValidatedIntegrationRequest(field, initial, Dyadic("0.03125"), bound))
+        self.assertTrue(result.has_evolve_model())
+        self.assert_encloses(result.evolve(), 0.03125, 0.15625)
+
     def test_timed_inclusion_parameters_and_absolute_time(self):
         t = EffectiveScalarMultivariateFunction.coordinate(4, 1)
         p = EffectiveScalarMultivariateFunction.coordinate(4, 2)

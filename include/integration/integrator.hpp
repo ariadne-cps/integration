@@ -422,6 +422,10 @@ class TaylorSeriesBounderIntegrator
     ExactDouble _step_maximum_error;
 };
 
+//! \brief Numerical error certification for graded Taylor series.
+//! \details GRONWALL currently requires fixed orders and an autonomous equation.
+enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL };
+
 //! \brief An integrator which computes the Taylor series of the flow function with remainder term.
 class GradedTaylorSeriesIntegrator
     : public BoundedIntegratorBase {
@@ -431,6 +435,7 @@ class GradedTaylorSeriesIntegrator
     DegreeType _minimum_temporal_order;
     DegreeType _maximum_spacial_order;
     DegreeType _maximum_temporal_order;
+    GradedTaylorSeriesCorrection _correction = GradedTaylorSeriesCorrection::SERIES;
 
   public:
     //! \brief Constructor.
@@ -469,6 +474,11 @@ class GradedTaylorSeriesIntegrator
     //! \brief  Set the sweep threshold of the Taylor model.
     ExactDouble step_maximum_error() const;
     Void set_step_maximum_error(ApproximateDouble e);
+
+    //! \brief Select the numerical certificate independently of preconditioning.
+    GradedTaylorSeriesCorrection correction() const { return _correction; }
+    //! \brief Select the numerical certificate; unsupported requests are rejected.
+    Void set_correction(GradedTaylorSeriesCorrection value) { _correction = value; }
 
     virtual GradedTaylorSeriesIntegrator* clone() const;
     /** @brief Perform the integration operation. */

@@ -31,6 +31,7 @@
 
 #include <cmath>
 #include <iomanip>
+#include <optional>
 
 #include "algebra/algebra.hpp"
 #include "algebra/differential.hpp"
@@ -1268,6 +1269,73 @@ CentrePolynomialRecurrenceResult
         std::move(exact_polynomial_defect_range)};
 }
 
+// Certify the EXACT retained polynomial, not a truncated differential
+// composition and not the derivative of an unknown Taylor remainder.
+// The true solution is covered by the caller's validated flow bound B.
+// If P is also in B, every segment between P and the solution lies in B.
+// Let q_i = |e_i(0)| + h sup|P'_i-f_i(P)|, R_i = sum_j sup|J_ij|,
+// L=max_i R_i, and U=exp(L*h)*max_i q_i. Gronwall bounds ||e||_inf
+// by U for the entire slab. Integrating each component then bounds
+// |e_i| by min(U, q_i+h*R_i*U), including errors transmitted from
+// other components. All scalar bounds below are rounded upwards.
+std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
+    const ValidatedVectorMultivariateFunction& f,
+    const ExactBoxType& initial, const ExactIntervalType& time,
+    const UpperBoxType& bound, const ValidatedFunctionPatchFactory& factory,
+    FlowStepTaylorModelType candidate) {
+    const SizeType n = initial.dimension();
+    if (n == 0u || f.argument_size() != n || f.result_size() != n ||
+        bound.dimension() != n || candidate.argument_size() != n+1u) {
+        return std::nullopt;
+    }
+    const auto exact_bound = cast_exact_box(bound);
+    if (!definitely(subset(initial, exact_bound))) {
+        return std::nullopt;
+    }
+    for (SizeType i = 0u; i != n; ++i) {
+        candidate.model(i).clobber();
+    }
+    if (!definitely(subset(candidate.range(), exact_bound))) {
+        return std::nullopt;
+    }
+    const auto initial_defect = partial_evaluate(candidate, n, StepSizeType(time.lower_bound()))
+        - factory.create_identity(initial);
+    const auto initial_ranges = initial_defect.range();
+    const Vector<ValidatedTaylorModelDP> field_models = f(candidate.models());
+    const Vector<ValidatedNumericType> bound_values = cast_singleton(bound);
+    const Vector<ValidatedDifferential> jacobian = f.differential(bound_values, 1u);
+    const StepSizeType h = StepSizeType(time.upper_bound())-StepSizeType(time.lower_bound());
+    const FloatDP H = FloatDPBounds(h, dp).upper_raw();
+    const FloatDP zero(0u, dp);
+    if (!(H > zero) || !is_finite(H)) {
+        return std::nullopt;
+    }
+    Vector<FloatDP> q(n, zero), rows(n, zero);
+    FloatDP Q = zero, L = zero;
+    for (SizeType i = 0u; i != n; ++i) {
+        const ValidatedTaylorModelDP residual =
+            derivative(candidate.get(i), n).model()-field_models[i];
+        q[i] = add(up, mag(initial_ranges[i]).raw(), mul(up, H, mag(residual.range()).raw()));
+        for (SizeType j = 0u; j != n; ++j) {
+            rows[i] = add(up, rows[i], mag(jacobian[i].gradient()[j]).raw());
+        }
+        if (!is_finite(q[i]) || !is_finite(rows[i])) {
+            return std::nullopt;
+        }
+        Q = max(Q, q[i]);
+        L = max(L, rows[i]);
+    }
+    const FloatDP U = mul(up, exp(up, mul(up, L, H)), Q);
+    if (!is_finite(U)) {
+        return std::nullopt;
+    }
+    for (SizeType i = 0u; i != n; ++i) {
+        const FloatDP radius = min(U, add(up, q[i], mul(up, mul(up, H, rows[i]), U)));
+        candidate.model(i).set_error(Error<FloatDP>(radius));
+    }
+    return candidate;
+}
+
 } // namespace
 
 namespace {
@@ -1765,6 +1833,25 @@ FlowStepModelType
     DegreeType max_so = this->maximum_spacial_order();
     DegreeType max_to = this->maximum_temporal_order();
 
+    if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL) {
+        if (f.argument_size() != domx.dimension() || f.result_size() != domx.dimension() ||
+            doma.dimension() != 0u || bndx.dimension() != domx.dimension() ||
+            init_so != max_so || init_to != max_to) {
+            throw std::invalid_argument("Graded Gronwall correction requires fixed orders and an autonomous equation");
+        }
+        if (!(rngt.upper_bound() > rngt.lower_bound())) {
+            throw std::invalid_argument("Graded Gronwall correction requires a positive duration");
+        }
+        auto recurrence = graded_series_centre_polynomial_step(
+            Vector<ValidatedProcedure>(f), domx, domt, this->sweeper(), init_so, init_to, false);
+        auto candidate = certify_graded_gronwall_candidate(
+            f, domx, domt, bndx, this->function_factory(), std::move(recurrence.polynomial));
+        if (!candidate.has_value() || !definitely(candidate->error() <= max_err)) {
+            throw FlowTimeStepException("Graded Gronwall candidate did not meet the validated bound and error tolerance");
+        }
+        return FlowStepModelType(*candidate);
+    }
+
     FlowStepModelType tphi = Ariadne::graded_series_flow_step(f, domx, rngt, doma, bndx,
                                                               max_err, this->sweeper(), init_so, init_to, max_so, max_to);
 
@@ -1785,6 +1872,7 @@ OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", minimum_temporal_order = " << this->minimum_temporal_order()
        << ", maximum_temporal_order = " << this->maximum_temporal_order()
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
+       << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "SERIES")
        << " )";
     return os;
 }
@@ -2292,94 +2380,22 @@ PreconditionedTaylorSeriesStep
                                           << " lipschitz_inf=" << lipschitz_inf);
             }
 
-            // First rigorous polynomial+remainder prototype.  The existing
-            // bounder still certifies that the exact local flow stays inside
-            // local_bounding_box.  If the centre polynomial also stays in
-            // that convex box, the Jacobian bound above applies on every
-            // segment joining P(y,t) to the exact solution.
-            auto polynomial_range = centre_polynomial.range();
-            // Compare against an exact outer box, as elsewhere in the
-            // integrator.  Comparing a validated range directly with an
-            // UpperBox can remain indeterminate even when the printed
-            // endpoints show strict containment.
-            const ExactBoxType certification_box =
-                cast_exact_box(local_bounding_box);
-            const Bool polynomial_in_certification_box =
-                definitely(subset(polynomial_range, certification_box));
-
-            if (polynomial_in_certification_box) {
-                auto defect_ranges = defect.range();
-                auto initial_defect_ranges = initial_defect.range();
-
-                // Obsolete defect-decomposition diagnostics removed: the
-                // restriction-order audit has already localised the loss of
-                // cancellation to separate restriction of the two operands.
-
-                // Use the monotone, fully upper-rounded estimate
-                //
-                //   |e(t)| <= exp(L h) ( |e(0)| + h sup|R| )
-                //
-                // for every t in [0,h].  This is slightly looser than the
-                // exact scalar Gronwall factor (exp(Lh)-1)/L, but avoids any
-                // division by a lower bound for L and is therefore a simple
-                // rigorous first prototype.
-                const FloatDP hraw(h, dp);
-                const FloatDP Lraw = lipschitz_inf.raw();
-                const FloatDP amplification_raw =
-                    exp(up, mul(up, Lraw, hraw));
-
-                Vector<Error<FloatDP>> gronwall_remainder(
-                    n, Error<FloatDP>(0u, dp));
+            // Use the same validated polynomial certificate as the ordinary
+            // graded solver. The previous rowwise exp(L*h)*q_i estimate did
+            // not account for off-diagonal error transfer.
+            const auto certified = certify_graded_gronwall_candidate(
+                g, domy, domt, local_bounding_box, factory, std::move(centre_polynomial));
+            if (certified.has_value()) {
+                const auto& local_candidate = *certified;
+                auto physical_candidate = factory.create_zeros(n, local_candidate.domain());
                 for (SizeType i = 0u; i != n; ++i) {
-                    auto epsilon_i = mag(defect_ranges[i]);
-                    auto initial_i = mag(initial_defect_ranges[i]);
-                    const FloatDP residual_raw =
-                        add(up, initial_i.raw(),
-                            mul(up, hraw, epsilon_i.raw()));
-                    const FloatDP remainder_raw =
-                        mul(up, amplification_raw, residual_raw);
-                    gronwall_remainder[i] = Error<FloatDP>(remainder_raw);
-                    centre_polynomial.model(i).set_error(
-                        centre_polynomial.model(i).error() + gronwall_remainder[i]);
-                }
-
-                ValidatedVectorMultivariateFunctionPatch
-                    physical_gronwall_polynomial =
-                        factory.create_zeros(n, centre_polynomial.domain());
-                for (SizeType i = 0u; i != n; ++i) {
-                    physical_gronwall_polynomial[i] =
-                        factory.create_constant(
-                            centre_polynomial.domain(), centre[i]);
+                    physical_candidate[i] = factory.create_constant(local_candidate.domain(), centre[i]);
                     for (SizeType j = 0u; j != n; ++j) {
-                        physical_gronwall_polynomial[i] =
-                            physical_gronwall_polynomial[i] + centre_polynomial[j] * FloatDPBounds(A[i][j]);
+                        physical_candidate[i] = physical_candidate[i] + local_candidate[j]*FloatDPBounds(A[i][j]);
                     }
                 }
-
-                gronwall_physical_local_flow = physical_gronwall_polynomial;
+                gronwall_physical_local_flow = physical_candidate;
                 have_gronwall_flow = true;
-
-                if (this->diagnostics()) {
-                    LOGGING_PRINTLN_AT(1, "[GronwallPolynomialPrototype]"
-                                              << " h=" << h
-                                              << " amplification=" << amplification_raw
-                                              << " local_remainder=" << gronwall_remainder
-                                              << " local_errors=" << centre_polynomial.errors()
-                                              << " physical_errors="
-                                              << physical_gronwall_polynomial.errors()
-                                              << " physical_error="
-                                              << physical_gronwall_polynomial.error()
-                                              << " physical_range="
-                                              << physical_gronwall_polynomial.range());
-                }
-            } else {
-                if (this->diagnostics()) {
-                    LOGGING_PRINTLN_AT(1, "[GronwallPolynomialPrototype]"
-                                              << " h=" << h
-                                              << " rejected=polynomial_outside_certification_box"
-                                              << " polynomial_range=" << polynomial_range
-                                              << " certification_box=" << certification_box);
-                }
             }
         }
 

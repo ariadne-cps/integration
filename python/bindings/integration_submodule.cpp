@@ -91,7 +91,16 @@ Void export_integrators(pybind11::module& module) {
     taylor_series_integrator_class.def("set_order", &TaylorSeriesIntegrator::set_order);
     taylor_series_integrator_class.def("set_step_maximum_error", &TaylorSeriesIntegrator::set_step_maximum_error);
 
+    pybind11::enum_<GradedTaylorSeriesCorrection>(module, "GradedTaylorSeriesCorrection")
+        .value("SERIES", GradedTaylorSeriesCorrection::SERIES)
+        .value("GRONWALL", GradedTaylorSeriesCorrection::GRONWALL);
     pybind11::class_<GradedTaylorSeriesIntegrator, SingleFlowIntegratorBase> graded_taylor_series_integrator_class(module, "GradedTaylorSeriesIntegrator");
+    graded_taylor_series_integrator_class.def("correction", &GradedTaylorSeriesIntegrator::correction);
+    graded_taylor_series_integrator_class.def("set_correction", &GradedTaylorSeriesIntegrator::set_correction);
+    graded_taylor_series_integrator_class.def("minimum_spacial_order", &GradedTaylorSeriesIntegrator::minimum_spacial_order);
+    graded_taylor_series_integrator_class.def("minimum_temporal_order", &GradedTaylorSeriesIntegrator::minimum_temporal_order);
+    graded_taylor_series_integrator_class.def("set_minimum_spacial_order", &GradedTaylorSeriesIntegrator::set_minimum_spacial_order);
+    graded_taylor_series_integrator_class.def("set_minimum_temporal_order", &GradedTaylorSeriesIntegrator::set_minimum_temporal_order);
     graded_taylor_series_integrator_class.def(pybind11::init<ApproximateDouble>());
     graded_taylor_series_integrator_class.def("maximum_spacial_order", &GradedTaylorSeriesIntegrator::maximum_spacial_order);
     graded_taylor_series_integrator_class.def("maximum_temporal_order", &GradedTaylorSeriesIntegrator::maximum_temporal_order);
