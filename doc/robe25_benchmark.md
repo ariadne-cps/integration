@@ -1420,3 +1420,58 @@ certificate coverage, and the ratio of summed local widths.
 Do not infer a better global mass enclosure until a representation
 preserving the new constraint is implemented. No algorithm,
 controller, default or downstream dependency change.
+
+
+## 2026-12-06 — ARCH tolerance sensitivity with vector correction
+
+User-reported full-horizon ARCH ROBE25 runs at step maximum errors
+1e-11, 1e-12 and 1e-13, compared with the earlier 1e-10 baseline.
+Assume unchanged agreed settings (T=40, maximum step 0.5,
+graded-only 3/5 with compression); the exact local source and
+build flags were not independently inspected. Each elapsed time is
+one observation. Orbit computations finished; plotting was
+interrupted afterwards, so plotting times are not included.
+
+| Tolerance | Instance | Steps | Reach | Elapsed (s) | Final mass width |
+|---:|---:|---:|---:|---:|---:|
+| 1e-10 | 1 | 955 | 1896 | 5.322 | 6.61096e-7 |
+| 1e-10 | 2 | 1573 | 8456 | 19.563 | 2.84912e-7 |
+| 1e-10 | 3 | 2226 | 15397 | 35.471 | 2.03637e-7 |
+| 1e-11 | 1 | 1594 | 2692 | 7.702 | 3.8123e-7 |
+| 1e-11 | 2 | 1976 | 9080 | 21.001 | 2.88623e-8 |
+| 1e-11 | 3 | 2257 | 15772 | 36.262 | 2.04642e-8 |
+| 1e-12 | 1 | 2268 | 3185 | 9.527 | 1.26835e-7 |
+| 1e-12 | 2 | 2837 | 11643 | 26.513 | 4.18335e-9 |
+| 1e-12 | 3 | 3139 | 17885 | 33.409 | 1.76804e-9 |
+| 1e-13 | 1 | 3738 | 4208 | 13.265 | 3.3555e-8 |
+| 1e-13 | 2 | 10460 | 18606 | 45.022 | 4.86098e-9 |
+| 1e-13 | 3 | 42159 | 42716 | 129.835 | 1.54816e-9 |
+
+| Tolerance | Total steps | Total reach | Total time (s) | Time relative to 1e-10 |
+|---:|---:|---:|---:|---:|
+| 1e-10 | 4754 | 25749 | 60.356 | 1.0000 |
+| 1e-11 | 5827 | 27544 | 64.965 | 1.0764 |
+| 1e-12 | 8244 | 32713 | 69.449 | 1.1507 |
+| 1e-13 | 56357 | 65530 | 188.122 | 3.1169 |
+
+All reported final widths are below 1e-5. At 1e-12 the
+mass widths improve by factors 5.21, 68.11 and 115.18 with
+only 15.07% aggregate measured time overhead. The 1e-12
+instance-3 timing is lower than the 1e-10 timing in this
+single observation; do not infer a robust speedup without repeats.
+At 1e-13 relative to 1e-12, instance 2 costs 1.70x time and
+3.69x steps but has 16.20% wider mass. Instance 3 costs 3.89x
+time and 13.43x steps for only 12.44% narrower mass. Reach per
+step for instance 3 falls from 5.70 to 1.013, indicating a
+different accepted-step regime. Instance 1 still improves
+width by 3.78x at 39.24% additional measured time.
+
+The 1e-12 setting is attractive as an accuracy-oriented common
+configuration; 1e-10 remains the controlled research baseline.
+Do not infer a unique cause of the tight-tolerance regime from
+these aggregate results (roundoff, reference construction,
+defect validation, output error budget and evolution
+reconditioning may all matter). Continue the independent
+directional certificate experiment at the original 1e-10
+settings to isolate the algorithmic contribution. No solver
+defaults or downstream dependency changes.

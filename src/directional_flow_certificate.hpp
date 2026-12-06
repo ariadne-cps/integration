@@ -162,7 +162,6 @@ inline FloatDPBounds directional_polynomial_drift(
     const Matrix<FloatDPBounds>& direction,
     ValidatedVectorMultivariateTaylorFunctionModelDP patch) {
     using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    using X = FloatDPBounds;
     const SizeType n = patch.result_size();
     const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
     patch.clobber();
