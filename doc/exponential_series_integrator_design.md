@@ -3018,3 +3018,73 @@ horizon is the default, with instance 1 default and instance
 universal policy on this one benchmark. Preserve the legacy
 comparison until coverage and representative results are available.
 No local compilation or benchmark execution by assistant.
+
+#### LALO20-W001 short-horizon results: a third preferred configuration
+
+User-reported 410679e, DP, fixed 5/5 orders, QR, interval
+policy, tolerance 1e-7, maximum cap approximately 0.2,
+history growth interval 4, one measured trajectory, T=1/8.
+All four methods reach the horizon with six steps and six
+patches; reported min/mean/max durations coincide
+(0.0023547880691, 0.020833333333, 0.024529042386).
+All verify x4 < 4.5 on the tested reach prefix.
+
+| Configuration | Combined seconds | Endpoint remainder | Final x4 width | Reach x4 upper |
+| --- | ---: | ---: | ---: | ---: |
+| legacy | 4.880998250 | 2.6701089143e-7 | 2.2771251583e-2 | 2.4107671487 |
+| DIRECT Gronwall | 7.088605792 | 2.5727007735e-7 | 2.2771231658e-2 | 2.4107671487 |
+| original-Procedure SERIES, physical bound/endpoint | 2.392872083 | 4.2430675249e-7 | 2.2771566318e-2 | 2.4107671611 |
+| physical-proposal hybrid, residual degree 15 | 6.967747958 | 2.6299652968e-7 | 2.2771243555e-2 | 2.4107671487 |
+
+SERIES is 2.04x faster than legacy, 2.96x faster than
+DIRECT and 2.91x faster than the degree-15 hybrid. Its
+endpoint remainder is 1.59x the legacy remainder, but
+final x4 width is larger by just 3.14735e-7 (0.00138%).
+Do not conflate accumulated model error with set width
+or infer that this difference stays negligible over long
+horizons. Gronwall DIRECT has ten certificate calls,
+six local accepts and four local rejects. The hybrid
+also has ten calls, six local accepts, four local rejects
+and four SERIES fallbacks; all four rejected candidates
+fail the raw physical reach budget. Equal counts are not
+a paired same-polynomial certificate comparison.
+
+Inclusive centre proposal/certificate seconds are
+4.491584751/0.322238833 (legacy), 5.475821042/1.506165667
+(DIRECT), 4.479458293/2.335985709 (hybrid). The hybrid
+also spends 0.077820832 s on four SERIES calls; pure
+SERIES spends 2.330156625 s on ten calls. Nested flow
+assembly must not be added again. DIRECT local-attempt
+count is six because its native adaptive scope includes
+retries; all four methods have ten numerical calls to
+their principal recurrence. Gronwall proposal alone
+costs more than the complete SERIES trajectory here.
+This establishes a configuration-level result, not an
+isolated comparison of recurrence algorithms on the
+same representation. No extra optimization of the
+Gronwall variants is justified on this evidence.
+
+The three benchmarks now have three different measured
+preferred configurations: ROBE25-3 degree-15 hybrid
+(2.660 s versus 2.264 s legacy), CVDP DIRECT Gronwall
+(1.872 s versus 7.301 s legacy), LALO20-W001 physical
+original-Procedure SERIES (2.393 s versus 4.881 s legacy).
+These are short-horizon empirical choices, not a universal
+dispatch rule or a proof of global optimality. Generality
+allows each strategy in the shared architecture. Preserve
+all three reference configurations and keep existing defaults.
+No production or benchmark code change in this entry.
+
+Before retiring the legacy, extend the LALO20 comparison
+to a representative longer horizon (start T=1), comparing
+only legacy and the promising SERIES configuration and
+including W005 and W01. Record status, reached time,
+remainder, final x4 width and reach safety. If appropriate
+extend to T=20, the original ARCH horizon. A failed
+verification is inconclusive, and carried integration alone
+does not reproduce the ARCH evolver's splitting policies.
+Do not start a fine-grained numerical tuning search.
+At inspection b338f59 passed Ubuntu, macOS, Coverage and
+Sanitizers; Windows still running. All five workflows for
+410679e were running. No local build or benchmark execution
+by assistant.
