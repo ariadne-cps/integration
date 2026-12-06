@@ -93,6 +93,7 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
         case AffineProfileStage::Composition: return "composition";
         case AffineProfileStage::Transition: return "transition";
         case AffineProfileStage::Count: break;
+        default: break;
     }
     return "unknown";
 }
