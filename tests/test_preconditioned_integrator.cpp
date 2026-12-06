@@ -1404,7 +1404,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         using X = FloatDPBounds;
         const StepSizeType origin(2u), h(0.125_x);
         const UpperBoxType bound{{-4, 4}};
-        const EulerBounder bounder;
+        // EulerBounder uses the full state/time/parameter Jacobian.
+        // For f(x,t,p)=t*p, its norm reaches 5.25 over the two
+        // prescribed steps, so 0.125 exceeds the default Lipschitz cap.
+        // Keep the original duration and field; configure only the bounder.
+        const EulerBounder bounder(LipschitzTolerance(1.0_x));
         for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
             integrator.set_minimum_spacial_order(5u);
@@ -1426,6 +1430,10 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                         {timed && parameterised ? c[1u]*c[2u] : c[1u]});
                     const ExactBoxType parameters = parameterised ? ExactBoxType{{-2, 3}} : ExactBoxType(0u);
                     for (const auto& initial: {ExactBoxType{{-1, 1}}, ExactBoxType{{0, 0}}}) {
+                        ARIADNE_TESTING_NOTE("Prescribed equation kind=" << kind
+                            << ", affine=" << affine
+                            << ", orientation=" << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY")
+                            << ", initial=" << initial);
                         const auto original = product(initial, parameters);
                         const ValidatedIntegrationRequest request(field, initial, origin, h, parameters, bound);
                         ARIADNE_TESTING_PROVE(request.has_explicit_time());
@@ -1475,6 +1483,29 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    //! \brief A prescribed step must reject a shorter certified bound.
+    Void test_common_prescribed_bounder_cap() {
+        const auto c = EffectiveScalarMultivariateFunction::coordinates(3u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[1u]*c[2u]});
+        const ExactBoxType initial{{-1, 1}}, parameters{{-2, 3}};
+        const UpperBoxType bound{{-4, 4}};
+        const StepSizeType origin(2u), h(0.125_x);
+        const EulerBounder bounder;
+        const auto bounded = bounder.compute(field, initial, origin, parameters, suggest(h));
+        ARIADNE_TESTING_EXPECT_GREATER(bounded.first, StepSizeType(0u));
+        ARIADNE_TESTING_EXPECT_LESS(bounded.first, h);
+
+        GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
+        integrator.set_minimum_spacial_order(5u);
+        integrator.set_maximum_spacial_order(5u);
+        integrator.set_minimum_temporal_order(5u);
+        integrator.set_maximum_temporal_order(5u);
+        integrator.set_affine_bounder(bounder);
+        integrator.set_affine_preconditioning(AffinePreconditioning::IDENTITY, ExactDouble(1e-7));
+        const ValidatedIntegrationRequest request(field, initial, origin, h, parameters, bound);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, integrator.step(request));
     }
 
     //! \brief Preserve parameter-only and time-only correlated continuation.
@@ -1554,6 +1585,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_affine_stationary_zero_order);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_affine_adaptive_orders_and_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_prescribed_time_and_parameter_fields);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_prescribed_bounder_cap);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_carried_time_only_and_parameter_only_fields);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

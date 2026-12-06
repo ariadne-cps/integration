@@ -3220,3 +3220,37 @@ GradedTaylorSeries and TaylorPicard regressions.
 
 CI for d03e659: macOS passed, other workflows in progress
 at inspection. No local build or execution by assistant.
+
+#### Prescribed migration regression: distinguish bounder cap from field normalization
+
+User-reported 8d36278: test_preconditioned_integrator, 29
+passed, one error in common_prescribed_time_and_parameter_fields,
+after check 29.363 (normalized arity); FlowTimeStepException
+"Could not certify local bound for the prescribed preconditioned step".
+All five CI workflows failed at inspection. The positive regression
+used the default EulerBounder with prescribed h=1/8 for f(x,t,p)=t*p,
+p in [-2,3], t in [2,2.125] (then [2.125,2.25]).
+EulerBounder::_compute takes the norm of the full Jacobian,
+not merely its state block; the pinned algebra a786b51 matrix
+norm is maximum absolute row sum. For the scalar field this
+is bounded above by 5.125 and 5.25 on those intervals, with
+zero state derivative. The first Lipschitz cap is about
+0.09756, less than the prescribed 0.125, at default tolerance
+0.5. The common prescribed helper correctly rejects a shorter
+bound rather than silently truncating the duration. This explains
+the reported failure; it is not evidence that the field projection
+or validated recurrence is incorrect.
+
+Configure LipschitzTolerance(1) only in the positive prescribed
+regression, sufficient for the two full-Jacobian caps, without
+changing the equations, domains, durations, numerical error
+tolerance, analytic residual/enclosure assertions or production
+default. Add a separate regression that verifies the default
+bounder returns a positive shorter duration and the common
+prescribed affine request rejects it. Log the positive test
+case configuration to identify future failures. Do not remove
+the legacy coverage. A state-Jacobian-only Lipschitz policy
+could be considered separately, but changing bounder policy
+globally would affect adaptive step selection and is outside this
+migration fix. No local execution by assistant; CI must verify
+both the positive test and the rejection contract.
