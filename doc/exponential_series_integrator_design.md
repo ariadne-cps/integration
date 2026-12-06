@@ -1724,3 +1724,21 @@ box-only certificate. Timed overload still needs dedicated tests;
 stationary-map preservation, correlated external maps for timed
 inclusions, and explicit box-only affine continuation remain
 separate follow-ups. No assistant build or dependency changes.
+
+#### Timed structured inclusion regression
+
+bdc6cc3 passed Ubuntu, macOS, Windows, Coverage and Sanitizers.
+Exercise the existing prescribed timed preconditioned overload with
+x'=t+p+u, a nonzero initial clock and non-centred initial state,
+two unequal durations, fixed parameter axes, and distinct old/new
+input coordinates. Use both IDENTITY and QR strategies. Verify the
+absolute time metadata, original domain prefix, time sections at
+the middle and end of each step, and independent endpoint. Check
+the analytical extreme constant input selections conditional on each
+original state and fixed parameter endpoint. Reject a changed fixed
+parameter domain and an out-of-domain clock. This is a scalar
+regression, not a test of nontrivial multidimensional QR rotation.
+No numerical implementation, dependency, or other tests changed.
+No assistant build or test run; CI must validate the new regression.
+Stationary inclusion maps, external correlated clocks and box-only
+continuation remain separate follow-ups.
