@@ -1254,6 +1254,148 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             }
         }
     }
+
+    //! \brief Retain geometry edge cases independently of the specialized solver.
+    Void test_common_preconditioning_geometry_contracts() {
+        const GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
+        const auto& factory = integrator.function_factory();
+        const ExactBoxType domain(2u, ExactIntervalType(-1, 1));
+        const auto id = factory.create_identity(domain);
+        auto mapping = factory.create_zeros(2u, domain);
+        mapping[0u] = FloatDPBounds(1, dp) + id[0u] + FloatDPBounds(3, dp)*id[1u];
+        mapping[1u] = FloatDPBounds(2, dp) + FloatDPBounds(2, dp)*id[0u] + hlf(id[1u]);
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            const auto state = precondition_state(mapping, factory, mode);
+            check_factorisation(state, mapping, Vector<FloatDPBounds>({1, -1}, dp));
+            check_factorisation(state, mapping, Vector<FloatDPBounds>({0, 0}, dp));
+            for (SizeType i = 0u; i != 2u; ++i) {
+                for (SizeType j = 0u; j != 2u; ++j) {
+                    double dot = 0.0;
+                    for (SizeType k = 0u; k != 2u; ++k) {
+                        dot += state.linear_map()[k][i].get_d()*state.linear_map()[k][j].get_d();
+                    }
+                    ARIADNE_TESTING_EXPECT_WITHIN(dot, (i == j ? 1.0 : 0.0), 1e-12);
+                }
+            }
+        }
+
+        const ExactBoxType parameter_domain(3u, ExactIntervalType(-1, 1));
+        const auto parameters = factory.create_identity(parameter_domain);
+        auto rectangular = factory.create_zeros(2u, parameter_domain);
+        rectangular[0u] = parameters[0u] + parameters[2u];
+        rectangular[1u] = parameters[1u];
+        const auto rectangular_state = precondition_state(rectangular, factory, AffinePreconditioning::QR);
+        check_factorisation(rectangular_state, rectangular, Vector<FloatDPBounds>({1, -1, 1}, dp));
+        for (SizeType i = 0u; i != 2u; ++i) {
+            for (SizeType j = 0u; j != 2u; ++j) {
+                ARIADNE_TESTING_EXPECT_EQUAL(rectangular_state.linear_map()[i][j],
+                    FloatDP(i == j ? 1u : 0u, dp));
+            }
+        }
+
+        auto constant = factory.create_zeros(2u, domain);
+        constant[0u] = factory.create_constant(domain, 1);
+        constant[1u] = factory.create_constant(domain, 2);
+        const auto rank_deficient = precondition_state(constant, factory, AffinePreconditioning::QR);
+        check_factorisation(rank_deficient, constant, Vector<FloatDPBounds>({0, 0}, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(rank_deficient.linear_map()[0u][0u], FloatDP(1, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(rank_deficient.linear_map()[1u][1u], FloatDP(1, dp));
+
+        const ExactBoxType large_domain{{-1, 1}};
+        auto large = factory.create_identity(large_domain);
+        large[0u] = large[0u]*FloatDPBounds(0x1p1020_x, dp);
+        const auto large_state = precondition_state(large, factory, AffinePreconditioning::QR);
+        ARIADNE_TESTING_EXPECT_EQUAL(large_state.linear_map()[0u][0u], FloatDP(1, dp));
+        check_factorisation(large_state, large, Vector<FloatDPBounds>({FloatDPBounds(1, dp)}));
+    }
+
+    //! \brief Reject malformed supplied frames before calling the numerical backend.
+    Void test_common_affine_dimension_contracts() {
+        const GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
+        const ExactBoxType domain{{-1, 1}};
+        const auto& factory = integrator.function_factory();
+        const auto mapping = factory.create_identity(domain);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
+        const ValidatedVectorMultivariateFunction wrong_result = EffectiveVectorMultivariateFunction({x, x});
+        const ValidatedVectorMultivariateFunction wrong_arguments = EffectiveVectorMultivariateFunction({y});
+        const auto mode = AffinePreconditioning::QR;
+        const auto state = precondition_state(mapping, factory, mode);
+        const auto h = suggest(StepSizeType(0.03125_x));
+        const ExactDouble tolerance(1e-6);
+        const auto advance = [&](const ValidatedVectorMultivariateFunction& f, const PreconditionedState& frame) {
+            return preconditioned_flow_step(integrator, f, frame, h, mode, tolerance);
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(wrong_result, state));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(wrong_arguments, state));
+        const Vector<FloatDP> centre({FloatDP(0, dp)});
+        const PreconditionedState wrong_rows(centre, Matrix<FloatDP>(0u, 1u, dp), domain, mapping);
+        const PreconditionedState wrong_columns(centre, Matrix<FloatDP>(1u, 0u, dp), domain, mapping);
+        const PreconditionedState wrong_domain(centre, Matrix<FloatDP>::identity(1u, dp), ExactBoxType(), mapping);
+        const PreconditionedState wrong_image(centre, Matrix<FloatDP>::identity(1u, dp), domain,
+            factory.create_zeros(2u, domain));
+        const PreconditionedState outside(centre, Matrix<FloatDP>::identity(1u, dp),
+            ExactBoxType{{-0.5_x, 0.5_x}}, mapping);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, wrong_rows));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, wrong_columns));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, wrong_domain));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, wrong_image));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, outside));
+    }
+
+    //! \brief A zero-order stationary flow must still work with common continuation.
+    Void test_common_affine_stationary_zero_order() {
+        const auto zero = EffectiveScalarMultivariateFunction::constant(1u, 0);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({zero});
+        const ExactBoxType domain{{-1, 1}};
+        const StepSizeType h(0.03125_x);
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
+            integrator.set_minimum_spacial_order(0u);
+            integrator.set_maximum_spacial_order(0u);
+            integrator.set_minimum_temporal_order(0u);
+            integrator.set_maximum_temporal_order(0u);
+            integrator.set_affine_preconditioning(mode, ExactDouble(1e-6));
+            const auto initial = integrator.function_factory().create_constants(domain,
+                Vector<FloatDPBounds>({FloatDPBounds(1, dp)}));
+            const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+            ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+            ARIADNE_TESTING_PROVE(step.has_affine_continuation());
+            const auto value = step.evolve_model()(Vector<FloatDPBounds>({FloatDPBounds(0, dp)}));
+            ARIADNE_TESTING_PROVE(refines(FloatDPBounds(1, dp), value[0u]));
+            ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.evolve_model().error(), 1e-6_pr);
+            check_stationary_component(step.evolve_model(), FloatDP(1, dp));
+            for (const auto& reach: step.reach_models()) {
+                check_stationary_component(reach, FloatDP(1, dp));
+            }
+        }
+    }
+
+    //! \brief Preserve the adaptive order ranges and rejection of an excessive step.
+    Void test_common_affine_adaptive_orders_and_step_rejection() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
+        const ExactBoxType domain{{-1, 1}};
+        const StepSizeType h(0.125_x);
+        for (unsigned configuration: {0u, 1u, 2u}) {
+            GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
+            integrator.set_minimum_spacial_order(1u);
+            integrator.set_maximum_spacial_order(configuration == 1u ? 2u : 1u);
+            integrator.set_minimum_temporal_order(1u);
+            integrator.set_maximum_temporal_order(configuration == 2u ? 2u : 1u);
+            integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
+            const auto initial = integrator.function_factory().create_identity(domain);
+            const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+            ARIADNE_TESTING_PROVE(step.has_affine_continuation());
+            ARIADNE_TESTING_EXPECT_GREATER(step.time_step(), StepSizeType(0));
+            ARIADNE_TESTING_EXPECT_LESS(step.time_step(), h);
+            ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.evolve_model().error(), 1e-6_pr);
+            const auto value = step.evolve_model()(Vector<FloatDPBounds>({FloatDPBounds(0.5_x, dp)}));
+            ARIADNE_TESTING_PROVE(refines(FloatDPBounds(0.5_x, dp)*exp(FloatDPBounds(step.time_step(), dp)), value[0u]));
+        }
+    }
+
 };
 
 } // namespace
@@ -1284,5 +1426,9 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_correlated_external_clock_and_constant_parameters);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_timed_common_adapter_continuation_and_validation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_carried_time_only_and_parameter_only_fields);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_preconditioning_geometry_contracts);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_affine_dimension_contracts);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_affine_stationary_zero_order);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_common_affine_adaptive_orders_and_step_rejection);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

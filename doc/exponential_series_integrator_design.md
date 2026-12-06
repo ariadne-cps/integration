@@ -3163,3 +3163,30 @@ Future representation abstraction belongs at the patch/factorization
 boundary, not in each numerical integrator. Keep the specialized
 legacy class and its result type until the separate migration is
 complete. No algorithm, tolerance or default changes.
+
+#### Legacy retirement: first functional migration regressions
+
+With representation-neutral naming in 2283d9e, first add common
+API counterparts to the legacy geometry, malformed-frame, stationary
+zero-order and adaptive-order/rejection tests. Keep all existing
+legacy tests for comparison until CI confirms the new coverage.
+Exercise IDENTITY and QR reconstruction and orthogonality,
+rectangular identity fallback, rank deficiency and the large
+finite coefficient whose squared norm may overflow. Exercise
+malformed state frames and field arity via preconditioned_flow_step
+(the common contract throws invalid_argument) including a map outside
+its local box. Exercise stationary exact constant flow at spatial
+and temporal order zero through configured step(), checking
+duration, enclosure and exact stationary reach/endpoint models.
+Keep all three original adaptive order ranges, the original
+linear scalar field, the rejected initial cap, tolerance and
+analytic endpoint check, through the common native SERIES path.
+The legacy logging/diagnostics-specific tests remain unchanged.
+These are additional semantic regressions, not altered legacy
+expectations or a proof of parity before execution.
+The remaining legacy tests and implicit physical flow_step
+callers still require review; no production code is removed.
+At inspection 2283d9e had passed Ubuntu and macOS; Windows,
+Coverage and Sanitizers were still running. No local build or
+test execution by assistant; failures must be classified before
+changing either implementation or assertions.
