@@ -1156,6 +1156,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         using IntegrationDetail::AffineProfileEvent;
         for (const auto& budget: {ExactDouble(1.0), ExactDouble(1e-12)}) {
             IntegrationDetail::AffineStepProfile profile;
+            profile.compare_rejected_residuals = true;
             const auto result = [&] {
                 const IntegrationDetail::ScopedAffineStepProfile scope(&profile);
                 return solver._affine_bounded_local_step(field, field, state,
@@ -1166,6 +1167,14 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 ? AffineProfileEvent::RejectedCandidateRawPhysicalReachPass
                 : AffineProfileEvent::RejectedCandidateRawPhysicalReachFail;
             ARIADNE_TESTING_EXPECT_EQUAL(profile.events[static_cast<std::size_t>(expected)], 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(profile.residual_samples.size(), 1u);
+            for (const auto& observation: profile.residual_samples.front().observations) {
+                ARIADNE_TESTING_PROVE(std::string(observation.status) == "certified-expanded-jacobian" ||
+                                      std::string(observation.status) == "certified");
+                ARIADNE_TESTING_PROVE(observation.local_error > 0.0);
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(profile.measurements[static_cast<std::size_t>(
+                IntegrationDetail::AffineProfileStage::GronwallCertificate)].calls, 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
             const Vector<FloatDPBounds> point({FloatDPBounds(1.0625_x, dp)});
             ARIADNE_TESTING_PROVE(refines(point[0u]*exp(FloatDPBounds(-0.25_x, dp)),

@@ -231,9 +231,14 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical"};
     const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-gronwall-patch", "affine-series",
         "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical"};
+    const bool residual_probe = options.integrator == "affine-residual-probe";
+    if (residual_probe && !options.profile_enabled) {
+        throw std::invalid_argument("Affine residual probe requires --profile 1");
+    }
     for (unsigned method = 0u; method != 10u; ++method) {
-        if (options.integrator != "affine-comparison" && options.integrator != selectors[method]) { continue; }
-        const std::string label = problem + "/" + names[method];
+        if (options.integrator != "affine-comparison" && options.integrator != selectors[method] &&
+            !(residual_probe && method == 9u)) { continue; }
+        const std::string label = problem + "/" + names[method] + (residual_probe ? "-residual-probe" : "");
         Result result(initial);
         std::optional<Result> expected;
         Bench::Samples samples;
@@ -243,6 +248,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             [&] {
                 result = Result(initial);
                 affine_profile = IntegrationDetail::AffineStepProfile{};
+                affine_profile.compare_rejected_residuals = residual_probe;
                 std::cerr << label << " round=" << round+1u
                           << " horizon=" << options.horizon << " starting" << std::endl;
             },
@@ -280,6 +286,20 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                 << " event=" << IntegrationDetail::affine_profile_event_name(
                                     static_cast<IntegrationDetail::AffineProfileEvent>(i))
                                 << " calls=" << affine_profile.events[i] << std::endl;
+                        }
+                        for (const auto& sample: affine_profile.residual_samples) {
+                            for (const auto& observation: sample.observations) {
+                                std::cerr << label << " residual-probe rejection=" << sample.rejection
+                                          << " T=" << number(sample.initial_time)
+                                          << " h=" << number(sample.duration)
+                                          << " evaluation=" << observation.evaluation
+                                          << " status=" << observation.status
+                                          << " local=" << number(observation.local_error)
+                                          << " raw-physical=" << number(observation.physical_error)
+                                          << " local-ok=" << observation.local_ok
+                                          << " raw-physical-ok=" << observation.physical_ok
+                                          << " seconds=" << number(observation.seconds) << std::endl;
+                            }
                         }
                     }
                 }

@@ -1366,7 +1366,10 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     FlowStepTaylorModelType candidate, const char** diagnostic_status = nullptr,
     bool allow_jacobian_extension = false,
     IntegrationDetail::GradedGronwallCertificateTerms* terms = nullptr,
-    Matrix<FloatDPBounds>* comparison = nullptr) {
+    Matrix<FloatDPBounds>* comparison = nullptr,
+    const Sweeper<FloatDP>* residual_sweeper = nullptr,
+    const ValidatedVectorMultivariateFunction* residual_physical_field = nullptr,
+    const PreconditionedTaylorSeriesState* residual_frame = nullptr) {
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::GronwallCertificate);
     const auto reject = [&](const char* reason) -> std::optional<FlowStepTaylorModelType> {
         if (diagnostic_status != nullptr) { *diagnostic_status = reason; }
@@ -1399,7 +1402,46 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const ValidatedVectorMultivariateFunctionPatch initial_defect =
         initial_polynomial - factory.create_identity(initial);
     const auto initial_ranges = initial_defect.range();
-    const Vector<ValidatedTaylorModelDP> field_models = f(candidate.models());
+    // Change only the calculus used to evaluate the already retained point
+    // polynomial. set_properties replaces the sweeper, without sweeping or
+    // changing any retained coefficients. Keep the output candidate unchanged.
+    std::optional<FlowStepTaylorModelType> evaluation;
+    if (residual_sweeper != nullptr) {
+        evaluation.emplace(candidate);
+        evaluation->set_properties(*residual_sweeper);
+    }
+    const auto& polynomial = evaluation.has_value() ? *evaluation : candidate;
+    const Vector<ValidatedTaylorModelDP> field_models = [&] {
+        if (residual_physical_field == nullptr || residual_frame == nullptr) {
+            return f(polynomial.models());
+        }
+        // Evaluate the actual physical function on c+A*P before the
+        // validated inverse transformation. No derivative of a patch
+        // remainder is used, and the Jacobian below is still that of f.
+        const auto& A = residual_frame->linear_map();
+        const auto inv = inverse(A);
+        const auto& models = polynomial.models();
+        auto physical = models;
+        for (SizeType i = 0u; i != n; ++i) {
+            auto value = models[0u].create_constant(FloatDPBounds(residual_frame->centre()[i]));
+            for (SizeType j = 0u; j != n; ++j) {
+                if (A[i][j].get_d() != 0.0) {
+                    value = value + models[j]*FloatDPBounds(A[i][j]);
+                }
+            }
+            physical.set(i, value);
+        }
+        const Vector<ValidatedTaylorModelDP> evaluated = (*residual_physical_field)(physical);
+        auto local = models;
+        for (SizeType i = 0u; i != n; ++i) {
+            auto value = models[0u].create_zero();
+            for (SizeType j = 0u; j != n; ++j) {
+                value = value + evaluated[j]*inv[i][j];
+            }
+            local.set(i, value);
+        }
+        return local;
+    }();
     const Vector<ValidatedNumericType> bound_values = cast_singleton(jacobian_box);
     const Vector<ValidatedDifferential> jacobian = f.differential(bound_values, 1u);
     const StepSizeType h = StepSizeType(time.upper_bound())-StepSizeType(time.lower_bound());
@@ -1412,7 +1454,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     FloatDP Q = zero_bound, L = zero_bound;
     for (SizeType i = 0u; i != n; ++i) {
         const ValidatedTaylorModelDP residual =
-            derivative(candidate.get(i), n).model()-field_models[i];
+            derivative(polynomial.get(i), n).model()-field_models[i];
         const FloatDP initial_error = mag(initial_ranges[i]).raw();
         const FloatDP residual_error = mag(residual.range()).raw();
         q[i] = add(up, initial_error, mul(up, H, residual_error));
@@ -1451,13 +1493,84 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
 
 // A proposal patch is never the field used by the certificate. Keep
 // construction and local acceptance shared by strict and fallback modes.
+// Use the same raw reconstruction as the common affine acceptance path.
+ValidatedVectorMultivariateFunctionPatch raw_gronwall_physical_image(
+    const FlowStepTaylorModelType& local, const PreconditionedTaylorSeriesState& previous,
+    const ValidatedFunctionPatchFactory& factory) {
+    const auto n = previous.centre().size();
+    auto physical = factory.create_zeros(n, local.domain());
+    for (SizeType i = 0u; i != n; ++i) {
+        physical[i] = factory.create_constant(local.domain(), previous.centre()[i]);
+        for (SizeType j = 0u; j != n; ++j) {
+            if (previous.linear_map()[i][j].get_d() != 0.0) {
+                physical[i] = physical[i] + local[j]*FloatDPBounds(previous.linear_map()[i][j]);
+            }
+        }
+    }
+    return physical;
+}
+
+void sample_rejected_gronwall_residual(
+    IntegrationDetail::AffineStepProfile& profile,
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& transformed,
+    const ValidatedVectorMultivariateFunction& physical_field,
+    const ExactBoxType& initial, const ExactIntervalType& time,
+    const UpperBoxType& bound, const PreconditionedTaylorSeriesState& previous,
+    const ExactDouble& physical_error, const FlowStepTaylorModelType& candidate,
+    const StepSizeType& initial_time) {
+    using Clock = std::chrono::steady_clock;
+    const auto rejection = profile.events[static_cast<std::size_t>(
+        IntegrationDetail::AffineProfileEvent::GronwallLocalRejected)];
+    // First rejection and every 64th thereafter. Limit diagnostic work
+    // independently of trajectory length.
+    if (profile.residual_samples.size() >= 16u || (rejection-1u)%64u != 0u) { return; }
+    IntegrationDetail::AffineProfileTimer timing(IntegrationDetail::AffineProfileStage::RejectedCandidateResidualProbe);
+    // Keep diagnostic certificate calls out of the production stage counters.
+    const IntegrationDetail::ScopedAffineStepProfile suspended(nullptr);
+    IntegrationDetail::AffineStepProfile::ResidualSample sample;
+    sample.rejection = rejection;
+    sample.initial_time = initial_time.get_d();
+    sample.duration = (StepSizeType(time.upper_bound())-StepSizeType(time.lower_bound())).get_d();
+    const auto& factory = solver.function_factory();
+    const Sweeper<FloatDP> higher_degree = GradedSweeper<FloatDP>(dp, 15u);
+    for (std::size_t mode = 0u; mode != sample.observations.size(); ++mode) {
+        auto& observation = sample.observations[mode];
+        observation.evaluation = mode == 0u ? "transformed-default" :
+            mode == 1u ? "transformed-degree15" :
+            mode == 2u ? "physical-default" : "physical-degree15";
+        const auto started = Clock::now();
+        std::optional<FlowStepTaylorModelType> alternative;
+        if (mode == 0u) {
+            observation.status = "certified";
+            alternative = candidate;
+        } else {
+            alternative = certify_graded_gronwall_candidate(transformed, initial, time, bound,
+                factory, candidate, &observation.status, true, nullptr, nullptr,
+                mode == 1u || mode == 3u ? &higher_degree : nullptr,
+                mode >= 2u ? &physical_field : nullptr, mode >= 2u ? &previous : nullptr);
+        }
+        if (alternative.has_value()) {
+            const auto physical = raw_gronwall_physical_image(*alternative, previous, factory);
+            const auto& native = dynamic_cast<const FlowStepTaylorModelType&>(physical.reference());
+            observation.local_error = alternative->error().raw().get_d();
+            observation.physical_error = native.error().raw().get_d();
+            observation.local_ok = definitely(alternative->error() <= solver.step_maximum_error());
+            observation.physical_ok = definitely(physical.error() <= physical_error);
+        }
+        observation.seconds = std::chrono::duration<double>(Clock::now()-started).count();
+    }
+    profile.residual_samples.push_back(std::move(sample));
+}
+
 std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const ExactIntervalType& time, const UpperBoxType& bound,
     const PreconditionedTaylorSeriesState* previous = nullptr,
     const ExactDouble* physical_error = nullptr,
-    const ValidatedVectorMultivariateFunction* physical_field = nullptr) {
+    const ValidatedVectorMultivariateFunction* physical_field = nullptr,
+    const StepSizeType& initial_time = StepSizeType(0u)) {
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
     IntegrationDetail::AffineProfileTimer preparation(IntegrationDetail::AffineProfileStage::ProposalPreparation);
@@ -1489,21 +1602,16 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
         if (previous != nullptr && physical_error != nullptr &&
             IntegrationDetail::ScopedAffineStepProfile::current() != nullptr) {
             IntegrationDetail::AffineProfileTimer probe(IntegrationDetail::AffineProfileStage::RejectedCandidatePhysicalProbe);
-            const auto& factory = solver.function_factory();
-            const auto n = previous->centre().size();
-            const FlowStepModelType local(*candidate);
-            auto physical = factory.create_zeros(n, local.domain());
-            for (SizeType i = 0u; i != n; ++i) {
-                physical[i] = factory.create_constant(local.domain(), previous->centre()[i]);
-                for (SizeType j = 0u; j != n; ++j) {
-                    if (previous->linear_map()[i][j].get_d() != 0.0) {
-                        physical[i] = physical[i] + local[j]*FloatDPBounds(previous->linear_map()[i][j]);
-                    }
-                }
-            }
+            const auto physical = raw_gronwall_physical_image(*candidate, *previous, solver.function_factory());
             record_affine_profile_event(definitely(physical.error() <= *physical_error)
                 ? AffineProfileEvent::RejectedCandidateRawPhysicalReachPass
                 : AffineProfileEvent::RejectedCandidateRawPhysicalReachFail);
+            probe.stop();
+            auto* profile = IntegrationDetail::ScopedAffineStepProfile::current();
+            if (profile->compare_rejected_residuals && physical_field != nullptr) {
+                sample_rejected_gronwall_residual(*profile, solver, field, *physical_field,
+                    initial, time, bound, *previous, *physical_error, *candidate, initial_time);
+            }
         }
         return std::nullopt;
     }
@@ -2187,7 +2295,7 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
     const ExactIntervalType time(0u, duration);
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
         const auto candidate = try_graded_gronwall_step(*this, transformed,
-            previous.local_domain(), time, local_bound, &previous, &physical_error, &field);
+            previous.local_domain(), time, local_bound, &previous, &physical_error, &field, initial_time);
         if (candidate.has_value()) {
             return validated_integration_step(FlowStepModelType(*candidate),
                 Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,

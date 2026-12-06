@@ -2709,3 +2709,54 @@ No local compilation or benchmark execution by assistant.
 ```sh
 benchmarks/benchmark_robe25 --integrator affine-certificate-probe --policy interval --instance 3
 ```
+
+#### Same-polynomial probe result and sampled residual evaluation
+
+User-provided 5367531 ROBE25-3 certificate probe: 48 trials on
+legacy frames 0, 32, 128, 256. At tolerance 1e-10, the counts
+meeting local, raw physical reach and endpoint budgets are
+respectively (scalar, Metzler, historical diagnostic):
+(6,7,0), (10,10,12), (12,12,12), (12,12,12).
+All initial historical checks reject the polynomial outside
+the solution box; all rigorous certificates exist. Metzler
+recovers just one additional sampled trial, on the initial
+frame at h=7.0312495154e-5. At frame 32, h=9.4574339530e-5,
+component 1 residual is 1.3218822593e-6 (genuine field) versus
+2.5297936256e-7 (historical patch), while h-row-norm is
+0.37759335815 versus 0.37739845534. Identical initial defect.
+At the maximum tested h of frames 128 and 256, scalar radius
+is about 6.1e-12, Metzler about 4.0e-12 and historical about
+1.2e-12. Median scalar/historical ratios over the 12 trials
+at frames 32,128,256 are 10.12,10.04,9.87. Prioritize residual
+evaluation rather than adopting the matrix comparison now.
+Historical patch residuals are diagnostic, not independent
+proofs; a larger validated bound does not imply larger true
+residual. Frame selection also matters: later legacy frames
+pass all tested durations and do not explain the 681 rejections
+on the generic trajectory.
+
+Add a bounded opt-in affine-residual-probe selector running
+the existing physical-proposal hybrid unchanged. Sample the
+first and every 64th subsequent local Gronwall rejection
+(maximum 16 samples). On the exact retained polynomial and
+actual frame/bound/duration compare four residual evaluations:
+transformed field and direct physical field evaluation followed
+by validated inverse A, each using existing sweeper or a
+degree-15 sweeper for residual calculus only. Changing the
+model properties does not sweep the retained coefficients
+(verified function dependency implementation). Initial defect,
+Jacobian evaluation, scalar propagation and returned polynomial
+are unchanged. No surrogate patch is differentiated. Record
+local and raw physical reach errors and tolerance outcomes,
+not full acceptance; do not advance a diagnostic candidate.
+Diagnostic time is separately measured, and the collector is
+suspended during alternative certificate evaluation so production
+certificate counts remain comparable. The degree-15 policy is
+an experiment, not a claim that the residual polynomial is
+represented exactly. Test the diagnostic on the existing
+explicit-kernel scalar decay with disabled affine configuration.
+No local build or benchmark execution by assistant.
+
+```sh
+benchmarks/benchmark_robe25 --integrator affine-residual-probe --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+```

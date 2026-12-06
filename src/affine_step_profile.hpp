@@ -13,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <vector>
 
 namespace Ariadne::IntegrationDetail {
 
@@ -21,7 +22,7 @@ enum class AffineProfileStage : std::size_t {
     Bounds, FieldPreparation, LocalAttempt, ProcedurePreparation,
     SeriesRecurrence, CentreProposal, GronwallCertificate, FlowAssembly,
     Reconstruction, Composition, Transition, ProposalPreparation,
-    RejectedCandidatePhysicalProbe, Count
+    RejectedCandidatePhysicalProbe, RejectedCandidateResidualProbe, Count
 };
 
 //! \brief Counts of numerical outcomes, independent of timing stages.
@@ -41,6 +42,24 @@ struct AffineStepProfile {
     std::array<Measurement, stage_count> measurements{};
     static constexpr std::size_t event_count = static_cast<std::size_t>(AffineProfileEvent::Count);
     std::array<std::size_t, event_count> events{};
+    //! Diagnostic only: sample actual locally rejected Gronwall polynomials.
+    struct ResidualObservation {
+        const char* evaluation = "";
+        const char* status = "";
+        double local_error = 0.0;
+        double physical_error = 0.0;
+        double seconds = 0.0;
+        bool local_ok = false;
+        bool physical_ok = false;
+    };
+    struct ResidualSample {
+        std::size_t rejection = 0u;
+        double initial_time = 0.0;
+        double duration = 0.0;
+        std::array<ResidualObservation, 4u> observations{};
+    };
+    bool compare_rejected_residuals = false;
+    std::vector<ResidualSample> residual_samples;
 };
 
 //! \brief Install a collection on this thread, restoring any enclosing scope.
@@ -111,6 +130,7 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
         case AffineProfileStage::Transition: return "transition";
         case AffineProfileStage::ProposalPreparation: return "proposal-preparation";
         case AffineProfileStage::RejectedCandidatePhysicalProbe: return "rejected-candidate-physical-probe";
+        case AffineProfileStage::RejectedCandidateResidualProbe: return "rejected-candidate-residual-probe";
         case AffineProfileStage::Count: break;
         default: break;
     }
