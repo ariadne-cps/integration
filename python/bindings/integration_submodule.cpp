@@ -27,6 +27,7 @@
  */
 
 #include "function/function.hpp"
+#include "function/function_patch.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/integrator_interface.hpp"
@@ -58,6 +59,7 @@ Void export_integrators(pybind11::module& module) {
     pybind11::class_<IntegratorInterface> integrator_interface_class(module, "IntegratorInterface");
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);
+    integrator_interface_class.def("function_factory", &IntegratorInterface::function_factory, pybind11::return_value_policy::copy);
 
     pybind11::class_<BounderInterface>(module, "BounderInterface");
     pybind11::class_<EulerBounder, BounderInterface>(module, "EulerBounder")

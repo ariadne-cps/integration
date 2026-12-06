@@ -479,10 +479,10 @@ class GradedTaylorSeriesIntegrator
     //! \brief The order of the method in space.
     DegreeType minimum_spacial_order() const;
     Void set_minimum_spacial_order(DegreeType n);
-    //! \brief The order of the method in space.
+    //! \brief The minimum order of the method in time.
     DegreeType minimum_temporal_order() const;
     Void set_minimum_temporal_order(DegreeType m);
-    //! \brief The maximum order of the method in time.
+    //! \brief The maximum order of the method in space.
     DegreeType maximum_spacial_order() const;
     Void set_maximum_spacial_order(DegreeType n);
     //! \brief The maximum order of the method in time.
@@ -492,7 +492,7 @@ class GradedTaylorSeriesIntegrator
     const Sweeper<FloatDP>& sweeper() const;
     /** @brief Configure or reset the integration state. */
     Void set_sweeper(const Sweeper<FloatDP>& sweeper);
-    //! \brief  Set the sweep threshold of the Taylor model.
+    //! \brief The local numerical step error budget.
     ExactDouble step_maximum_error() const;
     Void set_step_maximum_error(ApproximateDouble e);
 

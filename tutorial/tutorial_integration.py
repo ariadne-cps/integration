@@ -63,7 +63,69 @@ def tutorial_integration():
     show("endpoint domain", second.evolve_model().domain())
     show("reach sections", len(second.reach_sections(second.final_time())))
 
-    section("Structured differential inclusion")
+    section("Configured affine continuation for a rotating state")
+    rx = EffectiveScalarMultivariateFunction.coordinate(2, 0)
+    ry = EffectiveScalarMultivariateFunction.coordinate(2, 1)
+    rotation = EffectiveVectorMultivariateFunction([-ry, rx])
+    rotation_initial = exact_box([(0.875, 1.125), (0.875, 1.125)])
+    graded = GradedTaylorSeriesIntegrator(1e-6)
+    # Fixed orders are required by Gronwall; geometry is a separate setting.
+    graded.set_minimum_spacial_order(5)
+    graded.set_maximum_spacial_order(5)
+    graded.set_minimum_temporal_order(5)
+    graded.set_maximum_temporal_order(5)
+    graded.set_correction(GradedTaylorSeriesCorrection.GRONWALL)
+    graded.set_affine_preconditioning(AffinePreconditioning.QR, 1e-6)
+    rotated_first = graded.step(ValidatedIntegrationRequest.with_maximum_step(
+        rotation, rotation_initial, h1))
+    # Continue with the full result, not its endpoint box.
+    rotated_second = graded.step(ValidatedIntegrationRequest.with_maximum_step(
+        rotation, rotated_first, h1))
+    show("accepted first duration", rotated_first.time_step())
+    show("accepted second duration", rotated_second.time_step())
+    show("absolute final time", rotated_second.final_time())
+    show("carried affine frame", rotated_second.has_affine_continuation())
+    show("original endpoint domain", rotated_second.evolve_model().domain())
+    show("physical endpoint", rotated_second.evolve())
+
+    section("Prescribed timed equation with trajectory-constant parameters")
+    clock = EffectiveScalarMultivariateFunction.coordinate(3, 1)
+    parameter = EffectiveScalarMultivariateFunction.coordinate(3, 2)
+    timed = EffectiveVectorMultivariateFunction([clock + parameter])
+    parameters = exact_box([(0.125, 0.25)])
+    origin = Dyadic("0.5")
+    timed_solver = TaylorPicardIntegrator(1e-6)
+    timed_solver.set_affine_preconditioning(AffinePreconditioning.QR, 1e-5)
+    timed_first = timed_solver.step(ValidatedIntegrationRequest(
+        timed, initial, origin, h1, parameters, bound))
+    timed_second = timed_solver.step(ValidatedIntegrationRequest(
+        timed, timed_first, h1, bound))
+    show("absolute final time", timed_second.final_time())
+    show("fixed parameter domain", timed_second.constant_parameter_domain())
+    show("state and parameter endpoint domain", timed_second.evolve_model().domain())
+    show("physical endpoint", timed_second.evolve())
+
+    section("Correlated external clock and parameter maps")
+    # All maps share the same original uncertainty coordinates.
+    uncertainty = exact_box([(-1, 1), (-1, 1)])
+    factory = timed_solver.function_factory()
+    s0 = EffectiveScalarMultivariateFunction.coordinate(2, 0)
+    s1 = EffectiveScalarMultivariateFunction.coordinate(2, 1)
+    mapped_initial = factory.create(uncertainty,
+        EffectiveVectorMultivariateFunction([1 + s0 + s1]))
+    clock_map = factory.create(uncertainty, 2 + s0 / 8)
+    parameter_map = factory.create(uncertainty,
+        EffectiveVectorMultivariateFunction([1 + s1 / 4]))
+    conditioned_first = timed_solver.step(ValidatedIntegrationRequest.with_conditioning(
+        timed, mapped_initial, clock_map, parameter_map, h1))
+    advanced_clock = clock_map + factory.create_constant(uncertainty, conditioned_first.time_step())
+    conditioned_second = timed_solver.step(ValidatedIntegrationRequest.with_conditioning(
+        timed, conditioned_first, advanced_clock, parameter_map, h1))
+    show("total certified elapsed time", conditioned_first.time_step() + conditioned_second.time_step())
+    show("original correlated domain", conditioned_second.evolve_model().domain())
+    show("physical endpoint", conditioned_second.evolve())
+
+    section("Differential inclusion with one configured reach/evolve pair")
     u = EffectiveScalarMultivariateFunction.coordinate(2, 1)
     field = ValidatedInputFieldBoxAdapterDP(
         EffectiveVectorMultivariateFunction([u]),

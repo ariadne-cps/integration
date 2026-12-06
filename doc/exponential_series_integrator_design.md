@@ -3402,3 +3402,49 @@ reintroduced. No production numerical parameter or implementation changes.
 Rename the shared single-step/maximum-step benchmark header to
 benchmarks/common.hpp; both include directives and the file documentation
 follow the rename. Its content and selectors are otherwise unchanged.
+
+#### Consolidate the public interface documentation
+
+All five workflows passed at 3114ffd. Codecov reported 84.79% overall and
+79.53930% patch coverage (302 changed lines not covered). Stop expanding
+coverage for its own sake: additional regressions require an actual new
+contract, bug or material semantic gap. Preserve the existing numerical
+comparisons; do not repeat benchmark experiments for documentation or
+refactoring consolidation. Document the three reference configurations and
+the common API, and show carried and timed requests in both tutorials.
+Both tutorials also illustrate explicitly correlated clock/parameter maps.
+The Function dependency exposes its validated patch factory in Python, and
+Integration exposes the solver's factory by value. No numerical changes,
+default changes or new numerical regression tests.
+
+## Numerical configuration reference
+
+The following settings are independent of IDENTITY/QR, subject to the stated
+capabilities. They are not new integrator types.
+
+| Setting | Default | Other supported choices |
+|---|---|---|
+| Affine bounding coordinates | `NATIVE` | `PHYSICAL`: bound the full physical image of the local initial box; autonomous equations only |
+| Affine endpoint evaluation | `NATIVE_ENDPOINT` | `PHYSICAL_FLOW_SECTION`: reconstruct the physical single-flow patch before taking its endpoint; autonomous single-flow backends only |
+| Graded Taylor correction | `SERIES` | `GRONWALL` or `GRONWALL_WITH_SERIES_FALLBACK`: autonomous equations with fixed spatial and temporal orders |
+| Graded candidate construction | `DIRECT` | `TAYLOR_PATCH` in Gronwall modes; `PHYSICAL_AFFINE_PATCH` only with the original-Procedure affine hybrid |
+| Graded affine evaluation | `TRANSFORMED_FUNCTION` | `ORIGINAL_PROCEDURE`: fixed-order autonomous SERIES or hybrid with SERIES fallback |
+| Gronwall residual evaluation degree | 0 (ordinary sweeper) | Positive degree selects a separate graded sweeper for the residual only |
+
+SERIES uses DIRECT. A hybrid fallback attempts SERIES at the same duration
+when the Gronwall certificate is unavailable or fails its local tolerance.
+Candidate materialisation does not replace the true vector field used for
+certification. Unsupported combinations fail explicitly. The physical endpoint
+option must not discard an independently certified backend endpoint.
+
+The existing reference benchmark selectors correspond to configurations of
+this same solver (carried QR, fixed spatial/temporal orders 5/5):
+
+| Selector | Correction | Candidate | Affine evaluation | Bounding / endpoint | Residual degree |
+|---|---|---|---|---|---:|
+| `affine-gronwall` | GRONWALL | DIRECT | TRANSFORMED_FUNCTION | NATIVE / NATIVE_ENDPOINT | 0 |
+| `affine-series-physical-endpoint` | SERIES | DIRECT | ORIGINAL_PROCEDURE | PHYSICAL / PHYSICAL_FLOW_SECTION | 0 |
+| `affine-gronwall-series-degree15` | GRONWALL_WITH_SERIES_FALLBACK | PHYSICAL_AFFINE_PATCH | ORIGINAL_PROCEDURE | PHYSICAL / PHYSICAL_FLOW_SECTION | 15 |
+
+The measured problem-specific settings and comparisons are recorded in the
+preceding journal entries; they are not universal defaults.

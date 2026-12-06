@@ -95,6 +95,63 @@ int main() {
     show("structured endpoint domain", second.evolve_model().domain());
     show("reach sections at the final time", second.reach_sections(second.final_time()).size());
 
+    section("Configured affine continuation for a rotating state");
+    const auto rx = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+    const auto ry = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+    const ValidatedVectorMultivariateFunction rotation = EffectiveVectorMultivariateFunction({-ry, rx});
+    const ExactBoxType rotation_initial(2u, ExactIntervalType(0.875_x, 1.125_x));
+    GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-6);
+    // Fixed orders are required by the Gronwall correction. Geometry and
+    // correction are separate settings; ordinary SERIES is the default.
+    graded.set_minimum_spacial_order(5u);
+    graded.set_maximum_spacial_order(5u);
+    graded.set_minimum_temporal_order(5u);
+    graded.set_maximum_temporal_order(5u);
+    graded.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+    graded.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
+    const IntegratorInterface& affine_solver = graded;
+    const auto rotated_first = affine_solver.step(ValidatedIntegrationRequest(rotation, rotation_initial, suggest(h1)));
+    // Pass the complete result, not evolve(), which is only a box.
+    const auto rotated_second = affine_solver.step(ValidatedIntegrationRequest(rotation, rotated_first, suggest(h1)));
+    show("accepted first duration", rotated_first.time_step());
+    show("accepted second duration", rotated_second.time_step());
+    show("absolute final time", rotated_second.final_time());
+    show("carried affine frame", rotated_second.has_affine_continuation());
+    show("original endpoint domain", rotated_second.evolve_model().domain());
+    show("physical endpoint", rotated_second.evolve());
+
+    section("Prescribed timed equation with trajectory-constant parameters");
+    const auto clock = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+    const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+    const ValidatedVectorMultivariateFunction timed = EffectiveVectorMultivariateFunction({clock + parameter});
+    const ExactBoxType parameters{{0.125_x, 0.25_x}};
+    const StepSizeType origin(0.5_x);
+    TaylorPicardIntegrator timed_solver(step_maximum_error = 1e-6);
+    timed_solver.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-5));
+    const auto timed_first = timed_solver.step(ValidatedIntegrationRequest(timed, initial, origin, h1, parameters, bound));
+    const auto timed_second = timed_solver.step(ValidatedIntegrationRequest(timed, timed_first, h1, bound));
+    show("absolute final time", timed_second.final_time());
+    show("fixed parameter domain", timed_second.constant_parameter_domain());
+    show("state and parameter endpoint domain", timed_second.evolve_model().domain());
+    show("physical endpoint", timed_second.evolve());
+
+    section("Correlated external clock and parameter maps");
+    // All maps share the same original uncertainty coordinates.
+    const ExactBoxType uncertainty(2u, ExactIntervalType(-1, 1));
+    const auto& factory = timed_solver.function_factory();
+    const auto s0 = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+    const auto s1 = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+    const auto mapped_initial = factory.create(uncertainty, EffectiveVectorMultivariateFunction({1 + s0 + s1}));
+    const auto clock_map = factory.create(uncertainty, 2 + s0 / 8);
+    const auto parameter_map = factory.create(uncertainty, EffectiveVectorMultivariateFunction({1 + s1 / 4}));
+    const auto conditioned_first = timed_solver.step(ValidatedIntegrationRequest::with_conditioning(
+        timed, mapped_initial, clock_map, parameter_map, suggest(h1)));
+    const auto conditioned_second = timed_solver.step(ValidatedIntegrationRequest::with_conditioning(
+        timed, conditioned_first, clock_map + factory.create_constant(uncertainty, conditioned_first.time_step()), parameter_map, suggest(h1)));
+    show("total certified elapsed time", conditioned_first.time_step() + conditioned_second.time_step());
+    show("original correlated domain", conditioned_second.evolve_model().domain());
+    show("physical endpoint", conditioned_second.evolve());
+
     section("Differential inclusion with one configured reach/evolve pair");
     const auto u = EffectiveFormula::coordinate(1u);
     const EffectiveVectorMultivariateFunction input_field =

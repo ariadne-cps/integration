@@ -290,3 +290,143 @@ the source configuration is cleared. A prescribed physical bound is
 checked both against the initial map and against the actual validated
 reach/endpoint result. Regression tests exercise these contracts without
 reinstating the retired integrator or comparative probes.
+
+### Public configuration and tutorial consolidation
+
+The design journals document geometry, bounding, endpoint evaluation,
+correction, candidate construction, recurrence evaluation and residual degree
+as separate configuration axes, with supported combinations and unchanged
+defaults. Keep the README introductory and link to doc/ for design details.
+The C++ and Python tutorials demonstrate carried QR through the common API
+and fixed-parameter timed continuation; both construct correlated clock
+and parameter maps through the patch factory. Direct flow_step remains a
+native operation, not a carried affine request. Document the distinction
+between ordinary absolute time and externally conditioned local elapsed time.
+No numerical implementation or regression-test changes. The Function patch
+factory binding and Integration factory accessor expose the existing C++
+operations, without introducing a second representation.
+
+## Consolidated API reference
+
+### Common validated step API
+
+Every native validated solver derives from `IntegratorBase`, which owns the
+function-patch factory used by clients. `IntegratorInterface` is the abstract
+contract; `SingleFlowIntegratorBase` adds the specialized `flow_step` API for
+algorithms that certify a single ordinary flow patch. Exponential and posterior
+solvers and native inclusion solvers do not inherit that restriction.
+The approximate Runge–Kutta solver remains outside the validated hierarchy.
+
+Include `ariadne-integration.hpp` and use `IntegratorInterface::step`
+with a `ValidatedIntegrationRequest`. Every successful call returns a
+`ValidatedIntegrationStep` with start/end time metadata and certified
+`reach()` and `evolve()` boxes. The endpoint may have its own certificate;
+for correlated external clocks the time metadata is local elapsed time.
+
+A request with a duration and a state bound asks for an exact step. For an
+adaptive autonomous equation, pass `suggest(maximum_step)` without a state bound
+(optionally with an absolute initial time). The same solver chooses its bound
+and may reduce the step for accuracy. The adapter caps a longer returned flow
+at the requested maximum; `time_step()` on the result is the certified duration.
+`step_size_is_maximum()` and `has_bounding_box()` distinguish the requests;
+accessing a missing bound throws `std::logic_error`. Adaptive continuation keeps
+the previous endpoint map and uncertainty coordinates. Ordinary explicit-time
+and inclusion requests require exact steps and explicit bounds; the externally
+conditioned affine equation request is a separate adaptive path. Python exposes
+the adaptive constructors as `ValidatedIntegrationRequest.with_maximum_step(...)`.
+
+| Adapter | Numerical field | Structured result |
+|---|---|---|
+| `SingleFlowIntegratorBase` implementations | Single-valued, autonomous or explicit time with fixed parameters | Reach patches and endpoint map |
+| `TaylorMultifunctionIntegrator` | Validated autonomous or timed multifunction | Taylor reach and endpoint maps |
+| `SelectedParametricMultifunctionIntegrator` | Multifunction with the chosen backend's structural capability | Reach patches and endpoint map |
+
+Construct the chosen integrator explicitly. For structured inclusions,
+configure exactly one reach approximation and one evolve approximation through
+`SelectedParametricMultifunctionIntegrator`; they are never ranked or replaced
+by an implicit fallback. `ZeroApproximation` and `ConstantApproximation` support
+reach; the five approximation families remain available for endpoint evolution.
+
+A continuation request takes the previous step and preserves its original state
+coordinates, fixed parameters and accumulated input coordinates. Its time layout
+continues the previous request; changing the field's argument layout is outside
+this continuation contract. `reach_sections(time)` returns validated
+state patches with the time coordinate removed. Native inclusion solvers return
+structured certificates; interval boxes are projections of the same result.
+Reach and evolve can use different input coordinates; their domains need not be
+identical. Declared fixed-parameter domains must match both maps.
+
+Single-valued function handles are stored by value in requests, including
+implicit conversions from effective functions. Polymorphic multifunction fields
+are borrowed from named C++ objects, which must outlive the requests. Borrowing a temporary field is
+rejected at compilation. Python wrappers retain these dependencies automatically;
+returned boxes and patches are independent values.
+
+Unsupported capabilities or inconsistent domains raise `std::invalid_argument`
+(`ValueError` in Python). A failed numerical certificate raises a flow exception
+(`RuntimeError` in Python); it does not select another solver. The C++ and Python
+[tutorials](../tutorial) demonstrate two-step equation and inclusion integration,
+structured output, configured affine continuation, timed equations with fixed
+parameters, and explicit failure handling.
+
+### Configured affine continuation
+
+Affine preconditioning is an optional configuration of a native validated
+solver, not a separate integrator class. Enable it with
+`set_affine_preconditioning(strategy, physical_error)` and use the common
+`step(ValidatedIntegrationRequest(...))` API. Direct calls to `flow_step`
+remain native numerical operations and do not carry the affine frame.
+
+| Geometry | Meaning |
+|---|---|
+| Disabled (default) | Ordinary numerical step |
+| `IDENTITY` | Centre the state without rotating it |
+| `QR` | Centre and choose an affine orientation from the parameterised state |
+
+The current factorisation uses native DP Taylor patches; rectangular or
+rank-deficient linear parts retain the identity fallback. Only physical state
+coordinates change: for `x=c+A*y`, the equation becomes
+`y'=A^-1*f(c+A*y,t,p)`. The original uncertainty coordinates, clock and fixed
+parameters are not rotated or turned into differential states.
+
+Pass the previous result, rather than its endpoint box, to continue without
+discarding parameter correlations or the carried frame. A change of orientation
+refactors the physical endpoint; clearing the configuration disables affine
+continuation. The result retains physical reach and endpoint maps.
+The physical error budget is distinct from the numerical solver's local error
+budget; neither is relaxed implicitly.
+
+### Time and fixed parameters
+
+For a prescribed equation step with field arguments `[x,t,p]`, supply its
+absolute initial time, duration, fixed parameter domain and physical bound.
+A parameter-only field `f(x,p)` is also accepted and lifted to the explicit
+time signature without changing the equation. Continue from the previous result
+with the same fixed parameter coordinates. Native affine bounding is required
+for these timed requests; use a compatible numerical backend. The affine
+bounder may be overridden explicitly.
+
+For correlated external conditioning, use
+`ValidatedIntegrationRequest::with_conditioning(field, initial_map, initial_time_map, constant_parameter_map, suggest(h))`.
+This requires enabled affine continuation. All maps share the original
+uncertainty domain. For each next step pass the previous result, advance the
+external clock map by the certified duration and reuse the parameter map.
+The result uses local elapsed time in this case, not a single scalar absolute
+clock; the caller owns the external clock map. Exactly stationary physical
+components retain their original maps.
+
+### Approximate steps with external time
+
+`RungeKutta4Integrator::step(field, state, time, duration)` evaluates a field
+with arguments `[state, time]` at each of the four RK stages. The returned state
+has its original dimension; no differential clock is added. The autonomous
+three-argument overload shares the same stage algorithm. These are numerical
+approximations, not validated enclosures. The timed overload's Python exposure
+is deferred with the remaining tutorial/binding migration.
+
+Validated step parameter domains describe fixed numerical conditioning within
+that solver step. Callers retain original model-parameter maps across steps;
+an explicit clock chart can additionally condition a step on its source time
+without creating a physical state or trajectory-constant model parameter.
+
+See the [numerical configuration reference](exponential_series_integrator_design.md#numerical-configuration-reference) for graded Taylor correction, candidate construction, recurrence evaluation and residual degree.

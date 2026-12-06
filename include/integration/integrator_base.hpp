@@ -64,12 +64,14 @@ class IntegratorBase : public IntegratorInterface {
                                     const ExactDouble& physical_maximum_error,
                                     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
     //! \brief Disable affine continuation (ordinary numerical step).
+    //! \details Direct flow_step calls are native operations regardless of this configuration.
     Void clear_affine_preconditioning();
     std::optional<AffinePreconditioning> affine_preconditioning() const;
     ExactDouble affine_physical_maximum_error() const;
     ExactDouble affine_minimum_step() const;
-    //! \brief Override the bounder for prescribed timed and correlated equations.
-    //! \details By default a bounded numerical solver's own bounder is used;
+    //! \brief Override the bounder for explicit affine bounding paths.
+    //! \details Used for prescribed timed and correlated equations and explicit autonomous kernels.
+    //! By default a bounded numerical solver's own bounder is used;
     //! otherwise use EulerBounder. Configuration owns a clone.
     Void set_affine_bounder(const BounderInterface& bounder);
     Void clear_affine_bounder();
