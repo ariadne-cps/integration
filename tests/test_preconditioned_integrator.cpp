@@ -1105,6 +1105,55 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    Void test_affine_rejected_candidate_profile_budget() {
+        // Exercise the protected explicit-bound kernel on the same analytic
+        // scalar decay as the strict/fallback test, with a known identity
+        // affine frame. The actual dispatcher disables affine configuration
+        // on its local clone; the diagnostic must use the passed budget.
+        class ExplicitKernel final : public GradedTaylorSeriesIntegrator {
+          public:
+            using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
+            using GradedTaylorSeriesIntegrator::_affine_bounded_local_step;
+        };
+        ExplicitKernel solver(step_maximum_error = 0.0625);
+        solver.set_sweeper(GradedSweeper<FloatDP>(dp, 6u));
+        solver.set_minimum_spacial_order(1u);
+        solver.set_maximum_spacial_order(1u);
+        solver.set_minimum_temporal_order(1u);
+        solver.set_maximum_temporal_order(1u);
+        solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        solver.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+        solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        solver.clear_affine_preconditioning();
+        ARIADNE_TESTING_PROVE(!solver.affine_preconditioning().has_value());
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-x});
+        const ExactBoxType initial{{1.0_x, 1.125_x}};
+        const UpperBoxType bound{{0.7734375_x, 1.125_x}};
+        const StepSizeType h(0.25_x);
+        const auto mapping = solver.function_factory().create_identity(initial);
+        const Vector<FloatDP> centre({FloatDP(0u, dp)});
+        const PreconditionedTaylorSeriesState state(centre, Matrix<FloatDP>::identity(1u, dp), initial, mapping);
+        using IntegrationDetail::AffineProfileEvent;
+        for (const auto& budget: {ExactDouble(1.0), ExactDouble(1e-12)}) {
+            IntegrationDetail::AffineStepProfile profile;
+            const auto result = [&] {
+                const IntegrationDetail::ScopedAffineStepProfile scope(&profile);
+                return solver._affine_bounded_local_step(field, field, state,
+                    h, bound, bound, budget, StepSizeType(0u));
+            }();
+            ARIADNE_TESTING_EXPECT_EQUAL(profile.events[static_cast<std::size_t>(AffineProfileEvent::GronwallLocalRejected)], 1u);
+            const auto expected = budget == ExactDouble(1.0)
+                ? AffineProfileEvent::RejectedCandidateRawPhysicalReachPass
+                : AffineProfileEvent::RejectedCandidateRawPhysicalReachFail;
+            ARIADNE_TESTING_EXPECT_EQUAL(profile.events[static_cast<std::size_t>(expected)], 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+            const Vector<FloatDPBounds> point({FloatDPBounds(1.0625_x, dp)});
+            ARIADNE_TESTING_PROVE(refines(point[0u]*exp(FloatDPBounds(-0.25_x, dp)),
+                result.evolve_model()(point)[0u]));
+        }
+    }
+
     Void test_bounded_adaptive_rejection_terminates() {
         class RejectingIntegrator final : public GradedTaylorSeriesIntegrator {
           public:
@@ -1176,6 +1225,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_constant_component_in_coupled_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_parameterised_component);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_gronwall_candidate_outside_solution_bound);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_rejected_candidate_profile_budget);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_bounded_adaptive_rejection_terminates);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_adaptive_orders_and_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_physical_time_and_parameter_fields);

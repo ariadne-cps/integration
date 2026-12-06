@@ -1466,7 +1466,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_bounded_local_step(
     const ValidatedVectorMultivariateFunction& transformed,
     const PreconditionedTaylorSeriesState& previous,
     const StepSizeType& duration, const UpperBoxType& local_bound,
-    const UpperBoxType&, const StepSizeType& initial_time) const {
+    const UpperBoxType&, const ExactDouble&, const StepSizeType& initial_time) const {
     return this->_unconditioned_step(ValidatedIntegrationRequest(
         transformed, previous.local_domain(), duration, local_bound, initial_time));
 }
@@ -1519,7 +1519,7 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
             const auto local = [&] {
                 AffineProfileTimer local_attempt(AffineProfileStage::LocalAttempt);
                 return this->_affine_bounded_local_step(field, transformed,
-                    previous, h, local_bound, physical_bound, initial_time);
+                    previous, h, local_bound, physical_bound, physical_error, initial_time);
             }();
             if (local.time_step() != h || local.initial_time() != initial_time ||
                 local.has_explicit_time() || local.constant_parameter_domain().dimension() != 0u) {

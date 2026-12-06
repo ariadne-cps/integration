@@ -540,7 +540,8 @@ class GradedTaylorSeriesIntegrator
         const ValidatedVectorMultivariateFunction& transformed,
         const PreconditionedTaylorSeriesState& previous,
         const StepSizeType& duration, const UpperBoxType& local_bound,
-        const UpperBoxType& physical_bound, const StepSizeType& initial_time) const override;
+        const UpperBoxType& physical_bound, const ExactDouble& physical_error,
+        const StepSizeType& initial_time) const override;
 };
 
 //! \brief Result of one preconditioned graded Taylor-series step.

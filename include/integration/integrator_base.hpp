@@ -105,13 +105,16 @@ class IntegratorBase : public IntegratorInterface {
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
     //! \brief Compute one certified local step with explicit validated bounds.
     //! \details physical_bound encloses the same trajectories as local_bound.
-    //! The default uses the ordinary fixed-step solver on the transformed field.
+    //! physical_error is the caller's physical budget, independent of the local
+    //! solver's disabled affine configuration. The default uses the ordinary
+    //! fixed-step solver on the transformed field.
     virtual ValidatedIntegrationStep _affine_bounded_local_step(
         const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunction& transformed,
         const PreconditionedTaylorSeriesState& previous,
         const StepSizeType& duration, const UpperBoxType& local_bound,
-        const UpperBoxType& physical_bound, const StepSizeType& initial_time) const;
+        const UpperBoxType& physical_bound, const ExactDouble& physical_error,
+        const StepSizeType& initial_time) const;
     //! \brief Shared bounding, adaptive retry and composition for explicit-bound kernels.
     PreconditionedFlowStep _explicit_affine_autonomous_step(
         const ValidatedVectorMultivariateFunction& field,

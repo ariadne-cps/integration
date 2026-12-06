@@ -1402,7 +1402,8 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const ExactIntervalType& time, const UpperBoxType& bound,
-    const PreconditionedTaylorSeriesState* previous = nullptr) {
+    const PreconditionedTaylorSeriesState* previous = nullptr,
+    const ExactDouble* physical_error = nullptr) {
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
     IntegrationDetail::AffineProfileTimer preparation(IntegrationDetail::AffineProfileStage::ProposalPreparation);
@@ -1423,7 +1424,8 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
         // Observe the raw physical reach of rejected affine candidates.
         // Match the common reconstruction arithmetic, but do not restore
         // stationary rows or test an endpoint. This never changes acceptance.
-        if (previous != nullptr && IntegrationDetail::ScopedAffineStepProfile::current() != nullptr) {
+        if (previous != nullptr && physical_error != nullptr &&
+            IntegrationDetail::ScopedAffineStepProfile::current() != nullptr) {
             IntegrationDetail::AffineProfileTimer probe(IntegrationDetail::AffineProfileStage::RejectedCandidatePhysicalProbe);
             const auto& factory = solver.function_factory();
             const auto n = previous->centre().size();
@@ -1437,7 +1439,7 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
                     }
                 }
             }
-            record_affine_profile_event(definitely(physical.error() <= solver.affine_physical_maximum_error())
+            record_affine_profile_event(definitely(physical.error() <= *physical_error)
                 ? AffineProfileEvent::RejectedCandidateRawPhysicalReachPass
                 : AffineProfileEvent::RejectedCandidateRawPhysicalReachFail);
         }
@@ -2045,15 +2047,16 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
     const ValidatedVectorMultivariateFunction& transformed,
     const PreconditionedTaylorSeriesState& previous,
     const StepSizeType& duration, const UpperBoxType& local_bound,
-    const UpperBoxType& physical_bound, const StepSizeType& initial_time) const {
+    const UpperBoxType& physical_bound, const ExactDouble& physical_error,
+    const StepSizeType& initial_time) const {
     if (this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
         return IntegratorBase::_affine_bounded_local_step(field, transformed, previous,
-            duration, local_bound, physical_bound, initial_time);
+            duration, local_bound, physical_bound, physical_error, initial_time);
     }
     const ExactIntervalType time(0u, duration);
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
         const auto candidate = try_graded_gronwall_step(*this, transformed,
-            previous.local_domain(), time, local_bound, &previous);
+            previous.local_domain(), time, local_bound, &previous, &physical_error);
         if (candidate.has_value()) {
             return validated_integration_step(FlowStepModelType(*candidate),
                 Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,

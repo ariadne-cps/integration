@@ -2599,3 +2599,21 @@ with --profile 1. Use the outcome counts to decide whether to
 investigate the local acceptance policy or tighten the certificate;
 also isolate the centre proposal representation/cost before
 claiming a speedup. No local compilation or benchmark by assistant.
+
+#### Fix physical-budget propagation in the rejection probe
+
+User-reported 7104f0b with profiling: ROBE25 stops at its first
+step with "Affine preconditioning is disabled". The common
+dispatcher intentionally clones the local solver and clears its
+affine configuration to prevent recursive conditioning. The
+diagnostic incorrectly read the physical tolerance from that
+clone. Pass the caller's existing physical_error through the
+protected explicit-bound local kernel and into the probe instead.
+Do not enable affine configuration on the local clone or
+substitute the local tolerance. Both production tolerances and
+the diagnostic-only physical reconstruction remain unchanged.
+Add a regression on the analytic scalar decay with an explicit
+identity frame, disabled affine configuration, and distinct
+physical probe budgets; the same local fallback must result
+while the probe outcome changes. No local build or benchmark
+execution by assistant; repeat the previous benchmark after CI.
