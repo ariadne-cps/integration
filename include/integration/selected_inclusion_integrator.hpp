@@ -153,14 +153,13 @@ class SelectedParametricMultifunctionIntegrator : public IntegratorBase {
     InclusionIntegratorFactory _factory;
     InputApproximation _reach_approximation;
     InputApproximation _evolve_approximation;
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
 
   public:
     SelectedParametricMultifunctionIntegrator(const SingleFlowIntegratorBase& integrator,
                                               const InputApproximation& reach_approximation,
                                               const InputApproximation& evolve_approximation);
 
-    //! \brief Common integration preserving all certified reach and endpoint maps.
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     SelectedParametricMultifunctionIntegrator* clone() const override;
     OutputStream& _write(OutputStream& os) const override;
 

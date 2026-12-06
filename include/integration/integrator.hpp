@@ -147,10 +147,10 @@ class SingleFlowIntegratorBase
   protected:
     //! \brief Construct with a sweeper for the function factory
     SingleFlowIntegratorBase(Sweeper<FloatDP> sweeper);
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
 
   public:
     SingleFlowIntegratorBase* clone() const override = 0;
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,

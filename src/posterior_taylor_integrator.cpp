@@ -277,7 +277,7 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
         time_index, timed, parameters, initial_time);
 }
 
-ValidatedIntegrationStep PosteriorTaylorIntegrator::step(const ValidatedIntegrationRequest& request) const {
+ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (field == nullptr) {
         throw std::invalid_argument("Taylor posterior solver requires a single-valued equation");

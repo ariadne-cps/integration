@@ -28,9 +28,13 @@
 #ifndef ARIADNE_INTEGRATOR_BASE_HPP
 #define ARIADNE_INTEGRATOR_BASE_HPP
 
+#include <optional>
+
 #include "algebra/sweeper.hpp"
 #include "function/function_patch.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/bounder.hpp"
+#include "integration/preconditioning.hpp"
 
 namespace Ariadne {
 
@@ -45,11 +49,37 @@ class IntegratorBase : public IntegratorInterface {
 
   public:
     IntegratorBase* clone() const override = 0;
+    //! \brief Dispatch the configured continuation around the native numerical step.
+    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const final;
+
+    //! \brief Configure affine preconditioning for common step requests.
+    //! \details Disabled by default. IDENTITY centres without rotating.
+    //! The physical error budget is distinct from the numerical local budget.
+    //! Currently enabled for autonomous equation requests; other capabilities
+    //! are rejected explicitly until their configured bound path is available.
+    Void set_affine_preconditioning(TaylorSeriesPreconditioning strategy,
+                                    const ExactDouble& physical_maximum_error,
+                                    const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
+    //! \brief Disable affine continuation (ordinary numerical step).
+    Void clear_affine_preconditioning();
+    std::optional<TaylorSeriesPreconditioning> affine_preconditioning() const;
+    ExactDouble affine_physical_maximum_error() const;
+    ExactDouble affine_minimum_step() const;
     const ValidatedFunctionPatchFactory& function_factory() const override;
     Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
 
+  protected:
+    //! \brief Native numerical step without the common affine orchestration.
+    virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
+
   private:
+    struct AffineConfiguration {
+        TaylorSeriesPreconditioning strategy;
+        ExactDouble physical_maximum_error;
+        MinimumStepSize minimum_step;
+    };
     ValidatedFunctionPatchFactory _function_factory;
+    std::optional<AffineConfiguration> _affine_configuration;
 };
 
 } // namespace Ariadne

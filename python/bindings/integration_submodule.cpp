@@ -59,7 +59,19 @@ Void export_integrators(pybind11::module& module) {
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);
 
-    pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase");
+    pybind11::enum_<TaylorSeriesPreconditioning>(module, "TaylorSeriesPreconditioning")
+        .value("IDENTITY", TaylorSeriesPreconditioning::IDENTITY)
+        .value("QR", TaylorSeriesPreconditioning::QR);
+    pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
+        .def("set_affine_preconditioning", [](IntegratorBase& integrator,
+            TaylorSeriesPreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) {
+                integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step));
+            }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"),
+            pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
+        .def("clear_affine_preconditioning", &IntegratorBase::clear_affine_preconditioning)
+        .def("affine_preconditioning", &IntegratorBase::affine_preconditioning)
+        .def("affine_physical_maximum_error", &IntegratorBase::affine_physical_maximum_error)
+        .def("affine_minimum_step", &IntegratorBase::affine_minimum_step);
     pybind11::class_<SingleFlowIntegratorBase, IntegratorBase> single_flow_class(module, "SingleFlowIntegratorBase");
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&) const) & SingleFlowIntegratorBase::flow_step);
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & SingleFlowIntegratorBase::flow_step);

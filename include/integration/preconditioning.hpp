@@ -82,6 +82,14 @@ class PreconditionedTaylorSeriesState {
     const ExactBoxType parameter_domain() const;
 };
 
+//! \brief Immutable continuation data attached to a certified common result.
+//! \details Its orientation records the configuration used to create the frame.
+//! Changing the orientation requires factoring the physical endpoint anew.
+struct AffineContinuation {
+    TaylorSeriesPreconditioning strategy;
+    PreconditionedTaylorSeriesState state;
+};
+
 //! \brief Factor a native DP Taylor state as x(s)=c+A*y(s).
 //! \details The QR orientation is selected from the linear coefficients,
 //! not from the numerical solver. Preserve the existing rank-deficient

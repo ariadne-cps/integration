@@ -68,6 +68,8 @@ class ValidatedIntegrationRequest {
     StepSizeType _initial_time;
     std::optional<UpperBoxType> _bounding_box;
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
+    std::shared_ptr<const AffineContinuation> _affine_continuation;
+    friend class IntegratorBase;
     bool _maximum_step = false;
     bool _has_explicit_time = false;
     ExactBoxType _constant_parameter_domain = ExactBoxType(0u);

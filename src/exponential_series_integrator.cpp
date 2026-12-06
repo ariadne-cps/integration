@@ -825,7 +825,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     return std::move(best.value().result);
 }
 
-ValidatedIntegrationStep ExponentialSeriesIntegrator::step(const ValidatedIntegrationRequest& request) const {
+ValidatedIntegrationStep ExponentialSeriesIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (field == nullptr) {
         throw std::invalid_argument("Exponential series requires a single-valued equation step");

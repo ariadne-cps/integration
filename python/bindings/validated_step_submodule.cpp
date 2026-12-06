@@ -60,6 +60,7 @@ Void export_validated_steps(pybind11::module& module) {
         .def("reach_sections", [](const ValidatedIntegrationStep& step, const StepSizeType& time) {
             return python_patches(step.reach_sections(time));
         })
+        .def("has_affine_continuation", &ValidatedIntegrationStep::has_affine_continuation)
         .def("has_evolve_model", &ValidatedIntegrationStep::has_evolve_model)
         .def("evolve_model", &ValidatedIntegrationStep::evolve_model, py::return_value_policy::copy);
 

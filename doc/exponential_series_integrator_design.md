@@ -1985,3 +1985,44 @@ to QR geometry. The historical all workload is unchanged. No performance
 results yet; a like-for-like carried QR benchmark and public affine
 configuration remain necessary before retiring the specialized class.
 No dependencies or default correction changes; no assistant build/test.
+
+#### Configured affine continuation for autonomous equations
+
+b6c2086 passed Ubuntu, macOS, Coverage and Sanitizers; Windows was
+still running at inspection. Begin the public configuration migration.
+
+The common IntegratorBase::step now dispatches optional configured
+affine continuation around the native _unconditioned_step. No default
+behavior change: the affine configuration is absent by default.
+set_affine_preconditioning selects IDENTITY (centering) or QR, an
+explicit physical maximum error, and an outer minimum step (default
+DEFAULT_MINIMUM_STEP_SIZE); clear_affine_preconditioning disables it.
+Expose these operations in C++ and Python. Preserve the configuration
+through clone; the local backend clone disables only the outer affine
+orchestration so it cannot recurse. It retains the numerical backend
+and its own step control and local error budget. The clone overhead
+is not yet measured. Store the affine continuation as a typed immutable
+object on the common result and copy its ownership to continuation
+requests. Reuse its frame for the same orientation, refactor the physical
+endpoint if the orientation changes, and ignore the frame when disabled.
+Do not store evolving state in the solver.
+
+This first public dispatch covers autonomous equations, including
+adaptive and prescribed requests. A prescribed request uses an
+independently certified local bound for the widened initial domain,
+must accept exactly the requested duration, and must satisfy the
+supplied physical bound. It may conservatively fail even when another
+bound strategy could certify that duration. Explicit-time equations,
+correlated conditioning maps and multifunctions still need their
+configured local bound path: reject them explicitly with affine
+configuration enabled, rather than silently bypassing it. Existing
+low-level numerical flow_step and explicit field overloads are
+not the configured common request entry point. They are unchanged in
+this increment; do not mark the overall configuration campaign complete.
+
+Regression compares configured two-step rotation propagation against
+the existing carried-frame helper for both orientations, checks
+clone, analytic endpoint, retained domain, prescribed duration and
+disabling the policy. Python exercises public configuration and
+prescribed continuation. No numerical certificate, dependency,
+default, or assistant build/test changes.

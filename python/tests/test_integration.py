@@ -71,6 +71,27 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertEqual(second.evolve_model().domain(), BoxDomainType(initial))
         self.assert_encloses(second.evolve(), 0.0625, 0.1875)
 
+    def test_configured_affine_continuation(self):
+        field = EffectiveVectorMultivariateFunction([
+            EffectiveScalarMultivariateFunction.constant(1, 1)])
+        initial = exact_box([(0.0, 0.125)])
+        bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
+        h = Dyadic("0.03125")
+        solver = GradedTaylorSeriesIntegrator(1e-6)
+        self.assertIsNone(solver.affine_preconditioning())
+        for mode in (TaylorSeriesPreconditioning.IDENTITY, TaylorSeriesPreconditioning.QR):
+            solver.set_affine_preconditioning(mode, 1e-5)
+            self.assertEqual(solver.affine_preconditioning(), mode)
+            first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound))
+            self.assertTrue(first.has_affine_continuation())
+            second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
+            self.assertTrue(second.has_affine_continuation())
+            self.assertEqual(second.final_time(), h + h)
+            self.assertEqual(second.evolve_model().domain(), BoxDomainType(initial))
+            self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+            solver.clear_affine_preconditioning()
+            self.assertIsNone(solver.affine_preconditioning())
+
     def test_equation_request_survives_temporary_function_and_solver(self):
         initial = exact_box([(0.0, 0.125)])
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))

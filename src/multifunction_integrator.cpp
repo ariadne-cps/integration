@@ -441,7 +441,7 @@ ValidatedIntegrationStep first_order_inclusion_maps(
 
 } // namespace
 
-ValidatedIntegrationStep TaylorMultifunctionIntegrator::step(
+ValidatedIntegrationStep TaylorMultifunctionIntegrator::_unconditioned_step(
     const ValidatedIntegrationRequest& request) const {
     if (request.step_size_is_maximum() || !request.has_bounding_box()) {
         throw std::invalid_argument("Taylor inclusion requires a prescribed step and state bound");

@@ -153,6 +153,66 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief The same carried QR pipeline uses two independent ODE solvers.
+    //! \brief Public configuration preserves exactly the carried-frame path.
+    Void test_configured_affine_continuation() {
+        using X = FloatDPBounds;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
+        const ExactBoxType domain{{0.5_x, 1.0_x}, {-0.25_x, 0.25_x}};
+        const StepSizeType origin(1u), h(0.03125_x);
+        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        const ExactDouble tolerance(1e-6);
+        const GradedTaylorSeriesIntegrator plain(step_maximum_error = 1e-8);
+        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+            GradedTaylorSeriesIntegrator configured(plain);
+            ARIADNE_TESTING_PROVE(!configured.affine_preconditioning().has_value());
+            configured.set_affine_preconditioning(mode, tolerance);
+            std::unique_ptr<GradedTaylorSeriesIntegrator> owned(configured.clone());
+            ARIADNE_TESTING_PROVE(owned->affine_preconditioning().value() == mode);
+            ARIADNE_TESTING_EXPECT_EQUAL(owned->affine_physical_maximum_error(), tolerance);
+            const IntegratorInterface& solver = *owned;
+            auto state = precondition_taylor_state(plain.function_factory().create_identity(domain),
+                                                  plain.function_factory(), mode);
+            const auto reference1 = preconditioned_flow_step(plain, field, state, suggest(h),
+                                                             mode, tolerance, origin);
+            const auto first = solver.step(ValidatedIntegrationRequest(field, domain, suggest(h), origin));
+            ARIADNE_TESTING_PROVE(first.has_affine_continuation());
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), reference1.physical.time_step());
+            ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), domain);
+            ARIADNE_TESTING_PROVE(cast_exact_box(first.evolve()) == cast_exact_box(reference1.physical.evolve()));
+            const auto reference2 = preconditioned_flow_step(plain, field, reference1.next, suggest(h),
+                                                             mode, tolerance, first.final_time());
+            const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
+            ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), reference2.physical.time_step());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), domain);
+            ARIADNE_TESTING_PROVE(cast_exact_box(second.evolve()) == cast_exact_box(reference2.physical.evolve()));
+            ARIADNE_TESTING_PROVE(cast_exact_box(second.reach()) == cast_exact_box(reference2.physical.reach()));
+            ARIADNE_TESTING_PROVE(second.affine_continuation()->strategy == mode);
+            const auto& carried = second.affine_continuation()->state;
+            ARIADNE_TESTING_EXPECT_EQUAL(carried.local_domain(), reference2.next.local_domain());
+            ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(carried.normalised_mapping().range())) ==
+                cast_exact_box(UpperBoxType(reference2.next.normalised_mapping().range())));
+            const Vector<X> point({X(0.75_x, dp), X(0, dp)});
+            const X elapsed(second.final_time()-origin, dp);
+            const auto endpoint = second.evolve_model()(point);
+            ARIADNE_TESTING_PROVE(refines(point[0u]*cos(elapsed), endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(point[0u]*sin(elapsed), endpoint[1u]));
+            const auto fixed = solver.step(ValidatedIntegrationRequest(field, domain, h, bound, origin));
+            ARIADNE_TESTING_EXPECT_EQUAL(fixed.time_step(), h);
+            ARIADNE_TESTING_PROVE(fixed.has_affine_continuation());
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                owned->set_affine_preconditioning(mode, ExactDouble(0u)));
+            ARIADNE_TESTING_PROVE(owned->affine_preconditioning().value() == mode);
+            owned->clear_affine_preconditioning();
+            const auto ordinary = solver.step(ValidatedIntegrationRequest(field, second, suggest(h)));
+            ARIADNE_TESTING_PROVE(!ordinary.has_affine_continuation());
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.evolve_model().domain(), domain);
+        }
+    }
+
     Void test_generic_preconditioned_flow() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
@@ -884,6 +944,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_preconditioning_geometry);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_timed_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_stationary_component);

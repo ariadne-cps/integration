@@ -253,9 +253,10 @@ class ValidatedTimedInputFieldBoxAdapterDP : public ValidatedTimedBoxMultifuncti
  *  No enclosure is returned when the strict continuation test fails.
  */
 class TaylorMultifunctionIntegrator : public IntegratorBase {
+  private:
+    //! \brief Native validated Taylor reach and independent endpoint maps.
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
   public:
-    //! \brief Common validated Taylor reach and independent endpoint maps.
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     TaylorMultifunctionIntegrator* clone() const override;
     OutputStream& _write(OutputStream& os) const override;
 };

@@ -126,7 +126,7 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
         const ExactBoxType& constant_parameters) const;
 
     //! \brief Common step contract; adaptive autonomous requests retry smaller dyadic steps.
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
+    using IntegratorBase::step;
 
     //! \brief Copy the configured solver for polymorphic ownership.
     ExponentialSeriesIntegrator* clone() const override;
@@ -134,6 +134,7 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
     OutputStream& _write(OutputStream& os) const override;
 
   private:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
     //! \brief Shared single-valued solver with explicit-time metadata.
     ValidatedIntegrationStep _step(
         const ValidatedVectorMultivariateFunction& field,

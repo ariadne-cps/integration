@@ -36,6 +36,7 @@
 #include "function/function_patch.hpp"
 #include "geometry/box.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/preconditioning.hpp"
 
 namespace Ariadne {
 
@@ -65,6 +66,9 @@ class ValidatedIntegrationStep {
     bool _has_explicit_time;
     ExactBoxType _constant_parameter_domain;
     std::any _representation;
+    std::shared_ptr<const AffineContinuation> _affine_continuation;
+    friend class IntegratorBase;
+    friend class ValidatedIntegrationRequest;
 
   public:
     ValidatedIntegrationStep(const StepSizeType& time_step,
@@ -133,6 +137,11 @@ class ValidatedIntegrationStep {
      */
     bool has_evolve_model() const;
     const ValidatedVectorMultivariateFunctionPatch& evolve_model() const;
+
+    //! \brief Whether the configured common step produced a carried affine frame.
+    bool has_affine_continuation() const { return static_cast<bool>(_affine_continuation); }
+    //! \brief Read-only continuation data, or nullptr for ordinary results.
+    const AffineContinuation* affine_continuation() const { return _affine_continuation.get(); }
 
     bool has_representation() const;
 

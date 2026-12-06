@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <sstream>
 
 #include "function/symbolic_function.hpp"
@@ -87,6 +88,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                              _initial_mapping(previous.has_evolve_model()
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
+                                                                                             _affine_continuation(previous._affine_continuation),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -101,6 +103,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _initial_mapping(previous.has_evolve_model()
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
+                                                                                             _affine_continuation(previous._affine_continuation),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -115,6 +118,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _initial_mapping(previous.has_evolve_model()
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
+                                                                                             _affine_continuation(previous._affine_continuation),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -1212,7 +1216,98 @@ OutputStream& SelectedParametricMultifunctionIntegrator::_write(OutputStream& os
 
 
 
-ValidatedIntegrationStep SingleFlowIntegratorBase::step(const ValidatedIntegrationRequest& request) const {
+Void IntegratorBase::set_affine_preconditioning(
+    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_maximum_error,
+    const MinimumStepSize& minimum_step) {
+    if ((strategy != TaylorSeriesPreconditioning::IDENTITY &&
+         strategy != TaylorSeriesPreconditioning::QR) ||
+        !std::isfinite(physical_maximum_error.get_d()) ||
+        !(physical_maximum_error > 0.0_x) ||
+        !std::isfinite(minimum_step.value().get_d()) ||
+        !(minimum_step.value() > 0.0_x)) {
+        throw std::invalid_argument("Invalid affine preconditioning configuration");
+    }
+    _affine_configuration.emplace(AffineConfiguration{strategy, physical_maximum_error, minimum_step});
+}
+
+Void IntegratorBase::clear_affine_preconditioning() { _affine_configuration.reset(); }
+
+std::optional<TaylorSeriesPreconditioning> IntegratorBase::affine_preconditioning() const {
+    if (!_affine_configuration) {
+        return std::nullopt;
+    }
+    return _affine_configuration->strategy;
+}
+
+ExactDouble IntegratorBase::affine_physical_maximum_error() const {
+    if (!_affine_configuration) {
+        throw std::logic_error("Affine preconditioning is disabled");
+    }
+    return _affine_configuration->physical_maximum_error;
+}
+
+ExactDouble IntegratorBase::affine_minimum_step() const {
+    if (!_affine_configuration) {
+        throw std::logic_error("Affine preconditioning is disabled");
+    }
+    return _affine_configuration->minimum_step.value();
+}
+
+ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
+    if (!_affine_configuration) {
+        return this->_unconditioned_step(request);
+    }
+    const auto& configuration = *_affine_configuration;
+    const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
+    // Explicit-time and set-valued requests require their own local-bound
+    // policy; never silently perform an ordinary step for these requests.
+    if (field == nullptr || request.has_explicit_time()) {
+        throw std::invalid_argument("Configured affine preconditioning currently requires an autonomous equation");
+    }
+    const auto& patch_factory = this->function_factory();
+    const auto mapping = request.has_initial_mapping() ? request.initial_mapping()
+        : patch_factory.create_identity(request.initial());
+    if (request.has_bounding_box()) {
+        if (!definitely(subset(cast_exact_box(UpperBoxType(mapping.range())),
+                               cast_exact_box(request.bounding_box())))) {
+            throw std::invalid_argument("Preconditioned initial map exceeds the supplied physical bound");
+        }
+    }
+    // Reuse the carried chart only for the same selected orientation.
+    // The data is owned by the request/result, not mutable integrator state.
+    const auto state = request._affine_continuation &&
+        request._affine_continuation->strategy == configuration.strategy
+        ? request._affine_continuation->state
+        : precondition_taylor_state(mapping, patch_factory, configuration.strategy);
+
+    // Clone the configured numerical backend, disabling ONLY the outer
+    // affine orchestration. The local certificate still uses the selected
+    // numerical algorithm, orders, sweeper, factory and local step policy.
+    std::unique_ptr<IntegratorBase> local(this->clone());
+    local->clear_affine_preconditioning();
+    auto result = preconditioned_flow_step(*local, *field, state,
+        suggest(request.time_step()), configuration.strategy,
+        configuration.physical_maximum_error, request.initial_time(),
+        configuration.minimum_step);
+
+    // A prescribed request must certify its full duration and respect the
+    // supplied physical bound, even though the local bound is independent.
+    if (!request.step_size_is_maximum() && result.physical.time_step() != request.time_step()) {
+        throw FlowTimeStepException("Preconditioned solver could not certify the full prescribed duration");
+    }
+    if (request.has_bounding_box()) {
+        const auto bound = cast_exact_box(request.bounding_box());
+        if (!definitely(subset(cast_exact_box(result.physical.reach()), bound)) ||
+            !definitely(subset(cast_exact_box(result.physical.evolve()), bound))) {
+            throw FlowTimeStepException("Preconditioned flow exceeds the supplied physical bound");
+        }
+    }
+    result.physical._affine_continuation = std::make_shared<const AffineContinuation>(
+        AffineContinuation{configuration.strategy, std::move(result.next)});
+    return std::move(result.physical);
+}
+
+ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (field == nullptr) {
         throw std::invalid_argument("This flow integrator requires a validated single-valued vector field");
@@ -1279,7 +1374,7 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::step(const ValidatedIntegrati
                                       explicit_time, request.constant_parameter_domain());
 }
 
-ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::step(const ValidatedIntegrationRequest& request) const {
+ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
     if (request.step_size_is_maximum()) {
         throw std::invalid_argument("This inclusion adapter requires an exact step and a state bound");
     }

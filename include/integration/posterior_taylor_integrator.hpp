@@ -86,7 +86,7 @@ class PosteriorTaylorIntegrator final : public IntegratorBase {
         const ExactBoxType& constant_parameters) const;
 
     //! \brief Implement the common step and ordinary continuation contract.
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
+    using IntegratorBase::step;
 
     //! \brief Copy the configured solver for polymorphic ownership.
     PosteriorTaylorIntegrator* clone() const override;
@@ -94,6 +94,7 @@ class PosteriorTaylorIntegrator final : public IntegratorBase {
     OutputStream& _write(OutputStream& os) const override;
 
   private:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
     //! \brief Shared local step, independent of carried-map propagation.
     ValidatedIntegrationStep _step(
         const ValidatedVectorMultivariateFunction& field,
