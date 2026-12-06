@@ -2360,3 +2360,14 @@ overrides; add the specifiers without changing dispatch or behavior.
 The CI macOS and Sanitizers builds of 19769eb failed; detailed
 error logs were not accessible, so do not equate these warnings
 with the CI failure. No local compilation by assistant.
+
+#### MSVC build hygiene
+
+The Windows build of 6f5a0f1 fails with C4459 promoted by /WX:
+the namespace-scope Integration constant Ariadne::zero conflicts
+with a local zero in algebra/evaluate.tpl.hpp during template
+instantiation through GradedGronwallProbe's optional Taylor model.
+Remove the namespace-scope constant and construct the identical
+FloatDP(0, dp) at its sole use. No warning suppression, dependency
+update, numerical change or test expectation change. The user
+provided the compiler diagnostic; Windows CI must verify the fix.

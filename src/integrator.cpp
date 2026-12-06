@@ -89,8 +89,6 @@ OutputStream& operator<<(OutputStream& os, const FlowModelType& fm) {
     return os;
 }
 
-static const FloatDP zero = FloatDP(0, dp);
-
 inline UpperBoxType operator+(Vector<ExactIntervalType> bx, const Vector<UpperIntervalType>& ex) {
     return Vector<UpperIntervalType>(bx) + ex;
 }
@@ -3034,7 +3032,7 @@ Vector<ValidatedDifferential>
     ARIADNE_PRECONDITION(f.result_size() == dom.size());
     ARIADNE_PRECONDITION(f.argument_size() == dom.size());
     const DegreeType deg = this->_spacial_order + this->_temporal_order;
-    Vector<ValidatedDifferential> dx(f.result_size(), ValidatedDifferential(f.result_size() + 1, deg, zero));
+    Vector<ValidatedDifferential> dx(f.result_size(), ValidatedDifferential(f.result_size() + 1, deg, FloatDP(0, dp)));
     for (SizeType i = 0; i < f.result_size(); ++i) {
         dx[i] = ValidatedDifferential::variable(f.result_size() + 1, deg, dom[i], i);
     }
