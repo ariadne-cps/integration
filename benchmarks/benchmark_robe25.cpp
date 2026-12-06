@@ -884,7 +884,7 @@ int main(int argc, const char* argv[]) {
                     if (selected == 0u) { throw std::invalid_argument("Positive growth interval required"); }
                     return [&options,selected] { options.growth_interval = selected; };
                 }),
-            make_valued_argument_parser("","profile","Exponential internal profiling 0=off, 1=on",
+            make_valued_argument_parser("","profile","Exponential or carried affine internal profiling 0=off, 1=on",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
                     if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
@@ -926,7 +926,7 @@ int main(int argc, const char* argv[]) {
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
             options.integrator == "affine-series-physical-endpoint") {
-            if (options.policy != "interval" || options.profile_enabled || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {
+            if (options.policy != "interval" || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {
                 throw std::invalid_argument("Affine comparison requires --policy interval and diagnostics disabled");
             }
             const Bench::Runner affine_runner(command_line,2u);

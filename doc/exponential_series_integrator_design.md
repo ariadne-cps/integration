@@ -2414,3 +2414,40 @@ benchmarks/benchmark_robe25 --integrator affine-series-physical-endpoint --polic
 benchmarks/benchmark_CVDP --integrator affine-series-physical-endpoint --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1
 ```
 No dependency updates, no local compilation by assistant.
+
+#### Physical endpoint experiment and inclusive carried-step profiling
+
+ROBE25-3 physical endpoint section (147a7c0), T=1/8:
+5.877537777 s, 1012 steps, endpoint remainder 7.2455930195e-9,
+mass width 1.4947322935e-8, verified. The native endpoint control
+(5.949888736 s, 7.2455837872e-9 remainder) is practically equivalent
+on this example; no significant precision or timing advantage.
+The residual time ratio versus legacy is 2.63x, remainder 1.82x.
+Do not infer a cause from this small single-sample difference.
+
+Before changing acceptance budgets or implementing speculative
+caching, collect an opt-in inclusive profile of both actual
+production paths. No numerical configuration or default changes.
+The benchmark's existing --profile 1 enables a caller-owned,
+thread-local affine collector for carried comparisons. Stages
+include bounding, field preparation, local attempts, Procedure
+preparation (original-Procedure path), SERIES recurrence, centre
+proposal, Gronwall certificate, flow assembly, physical
+reconstruction, composition and transition. Counters include
+failed trials. The legacy local-attempt stage includes physical
+reconstruction and acceptance; the explicit generic local-attempt
+stage ends before physical reconstruction. The native adaptive
+generic local-attempt includes its internal bounder and retries.
+Compare the combined groups, not individual attempt counts across
+different paths. Flow assembly and certificate/recurrence stages
+are nested: do not sum inclusive seconds. Uninstrumented request
+construction, copying, initial factorization, etc. remain part
+of the combined benchmark time. No clock reads when disabled.
+
+Run the paired profiles from build-release:
+```sh
+benchmarks/benchmark_robe25 --integrator affine-legacy --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+benchmarks/benchmark_robe25 --integrator affine-series-physical-endpoint --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+```
+Profile results must precede further numerical changes. No local
+build, benchmark or profiling execution by assistant.

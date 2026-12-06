@@ -22,6 +22,7 @@
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/validated_step_integrator.hpp"
 #include "../src/graded_flow_candidate.hpp"
+#include "../src/affine_step_profile.hpp"
 
 namespace Ariadne::AffineBenchmark {
 
@@ -226,13 +227,18 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         std::optional<Result> expected;
         Bench::Samples samples;
         unsigned round = 0u;
+        IntegrationDetail::AffineStepProfile affine_profile;
         (void)runner.run(label, options.samples,
             [&] {
                 result = Result(initial);
+                affine_profile = IntegrationDetail::AffineStepProfile{};
                 std::cerr << label << " round=" << round+1u
                           << " horizon=" << options.horizon << " starting" << std::endl;
             },
-            [&] { result = trajectory(field, initial, options, method == 0u ? &legacy : nullptr, *solvers[method], label); },
+            [&] {
+                const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
+                result = trajectory(field, initial, options, method == 0u ? &legacy : nullptr, *solvers[method], label);
+            },
             [&] {
                 if (expected) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
@@ -245,7 +251,20 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 std::cerr << label << " round=" << round+1u << " status=" << result.status
                           << " T=" << result.elapsed << " steps=" << result.steps
                           << " combined_s=" << result.nanoseconds/1e9 << std::endl;
-                if (round >= runner.warmups()) { samples.add(result.nanoseconds); }
+                if (round >= runner.warmups()) {
+                    samples.add(result.nanoseconds);
+                    if (options.profile_enabled) {
+                        for (std::size_t i = 0u; i != affine_profile.stage_count; ++i) {
+                            const auto& measurement = affine_profile.measurements[i];
+                            if (measurement.calls == 0u) { continue; }
+                            std::cerr << label << " profile round=" << round-runner.warmups()+1u
+                                << " stage=" << IntegrationDetail::affine_profile_stage_name(
+                                    static_cast<IntegrationDetail::AffineProfileStage>(i))
+                                << " calls=" << measurement.calls
+                                << " seconds=" << number(measurement.seconds) << std::endl;
+                        }
+                    }
+                }
                 ++round;
             });
         timings.add_row({problem, names[method], result.status, number(result.elapsed.get_d())},

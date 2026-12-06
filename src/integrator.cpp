@@ -29,6 +29,7 @@
 #include "integration/integrator.hpp"
 #include "integration/validated_step_integrator.hpp"
 #include "graded_flow_candidate.hpp"
+#include "affine_step_profile.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -824,6 +825,7 @@ FlowStepTaylorModelType make_taylor_function_model_diagonal_scaling(
 }
 
 FlowStepTaylorModelType flow_function(const Vector<Differential<FloatBounds<DP>>>& dphi, const ExactBoxType& domx, const ExactIntervalType& domt, const ExactBoxType& doma, Sweeper<FloatDP> swp) {
+    IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::FlowAssembly);
     StepSizeType t = static_cast<StepSizeType>(domt.lower_bound());
     StepSizeType h = static_cast<StepSizeType>(domt.upper_bound()) - t;
     ExactIntervalType wdt(t - h, t + h);
@@ -1124,6 +1126,7 @@ CentrePolynomialRecurrenceResult
         DegreeType so,
         DegreeType to,
         Bool compute_exact_polynomial_diagnostic) {
+    IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::CentreProposal);
     const SizeType n = domx.dimension();
     ExactBoxType doma;
     Vector<ValidatedNumericType> dx = cast_singleton(domx);
@@ -1325,6 +1328,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const UpperBoxType& bound, const ValidatedFunctionPatchFactory& factory,
     FlowStepTaylorModelType candidate, const char** diagnostic_status = nullptr,
     bool allow_jacobian_extension = false) {
+    IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::GronwallCertificate);
     const auto reject = [&](const char* reason) -> std::optional<FlowStepTaylorModelType> {
         if (diagnostic_status != nullptr) { *diagnostic_status = reason; }
         return std::nullopt;
@@ -1441,6 +1445,7 @@ FlowStepTaylorModelType
         DegreeType so,
         DegreeType to,
         bool diagnostics = true) {
+    IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::SeriesRecurrence);
     const SizeType n = domy.dimension();
     // The caller supplies validated bounds for all trajectories starting
     // in the widened local initial box.
@@ -1530,6 +1535,7 @@ FlowStepTaylorModelType
     graded_series_flow_step(const Vector<ValidatedProcedure>& f,
                             const ExactBoxType& domx, const ExactIntervalType& domt, const ExactBoxType& doma, const UpperBoxType& bndx,
                             const Sweeper<FloatDP>& sweeper, DegreeType so, DegreeType to) {
+    IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::SeriesRecurrence);
     LOGGING_SCOPE_CREATE;
     LOGGING_PRINTLN_AT(1, "f=" << f);
     LOGGING_PRINTLN_AT(1, "domx=" << domx << ", domt=" << domt << ", doma=" << doma << ", bndx=" << bndx);
@@ -1996,10 +2002,13 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
         return IntegratorBase::_affine_bounded_local_step(field, transformed, previous,
             duration, local_bound, physical_bound, initial_time);
     }
+    IntegrationDetail::AffineProfileTimer preparation(IntegrationDetail::AffineProfileStage::ProcedurePreparation);
     const auto inverse_A = inverse(previous.linear_map());
     const ExactIntervalType time(0u, duration);
+    const Vector<ValidatedProcedure> physical_procedure(field);
+    preparation.stop();
     const auto model = graded_series_flow_step_affine_procedure(
-        Vector<ValidatedProcedure>(field), previous.centre(), previous.linear_map(), inverse_A,
+        physical_procedure, previous.centre(), previous.linear_map(), inverse_A,
         previous.local_domain(), time, local_bound, physical_bound, this->sweeper(),
         this->minimum_spacial_order(), this->minimum_temporal_order(), false);
     if (!definitely(model.error() <= this->step_maximum_error())) {
@@ -2285,6 +2294,9 @@ PreconditionedTaylorSeriesStep
         const ValidatedVectorMultivariateFunction& f,
         const PreconditionedTaylorSeriesState& state,
         const Suggestion<StepSizeType>& hsug) const {
+    using IntegrationDetail::AffineProfileTimer;
+    using IntegrationDetail::AffineProfileStage;
+    AffineProfileTimer affine_phase(AffineProfileStage::Bounds);
     const SizeType n = state.centre().size();
     ARIADNE_PRECONDITION(f.result_size() == n);
     ARIADNE_PRECONDITION(f.argument_size() == n);
@@ -2316,6 +2328,7 @@ PreconditionedTaylorSeriesStep
     // For a future non-diagonal (QR) A this interval matrix product remains
     // conservative.
     const UpperBoxType local_bounding_box = precondition_state_box(physical_bounding_box, centre, A);
+    affine_phase.switch_to(AffineProfileStage::FieldPreparation);
 
     // Build the transformed vector field on the whole validated local flow
     // bound, not merely on the local initial domain.
@@ -2384,6 +2397,7 @@ PreconditionedTaylorSeriesStep
 
     ExactBoxType doma;
     Vector<ValidatedProcedure> p(g);
+    affine_phase.stop();
 
     // Match BoundedIntegratorBase's suggested-step semantics: the flow bound
     // was computed for the initially suggested h and is therefore also valid
@@ -2400,6 +2414,7 @@ PreconditionedTaylorSeriesStep
     ExactIntervalType domt;
     Nat reductions = 0u;
     for (;;) {
+        AffineProfileTimer local_attempt(AffineProfileStage::LocalAttempt);
         have_gronwall_flow = false;
         domt = ExactIntervalType(0, h);
         const Bool use_gronwall_path =
@@ -2654,6 +2669,8 @@ PreconditionedTaylorSeriesStep
                            "PreconditionedGradedTaylorSeriesIntegrator reduced h to " << h);
     }
 
+    affine_phase.switch_to(AffineProfileStage::Reconstruction);
+
     // When both certificates hold, a generic reconstructed Taylor flow may
     // still carry a rounding remainder for this invariant.  Replace it with
     // the mathematically exact physical constant *before* composing.  This
@@ -2665,6 +2682,8 @@ PreconditionedTaylorSeriesStep
                 factory.create_constant(physical_local_flow.domain(), centre[i]);
         }
     }
+
+    affine_phase.switch_to(AffineProfileStage::Composition);
 
     // Compose exactly once with the normalised local-initial-set TM y(s).
     // The resulting flowpipe is parameterised by the original enclosure
@@ -2728,6 +2747,7 @@ PreconditionedTaylorSeriesStep
     // coordinate map with the accumulated y_l(s).  Re-preconditioning the
     // already-composed physical map rotates its axis-aligned accumulated
     // remainder at every step and causes an artificial wrapping explosion.
+    affine_phase.switch_to(AffineProfileStage::Transition);
     PreconditionedTaylorSeriesState local_transition =
         this->precondition(local_endpoint);
 

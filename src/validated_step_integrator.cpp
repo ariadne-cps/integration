@@ -16,6 +16,7 @@
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/flow_composition_profile.hpp"
+#include "affine_step_profile.hpp"
 #include "integration/validated_step_integrator.hpp"
 
 namespace Ariadne {
@@ -1011,6 +1012,9 @@ PreconditionedFlowStep finish_preconditioned_flow(
     const ExactDouble& tolerance,
     const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
     AffineEndpointEvaluation endpoint_evaluation = AffineEndpointEvaluation::NATIVE_ENDPOINT) {
+    using IntegrationDetail::AffineProfileTimer;
+    using IntegrationDetail::AffineProfileStage;
+    AffineProfileTimer affine_phase(AffineProfileStage::Reconstruction);
     const auto& factory = integrator.function_factory();
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Preconditioned equation step requires structured local certificates");
@@ -1073,6 +1077,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
         local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
         std::move(reaches), endpoint, local.initial_time(), local.reach_time_index(),
         local.has_explicit_time(), parameters, local.reach_time_offset());
+    affine_phase.switch_to(AffineProfileStage::Composition);
     auto physical = conditioning
         ? compose_conditioned_flow(physical_local, previous.normalised_mapping(), *conditioning)
         : compose_validated_flow_step(physical_local, previous.normalised_mapping());
@@ -1085,6 +1090,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
 
     // Factor the fresh local transition before carrying the old map.
     // The local endpoint's argument domain is [old local state, parameters].
+    affine_phase.switch_to(AffineProfileStage::Transition);
     auto carried_endpoint = endpoint;
     specialize_carried_constants(carried_endpoint, stationary, previous, factory);
     const auto transition = factor_conditioned_endpoint(carried_endpoint, factory, strategy);
@@ -1112,6 +1118,9 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ExactDouble& physical_maximum_error,
     const StepSizeType& initial_time,
     const MinimumStepSize& minimum_step) {
+    using IntegrationDetail::AffineProfileTimer;
+    using IntegrationDetail::AffineProfileStage;
+    AffineProfileTimer preparation(AffineProfileStage::FieldPreparation);
     check_preconditioned_arguments(field, previous, ExactBoxType(0u), false, physical_maximum_error);
     auto duration = maximum_step.suggestion();
     const StepSizeType minimum(minimum_step.value());
@@ -1119,11 +1128,15 @@ PreconditionedFlowStep preconditioned_flow_step(
         throw std::invalid_argument("Preconditioned adaptive duration and minimum must be positive");
     }
     const auto transformed = precondition_vector_field(field, previous.centre(), previous.linear_map());
+    preparation.stop();
     for (;;) {
         StepSizeType attempted = duration;
         try {
-            const auto local = integrator.step(ValidatedIntegrationRequest(
-                transformed, previous.local_domain(), suggest(duration), initial_time));
+            const auto local = [&] {
+                AffineProfileTimer local_attempt(AffineProfileStage::LocalAttempt);
+                return integrator.step(ValidatedIntegrationRequest(
+                    transformed, previous.local_domain(), suggest(duration), initial_time));
+            }();
             if (local.time_step() > duration || local.initial_time() != initial_time ||
                 local.has_explicit_time() || local.constant_parameter_domain().dimension() != 0u) {
                 throw std::invalid_argument("Preconditioned backend returned inconsistent step metadata");
@@ -1462,6 +1475,9 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
     const Suggestion<StepSizeType>& maximum_step,
     TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
+    using IntegrationDetail::AffineProfileTimer;
+    using IntegrationDetail::AffineProfileStage;
+    AffineProfileTimer preparation(AffineProfileStage::FieldPreparation);
     check_preconditioned_arguments(field, previous, ExactBoxType(0u), false, physical_error);
     const auto cap = maximum_step.suggestion();
     const StepSizeType minimum(minimum_step.value());
@@ -1470,6 +1486,7 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
     }
     const auto& factory = this->function_factory();
     const auto transformed = precondition_vector_field(field, previous.centre(), previous.linear_map());
+    preparation.switch_to(AffineProfileStage::Bounds);
     StepSizeType h;
     UpperBoxType physical_bound, local_bound;
     if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL) {
@@ -1489,14 +1506,19 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
         throw FlowBoundsException("Invalid explicit affine flow bound");
     }
 
+    preparation.stop();
+
     // Match the existing graded/native reduction sequence and retain the
     // original bound for all smaller trials. Both numeric and physical
     // tolerances still apply; no certificate is accepted implicitly.
     StepSizeType previous_h = h*1.5_dy;
     for (unsigned attempt = 0u; attempt != 64u; ++attempt) {
         try {
-            const auto local = this->_affine_bounded_local_step(field, transformed,
-                previous, h, local_bound, physical_bound, initial_time);
+            const auto local = [&] {
+                AffineProfileTimer local_attempt(AffineProfileStage::LocalAttempt);
+                return this->_affine_bounded_local_step(field, transformed,
+                    previous, h, local_bound, physical_bound, initial_time);
+            }();
             if (local.time_step() != h || local.initial_time() != initial_time ||
                 local.has_explicit_time() || local.constant_parameter_domain().dimension() != 0u) {
                 throw std::invalid_argument("Explicit affine kernel returned inconsistent time metadata");
