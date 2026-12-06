@@ -2106,9 +2106,9 @@ No comparison of cumulative remainder against a local tolerance.
 
 Run in Release, diagnostics disabled, e.g.
 ```sh
-benchmark_CVDP --integrator affine-comparison --policy interval --horizon 2 --trajectory-samples 3
-benchmark_robe25 --integrator affine-comparison --policy interval --instance 3 --horizon 1/8 --trajectory-samples 3
-benchmark_robe25 --integrator affine-comparison --policy interval --instance 3 --horizon 1 --trajectory-samples 3
+benchmarks/benchmark_CVDP --integrator affine-comparison --policy interval --horizon 2 --trajectory-samples 3
+benchmarks/benchmark_robe25 --integrator affine-comparison --policy interval --instance 3 --horizon 1/8 --trajectory-samples 3
+benchmarks/benchmark_robe25 --integrator affine-comparison --policy interval --instance 3 --horizon 1 --trajectory-samples 3
 ```
 For a full sweep omit --instance or select all. Run shorter horizons
 first; the old specialized internal retry loop has not been changed.
@@ -2260,8 +2260,8 @@ if supported by the measurements.
 
 Run:
 ```sh
-benchmark_robe25 --integrator affine-gronwall-patch --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
-benchmark_CVDP --integrator affine-gronwall-patch --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_robe25 --integrator affine-gronwall-patch --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_CVDP --integrator affine-gronwall-patch --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1
 ```
 No dependency changes; no local build or benchmark execution by assistant.
 
@@ -2333,11 +2333,30 @@ constant-flow coverage and incompatible Gronwall rejection.
 
 Run the paired SERIES experiments, with the same tolerance and h:
 ```sh
-benchmark_robe25 --integrator affine-series-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
-benchmark_robe25 --integrator affine-series-original --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
-benchmark_robe25 --integrator affine-series-original-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_robe25 --integrator affine-series-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_robe25 --integrator affine-series-original --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_robe25 --integrator affine-series-original-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
 ```
 The fixed-order recurrence itself was reused; no new numerical
 certificate or tolerance. Do not retire the specialized class until
 correctness and performance are established. No dependency changes;
 no local build or benchmark execution by assistant.
+
+#### Measured original-Procedure SERIES with physical bounding
+
+ROBE25-3 at T=1/8: 5.949888736 s, 1012 steps,
+max width 1.4491167585e-8, remainder 7.2455837872e-9,
+mass width 1.4947075022e-8 (verified). The prior configured SERIES
+took 13.309206034 s with the same step count, reported checkpoint
+durations, and practically identical numerical quality. The combined
+physical-bound/original-Procedure optimization yields 2.24x speedup;
+the legacy remains 2.66x faster, with lower remainder. This is a
+combined experiment, not yet an attribution of speedup to either
+individual choice. Keep the two separate controls for attribution.
+All benchmark invocations in this journal assume build-release as
+working directory and use the benchmarks/ prefix. The user local
+build reports missing override specifiers on the four Graded
+overrides; add the specifiers without changing dispatch or behavior.
+The CI macOS and Sanitizers builds of 19769eb failed; detailed
+error logs were not accessible, so do not equate these warnings
+with the CI failure. No local compilation by assistant.

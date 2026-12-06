@@ -505,22 +505,22 @@ class GradedTaylorSeriesIntegrator
     GradedTaylorSeriesAffineEvaluation affine_evaluation() const { return _affine_evaluation; }
     Void set_affine_evaluation(GradedTaylorSeriesAffineEvaluation value) { _affine_evaluation = value; }
 
-    virtual GradedTaylorSeriesIntegrator* clone() const;
+    GradedTaylorSeriesIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using BoundedIntegratorBase::flow_step;
 
