@@ -3286,3 +3286,38 @@ new regressions pass. No production changes or local execution.
 The remaining procedure diagnostic tests and benchmark legacy paths
 still need separate migration/retirement decisions; historical
 benchmark reproduction remains available at 151a177.
+
+#### Migrate procedure diagnostic coverage to production certificates
+
+The legacy polynomial procedure tests check temporary text output from
+the centre-defect and affine iteration diagnostics. The syntactic
+polynomial-degree analyser describes the materialized proposal, not
+necessarily the original field. Its flags and truncated recurrence
+defect are not the independent proof of a retained candidate. Preserve
+the mathematical scenarios rather than migrating legacy log strings
+or making those experiments new public APIs.
+
+Add a production common-API test using the original QR, fixed 2/2
+orders, 1e-6 tolerance, 1/256 cap, and all four original field/domain
+cases (quadratic logistic decay, reciprocal, sine on a positive
+interval and sine around its equilibrium). Test DIRECT and
+TAYLOR_PATCH candidate construction with strict GRONWALL; the
+independent certificate receives the genuine transformed field.
+Profile events verify that a Gronwall candidate was accepted and
+no SERIES recurrence ran. Compare profiled and unprofiled durations
+and exact reach/endpoint boxes to verify that observation does not
+change acceptance. Check analytic solutions at both endpoints and
+the middle of the accepted slab, including reciprocal and nonzero
+sine solutions that the historical diagnostic tests did not check.
+The numerical cap is unchanged; adaptive reduction remains permitted.
+Keep the historical diagnostic tests until the new test passes CI.
+
+The common profile timing and acceptance counts are useful for
+reproducible benchmarks and semantic regressions. Temporary
+same-polynomial and rejected-residual probes, legacy-specific log
+strings and coefficient diagnostics can be retired after their
+remaining consumers are identified. Do not remove shared
+certification code. No production, dependency or Function changes.
+Evolution remains deferred. At inspection macOS, Ubuntu and Coverage
+passed on d1b6c47; Windows and Sanitizers were running.
+No local execution by assistant.
