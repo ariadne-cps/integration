@@ -2813,3 +2813,31 @@ compilation or benchmark execution by assistant.
 benchmarks/benchmark_robe25 --integrator affine-gronwall-series-degree15 --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
 benchmarks/benchmark_CVDP --integrator affine-gronwall-series-degree15 --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
 ```
+
+#### Migration priorities and stopping criterion
+
+User decision (2026-12-06): legacy performance is a reference,
+not a mandatory target. Prioritize mathematical rigour, generic
+configurable integration, shared affine continuation and
+maintainability over exact performance parity with the legacy
+implementation. Recover substantial structural or algorithmic
+inefficiencies where the evidence supports an intervention,
+but do not pursue increasingly specialized micro-optimizations
+merely to match the legacy timing. Accept a justified performance
+loss in exchange for generality.
+
+First assess the full degree-15 residual evaluation benchmarks
+on ROBE25-3 and CVDP, including verified enclosures, endpoint
+remainders, fallback counts and numerical costs. Investigate the
+centre recurrence further only if profiling identifies a
+substantial avoidable cost that can be addressed without
+undermining the generic architecture or mathematical validation.
+Do not weaken the certificate or tolerance to reach a timing
+target. At consolidation, review the experimental variants and
+retain those with demonstrated numerical, architectural or
+diagnostic value; remove redundant alternatives only after
+regression coverage and reference comparisons are secured.
+Stop performance work when remaining losses are justified by
+generality or validation and no significant structural
+inefficiency remains demonstrated. No numerical defaults or
+code changed by this journal entry.
