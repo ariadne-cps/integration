@@ -513,6 +513,52 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(EulerBounder().compute(field, domain, suggest(duration)).first < duration);
     }
 
+    //! \brief The dissipative component is not limited by an unrelated neutral one.
+    //! \details The nonlinear stiff coordinate is the scalar logistic test,
+    //! augmented with a stationary independent coordinate. The vector
+    //! comparison certificate uses the negative diagonal of the full
+    //! Jacobian rather than the maximum logarithmic norm (zero).
+    void test_vector_comparison_nonlinear() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction field = {-128*x+sqr(x), 0*y};
+        const ExactBoxType domain{{-0.015625_x, 0.015625_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType duration(1u);
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
+        ExponentialIntegrationProfile profile;
+        const ScopedExponentialIntegrationProfile scope(&profile);
+        const auto step = solver.step(field, domain, duration);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
+        ARIADNE_TESTING_PROVE(profile.measurement(ExponentialProfileStage::ComparisonSlabCertified).calls > 0u);
+        const X stiffness(128u, dp);
+        const X one(1u, dp);
+        const X neutral(0.125_x, dp);
+        for (const X& initial: {X(-0.015625_x, dp), X(0u, dp), X(0.015625_x, dp)}) {
+            for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.5_x), duration}) {
+                const X decay = exp(-stiffness*X(time, dp));
+                const X exact = stiffness*initial*decay/(stiffness-initial*(one-decay));
+                const auto check = [&](const auto& patch) {
+                    const auto* native = dynamic_cast<const P*>(patch.raw_pointer());
+                    if (native == nullptr) {
+                        throw std::logic_error("Expected native vector correction patch");
+                    }
+                    const auto actual = (*native)(Vector<X>({initial, neutral}));
+                    ARIADNE_TESTING_PROVE(actual[0u].lower_raw() <= exact.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual[0u].upper_raw() >= exact.upper_raw());
+                    ARIADNE_TESTING_PROVE(actual[1u].lower_raw() <= neutral.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual[1u].upper_raw() >= neutral.upper_raw());
+                    ARIADNE_TESTING_PROVE(native->model(1u).error().raw() < FloatDP(0.00000095367431640625_x, dp));
+                };
+                for (const auto& section: step.reach_sections(time)) {
+                    check(section);
+                }
+                if (time == duration) {
+                    check(step.evolve_model());
+                }
+            }
+        }
+    }
+
     //! \brief A higher temporal forcing degree certifies a step rejected at order zero.
     //! \details For x'=x^2, the first constant-forcing reference has a
     //! time-dependent quadratic residual. Two interpolation refinements
@@ -1107,6 +1153,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_stiff_forcing);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonrepresentable_slab_midpoints);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonlinear_stiff);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_vector_comparison_nonlinear);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_residual_refinement);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_dissipative_defect_localization);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_parametric);

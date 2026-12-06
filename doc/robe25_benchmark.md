@@ -1118,3 +1118,46 @@ if the wider enclosure is acceptable. No robust speedup from
 raising defect degree has been established. The next structural
 experiment should examine cancellation before independent
 truncation in f(Y)-L*Y-p. No algorithm or default change.
+
+
+## 2026-12-06 — Full-horizon ARCH evolver research baseline
+
+User-reported run of ARCH's suite/nln/ROBE25.hpp with the
+exponential graded integrator, T=40 and maximum step size 0.5
+(explicitly confirmed by user). The preceding discussion specifies
+the graded-only 3/5 compressed configuration: local tolerance
+1e-10, spatial order 6, temporal slab order 8, maximum 4096
+patches, default minimum step, graded residual order 3,
+zero refinement iterations, defect order 5, compression on.
+Exact run revision, build flags and remaining evolver settings
+were not independently confirmed. This is the full Evolution
+orbit run, not the standalone Integration benchmark; its reported
+elapsed time includes the orbit computation, not just measured
+local and composition stages. The cap is deliberately high so adaptive step certification,
+rather than an artificially restrictive maximum, determines the
+step sizes. This is a research baseline, not a run under the
+original ARCH cap of 0.004. Keep 0.5 unchanged in comparisons.
+
+| Instance | Integration steps | Reach size | Final mass width | Elapsed (s) |
+|---|---:|---:|---:|---:|
+| 1 | 1551 | 2454 | 1.42552e-6 | 7.477 |
+| 2 | 7954 | 16102 | 2.92161e-6 | 50.047 |
+| 3 | 18982 | 26628 | 1.87252e-6 | 86.032 |
+
+All three reported final mass widths meet the 1e-5 criterion.
+Total elapsed 143.556 s. One reported timing per instance;
+no repeat-run timing distribution. Count accepted integration
+steps using orbit.intermediate().size(), rather than reach size:
+the validated continuous evolver adds one intermediate enclosure
+per accepted step and one reach enclosure per internal slab.
+With subdivisions, the step count is the aggregate across branches.
+Do not interpret the aggregate as a single-path step count
+without checking for branching. At cap 0.5 a single path needs
+at least 80 steps; the observed counts suggest substantial scope
+to improve step acceptance, but do not identify the limiting
+certificate or establish that the cap is inactive everywhere.
+Use this baseline to evaluate substantial algorithmic changes,
+particularly vector-valued posterior correction, while retaining
+short controlled benchmarks for development. A 30% reduction in
+total runtime corresponds to 100.4892 s; this is a research
+target, not a prediction. No algorithm or default change.

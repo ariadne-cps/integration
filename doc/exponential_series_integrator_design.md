@@ -959,3 +959,75 @@ can tighten multi-slab bounds or permit longer steps but does not
 by itself improve the single-slab CVDP case. Benchmark ROBE25-3
 first with unchanged settings, then investigate candidate and defect
 orders for CVDP. No dependency changes, local build or apply-format.
+
+
+## Componentwise differential comparison (2026-12-06)
+
+The scalar proof uses a single infinity-norm correction radius, so the
+least dissipative direction may dominate all coordinates. As an
+independent alternative on multidimensional ODEs, use a positive
+comparison system for the absolute error relative to the same exact
+forced reference. Let z solve z'=L*z+p, and let Y be its validated
+point-polynomial representation with component errors E_j. On each
+reference slab use the existing expanded trial domain (covering both z
+and Y, and z+e for all corrections e in the trial box). Hold time and
+parameters fixed in the state mean-value argument. From the same
+validated state Jacobian J, form the point Metzler matrix C with
+C_ii = upper(J_ii), C_ij = upper(abs(J_ij)) for i != j, and
+R_ij = upper(abs(J_ij-L_ij)). The defect bound in coordinate i is
+
+    d_i = upper(abs(range(f(Y)-L*Y-p)_i)) + sum_j R_ij E_j.
+
+All sums and products are outward. Thus, for e=x-z,
+
+    D^+ |e| <= C |e| + d
+
+componentwise, including at a zero component via the upper Dini
+derivative. This uses the full Jacobian's signed diagonal, not an
+absolute-value bound on that diagonal or a scalar maximum. C is
+Metzler, so its exponential and its integral are nonnegative.
+If b is a previously certified incoming error bound, comparison gives
+|e(t)| <= w(t) with w'=Cw+d, w(0)=b. Writing
+
+    w(t) = b + integral_0^t exp(s*C) (C*b+d) ds,
+
+a uniform bound for 0<=t<=h is b+K*(C*b+d)^+, where
+K=H*phi_1(H*C), H an upward bound on h. For an exactly representable h,
+the separate endpoint bound exp(h*C)*b+K*d is also valid; take the
+componentwise minimum with the uniform bound. If h is not representable,
+use the uniform bound at the endpoint. Evaluate phi functions with the
+existing validated algebra kernel; use nonnegative entrywise upper
+bounds on the resulting positive matrices. Require the entire uniform
+box to be strictly inside the original trial box. The first-exit
+argument and local existence/continuation on the expanded compact
+domain then prove existence throughout the slab and the correction
+bound, without imposing a contraction of the Volterra operator.
+Carry the endpoint to the next slab of the same reference. Start at
+zero; no reset of the exact reference or tolerance relaxation.
+
+Compute the established scalar global/sequential bounds as an
+independent fallback. A failed componentwise proof does not invalidate
+a scalar proof. If both certify the complete partition, take the
+smaller radius separately for each component and observation. Add each
+radius to its native model error exactly once, retaining the existing
+overall model error cap and bounding-box checks. One-dimensional
+problems continue to use the scalar certificate. The reference
+construction, candidate order, adaptive step policy, and public
+constructor are unchanged.
+
+This is not a conservation-law projection or a proof that a mass
+enclosure will shrink: axis-aligned componentwise corrections still
+lose cross-component correlations. In particular Robertson's invariant
+x+y+z is neutral, not a dissipative direction; mass width growth
+requires separate investigation of the global remainder geometry.
+
+Tests cover a stiff and a coupled comparison equation, an incoming
+error with a nonmonotone second coordinate, strict rejection, invalid
+Metzler data, non-point duration, and a nonlinear stiff component
+augmented by a stationary coordinate. Benchmark profiling distinguishes
+successful and unsuccessful comparison slabs (not complete candidate
+successes). The extra matrix phi evaluation has a real cost; the
+algorithm must demonstrate a net improvement, not just stronger bounds.
+Use unchanged ROBE25 3/5 settings and cap 0.5 in the full evolver
+research baseline, and unchanged short CVDP/ROBE25 settings first.
+No local compilation or test execution by the assistant.

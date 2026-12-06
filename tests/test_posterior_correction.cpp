@@ -27,6 +27,7 @@
  */
 
 #include "integration/posterior_correction.hpp"
+#include "../src/vector_posterior_correction.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -150,6 +151,80 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(third.endpoint == FloatDP(0.1484375_x, dp));
         }
     }
+
+    //! \brief A stiff coordinate is damped rather than charged to every component.
+    //! \details Compare e_1'= -128 e_1 + 1/64 and e_2'= e_1 - e_2.
+    //! The infinity-log-norm of C is zero, so a scalar 1/64 defect
+    //! bound cannot fit in a 1/128 trial ball over a unit interval.
+    void test_comparison_damping() {
+        const FloatDP zero(0u, dp);
+        const FloatDP trial(0.0078125_x, dp);
+        const FloatDP forcing(0.015625_x, dp);
+        Matrix<X> comparison(2u, 2u, X(zero));
+        comparison[0u][0u] = X(-128, dp);
+        comparison[1u][0u] = X(1u, dp);
+        comparison[1u][1u] = X(-1, dp);
+        const PosteriorCorrectionBounds scalar{forcing, zero};
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{scalar, scalar}}, trial).has_value());
+        const auto radii = IntegrationDetail::certify_comparison_slab(
+            comparison, {zero, zero}, {forcing, zero}, X(1u, dp), trial);
+        ARIADNE_TESTING_PROVE(radii.has_value());
+        if (radii.has_value()) {
+            const X one(1u, dp);
+            const X fast = exp(X(-128, dp));
+            const X slow = exp(X(-1, dp));
+            const X exact_first = X(forcing)*(one-fast)/X(128u, dp);
+            const X exact_second = X(forcing)/X(128u, dp) *
+                ((one-slow)-(slow-fast)/X(127u, dp));
+            ARIADNE_TESTING_PROVE(radii->endpoint[0u] >= exact_first.upper_raw());
+            ARIADNE_TESTING_PROVE(radii->endpoint[1u] >= exact_second.upper_raw());
+            for (SizeType i = 0u; i != 2u; ++i) {
+                ARIADNE_TESTING_PROVE(radii->endpoint[i] <= radii->tube[i]);
+                ARIADNE_TESTING_PROVE(radii->tube[i] < FloatDP(0.00048828125_x, dp));
+            }
+        }
+    }
+
+    //! \brief Uniform bounds must cover interior times, not just endpoints.
+    //! \details From (1/8,0), w=(exp(-t)/8,t*exp(-t)/8).
+    void test_comparison_incoming() {
+        const FloatDP zero(0u, dp);
+        const FloatDP initial(0.125_x, dp);
+        const FloatDP trial(0.25_x, dp);
+        Matrix<X> comparison(2u, 2u, X(zero));
+        comparison[0u][0u] = X(-1, dp);
+        comparison[1u][0u] = X(1u, dp);
+        comparison[1u][1u] = X(-1, dp);
+        const auto radii = IntegrationDetail::certify_comparison_slab(
+            comparison, {initial, zero}, {zero, zero}, X(1u, dp), trial);
+        ARIADNE_TESTING_PROVE(radii.has_value());
+        if (radii.has_value()) {
+            const X exact_end = X(initial)*exp(X(-1, dp));
+            const X half(0.5_x, dp);
+            const X exact_middle = X(initial)*half*exp(-half);
+            ARIADNE_TESTING_PROVE(radii->tube[0u] >= initial);
+            ARIADNE_TESTING_PROVE(radii->tube[1u] >= exact_middle.upper_raw());
+            ARIADNE_TESTING_PROVE(radii->endpoint[0u] >= exact_end.upper_raw());
+            ARIADNE_TESTING_PROVE(radii->endpoint[1u] >= exact_end.upper_raw());
+            ARIADNE_TESTING_PROVE(radii->endpoint[0u] < initial);
+        }
+        const auto uncertain = IntegrationDetail::certify_comparison_slab(
+            comparison, {initial, zero}, {zero, zero},
+            X(FloatDP(0.5_x, dp), FloatDP(1u, dp)), trial);
+        ARIADNE_TESTING_PROVE(uncertain.has_value());
+        if (uncertain.has_value()) {
+            ARIADNE_TESTING_PROVE(uncertain->endpoint[0u] == uncertain->tube[0u]);
+            ARIADNE_TESTING_PROVE(uncertain->endpoint[1u] == uncertain->tube[1u]);
+        }
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
+            comparison, {initial, zero}, {zero, zero}, X(1u, dp), initial).has_value());
+        comparison[0u][1u] = X(-1, dp);
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
+            comparison, {initial, zero}, {zero, zero}, X(1u, dp), trial).has_value());
+        Matrix<X> stationary(2u, 2u, X(zero));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
+            stationary, {zero, zero}, {trial, zero}, X(1u, dp), trial).has_value());
+    }
 };
 
 } // namespace
@@ -161,5 +236,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_localization);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_contraction);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_endpoint_transfer);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_damping);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_incoming);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

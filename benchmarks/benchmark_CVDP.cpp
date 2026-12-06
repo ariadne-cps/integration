@@ -136,6 +136,8 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::ReferenceRecurrence: return "reference coefficient recurrence";
         case ExponentialProfileStage::ReferenceRecurrenceWeights: return "reference recurrence weights";
         case ExponentialProfileStage::ReferenceRecurrenceProduct: return "reference recurrence fused product";
+        case ExponentialProfileStage::ComparisonSlabCertified: return "comparison slab certified";
+        case ExponentialProfileStage::ComparisonSlabUncertified: return "comparison slab uncertified";
         case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
         case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
         case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";
