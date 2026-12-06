@@ -117,11 +117,9 @@ Void export_validated_steps(pybind11::module& module) {
         .def(py::init([](const InputApproximationInterface& approximation) { return InputApproximation(approximation.clone()); }))
         .def("is_reach_rigorous", &InputApproximation::is_reach_rigorous);
 
-    py::class_<MultifunctionIntegratorInterface>(module, "MultifunctionIntegratorInterface");
-    py::class_<TimedMultifunctionIntegratorInterface>(module, "TimedMultifunctionIntegratorInterface");
-    py::class_<TaylorMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "TaylorMultifunctionIntegrator")
+    py::class_<TaylorMultifunctionIntegrator, IntegratorBase>(module, "TaylorMultifunctionIntegrator")
         .def(py::init<>());
-    py::class_<SelectedParametricMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface>(module, "SelectedParametricMultifunctionIntegrator")
+    py::class_<SelectedParametricMultifunctionIntegrator, IntegratorBase>(module, "SelectedParametricMultifunctionIntegrator")
         .def(py::init<const SingleFlowIntegratorBase&, const InputApproximation&, const InputApproximation&>(),
              py::arg("integrator"), py::arg("reach_approximation"), py::arg("evolve_approximation"))
         .def("reach_index", &SelectedParametricMultifunctionIntegrator::reach_index)
@@ -158,6 +156,4 @@ Void export_validated_steps(pybind11::module& module) {
         }), py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 6u,
             py::arg("temporal_degree") = 6u,
             py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
-    py::class_<MultiflowStepIntegratorAdapter, IntegratorBase>(module, "MultiflowStepIntegratorAdapter")
-        .def(py::init<const MultifunctionIntegratorInterface&>(), py::keep_alive<1, 2>());
 }

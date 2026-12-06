@@ -58,13 +58,6 @@ ValidatedIntegrationStep validated_integration_step(
     const ExactBoxType& constant_parameter_domain = ExactBoxType(0u),
     std::optional<SizeType> time_coordinate = std::nullopt);
 
-/** @brief Box-only algorithms still satisfy the common result contract. */
-ValidatedIntegrationStep validated_integration_step(
-    const ValidatedMultiflowStep& step,
-    const StepSizeType& initial_time = StepSizeType(0u),
-    bool has_explicit_time = false,
-    const ExactBoxType& constant_parameter_domain = ExactBoxType(0u));
-
 } // namespace Ariadne
 
 #endif /* ARIADNE_INTEGRATION_STEP_ADAPTERS_HPP */

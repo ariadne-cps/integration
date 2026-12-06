@@ -31,6 +31,7 @@
 #include "function/taylor_multifunction.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -106,7 +107,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         VectorModel model({uncertain});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
         TaylorMultifunctionIntegrator integrator;
-        const MultifunctionIntegratorInterface& polymorphic = integrator;
+        const IntegratorInterface& polymorphic = integrator;
 
         ExactBoxType initial({
             {0, 0}
@@ -115,17 +116,17 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             {-1, 1}
         });
         StepSizeType h(0.25_x);
-        const auto step = polymorphic.flow_step(field, initial, h, bound);
-        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step, h);
+        const auto step = polymorphic.step(ValidatedIntegrationRequest(field, initial, h, bound));
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
         ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({
                                                     {-0.25_x, 0.25_x}
         }),
-                                                cast_exact_box(step.reach))));
+                                                cast_exact_box(step.reach()))));
         ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({
                                                     {-0.25_x, 0.25_x}
         }),
-                                                cast_exact_box(step.evolve))));
-        ARIADNE_TESTING_PROVE(definitely(inside(step.reach, cast_exact_box(bound))));
+                                                cast_exact_box(step.evolve()))));
+        ARIADNE_TESTING_PROVE(definitely(inside(step.reach(), cast_exact_box(bound))));
     }
 
     Void test_time_varying_selection() {
@@ -150,13 +151,13 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             {-1, 1}
         });
 
-        const auto step = integrator.flow_step(field, initial, StepSizeType(0.5_x), bound);
+        const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, StepSizeType(0.5_x), bound));
         const ExactBoxType switching_endpoint({
             {       0,        0},
             {0.0625_x, 0.0625_x}
         });
-        ARIADNE_TESTING_PROVE(definitely(subset(switching_endpoint, cast_exact_box(step.evolve))));
-        ARIADNE_TESTING_PROVE(definitely(subset(switching_endpoint, cast_exact_box(step.reach))));
+        ARIADNE_TESTING_PROVE(definitely(subset(switching_endpoint, cast_exact_box(step.evolve()))));
+        ARIADNE_TESTING_PROVE(definitely(subset(switching_endpoint, cast_exact_box(step.reach()))));
     }
 
     Void test_reject_uncertified_bound() {
@@ -176,17 +177,17 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         UpperBoxType insufficient({
             {-0.125_x, 0.125_x}
         });
-        ARIADNE_TESTING_EXPECT_THROWS(FlowBoundsException, integrator.flow_step(field, initial, StepSizeType(0.5_x), insufficient));
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, integrator.flow_step(field, initial, StepSizeType(0u), UpperBoxType({
+        ARIADNE_TESTING_EXPECT_THROWS(FlowBoundsException, integrator.step(ValidatedIntegrationRequest(field, initial, StepSizeType(0.5_x), insufficient)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, integrator.step(ValidatedIntegrationRequest(field, initial, StepSizeType(0u), UpperBoxType({
                                                                                                                         {-1, 1}
-        })));
+        }))));
 
         // A box extension must not be evaluated beyond the model domain.
         UpperBoxType outside_domain({
             {-2, 2}
         });
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, field.evaluate(outside_domain));
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, integrator.flow_step(field, initial, StepSizeType(0.5_x), outside_domain));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, integrator.step(ValidatedIntegrationRequest(field, initial, StepSizeType(0.5_x), outside_domain)));
     }
 
     // An interior bound must certify the very same constant inclusion.
@@ -206,12 +207,12 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         UpperBoxType interior({
             {-0.5_x, 0.5_x}
         });
-        const auto step = integrator.flow_step(field, initial, StepSizeType(0.25_x), interior);
-        ARIADNE_TESTING_PROVE(definitely(inside(step.reach, cast_exact_box(interior))));
+        const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, StepSizeType(0.25_x), interior));
+        ARIADNE_TESTING_PROVE(definitely(inside(step.reach(), cast_exact_box(interior))));
         ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({
                                                     {-0.25_x, 0.25_x}
         }),
-                                                cast_exact_box(step.evolve))));
+                                                cast_exact_box(step.evolve()))));
     }
 
     // The equality case is legitimate: the bounding box may coincide with
@@ -254,10 +255,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         VectorModel model({x, x});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
         TaylorMultifunctionIntegrator integrator;
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, integrator.flow_step(field, ExactBoxType({
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, integrator.step(ValidatedIntegrationRequest(field, ExactBoxType({
                                                                                              {0, 0}
         }),
-                                                                                  StepSizeType(0.25_x), UpperBoxType({{-1, 1}})));
+                                                                                  StepSizeType(0.25_x), UpperBoxType({{-1, 1}}))));
     }
 };
 

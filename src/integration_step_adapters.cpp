@@ -55,15 +55,4 @@ ValidatedIntegrationStep validated_integration_step(
                                     constant_parameter_domain);
 }
 
-ValidatedIntegrationStep validated_integration_step(
-    const ValidatedMultiflowStep& step,
-    const StepSizeType& initial_time,
-    bool has_explicit_time,
-    const ExactBoxType& constant_parameter_domain) {
-    return ValidatedIntegrationStep(step.time_step, step.reach, step.evolve,
-                                    {}, {}, std::nullopt, initial_time,
-                                    std::nullopt, has_explicit_time,
-                                    constant_parameter_domain);
-}
-
 } // namespace Ariadne

@@ -109,10 +109,10 @@ the adaptive constructors as `ValidatedIntegrationRequest.with_maximum_step(...)
 | Adapter | Numerical field | Structured result |
 |---|---|---|
 | `SingleFlowIntegratorBase` implementations | Single-valued, autonomous or explicit time with fixed parameters | Reach patches and endpoint map |
-| `MultiflowStepIntegratorAdapter` | Box multifunction; timed fields require a timed backend | Boxes |
+| `TaylorMultifunctionIntegrator` | Validated autonomous or timed multifunction | Taylor reach and endpoint maps |
 | `SelectedParametricMultifunctionIntegrator` | Multifunction with the chosen backend's structural capability | Reach patches and endpoint map |
 
-Construct the chosen backend and adapter explicitly. For structured inclusions,
+Construct the chosen integrator explicitly. For structured inclusions,
 configure exactly one reach approximation and one evolve approximation through
 `SelectedParametricMultifunctionIntegrator`; they are never ranked or replaced
 by an implicit fallback. `ZeroApproximation` and `ConstantApproximation` support
@@ -122,16 +122,14 @@ A continuation request takes the previous step and preserves its original state
 coordinates, fixed parameters and accumulated input coordinates. Its time layout
 continues the previous request; changing the field's argument layout is outside
 this continuation contract. `reach_sections(absolute_time)` returns validated
-state patches with the time coordinate removed. Use `has_reach_models()` and
-`has_evolve_model()` before accessing structured output. A box-only backend
-rejects a structured continuation instead of silently discarding correlations.
+state patches with the time coordinate removed. Native inclusion solvers return
+structured certificates; interval boxes are projections of the same result.
 Reach and evolve can use different input coordinates; their domains need not be
 identical. Declared fixed-parameter domains must match both maps.
 
 Single-valued function handles are stored by value in requests, including
 implicit conversions from effective functions. Polymorphic multifunction fields
-are borrowed from named C++ objects, which must outlive the requests. Adapters
-borrow their backends, which must outlive the adapters. Borrowing a temporary is
+are borrowed from named C++ objects, which must outlive the requests. Borrowing a temporary field is
 rejected at compilation. Python wrappers retain these dependencies automatically;
 returned boxes and patches are independent values.
 

@@ -1189,33 +1189,6 @@ PreconditionedFlowStep preconditioned_flow_step(
         strategy, StepSizeType(0u), &conditioning);
 }
 
-MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator) : _integrator(integrator) {}
-
-MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(
-    std::shared_ptr<const MultifunctionIntegratorInterface> owned)
-    : _owned(std::move(owned)), _integrator(*_owned) {}
-
-MultiflowStepIntegratorAdapter* MultiflowStepIntegratorAdapter::clone() const {
-    const auto* common = dynamic_cast<const IntegratorInterface*>(&_integrator);
-    if (!common) {
-        throw std::logic_error("Cannot clone an external multiflow backend without the common integrator contract");
-    }
-    const std::shared_ptr<const IntegratorInterface> cloned(common->clone());
-    auto owned = std::dynamic_pointer_cast<const MultifunctionIntegratorInterface>(cloned);
-    if (!owned) {
-        throw std::logic_error("Cloned solver does not implement the original multiflow capability");
-    }
-    return new MultiflowStepIntegratorAdapter(std::move(owned));
-}
-
-OutputStream& MultiflowStepIntegratorAdapter::_write(OutputStream& os) const {
-    os << "MultiflowStepIntegratorAdapter";
-    if (const auto* common = dynamic_cast<const IntegratorInterface*>(&_integrator)) {
-        os << "(" << *common << ")";
-    }
-    return os;
-}
-
 TaylorMultifunctionIntegrator* TaylorMultifunctionIntegrator::clone() const {
     return new TaylorMultifunctionIntegrator(*this);
 }
@@ -1304,44 +1277,6 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::step(const ValidatedIntegrati
     return validated_integration_step(composed, time_domain,
                                       request.initial_time(), time_index,
                                       explicit_time, request.constant_parameter_domain());
-}
-
-namespace {
-ValidatedIntegrationStep box_inclusion_step(const MultifunctionIntegratorInterface& integrator,
-                                           const ValidatedIntegrationRequest& request) {
-    if (request.step_size_is_maximum()) {
-        throw std::invalid_argument("This inclusion adapter requires an exact step and a state bound");
-    }
-    if (request.has_initial_mapping()) {
-        throw std::invalid_argument("Box-only integration cannot discard a structured endpoint map");
-    }
-    if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
-        const auto* solver = dynamic_cast<const TimedMultifunctionIntegratorInterface*>(&integrator);
-        if (solver == nullptr) {
-            throw std::invalid_argument("The configured inclusion integrator lacks timed-field capability");
-        }
-        return validated_integration_step(solver->flow_step(
-                                              *timed, request.initial(), request.initial_time(), request.time_step(),
-                                              request.constant_parameter_domain(), request.bounding_box()),
-                                          request.initial_time(), true, request.constant_parameter_domain());
-    }
-    const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
-    if (field == nullptr) {
-        throw std::invalid_argument("This inclusion integrator requires a validated box multifunction");
-    }
-    if (request.constant_parameter_domain().dimension() != 0u) {
-        throw std::invalid_argument("Autonomous box field cannot consume fixed equation parameters");
-    }
-    return validated_integration_step(integrator.flow_step(
-                                          *field, request.initial(), request.time_step(), request.bounding_box()),
-                                      request.initial_time(), request.has_explicit_time(),
-                                      request.constant_parameter_domain());
-}
-
-} // namespace
-
-ValidatedIntegrationStep MultiflowStepIntegratorAdapter::step(const ValidatedIntegrationRequest& request) const {
-    return box_inclusion_step(_integrator, request);
 }
 
 ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::step(const ValidatedIntegrationRequest& request) const {

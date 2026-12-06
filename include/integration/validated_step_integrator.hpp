@@ -259,7 +259,7 @@ PreconditionedFlowStep preconditioned_flow_step(
 //! the whole widened local initial box. The numerical field adapter checks
 //! its physical image against the original field domain. Reach and endpoint
 //! retain all old input coordinates and append their own fresh input axes.
-//! A box-only solver is rejected; it cannot fabricate a carried mapping.
+//! A result without structured maps is rejected; no carried map is fabricated.
 //! Input-approximation errors are part of the backend's inclusion certificate,
 //! not an ordinary equation local truncation tolerance.
 PreconditionedFlowStep preconditioned_flow_step(
@@ -303,25 +303,6 @@ PreconditionedFlowStep preconditioned_flow_step(
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
     TaylorSeriesPreconditioning strategy);
-
-/** @brief Explicitly select a box-only inclusion capability, even on a structured backend. */
-class MultiflowStepIntegratorAdapter : public IntegratorBase {
-    std::shared_ptr<const MultifunctionIntegratorInterface> _owned;
-    const MultifunctionIntegratorInterface& _integrator;
-    explicit MultiflowStepIntegratorAdapter(std::shared_ptr<const MultifunctionIntegratorInterface> owned);
-
-  public:
-    explicit MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator);
-
-    /** @brief The borrowed solver must outlive this adapter; temporaries are rejected. */
-    MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface&&) = delete;
-
-    //! \brief Own a cloned backend; reject external backends without the common clone contract.
-    MultiflowStepIntegratorAdapter* clone() const override;
-    OutputStream& _write(OutputStream& os) const override;
-
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
-};
 
 } // namespace Ariadne
 

@@ -114,3 +114,13 @@ result retains the incoming map and adds mean-velocity enclosure axes.
 The explicit MultiflowStepIntegratorAdapter remains a lossy compatibility
 projection, not the native solver's continuation path. Do not add a
 separate box-only affine continuation for this solver.
+
+## 2026-12-06 — No compatibility box-only solver contract
+
+Remove MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface,
+ValidatedMultiflowStep, MultiflowStepIntegratorAdapter and the associated
+lossy solver methods and result conversion. Both native multifunction
+integrators implement IntegratorInterface directly through IntegratorBase.
+Box field extensions remain valid numerical inputs; output maps remain
+structured. Interval projections of structured certificates are not an
+alternative solver interface. No alias or downstream compatibility shim.

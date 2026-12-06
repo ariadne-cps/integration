@@ -1827,3 +1827,22 @@ fields, both orientations, old axes, conditional extremes, stationarity
 and switching selections. No assistant build or dependency changes.
 This replaces the pending box-only preconditioning task; validate before
 migrating Graded optimizations.
+
+#### Remove the obsolete box-only integration contract
+
+The user explicitly rejected compatibility APIs. Remove the box-only
+adapter, both legacy solver interfaces, the box-only integration result
+and its conversion, their flow_step methods and Python bindings. Both
+native inclusion solvers now expose only the common structured step
+contract; a selected inclusion's bounding_step is solely a projection
+of its own structured certificate. Retain the box-extension FIELD
+interfaces: numerical field evaluation and solver output are distinct.
+Migrate tests to common requests, preserving analytic containment,
+invalid bounds, unsupported fields, switching input and continuation
+coverage. Test a method change from selected inclusion to Taylor without
+losing old axes rather than expecting rejection by a deleted adapter.
+Fix the reported macOS compile failure: check boundedness and emptiness
+on the exact box of certified velocity endpoints, not by mixing upper
+and lower validated logical predicates in a Boolean expression.
+No alias, compatibility layer, dependency pin change or assistant build.
+The preceding d9225bf was not validated; this commit requires fresh CI.

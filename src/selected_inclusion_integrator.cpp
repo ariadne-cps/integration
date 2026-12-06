@@ -12,7 +12,7 @@
 
 namespace Ariadne {
 
-ValidatedMultiflowStep SelectedInclusionStep::bounding_step() const {
+SelectedInclusionStep::Bounds SelectedInclusionStep::bounding_step() const {
     if (reach_models.empty()) {
         throw FlowBoundsException("The selected reach method did not return a reach model");
     }
@@ -20,7 +20,7 @@ ValidatedMultiflowStep SelectedInclusionStep::bounding_step() const {
     for (SizeType i = 1u; i != reach_models.size(); ++i) {
         reach_box = hull(reach_box, UpperBoxType(reach_models[i].range()));
     }
-    return ValidatedMultiflowStep{time_step, reach_box, UpperBoxType(evolve_model.range())};
+    return SelectedInclusionStep::Bounds{time_step, reach_box, UpperBoxType(evolve_model.range())};
 }
 
 SelectedInclusionIntegrator::SelectedInclusionIntegrator(const InclusionIntegratorFactory& factory,
@@ -334,13 +334,6 @@ SelectedInclusionStep SelectedParametricMultifunctionIntegrator::timed_structure
     return SelectedInclusionStep{
         time_step, std::move(reach_models),
         partial_evaluate(state_endpoint, n, initial_time)};
-}
-
-ValidatedMultiflowStep SelectedParametricMultifunctionIntegrator::flow_step(const ValidatedBoxMultifunctionInterface& field,
-                                                                            const ExactBoxType& initial,
-                                                                            const StepSizeType& time_step,
-                                                                            const UpperBoxType& state_bound) const {
-    return this->structured_step(field, initial, time_step, state_bound).bounding_step();
 }
 
 } // namespace Ariadne

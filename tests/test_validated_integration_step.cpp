@@ -29,6 +29,7 @@
 
 #include "function/symbolic_function.hpp"
 #include "integration/integration_step_adapters.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -255,7 +256,7 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
             late_only[0u].domain(), product(BoxDomainType(initial), new_parameters));
     }
 
-    Void test_set_valued_box_step_without_forced_structure() {
+    Void test_set_valued_taylor_step_retains_structure() {
         const auto u = EffectiveFormula::coordinate(1u);
         const EffectiveVectorMultivariateFunction f =
             EffectiveVectorMultivariateFormulaFunction(
@@ -274,9 +275,8 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
             {-1.0_x, 1.0_x}
         });
         const StepSizeType h(0.03125_x);
-        FirstOrderMultifunctionIntegrator solver;
-        const auto native = solver.flow_step(field, initial, h, bound);
-        const auto step = validated_integration_step(native);
+        TaylorMultifunctionIntegrator solver;
+        const auto step = solver.step(ValidatedIntegrationRequest(field, initial, h, bound));
 
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
         ARIADNE_TESTING_PROVE(definitely(subset(
@@ -289,9 +289,9 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                 {-0.03125_x, 0.15625_x}
         }),
             cast_exact_box(step.evolve()))));
-        ARIADNE_TESTING_PROVE(not step.has_reach_models());
-        ARIADNE_TESTING_PROVE(not step.has_evolve_model());
-        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, step.evolve_model());
+        ARIADNE_TESTING_PROVE(step.has_reach_models());
+        ARIADNE_TESTING_PROVE(step.has_evolve_model());
+        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), 2u);
         ARIADNE_TESTING_PROVE(not step.has_representation());
     }
 
@@ -422,7 +422,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_single_valued_flow_preserves_patch);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_piecewise_reach_sections_cover_every_time);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_overlapping_reach_patches_keep_independent_parameter_domains);
-    ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_set_valued_box_step_without_forced_structure);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_set_valued_taylor_step_retains_structure);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_structured_inclusion_retains_parameter_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_fixed_parameter_metadata_matches_structured_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_reject_inconsistent_basic_result);

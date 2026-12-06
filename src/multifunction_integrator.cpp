@@ -333,19 +333,19 @@ UpperBoxType ValidatedTimedInputFieldBoxAdapterDP::evaluate(const UpperBoxType& 
 
 namespace {
 
-// Shared numerical proof for the Taylor step and explicit box projection.
-ValidatedMultiflowStep certify_first_order_inclusion(
+// Numerical continuation proof for the entire local initial enclosure.
+void certify_first_order_inclusion(
     const ExactBoxType& initial, const StepSizeType& h,
     const UpperBoxType& bound, const UpperBoxType& values) {
-    if (values.dimension() != initial.dimension() || !values.is_bounded() || values.is_empty()) {
+    const auto exact_values = cast_exact_box(values);
+    if (values.dimension() != initial.dimension() || !exact_values.is_bounded() || exact_values.is_empty()) {
         throw std::invalid_argument("Invalid first-order inclusion velocity enclosure");
     }
-    const UpperIntervalType duration(0u, h), final_duration(h);
-    UpperBoxType reach(initial.dimension()), evolve(initial.dimension());
+    const UpperIntervalType duration(0u, h);
+    UpperBoxType reach(initial.dimension());
     for (SizeType i = 0u; i != initial.dimension(); ++i) {
         const UpperIntervalType x(initial[i]);
         reach[i] = x + duration*values[i];
-        evolve[i] = x + final_duration*values[i];
     }
     if (!definitely(inside(reach, cast_exact_box(bound)))) {
         std::ostringstream message;
@@ -353,7 +353,6 @@ ValidatedMultiflowStep certify_first_order_inclusion(
                 << " bound=" << bound << " field_values=" << values << " step=" << h;
         throw FlowBoundsException(message.str());
     }
-    return ValidatedMultiflowStep{h, reach, evolve};
 }
 
 UpperBoxType first_order_velocities(const ValidatedBoxMultifunctionInterface& field,
@@ -442,23 +441,6 @@ ValidatedIntegrationStep first_order_inclusion_maps(
 
 } // namespace
 
-ValidatedMultiflowStep TaylorMultifunctionIntegrator::flow_step(
-    const ValidatedBoxMultifunctionInterface& field,
-    const ExactBoxType& initial, const StepSizeType& time_step,
-    const UpperBoxType& state_bound) const {
-    return certify_first_order_inclusion(initial, time_step, state_bound,
-        first_order_velocities(field, initial, time_step, state_bound));
-}
-
-ValidatedMultiflowStep TaylorMultifunctionIntegrator::flow_step(
-    const ValidatedTimedBoxMultifunctionInterface& field,
-    const ExactBoxType& initial, const StepSizeType& initial_time,
-    const StepSizeType& time_step, const ExactBoxType& parameters,
-    const UpperBoxType& state_bound) const {
-    return certify_first_order_inclusion(initial, time_step, state_bound,
-        first_order_velocities(field, initial, initial_time, time_step, parameters, state_bound));
-}
-
 ValidatedIntegrationStep TaylorMultifunctionIntegrator::step(
     const ValidatedIntegrationRequest& request) const {
     if (request.step_size_is_maximum() || !request.has_bounding_box()) {
@@ -484,7 +466,7 @@ ValidatedIntegrationStep TaylorMultifunctionIntegrator::step(
     } else {
         throw std::invalid_argument("Taylor integration requires a validated multifunction");
     }
-    static_cast<void>(certify_first_order_inclusion(current, request.time_step(), bound, velocities));
+    certify_first_order_inclusion(current, request.time_step(), bound, velocities);
     return first_order_inclusion_maps(factory, initial, velocities, request);
 }
 

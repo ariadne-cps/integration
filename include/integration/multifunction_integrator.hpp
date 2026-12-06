@@ -127,28 +127,6 @@ class ValidatedIntervalTaylorBoxMultifunctionDP : public ValidatedBoxMultifuncti
     InclusionIntegratorFieldData inclusion_integrator_field() const override;
 };
 
-/** @brief Rigorous reach-tube and endpoint box enclosures for a single step.
- *  Both components are certified by the integrator on successful return.
- *  The reach box contains all intermediate states, including the endpoints.
- */
-struct ValidatedMultiflowStep {
-    StepSizeType time_step;
-    UpperBoxType reach;
-    UpperBoxType evolve;
-};
-
-/** @brief Contract for validated integration of autonomous differential inclusions.
- *  This specialized capability exposes the native box-only certificate.
- */
-class MultifunctionIntegratorInterface {
-  public:
-    virtual ~MultifunctionIntegratorInterface() = default;
-    virtual ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,
-                                             const ExactBoxType& initial,
-                                             const StepSizeType& time_step,
-                                             const UpperBoxType& state_bound) const = 0;
-};
-
 /** @brief Certified box extension for a time-dependent set-valued field.
  *
  *  The numerical field has state x, absolute time t and trajectory-constant
@@ -264,23 +242,6 @@ class ValidatedTimedInputFieldBoxAdapterDP : public ValidatedTimedBoxMultifuncti
                           const UpperBoxType& parameters) const override;
 };
 
-/** @brief Optional numerical solver capability for nonautonomous inclusions.
- *
- *  Integrators that only accept autonomous fields do not expose this method.
- *  The interface keeps each algorithm's applicability explicit.
- */
-class TimedMultifunctionIntegratorInterface {
-  public:
-    virtual ~TimedMultifunctionIntegratorInterface() = default;
-    virtual ValidatedMultiflowStep flow_step(
-        const ValidatedTimedBoxMultifunctionInterface& field,
-        const ExactBoxType& initial,
-        const StepSizeType& initial_time,
-        const StepSizeType& time_step,
-        const ExactBoxType& parameters,
-        const UpperBoxType& state_bound) const = 0;
-};
-
 /** @brief First-order validated enclosure for x'(t) in F(x(t)).
  *
  *  Given B with X0 + [0,h] F(B) strictly inside B, continuity/continuation
@@ -289,36 +250,14 @@ class TimedMultifunctionIntegratorInterface {
  *  with v in the certified box of mean velocities. This is a first-order
  *  temporal enclosure, not a frozen input trajectory. Retain the original
  *  parameterisation and append fresh velocity coordinates as needed.
- *  The explicitly selected legacy flow_step returns their box projection.
  *  No enclosure is returned when the strict continuation test fails.
  */
-class TaylorMultifunctionIntegrator : public IntegratorBase,
-                                          public MultifunctionIntegratorInterface,
-                                          public TimedMultifunctionIntegratorInterface {
+class TaylorMultifunctionIntegrator : public IntegratorBase {
   public:
     //! \brief Common validated Taylor reach and independent endpoint maps.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     TaylorMultifunctionIntegrator* clone() const override;
     OutputStream& _write(OutputStream& os) const override;
-
-    virtual ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,
-                                             const ExactBoxType& initial,
-                                             const StepSizeType& time_step,
-                                             const UpperBoxType& state_bound) const override;
-
-    /** @brief Validate an entire absolute-time step of x'(t) in F(x,t,p).
-     *
-     *  Evaluating over [t0,t0+h] and the entire fixed-parameter domain
-     *  deliberately yields an outer enclosure. The strict tube-in-bound
-     *  check gives a continuation certificate; it does not freeze u(t).
-     */
-    ValidatedMultiflowStep flow_step(
-        const ValidatedTimedBoxMultifunctionInterface& field,
-        const ExactBoxType& initial,
-        const StepSizeType& initial_time,
-        const StepSizeType& time_step,
-        const ExactBoxType& parameters,
-        const UpperBoxType& state_bound) const override;
 };
 
 } // namespace Ariadne
