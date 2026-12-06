@@ -204,6 +204,43 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
     }
 
+    //! \brief Select a direction even for a nonsingular field and retain
+    //! a precise projected coordinate when the integral bound is coarse.
+    void test_directional_general_field() {
+        Matrix<X> jacobian(2u, 2u, X(0u, dp));
+        jacobian[0u][0u] = X(2u, dp);
+        jacobian[1u][1u] = X(1u, dp);
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::choose_near_null_direction(jacobian).has_value());
+        const auto row = IntegrationDetail::choose_chart_direction(jacobian);
+        ARIADNE_TESTING_PROVE(row.has_value());
+        if (!row.has_value()) { return; }
+        const IntegrationDetail::DirectionalFlowChart chart(row.value());
+        const ExactBoxType domain{{-1,1},{-1,1}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const StepSizeType duration(0.125_x);
+        const auto initial = P::identity(domain, sweeper);
+        const auto reach = embed(initial, IntervalDomainType(StepSizeType(0u), duration));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
+        const ValidatedIntegrationStep local(duration, UpperBoxType(reach.range()),
+            UpperBoxType(initial.range()), {}, reaches,
+            ValidatedVectorMultivariateFunctionPatch(initial), StepSizeType(0u), 2u);
+        // Zero field with an intentionally loose but valid signed integral.
+        const FloatDP radius(0.125_x, dp);
+        const X coarse(-radius, radius);
+        const IntegrationDetail::DirectionalFlowCertificate certificate{
+            {radius}, radius, radius, radius, {coarse}, coarse};
+        const auto prior = chart.encode(initial);
+        const auto forced = IntegrationDetail::compose_directional_chart_step(
+            chart, prior, local, certificate);
+        const auto guarded = IntegrationDetail::compose_directional_chart_step(
+            chart, prior, local, certificate, true);
+        ARIADNE_TESTING_PROVE(forced.endpoint_integral_used);
+        ARIADNE_TESTING_PROVE(!guarded.endpoint_integral_used);
+        ARIADNE_TESTING_PROVE(guarded.endpoint.model(chart.pivot()).error().raw() <
+            forced.endpoint.model(chart.pivot()).error().raw());
+    }
+
     //! \brief Check rectangular interval matrix action, cancellation and uniform errors.
     void test_reference_matrix_product() {
         using M = ValidatedTaylorModelDP;
@@ -1282,6 +1319,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_candidate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_flow_certificate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_general_field);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);

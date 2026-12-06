@@ -41,6 +41,7 @@
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/flow_composition_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
+#include "../src/directional_flow_chart.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -203,10 +204,26 @@ std::string numerical_status(Operation operation) {
     }
 }
 
+//! \brief Fixed-chart continuation with optional integral selection.
+struct DirectionalState {
+    P coordinates;
+    std::optional<IntegrationDetail::DirectionalFlowChart> chart;
+    bool guarded;
+    SizeType integral_steps = 0u;
+
+    explicit DirectionalState(P initial, bool guard)
+        : coordinates(std::move(initial)), chart(), guarded(guard) {}
+    auto domain() const { return coordinates.domain(); }
+    SizeType result_size() const { return coordinates.result_size(); }
+    P physical() const { return chart.has_value() ? chart->physical(coordinates) : coordinates; }
+};
+
 template<class State>
 ExactBoxType carried_domain(const State& state) {
     if constexpr (std::is_same_v<State,P>) {
         return cast_exact_box(UpperBoxType(state.range()));
+    } else if constexpr (std::is_same_v<State,DirectionalState>) {
+        return cast_exact_box(UpperBoxType(state.physical().range()));
     } else {
         return symbolic_flow_domain(state);
     }
@@ -261,6 +278,8 @@ template<class State>
 FloatDP endpoint_error(const State& state) {
     if constexpr (std::is_same_v<State,P>) {
         return state.error().raw();
+    } else if constexpr (std::is_same_v<State,DirectionalState>) {
+        return state.physical().error().raw();
     } else {
         return state.materialize().error().raw();
     }
@@ -279,7 +298,7 @@ void verify_state(const State& state, const ExactBoxType& original) {
             throw std::runtime_error("CVDP returned nonfinite endpoint values");
         }
     }
-    if constexpr (!std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State,SymbolicTaylorState>) {
         if (state.symbolic_remainder().number_of_generators() >
             state.remainder_policy().max_generators) {
             throw std::runtime_error("CVDP symbolic generator budget exceeded");
@@ -389,7 +408,33 @@ Result run_trajectory(const IntegratorInterface& solver,
         std::string compose_status;
         result.compose_ns += Bench::measure_ns([&] {
             compose_status = numerical_status([&] {
-                trajectory_compose(current,local.value());
+                if constexpr (std::is_same_v<State,DirectionalState>) {
+                    auto chart = current.chart;
+                    if (!chart.has_value()) {
+                        const auto linear = exponential_linear_part(field,
+                            cast_exact_box(local.value().reach()));
+                        const auto row = IntegrationDetail::choose_chart_direction(linear);
+                        if (!row.has_value()) {
+                            throw FlowTimeStepException("No CVDP directional chart candidate");
+                        }
+                        chart.emplace(row.value());
+                    }
+                    const auto certificate = IntegrationDetail::certify_directional_flow_error(
+                        field, local.value(), chart->direction());
+                    if (!certificate.has_value()) {
+                        throw FlowTimeStepException("CVDP directional certificate unavailable");
+                    }
+                    const auto previous = current.chart.has_value()
+                        ? current.coordinates : chart->encode(current.coordinates);
+                    const auto composed = IntegrationDetail::compose_directional_chart_step(
+                        chart.value(), previous, local.value(), certificate.value(), current.guarded);
+                    Bench::keep_alive(composed.reaches);
+                    current.coordinates = composed.endpoint;
+                    current.chart = std::move(chart);
+                    if (composed.endpoint_integral_used) { ++current.integral_steps; }
+                } else {
+                    trajectory_compose(current,local.value());
+                }
                 Bench::keep_alive(current);
             });
         });
@@ -508,6 +553,18 @@ void measure(const IntegratorInterface& solver,
                     }
                 }
             }
+            if constexpr (std::is_same_v<State,DirectionalState>) {
+                if (current.chart.has_value()) {
+                    std::cerr << label << " direction=";
+                    const auto& row = current.chart->direction();
+                    for (SizeType j = 0u; j != row.column_size(); ++j) {
+                        if (j != 0u) { std::cerr << ','; }
+                        std::cerr << scientific(row[0u][j].lower_raw().get_d());
+                    }
+                    std::cerr << " endpoint_integral_steps=" << current.integral_steps
+                              << "/" << measured.steps << std::endl;
+                }
+            }
             if (options.progress != 0u) {
                 std::cerr << label << " completed steps=" << measured.steps
                           << " T=" << measured.elapsed.get_d()
@@ -529,7 +586,7 @@ void measure(const IntegratorInterface& solver,
     }
     const auto remainder = endpoint_error(current);
     std::string generators = "-";
-    if constexpr (!std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State,SymbolicTaylorState>) {
         generators = std::to_string(current.symbolic_remainder().number_of_generators());
     }
     const auto mean_step = measured.steps == 0u ? 0.0 :
@@ -552,14 +609,23 @@ void compare(const IntegratorInterface& solver,
         Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
         Bench::Table& composition_report, Bench::Table& shape_report) {
     const auto initial = initial_state();
-    if (options.policy != "symbolic") {
+    if (options.policy == "interval" || options.policy == "all" ||
+        options.policy == "interval-directional") {
         measure(solver,field,method,"interval",initial,options,runner,timings,quality,profile_report,composition_report,shape_report);
     }
-    if (options.policy != "interval") {
+    if (options.policy == "symbolic" || options.policy == "all" ||
+        options.policy == "interval-directional") {
         const auto symbolic = make_taylor_function_with_remainder(initial,
             SymbolicRemainderPolicy(options.generator_budget));
         measure(solver,field,method,"symbolic/"+std::to_string(options.generator_budget),
             symbolic,options,runner,timings,quality,profile_report,composition_report,shape_report);
+    }
+    if (options.policy == "directional" || options.policy == "interval-directional" ||
+        options.policy == "directional-integral") {
+        const bool guarded = options.policy != "directional-integral";
+        measure(solver,field,method,guarded ? "directional" : "directional-integral",
+            DirectionalState(initial,guarded),options,runner,timings,quality,profile_report,
+            composition_report,shape_report);
     }
 }
 
@@ -580,10 +646,12 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.integrator = selected; };
                 }),
-            make_valued_argument_parser("","policy","interval, symbolic or all",
+            make_valued_argument_parser("","policy","interval, symbolic, all, directional, interval-directional or directional-integral",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "interval" && selected != "symbolic") {
+                    if (selected != "all" && selected != "interval" && selected != "symbolic" &&
+                        selected != "directional" && selected != "interval-directional" &&
+                        selected != "directional-integral") {
                         throw std::invalid_argument("Unknown CVDP remainder policy");
                     }
                     return [&options,selected] { options.policy = selected; };

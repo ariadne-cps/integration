@@ -38,6 +38,54 @@
 
 namespace Ariadne::IntegrationDetail {
 
+//! \brief Experimental direction for a general, possibly nonsingular field.
+//! \details Prefer the existing near-null selector. Otherwise compare
+//! every two-coordinate sum and difference by the L1 norm of l*J,
+//! with global scaling to avoid overflow. This deliberately inexpensive
+//! heuristic is NOT a certificate or a claim of conservation. Unit
+//! dyadic weights give an exact invertible chart. No model-specific row.
+//! A full-rank field can have no useful direction; measure that explicitly.
+inline std::optional<Matrix<FloatDPBounds>> choose_chart_direction(
+    const Matrix<FloatDPBounds>& linear) {
+    using X = FloatDPBounds;
+    const auto near_null = choose_near_null_direction(linear);
+    if (near_null.has_value()) { return near_null; }
+    const SizeType n = linear.row_size();
+    if (n < 2u || linear.column_size() != n) { return std::nullopt; }
+    double scale = 0.0;
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            const X entry = linear[i][j];
+            if (!finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
+                return std::nullopt;
+            }
+            scale = std::max(scale, std::abs(entry.lower_raw().get_d()));
+        }
+    }
+    if (!(scale > 0.0)) { return std::nullopt; }
+    double best = std::numeric_limits<double>::infinity();
+    std::optional<Matrix<X>> result;
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = i+1u; j != n; ++j) {
+            for (const int sign: {-1, 1}) {
+                double score = 0.0;
+                for (SizeType k = 0u; k != n; ++k) {
+                    score += std::abs(linear[i][k].lower_raw().get_d()/scale +
+                                      sign*linear[j][k].lower_raw().get_d()/scale);
+                }
+                if (score < best) {
+                    best = score;
+                    Matrix<X> candidate(1u, n, X(0u, dp));
+                    candidate[0u][i] = X(1u, dp);
+                    candidate[0u][j] = X(sign, dp);
+                    result = std::move(candidate);
+                }
+            }
+        }
+    }
+    return result;
+}
+
 //! \brief Fixed exact linear chart replacing one state coordinate by l*x.
 //! \details Require a unit pivot in the point row. The inverse is the
 //! identity except for that row, which has negative off-pivot weights and
@@ -113,6 +161,7 @@ class DirectionalFlowChart {
 struct DirectionalChartStep {
     std::vector<DirectionalFlowChart::P> reaches;
     DirectionalFlowChart::P endpoint;
+    bool endpoint_integral_used = true;
 };
 
 //! \brief Replace a single output model by the old directional map plus a certified integral.
@@ -153,7 +202,8 @@ inline DirectionalChartStep compose_directional_chart_step(
     const DirectionalFlowChart& chart,
     const DirectionalFlowChart::P& previous,
     const ValidatedIntegrationStep& local,
-    const DirectionalFlowCertificate& certificate) {
+    const DirectionalFlowCertificate& certificate,
+    bool prefer_smaller_error = false) {
     using P = DirectionalFlowChart::P;
     const auto physical = chart.physical(previous);
     const auto composed = compose_validated_flow_step(local,
@@ -170,19 +220,40 @@ inline DirectionalChartStep compose_directional_chart_step(
         }
         return *result;
     };
+    // A nonconservative field can have a large, parameter-dependent
+    // increment. Replacing the projected ordinary map by a uniform
+    // integral then destroys dependence on the original arguments.
+    // In the guarded experiment compare two independently certified
+    // coordinate models and retain the one with smaller native error.
+    // This is a selection heuristic, not a proof of smaller range.
+    const auto update = [&](const P& ordinary, const P& prior,
+                            const FloatDPBounds& increment, bool& used_integral) {
+        auto updated = directional_chart_update(ordinary, prior, chart.pivot(), increment);
+        used_integral = true;
+        if (prefer_smaller_error) {
+            const auto projected = coefficient_matrix_product(chart.direction(), ordinary);
+            if (projected.model(0u).error().raw() < updated.model(chart.pivot()).error().raw()) {
+                updated.model(chart.pivot()) = projected.model(0u);
+                used_integral = false;
+            }
+        }
+        return updated;
+    };
     std::vector<P> reaches;
     reaches.reserve(composed.reach_models().size());
     SizeType index = 0u;
     for (const auto& model: composed.reach_models()) {
         const auto domain = model.domain();
         const auto lifted = embed(previous, domain[previous.argument_size()]);
-        reaches.push_back(directional_chart_update(native(model), lifted,
-            chart.pivot(), certificate.tube_increments[index]));
+        bool used_integral = false;
+        reaches.push_back(update(native(model), lifted, certificate.tube_increments[index],
+            used_integral));
         ++index;
     }
-    auto endpoint = directional_chart_update(native(composed.evolve_model()),
-        previous, chart.pivot(), certificate.endpoint_increment);
-    return {std::move(reaches), std::move(endpoint)};
+    bool endpoint_integral_used = false;
+    auto endpoint = update(native(composed.evolve_model()), previous,
+        certificate.endpoint_increment, endpoint_integral_used);
+    return {std::move(reaches), std::move(endpoint), endpoint_integral_used};
 }
 
 } // namespace Ariadne::IntegrationDetail

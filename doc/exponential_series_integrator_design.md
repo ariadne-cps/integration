@@ -1383,3 +1383,59 @@ representation supports its nonconservative dynamics; do not
 force a conservation row into the solver. No Evolution or ARCH
 dependency update before standalone numerical evidence and a
 representation design that meets the above contract.
+
+
+### Fixed-chart results and general-field experiment (2026-12-06)
+
+User-reported 456ff09 controlled three-sample comparison:
+ROBE25 instance 3, 1e-10, cap 1/32, graded 3/5, compression,
+history growth 4, diagnostics 1. Both policies verified with
+zero extra retries. Timings are local+compose, not process wall time.
+
+| T | Policy | Steps | Patches | Local s | Compose s | Combined s | Max physical width | Mass width |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1/8 | interval | 86 | 190 | .506863459 | .012165361 | .519028821 | 3.3153421397e-9 | 3.5554011957e-9 |
+| 1/8 | directional | 87 | 201 | .498621703 | .025127274 | .523748977 | 3.5821068334e-9 | 2.5535129566e-15 |
+| 1 | interval | 204 | 997 | 2.366657312 | .061320289 | 2.427977602 | 1.1855148419e-8 | 1.5456162905e-8 |
+| 1 | directional | 216 | 1050 | 2.487229586 | .126016442 | 2.613246028 | 1.5816597365e-8 | 3.1086244690e-15 |
+
+Actual carried mass improves by about 1.39 million and 4.97
+million, with time costs +0.91% and +7.63%. Max physical width
+increases by 8.05% and 33.42%; no all-direction accuracy
+improvement established. The three rounds agree numerically.
+No new invariant was supplied to the solver.
+
+CVDP has a substantial uncertain initial box and need not
+have a near-null direction. The uniform signed integral can
+destroy parameter dependence even though it remains sound.
+Add a standalone experiment: keep the original near-null
+heuristic if it succeeds, otherwise select among every pairwise
+sum and difference of state coordinates by minimum globally
+scaled L1 norm of l*J. This is deliberately a limited heuristic,
+not an optimal direction or a conservation assumption.
+The guarded chart chooses independently for every reach slab
+and endpoint between the uniform-integral model and the direct
+projection of the composed ordinary model, by smaller native
+Taylor error. Report the chosen row and number of endpoint
+integral updates. This is not a guarantee of narrower physical
+ranges. An explicit directional-integral policy forces the
+original ROBE25 procedure for a short stress test. The
+interval-directional comparison includes ordinary interval,
+symbolic (same configured budget) and guarded fixed chart.
+Existing all still means interval+symbolic. The local solver
+and ROBE25 benchmark remain unchanged. The chart may retain
+no new certified directional information on CVDP if the
+projected map always wins; such a result motivates a more
+general correlated representation, not a special CVDP row.
+
+The QR preconditioning already in the graded Taylor-series
+integrator chooses directions from the linear coefficients of
+the current parameterized state/local transition and carries
+a two-layer map. The directional certificate uses dynamics
+rather than the shape alone. Investigate shared correlated
+function algebra with optional QR on the complement of
+certified directions; distinguish geometric preconditioning,
+local directional proof, and remainder representation. All
+validated solvers with suitable structured flow maps can
+support the continuation in principle; current prototype is
+autonomous native DP, not a general implementation yet.
