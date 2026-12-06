@@ -1951,3 +1951,11 @@ polynomial in the common ValidatedVectorMultivariateFunctionPatch type
 before subtraction, as already done in the specialized path. The
 validated arithmetic and numerical certificate are unchanged. No test,
 configuration or dependency changes; no assistant build/test.
+
+#### Avoid shadowing the translation-unit zero constant
+
+80c2789 failed the Windows build with MSVC C4459 under /WX: the local
+FloatDP zero in certify_graded_gronwall_candidate shadows Ariadne::zero
+at translation-unit scope. Rename only that local constant and its
+uses to zero_bound. No change to numerical arithmetic, tests or
+dependencies; no assistant build/test. CI validation pending.

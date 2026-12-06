@@ -1308,12 +1308,12 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const Vector<ValidatedDifferential> jacobian = f.differential(bound_values, 1u);
     const StepSizeType h = StepSizeType(time.upper_bound())-StepSizeType(time.lower_bound());
     const FloatDP H = FloatDPBounds(h, dp).upper_raw();
-    const FloatDP zero(0u, dp);
-    if (!(H > zero) || !is_finite(H)) {
+    const FloatDP zero_bound(0u, dp);
+    if (!(H > zero_bound) || !is_finite(H)) {
         return std::nullopt;
     }
-    Vector<FloatDP> q(n, zero), rows(n, zero);
-    FloatDP Q = zero, L = zero;
+    Vector<FloatDP> q(n, zero_bound), rows(n, zero_bound);
+    FloatDP Q = zero_bound, L = zero_bound;
     for (SizeType i = 0u; i != n; ++i) {
         const ValidatedTaylorModelDP residual =
             derivative(candidate.get(i), n).model()-field_models[i];
