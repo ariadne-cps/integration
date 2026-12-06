@@ -104,7 +104,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
 
     //! \brief Common preconditioning without invoking a graded solver.
     Void test_solver_independent_preconditioning() {
-        const auto factory = make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp));
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
         const ExactBoxType domain{{-1, 1}, {-1, 1}};
         const auto id = factory.create_identity(domain);
         auto state = factory.create_zeros(2u, domain);

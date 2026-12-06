@@ -1521,3 +1521,14 @@ or dependency pins in this extraction. Function branch
 c267b77 has new correlated primitives, pending validation
 before pinning it or propagating all consumers. No builds
 or test runs performed by the assistant.
+
+#### Factory ownership in the standalone regression
+
+Ubuntu compilation of 7855b3c reports three errors in the new
+solver-independent test: make_taylor_function_patch_factory returns
+an owning raw interface pointer, not a FunctionPatchFactory wrapper.
+Construct the ValidatedFunctionPatchFactory explicitly using its
+existing pointer-taking constructor, as in IntegratorBase. The
+wrapper owns the factory and provides create_identity/create_zeros
+and the argument type required by precondition_taylor_state.
+No numerical or coverage changes. Compilation not yet reverified.
