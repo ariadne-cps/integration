@@ -1162,3 +1162,40 @@ CVDP at unchanged controlled standalone settings, with profile
 off for timings and on for mechanism counts, then only after
 successful tests propagate the experimental branch through
 Evolution, Reasoning, Ariadne and ARCH. No main-branch change.
+
+
+### Redundant comparison coordinates: final intra-step experiment
+
+The fixed square chart experiment gave 86 steps/190 patches at T=1/8
+and 204/997 at T=1 on ROBE25 instance 3, identical mass and physical
+widths to the vector proof. At T=1/8 the profiler recorded 156/159
+successful directional slab comparisons, 24 complete candidate proofs,
+and zero improved physical maps. The comparison itself cost 9.477 ms
+excluding projected defect evaluation. CVDP at T=1/2,1,2 had respectively
+95,135,195 accepted single-slab steps; no directional activation. These
+are reported runs, not a paired timing comparison with main.
+
+Replace the square chart by redundant coordinates (e,q), q=l*e, while
+preserving all physical rows. For each physical equation keep the
+ordinary signed mean-value Jacobian row or eliminate one off-diagonal
+term J_ij*e_j using q. For l_j nonzero the exact identity is
+e_i' = sum_{k!=j}(J_ik-J_ij*l_k/l_j)*e_k + (J_ij/l_j)*q + r_i.
+Interval arithmetic bounds every remaining coefficient. The eliminated
+coefficient is exactly zero by the algebraic identity. Use the signed
+diagonal upper bound and absolute off-diagonal bounds. The row with the
+lowest weighted rate is selected using the ordinary slab tube when
+available, otherwise the physical trial radius; a q scale is predicted
+from incoming q and the projected derivative. These weights are purely
+heuristic, not used as certified bounds. The q row uses l*J and the
+coefficient-projected l*r defect. Solve one (n+1)-dimensional positive
+comparison, retaining all endpoint radii and strictly checking the
+first n tube components against the original physical trial radius.
+This needs no inverse transformation. Keep the old scalar and physical
+vector proofs unchanged and minimize independently certified physical
+radii. Failure disables the redundant alternative for the candidate.
+The existing activation and profile stages are unchanged. The test
+covers conservative two-slab stiff transfer, nonzero q drift carried
+across a boundary, and physical trial rejection. A benefit on ROBE25
+is not guaranteed; interval Jacobian correlations and reference errors
+remain limiting factors. No propagation downstream until the measured
+benefit warrants it.

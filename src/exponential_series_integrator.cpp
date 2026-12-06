@@ -425,17 +425,15 @@ std::optional<CertifiedCandidate> certify_reference(
     std::vector<ComparisonSlabRadii> comparison_radii;
     comparison_radii.reserve(reference.reach_models().size());
     CorrectionVector incoming(linear.row_size(), zero);
-    // Keep a single chart for all slabs of the exact forced reference.
+    // Keep the physical correction and one redundant directional
+    // coordinate throughout all slabs of this exact forced reference.
     // The branch experiment applies only to multi-slab autonomous flows.
-    std::optional<IntegrationDetail::DirectionalCorrectionChart> chart;
+    std::optional<Matrix<X>> direction;
     if (!coordinates.timed && linear.row_size() > 1u && reference.reach_models().size() > 1u) {
-        const auto row = IntegrationDetail::choose_near_null_direction(linear);
-        if (row.has_value()) {
-            chart = IntegrationDetail::directional_correction_chart(row.value());
-        }
+        direction = IntegrationDetail::choose_near_null_direction(linear);
     }
-    bool directional_available = chart.has_value();
-    CorrectionVector directional_incoming(linear.row_size(), zero);
+    bool directional_available = direction.has_value();
+    CorrectionVector directional_incoming(linear.row_size()+1u, zero);
     std::vector<ComparisonSlabRadii> directional_radii;
     if (directional_available) {
         directional_radii.reserve(reference.reach_models().size());
@@ -466,8 +464,8 @@ std::optional<CertifiedCandidate> certify_reference(
             return std::nullopt;
         }
         CorrectionVector component_defect;
-        CorrectionVector directional_defect;
-        if (comparison_available) {
+        FloatDP directional_defect(zero);
+        if (comparison_available || directional_available) {
             component_defect.reserve(native.result_size());
         }
         const X local_defect = [&]() {
@@ -503,24 +501,19 @@ std::optional<CertifiedCandidate> certify_reference(
             const auto defect_patch = (field_patch - linear_patch) - forcing_patch;
             const auto values = defect_patch.range();
             if (directional_available) {
-                // Apply the signed chart in coefficient space BEFORE range
-                // evaluation. The reference representation error is charged
-                // using T*(Df-L), not |T|*|Df-L|.
-                const auto& transform = chart->forward;
-                const auto projected = IntegrationDetail::coefficient_matrix_product(transform, defect_patch);
-                const auto projected_values = projected.range();
-                const Matrix<X> signed_residual = transform*(jacobian->state-linear);
-                directional_defect.reserve(native.result_size());
-                for (SizeType i = 0u; i != native.result_size(); ++i) {
-                    X bound = abs(cast_singleton(projected_values[i]));
-                    for (SizeType j = 0u; j != native.result_size(); ++j) {
-                        bound += abs(signed_residual[i][j])*X(native.model(j).error().raw());
-                    }
-                    if (!finite_interval(bound)) {
-                        directional_available = false;
-                        break;
-                    }
-                    directional_defect.push_back(bound.upper_raw());
+                // Project the signed defect in coefficient space BEFORE
+                // taking its range. Charge the native reference error
+                // using l*(Df-L), not |l|*|Df-L|.
+                const auto projected = IntegrationDetail::coefficient_matrix_product(direction.value(), defect_patch);
+                const Matrix<X> signed_residual = direction.value()*(jacobian->state-linear);
+                X bound = abs(cast_singleton(projected.range()[0u]));
+                for (SizeType j = 0u; j != native.result_size(); ++j) {
+                    bound += abs(signed_residual[0u][j])*X(native.model(j).error().raw());
+                }
+                if (!finite_interval(bound)) {
+                    directional_available = false;
+                } else {
+                    directional_defect = bound.upper_raw();
                 }
             }
             FloatDP polynomial_defect(zero);
@@ -533,13 +526,14 @@ std::optional<CertifiedCandidate> certify_reference(
                 if (magnitude > polynomial_defect) {
                     polynomial_defect = magnitude;
                 }
-                if (comparison_available) {
+                if (comparison_available || directional_available) {
                     X bound(magnitude);
                     for (SizeType j = 0u; j != native.result_size(); ++j) {
                         bound += jacobian->residual_abs[i][j] * X(native.model(j).error().raw());
                     }
                     if (!finite_interval(bound)) {
                         comparison_available = false;
+                        directional_available = false;
                     } else {
                         component_defect.push_back(bound.upper_raw());
                     }
@@ -589,11 +583,10 @@ std::optional<CertifiedCandidate> certify_reference(
         }
         if (directional_available) {
             ExponentialProfileTimer timing(ExponentialProfileStage::DirectionalSlabUncertified);
-            const auto matrix = IntegrationDetail::directional_comparison_matrix(chart.value(), jacobian->state);
-            const auto radii = matrix.has_value()
-                ? IntegrationDetail::certify_directional_comparison_slab(chart.value(), matrix.value(),
-                    directional_incoming, directional_defect, length, trial_radius)
-                : std::nullopt;
+            const auto* predictor = comparison_available ? &comparison_radii.back().tube : nullptr;
+            const auto radii = IntegrationDetail::certify_redundant_comparison_slab(
+                direction.value(), jacobian->state, directional_incoming, component_defect,
+                directional_defect, length, trial_radius, predictor);
             if (radii.has_value()) {
                 directional_incoming = radii->directional.endpoint;
                 directional_radii.push_back(radii->physical);

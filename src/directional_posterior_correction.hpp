@@ -23,7 +23,7 @@
  */
 
 /** @file src/directional_posterior_correction.hpp
- *  @brief Fixed directional comparison coordinates within one certified step.
+ *  @brief Redundant directional comparison coordinates within one certified step.
  */
 #ifndef ARIADNE_DIRECTIONAL_POSTERIOR_CORRECTION_HPP
 #define ARIADNE_DIRECTIONAL_POSTERIOR_CORRECTION_HPP
@@ -35,151 +35,146 @@
 
 namespace Ariadne::IntegrationDetail {
 
-//! \brief Exact point change of coordinates for the correction, not the state.
-//! \details Replace a row of the identity with the selected direction,
-//! requiring a positive unit pivot. The inverse has the negative off-pivot
-//! weights in that row. Both matrices are exact; no numerical inversion.
-struct DirectionalCorrectionChart {
-    Matrix<FloatDPBounds> forward;
-    Matrix<FloatDPBounds> inverse;
-};
-
-//! \brief Construct an invertible chart from a finite point row with unit pivot.
-inline std::optional<DirectionalCorrectionChart> directional_correction_chart(
-    const Matrix<FloatDPBounds>& row) {
-    using X = FloatDPBounds;
-    const FloatDP one(1u, dp);
-    const SizeType n = row.column_size();
-    if (n < 2u || row.row_size() != 1u) {
-        return std::nullopt;
-    }
-    SizeType pivot = n;
-    DirectionalCorrectionChart result{Matrix<X>(n, n, X(0u, dp)),
-                                      Matrix<X>(n, n, X(0u, dp))};
-    for (SizeType i = 0u; i != n; ++i) {
-        const X weight = row[0u][i];
-        if (!finite_interval(weight) || weight.lower_raw() != weight.upper_raw()) {
-            return std::nullopt;
-        }
-        if (pivot == n && weight.lower_raw() == one) {
-            pivot = i;
-        }
-        result.forward[i][i] = X(one);
-        result.inverse[i][i] = X(one);
-    }
-    if (pivot == n) {
-        return std::nullopt;
-    }
-    for (SizeType j = 0u; j != n; ++j) {
-        result.forward[pivot][j] = row[0u][j];
-        if (j != pivot) {
-            result.inverse[pivot][j] = -row[0u][j];
-        }
-    }
-    return result;
-}
-
-//! \brief Outward bound for the image of a symmetric componentwise error box.
-inline std::optional<CorrectionVector> directional_box_image(
-    const Matrix<FloatDPBounds>& matrix, const CorrectionVector& radius) {
-    using X = FloatDPBounds;
-    if (matrix.column_size() != radius.size()) {
-        return std::nullopt;
-    }
-    CorrectionVector result;
-    result.reserve(matrix.row_size());
-    for (SizeType i = 0u; i != matrix.row_size(); ++i) {
-        X entry(0u, dp);
-        for (SizeType j = 0u; j != matrix.column_size(); ++j) {
-            if (!finite_interval(matrix[i][j]) || !PosteriorDetail::valid_bound(radius[j])) {
-                return std::nullopt;
-            }
-            entry += abs(matrix[i][j])*X(radius[j]);
-        }
-        if (!finite_interval(entry)) {
-            return std::nullopt;
-        }
-        result.push_back(entry.upper_raw());
-    }
-    return result;
-}
-
-//! \brief Construct the Metzler comparison of T*Df*T^-1.
-//! \details Take absolute values only AFTER the signed validated products.
-//! Interval Jacobian entries may lose cancellations, but never underbound.
-inline std::optional<Matrix<FloatDPBounds>> directional_comparison_matrix(
-    const DirectionalCorrectionChart& chart, const Matrix<FloatDPBounds>& jacobian) {
-    using X = FloatDPBounds;
-    const SizeType n = chart.forward.row_size();
-    if (jacobian.row_size() != n || jacobian.column_size() != n) {
-        return std::nullopt;
-    }
-    const Matrix<X> transformed = (chart.forward*jacobian)*chart.inverse;
-    Matrix<X> comparison(n, n, X(0u, dp));
-    for (SizeType i = 0u; i != n; ++i) {
-        for (SizeType j = 0u; j != n; ++j) {
-            const X entry = transformed[i][j];
-            if (!finite_interval(entry)) {
-                return std::nullopt;
-            }
-            comparison[i][j] = X(i == j ? entry.upper_raw() : abs(entry).upper_raw());
-        }
-    }
-    return comparison;
-}
-
-//! \brief A directional transfer and its conservative physical image.
+//! \brief A redundant comparison transfer and its physical components.
 struct DirectionalComparisonSlabRadii {
     ComparisonSlabRadii directional;
     ComparisonSlabRadii physical;
 };
 
-//! \brief Validate a directional transfer within the ORIGINAL physical trial box.
-//! \details Set v=T*(x-z), where z is the exact forced reference. The
-//! caller supplies the Metzler majorant of T*Df*T^-1 and the absolute
-//! signed-transformed reference defect. The differential inequality for
-//! |v| holds until the first exit of x-z from the physical trial box.
-//! Positive comparison gives a tube bound in v. Map the entire tube
-//! back using |T^-1| and demand strict containment in the physical trial
-//! box. This precludes that first exit; hence the proof uses exactly the
-//! original Jacobian domain, not a larger unvalidated rotated box.
-//! The chart cap only limits the auxiliary comparison calculation. No
-//! additional claim that the physical image fits follows from that cap.
-//! Retain the directional endpoint for the next slab of the SAME step;
-//! never map to physical radii and back for the next transfer.
-//! \pre chart matrices are exact inverses and incoming is a valid bound
-//!      on the actual directional correction at the slab start.
-inline std::optional<DirectionalComparisonSlabRadii> certify_directional_comparison_slab(
-    const DirectionalCorrectionChart& chart, const Matrix<FloatDPBounds>& comparison,
-    const CorrectionVector& incoming, const CorrectionVector& defect,
-    const FloatDPBounds& length, const FloatDP& physical_trial) {
-    const SizeType n = chart.forward.row_size();
-    if (!PosteriorDetail::valid_bound(physical_trial) || !(physical_trial > FloatDP(0u, dp))) {
+//! \brief Certify e and q=l*e simultaneously, using one fixed row l.
+//! \details For the physical correction e=x-z, e'=J*e+r, where J is
+//! a mean-value state Jacobian inside the original physical trial domain.
+//! For any j!=i with l_j!=0 the EXACT identity
+//! e_i'=sum_{k!=j}(J_ik-J_ij*l_k/l_j)*e_k+(J_ij/l_j)*q+r_i
+//! permits a different valid differential inequality for |e_i|. Keep the
+//! original inequality as a candidate. Select the row with smallest
+//! weighted rate at a nonnegative predictor (a heuristic only). For q,
+//! use q'=l*J*e+l*r. All signed interval operations precede magnitudes;
+//! the eliminated coefficient is identically zero, not an interval
+//! subtraction of two dependent terms. Negative diagonal upper bounds
+//! retain damping. These rows jointly give one point Metzler majorant
+//! on (|e|,|q|), regardless of the heuristic's accuracy. Use the existing
+//! positive comparison transfer and retain ALL endpoint radii across
+//! slabs. Strict containment of the physical tube components precludes
+//! a first exit from the original Jacobian domain. No chart inversion,
+//! state dimension change, or correlation assumption at the next step.
+//! \pre row is fixed for the step, physical and directional defects
+//! bound r and l*r for the same exact reference, incoming encloses
+//! (|e|,|q|), and jacobian encloses the physical state Jacobian.
+//! predictor_physical is optional; it affects row choice only.
+inline std::optional<DirectionalComparisonSlabRadii> certify_redundant_comparison_slab(
+    const Matrix<FloatDPBounds>& row, const Matrix<FloatDPBounds>& jacobian,
+    const CorrectionVector& incoming, const CorrectionVector& physical_defect,
+    const FloatDP& directional_defect, const FloatDPBounds& length,
+    const FloatDP& physical_trial, const CorrectionVector* predictor_physical = nullptr) {
+    using X = FloatDPBounds;
+    const FloatDP zero(0u, dp);
+    const SizeType n = jacobian.row_size();
+    if (n < 2u || jacobian.column_size() != n || row.row_size() != 1u ||
+        row.column_size() != n || incoming.size() != n+1u || physical_defect.size() != n ||
+        !PosteriorDetail::valid_bound(physical_trial) || !(physical_trial > zero) ||
+        !PosteriorDetail::valid_bound(directional_defect) || !finite_interval(length) ||
+        !(length.lower_raw() > zero) ||
+        (predictor_physical != nullptr && predictor_physical->size() != n)) {
         return std::nullopt;
     }
-    const auto cap = directional_box_image(chart.forward, CorrectionVector(n, physical_trial));
-    if (!cap.has_value()) {
-        return std::nullopt;
-    }
-    FloatDP chart_trial(0u, dp);
-    for (const auto& entry: cap.value()) {
-        if (entry > chart_trial) { chart_trial = entry; }
-    }
-    const auto directional = certify_comparison_slab(comparison, incoming, defect, length, chart_trial);
-    if (!directional.has_value()) {
-        return std::nullopt;
-    }
-    const auto tube = directional_box_image(chart.inverse, directional->tube);
-    const auto endpoint = directional_box_image(chart.inverse, directional->endpoint);
-    if (!tube.has_value() || !endpoint.has_value()) {
-        return std::nullopt;
-    }
-    for (const auto& radius: tube.value()) {
-        if (!posterior_strict_self_inclusion(radius, physical_trial)) {
+    X support(zero);
+    for (SizeType i = 0u; i != n; ++i) {
+        const X weight = row[0u][i];
+        if (!finite_interval(weight) || weight.lower_raw() != weight.upper_raw() ||
+            !PosteriorDetail::valid_bound(incoming[i]) ||
+            !PosteriorDetail::valid_bound(physical_defect[i])) {
             return std::nullopt;
         }
+        support += abs(weight)*X(physical_trial);
+        for (SizeType j = 0u; j != n; ++j) {
+            if (!finite_interval(jacobian[i][j])) { return std::nullopt; }
+        }
     }
-    return DirectionalComparisonSlabRadii{directional.value(), {tube.value(), endpoint.value()}};
+    if (!finite_interval(support) || !(support.upper_raw() > zero) ||
+        !PosteriorDetail::valid_bound(incoming[n])) {
+        return std::nullopt;
+    }
+    const FloatDP chart_trial = support.upper_raw() > physical_trial ? support.upper_raw() : physical_trial;
+    const Matrix<X> projected = row*jacobian;
+    Matrix<X> comparison(n+1u, n+1u, X(zero));
+    CorrectionVector predictor(n+1u, physical_trial);
+    X q_rate(directional_defect);
+    for (SizeType k = 0u; k != n; ++k) {
+        if (predictor_physical != nullptr) {
+            const auto& entry = (*predictor_physical)[k];
+            if (!PosteriorDetail::valid_bound(entry)) { return std::nullopt; }
+            predictor[k] = entry;
+        }
+        const X coefficient = abs(projected[0u][k]);
+        if (!finite_interval(coefficient)) { return std::nullopt; }
+        comparison[n][k] = X(coefficient.upper_raw());
+        q_rate += coefficient*X(predictor[k]);
+    }
+    // Predict the directional scale from its incoming radius and its
+    // derivative bound. This estimate is NOT used as a certified radius.
+    const X q_prediction = X(incoming[n])+X(length.upper_raw())*q_rate;
+    if (!finite_interval(q_prediction)) { return std::nullopt; }
+    predictor[n] = q_prediction.upper_raw() < support.upper_raw()
+        ? q_prediction.upper_raw() : support.upper_raw();
+
+    const auto weighted_rate = [&](const CorrectionVector& coefficients) -> std::optional<FloatDP> {
+        X rate(zero);
+        for (SizeType k = 0u; k != n+1u; ++k) {
+            rate += X(coefficients[k])*X(predictor[k]);
+        }
+        if (!finite_interval(rate)) { return std::nullopt; }
+        return rate.upper_raw();
+    };
+    for (SizeType i = 0u; i != n; ++i) {
+        CorrectionVector best(n+1u, zero);
+        for (SizeType k = 0u; k != n; ++k) {
+            const X entry = jacobian[i][k];
+            best[k] = i == k ? entry.upper_raw() : abs(entry).upper_raw();
+        }
+        auto best_rate = weighted_rate(best);
+        if (!best_rate.has_value()) { return std::nullopt; }
+        for (SizeType j = 0u; j != n; ++j) {
+            const X weight = row[0u][j];
+            if (j == i || weight.lower_raw() == zero) { continue; }
+            const X beta = jacobian[i][j]/weight;
+            if (!finite_interval(beta)) { continue; }
+            CorrectionVector alternative(n+1u, zero);
+            alternative[n] = abs(beta).upper_raw();
+            bool finite = true;
+            for (SizeType k = 0u; k != n; ++k) {
+                if (k == j) { continue; }
+                const X entry = jacobian[i][k]-beta*row[0u][k];
+                if (!finite_interval(entry)) {
+                    finite = false;
+                    break;
+                }
+                alternative[k] = i == k ? entry.upper_raw() : abs(entry).upper_raw();
+            }
+            if (!finite) { continue; }
+            const auto rate = weighted_rate(alternative);
+            if (rate.has_value() && rate.value() < best_rate.value()) {
+                best = std::move(alternative);
+                best_rate = rate;
+            }
+        }
+        for (SizeType k = 0u; k != n+1u; ++k) {
+            comparison[i][k] = X(best[k]);
+        }
+    }
+    CorrectionVector defect = physical_defect;
+    defect.push_back(directional_defect);
+    const auto radii = certify_comparison_slab(comparison, incoming, defect, length, chart_trial);
+    if (!radii.has_value()) { return std::nullopt; }
+    ComparisonSlabRadii physical;
+    for (SizeType i = 0u; i != n; ++i) {
+        if (!posterior_strict_self_inclusion(radii->tube[i], physical_trial)) {
+            return std::nullopt;
+        }
+        physical.tube.push_back(radii->tube[i]);
+        physical.endpoint.push_back(radii->endpoint[i]);
+    }
+    return DirectionalComparisonSlabRadii{radii.value(), std::move(physical)};
 }
 
 } // namespace Ariadne::IntegrationDetail
