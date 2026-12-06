@@ -474,7 +474,7 @@ void specialize_carried_constants(
 // the corresponding original physical map is valid at every time.
 // Do not infer this property from a local coordinate or a midpoint.
 ValidatedIntegrationStep preserve_stationary_components(
-    const ValidatedVectorMultivariateFunction& field,
+    const Vector<Bool>& stationary,
     const ValidatedIntegrationStep& physical,
     const PreconditionedTaylorSeriesState& previous) {
     if (!previous.has_physical_mapping()) {
@@ -484,7 +484,6 @@ ValidatedIntegrationStep preserve_stationary_components(
     if (!(original.domain() == physical.evolve_model().domain())) {
         throw std::invalid_argument("Original physical map has incompatible continuation domain");
     }
-    const auto stationary = stationary_physical_components(field, physical.reach(), physical);
     bool any_stationary = false;
     for (SizeType i = 0u; i != original.result_size(); ++i) {
         any_stationary = any_stationary || stationary[i];
@@ -519,13 +518,102 @@ ValidatedIntegrationStep preserve_stationary_components(
         physical.constant_parameter_domain(), physical.reach_time_offset());
 }
 
+// Lift the original maps into the local state/time/conditioning order.
+ValidatedVectorMultivariateFunctionPatch conditioned_flow_arguments(
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ValidatedVectorMultivariateFunctionPatch& conditioning,
+    const std::optional<IntervalDomainType>& time,
+    SizeType local_time_index) {
+    const SizeType n = previous.result_size(), m = previous.argument_size();
+    const SizeType np = conditioning.result_size();
+    auto arguments = time ? embed(previous, *time) : previous;
+    const auto properties = factory(arguments);
+    SizeType parameter = 0u;
+    for (SizeType i = n; i != n + np + (time ? 1u : 0u); ++i) {
+        if (time && i == local_time_index) {
+            arguments = join(arguments, properties.create(
+                ValidatedScalarMultivariateFunction::coordinate(m+1u, m)));
+        } else {
+            const auto value = conditioning.get(parameter++);
+            arguments = join(arguments, time ? embed(value, *time) : value);
+        }
+    }
+    return arguments;
+}
+
+ValidatedIntegrationStep compose_conditioned_flow(
+    const ValidatedIntegrationStep& local,
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ValidatedVectorMultivariateFunctionPatch& conditioning) {
+    const SizeType n = previous.result_size(), np = conditioning.result_size();
+    const SizeType index = *local.reach_time_index();
+    if (index < n || index > n+np ||
+        local.evolve_model().argument_size() != n+np ||
+        local.constant_parameter_domain().dimension() != np ||
+        !(previous.domain() == conditioning.domain())) {
+        throw std::invalid_argument("Incompatible external conditioning coordinates");
+    }
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube;
+    for (const auto& model: local.reach_models()) {
+        if (model.argument_size() != n+np+1u) {
+            throw std::invalid_argument("Incompatible conditioned reach coordinates");
+        }
+        const auto domain = model.domain();
+        const auto arguments = conditioned_flow_arguments(previous, conditioning, domain[index], index);
+        const ValidatedVectorMultivariateFunctionPatch reach(compose(model, arguments));
+        const UpperBoxType box(reach.range());
+        tube = tube ? hull(*tube, box) : box;
+        reaches.append(reach);
+    }
+    const auto arguments = conditioned_flow_arguments(previous, conditioning, std::nullopt, n);
+    const ValidatedVectorMultivariateFunctionPatch endpoint(compose(local.evolve_model(), arguments));
+    return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
+        std::move(reaches), endpoint, StepSizeType(0u), previous.argument_size(),
+        false, ExactBoxType(0u), local.reach_time_offset());
+}
+
+// Select an orientation from a fixed-parameter slice, but transform the
+// ENTIRE endpoint. Slicing is only an orientation heuristic, not a proof.
+PreconditionedTaylorSeriesState factor_conditioned_endpoint(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const ValidatedFunctionPatchFactory& factory,
+    TaylorSeriesPreconditioning strategy) {
+    const SizeType n = endpoint.result_size();
+    if (endpoint.argument_size() == n) {
+        return precondition_taylor_state(endpoint, factory, strategy);
+    }
+    auto seed = endpoint;
+    while (seed.argument_size() > n) {
+        const SizeType j = seed.argument_size()-1u;
+        seed = partial_evaluate(seed, j, FloatDPBounds(seed.domain()[j].midpoint()));
+    }
+    const auto frame = precondition_taylor_state(seed, factory, strategy);
+    const auto inverse_map = inverse(frame.linear_map());
+    auto normalized = factory.create_zeros(n, endpoint.domain());
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            // Avoid arithmetic on structurally zero coefficients.
+            if (inverse_map[i][j].lower_raw().get_d() == 0.0 &&
+                inverse_map[i][j].upper_raw().get_d() == 0.0) {
+                continue;
+            }
+            normalized[i] = normalized[i] +
+                (endpoint[j] - FloatDPBounds(frame.centre()[j])) * inverse_map[i][j];
+        }
+    }
+    return PreconditionedTaylorSeriesState(frame.centre(), frame.linear_map(),
+        cast_exact_box(widen(normalized.range())), normalized, endpoint);
+}
+
 PreconditionedFlowStep finish_preconditioned_flow(
     const IntegratorInterface& integrator,
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& local,
     const PreconditionedTaylorSeriesState& previous,
     TaylorSeriesPreconditioning strategy,
-    const ExactDouble& tolerance) {
+    const ExactDouble& tolerance,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
     const auto& factory = integrator.function_factory();
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Preconditioned equation step requires structured local certificates");
@@ -561,16 +649,26 @@ PreconditionedFlowStep finish_preconditioned_flow(
         local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
         std::move(reaches), endpoint, local.initial_time(), local.reach_time_index(),
         local.has_explicit_time(), parameters, local.reach_time_offset());
-    auto physical = preserve_stationary_components(field,
-        compose_validated_flow_step(physical_local, previous.normalised_mapping()), previous);
+    auto physical = conditioning
+        ? compose_conditioned_flow(physical_local, previous.normalised_mapping(), *conditioning)
+        : compose_validated_flow_step(physical_local, previous.normalised_mapping());
+    // The full local certificate also covers every correlated choice of
+    // external conditioning arguments. Do not evaluate the clocked field
+    // using the output's elapsed-time-only metadata.
+    const auto carried_stationary = conditioning ? stationary
+        : stationary_physical_components(field, physical.reach(), physical);
+    physical = preserve_stationary_components(carried_stationary, physical, previous);
 
     // Factor the fresh local transition before carrying the old map.
     // The local endpoint's argument domain is [old local state, parameters].
     auto carried_endpoint = endpoint;
     specialize_carried_constants(carried_endpoint, stationary, previous, factory);
-    const auto transition = precondition_taylor_state(carried_endpoint, factory, strategy);
-    const auto arguments = ordinary_flow_arguments(previous.normalised_mapping(),
-        parameters, std::nullopt, previous.centre().size());
+    const auto transition = factor_conditioned_endpoint(carried_endpoint, factory, strategy);
+    const auto arguments = conditioning
+        ? conditioned_flow_arguments(previous.normalised_mapping(), *conditioning,
+            std::nullopt, previous.centre().size())
+        : ordinary_flow_arguments(previous.normalised_mapping(),
+            parameters, std::nullopt, previous.centre().size());
     auto next_mapping = ValidatedVectorMultivariateFunctionPatch(
         compose(transition.normalised_mapping(), arguments));
     auto next_domain = cast_exact_box(widen(next_mapping.range()));
@@ -644,6 +742,81 @@ PreconditionedFlowStep preconditioned_flow_step(
         throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
     }
     return finish_preconditioned_flow(integrator, field, local, previous, strategy, physical_maximum_error);
+}
+
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const BounderInterface& bounder,
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock,
+    const ValidatedVectorMultivariateFunctionPatch& parameters,
+    const Suggestion<StepSizeType>& maximum_step,
+    TaylorSeriesPreconditioning strategy,
+    const ExactDouble& physical_maximum_error,
+    const MinimumStepSize& minimum_step) {
+    const SizeType n = previous.centre().size(), np = parameters.result_size();
+    const bool timed = field.argument_size() == n+1u+np;
+    if (field.result_size() != n || (!timed && field.argument_size() != n+np) ||
+        !(initial_clock.domain() == previous.parameter_domain()) ||
+        !(parameters.domain() == previous.parameter_domain())) {
+        throw std::invalid_argument("Incompatible external clock or parameter maps");
+    }
+    // Validate the carried geometry independently of the external arity.
+    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n+2u+np);
+    List<ValidatedScalarMultivariateFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        arguments.append(coordinates[i]);
+    }
+    if (timed) {
+        arguments.append(coordinates[n]+coordinates[n+1u]);
+    }
+    for (SizeType j = 0u; j != np; ++j) {
+        arguments.append(coordinates[n+2u+j]);
+    }
+    const auto clocked = compose(field, ValidatedVectorMultivariateFunction(arguments));
+    const auto conditioning = join(initial_clock, parameters);
+    const auto conditioning_domain = cast_exact_box(UpperBoxType(conditioning.range()));
+    const auto& mapping = previous.normalised_mapping();
+    if (n == 0u || mapping.result_size() != n ||
+        previous.local_domain().dimension() != n ||
+        previous.linear_map().row_size() != n || previous.linear_map().column_size() != n ||
+        !definitely(subset(cast_exact_box(UpperBoxType(mapping.range())), previous.local_domain())) ||
+        conditioning_domain.is_empty() || !conditioning_domain.is_bounded() ||
+        !(physical_maximum_error > 0.0_x)) {
+        throw std::invalid_argument("Invalid preconditioned geometry or conditioning domain");
+    }
+    const auto transformed = precondition_vector_field(clocked, previous.centre(), previous.linear_map());
+    auto duration = maximum_step.suggestion();
+    const StepSizeType minimum(minimum_step.value());
+    if (!(duration > StepSizeType(0u)) || !(minimum > StepSizeType(0u))) {
+        throw std::invalid_argument("Preconditioned adaptive duration and minimum must be positive");
+    }
+    for (;;) {
+        StepSizeType attempted = duration;
+        try {
+            const auto bounded = bounder.compute(transformed, previous.local_domain(),
+                StepSizeType(0u), conditioning_domain, suggest(duration));
+            attempted = min(duration, bounded.first);
+            if (!(attempted > StepSizeType(0u))) {
+                throw std::invalid_argument("Conditioned bounder returned a nonpositive duration");
+            }
+            const auto local = integrator.step(ValidatedIntegrationRequest(
+                transformed, previous.local_domain(), StepSizeType(0u), attempted,
+                conditioning_domain, bounded.second));
+            if (local.time_step() != attempted || local.initial_time() != StepSizeType(0u) ||
+                !local.has_explicit_time() || !(local.constant_parameter_domain() == conditioning_domain)) {
+                throw std::invalid_argument("Preconditioned backend returned inconsistent conditioned metadata");
+            }
+            return finish_preconditioned_flow(integrator, clocked, local, previous,
+                strategy, physical_maximum_error, &conditioning);
+        } catch (const FlowTimeStepException&) {
+            duration = hlf(attempted);
+            if (duration < minimum) {
+                throw;
+            }
+        }
+    }
 }
 
 MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator) : _integrator(integrator) {}

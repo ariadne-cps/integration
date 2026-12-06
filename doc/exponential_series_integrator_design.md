@@ -1645,3 +1645,28 @@ without imposing any common strategy selection; directional
 certification must remain independent of orientation. External
 clock/parameter and inclusion support are still pending. No local
 build or test by assistant; no changes to Function or main.
+
+#### Common external correlated clocks and parameters
+
+7af7906 published; user reports green, connector confirms Ubuntu,
+macOS, Coverage and Sanitizers success, Windows still in progress
+at inspection. Add adaptive external-map overload to the common
+preconditioning pipeline. Clock and parameters share the carried
+original domain. Condition locally on their ranges and solve the
+actual equation with t=t0+elapsed, or f(x,p) if autonomous in time.
+Use the supplied bounder in local coordinates and preserve all
+slabs. Compose every reach and the independent endpoint with the
+original clock and parameter maps. The common output time is
+elapsed starting from zero; it does not claim a scalar physical
+absolute clock or retain independently sampled conditioning axes.
+The caller advances its correlated clock map between steps.
+Stationarity uses the full local physical certificate for this
+path, not an evaluation with mismatched external time metadata.
+Select the QR frame using a midpoint slice of the fresh endpoint
+only as an orientation heuristic; apply the validated inverse
+frame to the full parameter-dependent endpoint before composition.
+This also enables QR selection for the existing fixed-parameter
+common overload. Add the previous correlated-clock analytic
+regression to the generic pipeline for both Picard and Graded
+Taylor and both orientations; retain original tests. No changes to
+Function, Evolution or dependency pins. No assistant build/test.

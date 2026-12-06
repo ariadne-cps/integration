@@ -234,6 +234,26 @@ PreconditionedFlowStep preconditioned_flow_step(
     TaylorSeriesPreconditioning strategy,
     const ExactDouble& physical_maximum_error);
 
+//! \brief Adaptive equation step with an external correlated clock and parameters.
+//! \details All supplied maps share the previous parameter domain. For
+//! f(x,t,p), use t=initial_clock(s)+elapsed; f(x,p) is also supported.
+//! The local solver conditions on the clock and parameter ranges, then
+//! composes with the original maps, not independent resampled values.
+//! The returned common step is indexed by elapsed time starting at zero;
+//! the physical clock is an external map, not scalar absolute-time metadata.
+//! The returned endpoint has no additional conditioning coordinates.
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const BounderInterface& bounder,
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock,
+    const ValidatedVectorMultivariateFunctionPatch& parameters,
+    const Suggestion<StepSizeType>& maximum_step,
+    TaylorSeriesPreconditioning strategy,
+    const ExactDouble& physical_maximum_error,
+    const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
+
 /** @brief Explicitly select a box-only inclusion capability, even on a structured backend. */
 class MultiflowStepIntegratorAdapter : public IntegratorBase {
     std::shared_ptr<const MultifunctionIntegratorInterface> _owned;

@@ -430,6 +430,71 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    Void test_generic_correlated_external_clock_and_constant_parameters() {
+        const auto c = EffectiveScalarMultivariateFunction::coordinates(5u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[3u] * c[2u] + c[4u], 0 * c[0u]});
+        const ExactBoxType domain(2u, ExactIntervalType(-1, 1));
+        const StepSizeType maximum(0.03125_x);
+        GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-7);
+        TaylorPicardIntegrator picard(step_maximum_error = 1e-7);
+        const EulerBounder bounder;
+        for (const IntegratorInterface* backend: {
+            static_cast<const IntegratorInterface*>(&graded),
+            static_cast<const IntegratorInterface*>(&picard)}) {
+          for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+            const auto& factory = backend->function_factory();
+            const auto id = factory.create_identity(domain);
+            auto initial = factory.create_zeros(2u, domain);
+            initial[0u] = 1 + id[0u] + 2 * id[1u];
+            initial[1u] = 3 - id[0u] + id[1u];
+            const auto origin = 2 + id[0u] / 8;
+            auto parameters = factory.create_zeros(2u, domain);
+            parameters[0u] = 1 + id[1u] / 4;
+            parameters[1u] = -1 + id[0u] / 8;
+            auto state = precondition_taylor_state(initial, factory, mode);
+            StepSizeType total(0u);
+            for (Nat tick = 0u; tick != 3u; ++tick) {
+                const auto result = preconditioned_flow_step(*backend, bounder, field, state,
+                    origin + total, parameters, suggest(maximum), mode, ExactDouble(1e-6));
+                ARIADNE_TESTING_PROVE(result.physical.time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(result.physical.time_step() <= maximum);
+                const auto next_time = total + result.physical.time_step();
+                const auto expected = initial[0u] + parameters[0u] * (origin * FloatDPBounds(next_time, dp) + FloatDPBounds(next_time * next_time / 2, dp)) + parameters[1u] * FloatDPBounds(next_time, dp);
+                const auto residual = result.physical.evolve_model()[0u] - expected;
+                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.evolve_model().domain(), domain);
+                for (int first: {-1, 1})
+                    for (int second: {-1, 1}) {
+                        const Vector<FloatDPBounds> point({first, second}, dp);
+                        const FloatDPBounds duration(next_time, dp);
+                        const FloatDPBounds clock = FloatDPBounds(2, dp) + FloatDPBounds(first, dp) / 8;
+                        const FloatDPBounds p0 = FloatDPBounds(1, dp) + FloatDPBounds(second, dp) / 4;
+                        const FloatDPBounds p1 = FloatDPBounds(-1, dp) + FloatDPBounds(first, dp) / 8;
+                        const auto exact = FloatDPBounds(1 + first + 2 * second, dp) + p0 * (clock * duration + duration * duration / 2) + p1 * duration;
+                        ARIADNE_TESTING_PROVE(refines(exact, result.physical.evolve_model()(point)[0u]));
+                    }
+                ARIADNE_TESTING_EXPECT_EQUAL(result.next.centre().size(), 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.next.parameter_domain(), domain);
+                check_stationary_parameterised_component(result.physical.evolve_model(), initial);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.reach_models().size(), 1u);
+                ARIADNE_TESTING_PROVE(!result.physical.has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.constant_parameter_domain().dimension(), 0u);
+                const auto& tube = result.physical.reach_models()[0u];
+                ARIADNE_TESTING_EXPECT_EQUAL(tube.domain(), product(domain, ExactIntervalType(0, result.physical.time_step())));
+                const auto elapsed = factory.create_coordinate(tube.domain(), domain.dimension()) + total;
+                const ExactIntervalType step_time(0, result.physical.time_step());
+                const auto expected_tube = embed(initial.get(0u), step_time) + embed(parameters.get(0u), step_time) * (embed(origin, step_time) * elapsed + elapsed * elapsed / 2) + embed(parameters.get(1u), step_time) * elapsed;
+                const auto tube_residual = tube[0u] - expected_tube;
+                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(tube_residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                state = result.next;
+                total = next_time;
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(parameters.domain(), domain);
+          }
+        }
+    }
+
     Void test_carried_time_only_and_parameter_only_fields() {
         for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR})
             for (bool timed: {false, true}) {
@@ -826,6 +891,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_adaptive_orders_and_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_physical_time_and_parameter_fields);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_correlated_external_clock_and_constant_parameters);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_correlated_external_clock_and_constant_parameters);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_timed_common_adapter_continuation_and_validation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_carried_time_only_and_parameter_only_fields);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
