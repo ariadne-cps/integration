@@ -1885,3 +1885,15 @@ acf919e reached test compilation on macOS, where -Werror rejects the
 unused FloatDPBounds alias in test_taylor_multifunction_stationary_and_switching.
 Remove only that alias; keep every assertion and scenario. No numerical
 changes, dependency changes or assistant build/test. CI validation pending.
+
+#### Exact dyadic tolerance in Taylor inclusion regression
+
+The user reports d780ccb completed 25/26 cases in the validated-step
+suite; the remaining case throws from ExactDouble::_checked_long_double
+before the state-dependence assertion can be evaluated. Replace the
+non-binary-exact decimal _x literals 0.124999 and 0.125001 with the
+exact hexadecimal dyadic endpoints 1/8 +/- 2^-20. The tolerance is
+slightly narrower than the intended 1e-6 and preserves the semantic
+check of dependence on the original initial-state coordinate. No
+algorithm, scenario, assertion predicate or dependency changes. No
+assistant build/test; CI must evaluate the corrected assertion.

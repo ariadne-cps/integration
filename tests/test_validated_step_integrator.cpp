@@ -719,7 +719,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                     const auto hi = partial_evaluate(endpoint, 0u, 0.25_x);
                     const auto difference = hi-lo;
                     ARIADNE_TESTING_PROVE(definitely(subset(cast_exact_interval(difference.get(0u).range()),
-                        ExactIntervalType(0.124999_x, 0.125001_x))));
+                        ExactIntervalType(0x1.ffffp-4_x, 0x1.00008p-3_x))));
                     previous = result;
                     old_domain = next_domain;
                     time += h;
