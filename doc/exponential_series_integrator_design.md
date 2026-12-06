@@ -1763,3 +1763,28 @@ correlated and constant stationary maps, exact Taylor coefficients and
 remainders, and analytical extremes of the moving row. No dependency
 changes, no assistant build or test run. External correlated clocks
 and box-only continuation remain separate follow-ups.
+
+#### External correlated clocks and parameters for structured inclusions
+
+3ea2a6f and e59d16e passed all five numerical CI workflows. Add a
+prescribed timed overload accepting clock and parameter maps on the
+carried domain. Re-express the physical field as F(x,elapsed+clock,p)
+using the original validated box extension and exact symbolic field
+substitution; keep the original free input block. Check the entire
+independently conditioned clock interval plus elapsed time against the
+physical time domain, and the parameter ranges against their domains.
+The affine adapter and selected numerical backend then certify the
+local step. Compose each reach and independent endpoint with the
+original conditioning maps, retaining previous input axes and appending
+only elapsed time (reach) and that patch's fresh input axes. Publish
+elapsed-time metadata and no independently sampled fixed parameters.
+The caller advances and embeds its clock and embeds fixed maps between
+steps. The stationary proof uses the clocked physical field with the
+full local conditioning domain, and preserves each patch's own suffix.
+Tests use an uncertain clock and anticorrelated parameter with exact
+cancellation, two steps, both orientations, intermediate time sections,
+analytical input extremes, a bound excluding independent conditioning
+resampling, and rejection of mismatched domains and an invalid clock.
+This is a scalar regression with a supplied local bound; no new
+adaptive inclusion acceptance policy, box-only continuation, dependency
+change, or assistant build/test. CI validation is pending.

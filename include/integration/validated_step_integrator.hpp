@@ -285,6 +285,25 @@ PreconditionedFlowStep preconditioned_flow_step(
     const UpperBoxType& local_bound,
     TaylorSeriesPreconditioning strategy);
 
+//! \brief Prescribed timed inclusion with externally correlated clock and parameters.
+//! \details The maps share the previous parameter domain. Solve in elapsed
+//! time with fixed conditioning axes for the initial clock and parameters;
+//! compose these with their original maps instead of resampling them.
+//! Only fresh input axes are appended to the carried endpoint; reach also
+//! appends its elapsed-time axis. The result uses elapsed-time metadata
+//! starting at zero, with no independent fixed parameter axes. The caller
+//! embeds and advances its clock and embeds its parameter maps for the
+//! next step. The local state bound must certify the entire widened box.
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const ValidatedTimedBoxMultifunctionInterface& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock,
+    const ValidatedVectorMultivariateFunctionPatch& parameters,
+    const StepSizeType& duration,
+    const UpperBoxType& local_bound,
+    TaylorSeriesPreconditioning strategy);
+
 /** @brief Explicitly select a box-only inclusion capability, even on a structured backend. */
 class MultiflowStepIntegratorAdapter : public IntegratorBase {
     std::shared_ptr<const MultifunctionIntegratorInterface> _owned;
