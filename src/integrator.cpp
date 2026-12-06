@@ -995,7 +995,7 @@ namespace {
 // These types/functions deliberately have translation-unit-local linkage.
 struct CentrePolynomialRecurrenceResult {
     ValidatedVectorMultivariateTaylorFunctionModelDP polynomial;
-    ValidatedVectorMultivariateTaylorFunctionModelDP defect;
+    std::optional<ValidatedVectorMultivariateTaylorFunctionModelDP> defect;
     Vector<FloatDPBounds> direct_defect_range;
     Bool exact_polynomial_available;
     DegreeType exact_polynomial_degree;
@@ -1149,6 +1149,16 @@ CentrePolynomialRecurrenceResult
 
     FlowStepTaylorModelType polynomial =
         flow_function(dphi, domx, domt, doma, sweeper);
+
+    // The production certificate evaluates the exact retained polynomial
+    // directly. Do not construct the truncated recurrence defect unless
+    // it has been requested for comparison.
+    if (!compute_exact_polynomial_diagnostic) {
+        return CentrePolynomialRecurrenceResult{
+            std::move(polynomial), std::nullopt,
+            Vector<FloatDPBounds>(n, FloatDPBounds(0, dp)), false, 0u,
+            Vector<FloatDPBounds>(n, FloatDPBounds(0, dp))};
+    }
 
     // At exit from the centre recurrence, dphic=P_m while fdphic/tmpdphic
     // are exactly the incremental Procedure state for g(P_{m-1}).  Advancing
@@ -2280,106 +2290,100 @@ PreconditionedTaylorSeriesStep
                     this->diagnostics());
             FlowStepTaylorModelType centre_polynomial =
                 std::move(centre_result.polynomial);
-            FlowStepTaylorModelType defect =
-                std::move(centre_result.defect);
-
-            // Production defect uses the Procedure evaluated directly on the
-            // graded centre polynomial.  This has been checked against the
-            // generic compose(g,P) path on the same step.
-
-            // The validated defect is already assembled on the widened domain
-            // inside graded_series_centre_polynomial_step and restricted once
-            // after subtraction.
-            const SizeType time_index = centre_polynomial.argument_size() - 1u;
-
-            // General Taylor-model residual experiment.  Define the candidate
-            // P as exactly the polynomial part of centre_polynomial (drop its
-            // enclosure error, which is not a differentiable function), then
-            // evaluate the unrestricted vector field directly on the underlying
-            // Taylor models.  TaylorModel elementary operations propagate their
-            // own validated truncation/remainder, so this path is not restricted
-            // to polynomial dynamics and avoids FunctionPatch composition.
-            Vector<FloatDPBounds> general_tm_defect_range(
-                n, FloatDPBounds(0, dp));
             if (this->diagnostics()) {
-                FlowStepTaylorModelType candidate_polynomial = centre_polynomial;
-                for (SizeType i = 0u; i != n; ++i) {
-                    candidate_polynomial.model(i).clobber();
-                }
-                Vector<ValidatedTaylorModelDP> general_field_models =
-                    g(candidate_polynomial.models());
-                for (SizeType i = 0u; i != n; ++i) {
-                    ValidatedTaylorModelDP dmodel =
-                        derivative(candidate_polynomial.get(i), time_index).model();
-                    ValidatedTaylorModelDP rmodel =
-                        dmodel - general_field_models[i];
-                    general_tm_defect_range[i] = cast_singleton(rmodel.range());
-                }
-            }
+                const auto& defect = centre_result.defect.value();
+                const SizeType time_index = centre_polynomial.argument_size() - 1u;
 
-            ValidatedVectorMultivariateFunctionPatch generic_field;
-            ValidatedVectorMultivariateFunctionPatch generic_defect;
-            if (this->diagnostics()) {
-                generic_field = compose(g, centre_polynomial);
-                generic_defect = factory.create_zeros(
-                    n, centre_polynomial.domain());
-                for (SizeType i = 0u; i != n; ++i) {
-                    ValidatedScalarMultivariateFunctionPatch dpoly =
-                        derivative(centre_polynomial.get(i), time_index);
-                    generic_defect[i] = dpoly - generic_field.get(i);
+                // General Taylor-model residual experiment.  Define the candidate
+                // P as exactly the polynomial part of centre_polynomial (drop its
+                // enclosure error, which is not a differentiable function), then
+                // evaluate the unrestricted vector field directly on the underlying
+                // Taylor models.  TaylorModel elementary operations propagate their
+                // own validated truncation/remainder, so this path is not restricted
+                // to polynomial dynamics and avoids FunctionPatch composition.
+                Vector<FloatDPBounds> general_tm_defect_range(
+                    n, FloatDPBounds(0, dp));
+                {
+                    FlowStepTaylorModelType candidate_polynomial = centre_polynomial;
+                    for (SizeType i = 0u; i != n; ++i) {
+                        candidate_polynomial.model(i).clobber();
+                    }
+                    Vector<ValidatedTaylorModelDP> general_field_models =
+                        g(candidate_polynomial.models());
+                    for (SizeType i = 0u; i != n; ++i) {
+                        ValidatedTaylorModelDP dmodel =
+                            derivative(candidate_polynomial.get(i), time_index).model();
+                        ValidatedTaylorModelDP rmodel =
+                            dmodel - general_field_models[i];
+                        general_tm_defect_range[i] = cast_singleton(rmodel.range());
+                    }
                 }
-            }
 
-            ValidatedVectorMultivariateFunctionPatch initial_polynomial =
-                partial_evaluate(centre_polynomial, time_index, StepSizeType(0.0));
-            ValidatedVectorMultivariateFunctionPatch identity_on_domy =
-                factory.create_identity(domy);
-            ValidatedVectorMultivariateFunctionPatch initial_defect =
-                initial_polynomial - identity_on_domy;
+                ValidatedVectorMultivariateFunctionPatch generic_field;
+                ValidatedVectorMultivariateFunctionPatch generic_defect;
+                {
+                    generic_field = compose(g, centre_polynomial);
+                    generic_defect = factory.create_zeros(
+                        n, centre_polynomial.domain());
+                    for (SizeType i = 0u; i != n; ++i) {
+                        ValidatedScalarMultivariateFunctionPatch dpoly =
+                            derivative(centre_polynomial.get(i), time_index);
+                        generic_defect[i] = dpoly - generic_field.get(i);
+                    }
+                }
 
-            // Crude infinity-norm Lipschitz bound on the whole validated
-            // local flow box.  Together with the defect range this is enough
-            // to form the a-posteriori Gronwall estimate
-            //   |e(h)| <= exp(Lh)|e(0)| + (exp(Lh)-1)/L * sup|R|.
-            // Print the ingredients first; keep this diagnostic independent
-            // of any particular scalar-bound implementation.
-            Vector<ValidatedNumericType> local_bounding_values =
-                cast_singleton(local_bounding_box);
-            Vector<ValidatedDifferential> dg =
-                g.differential(local_bounding_values, 1u);
-            auto lipschitz_inf = mag(dg[0u].gradient()[0u]);
-            for (SizeType j = 1u; j != n; ++j) {
-                lipschitz_inf += mag(dg[0u].gradient()[j]);
-            }
-            for (SizeType i = 1u; i != n; ++i) {
-                auto row_sum = mag(dg[i].gradient()[0u]);
+                ValidatedVectorMultivariateFunctionPatch initial_polynomial =
+                    partial_evaluate(centre_polynomial, time_index, StepSizeType(0.0));
+                ValidatedVectorMultivariateFunctionPatch identity_on_domy =
+                    factory.create_identity(domy);
+                ValidatedVectorMultivariateFunctionPatch initial_defect =
+                    initial_polynomial - identity_on_domy;
+
+                // Crude infinity-norm Lipschitz bound on the whole validated
+                // local flow box.  Together with the defect range this is enough
+                // to form the a-posteriori Gronwall estimate
+                //   |e(h)| <= exp(Lh)|e(0)| + (exp(Lh)-1)/L * sup|R|.
+                // Print the ingredients first; keep this diagnostic independent
+                // of any particular scalar-bound implementation.
+                Vector<ValidatedNumericType> local_bounding_values =
+                    cast_singleton(local_bounding_box);
+                Vector<ValidatedDifferential> dg =
+                    g.differential(local_bounding_values, 1u);
+                auto lipschitz_inf = mag(dg[0u].gradient()[0u]);
                 for (SizeType j = 1u; j != n; ++j) {
-                    row_sum += mag(dg[i].gradient()[j]);
+                    lipschitz_inf += mag(dg[0u].gradient()[j]);
                 }
-                lipschitz_inf = max(lipschitz_inf, row_sum);
-            }
+                for (SizeType i = 1u; i != n; ++i) {
+                    auto row_sum = mag(dg[i].gradient()[0u]);
+                    for (SizeType j = 1u; j != n; ++j) {
+                        row_sum += mag(dg[i].gradient()[j]);
+                    }
+                    lipschitz_inf = max(lipschitz_inf, row_sum);
+                }
 
-            if (this->diagnostics()) {
-                LOGGING_PRINTLN_AT(1, "[CentrePolynomialDefectDiagnostic]"
-                                          << " h=" << h
-                                          << " polynomial_errors=" << centre_polynomial.errors()
-                                          << " polynomial_range=" << centre_polynomial.range()
-                                          << " defect_range=" << generic_defect.range()
-                                          << " recurrence_defect_range=" << defect.range()
-                                          << " general_tm_defect_range="
-                                          << general_tm_defect_range
-                                          << " direct_differential_defect_range="
-                                          << centre_result.direct_defect_range
-                                          << " exact_polynomial_available="
-                                          << centre_result.exact_polynomial_available
-                                          << " exact_polynomial_degree="
-                                          << centre_result.exact_polynomial_degree
-                                          << " exact_polynomial_defect_range="
-                                          << centre_result.exact_polynomial_defect_range
-                                          << " generic_field_range=" << generic_field.range()
-                                          << " validated_defect_range=" << defect.range()
-                                          << " initial_defect_range=" << initial_defect.range()
-                                          << " lipschitz_inf=" << lipschitz_inf);
+                {
+                    LOGGING_PRINTLN_AT(1, "[CentrePolynomialDefectDiagnostic]"
+                                              << " h=" << h
+                                              << " polynomial_errors=" << centre_polynomial.errors()
+                                              << " polynomial_range=" << centre_polynomial.range()
+                                              << " defect_range=" << generic_defect.range()
+                                              << " recurrence_defect_range=" << defect.range()
+                                              << " general_tm_defect_range="
+                                              << general_tm_defect_range
+                                              << " direct_differential_defect_range="
+                                              << centre_result.direct_defect_range
+                                              << " exact_polynomial_available="
+                                              << centre_result.exact_polynomial_available
+                                              << " exact_polynomial_degree="
+                                              << centre_result.exact_polynomial_degree
+                                              << " exact_polynomial_defect_range="
+                                              << centre_result.exact_polynomial_defect_range
+                                              << " generic_field_range=" << generic_field.range()
+                                              << " validated_defect_range=" << defect.range()
+                                              << " initial_defect_range=" << initial_defect.range()
+                                              << " lipschitz_inf=" << lipschitz_inf);
+                }
+
             }
 
             // Use the same validated polynomial certificate as the ordinary

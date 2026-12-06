@@ -161,11 +161,18 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.03125_x);
         const StepSizeType origin(1u);
         GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8);
+        GradedTaylorSeriesIntegrator gronwall(step_maximum_error = 1e-8);
+        gronwall.set_minimum_spacial_order(5u);
+        gronwall.set_maximum_spacial_order(5u);
+        gronwall.set_minimum_temporal_order(5u);
+        gronwall.set_maximum_temporal_order(5u);
+        gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
         TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
         using X = FloatDPBounds;
         const Vector<X> point({X(1, dp), X(-1, dp)});
         for (const IntegratorInterface* backend: {
             static_cast<const IntegratorInterface*>(&graded),
+            static_cast<const IntegratorInterface*>(&gronwall),
             static_cast<const IntegratorInterface*>(&picard)}) {
             const auto& factory = backend->function_factory();
             const auto id = factory.create_identity(domain);

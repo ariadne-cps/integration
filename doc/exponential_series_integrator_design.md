@@ -1959,3 +1959,29 @@ FloatDP zero in certify_graded_gronwall_candidate shadows Ariadne::zero
 at translation-unit scope. Rename only that local constant and its
 uses to zero_bound. No change to numerical arithmetic, tests or
 dependencies; no assistant build/test. CI validation pending.
+
+#### Exercise the configured Gronwall backend in generic affine continuation
+
+c1cae9a passed Ubuntu, macOS, Coverage and Sanitizers; Windows was still
+running at inspection. Extend the existing two-step sheared rotation
+regression to the configured ordinary Graded GRONWALL backend (fixed
+orders 5/5), retaining all SERIES and Picard checks, IDENTITY and QR,
+absolute time, analytic reach/endpoint containment and original domain.
+Do not yet claim the configuration of affine continuation itself is
+complete: it still uses the explicit generic helper.
+
+Eliminate diagnostic-only recurrence-defect construction from clean
+Gronwall runs. The centre recurrence and retained polynomial remain
+unchanged; the optional recurrence defect and comparison diagnostics
+are generated only when explicitly requested. Move the old diagnostic
+initial defect and Jacobian calculations inside that same guard, so
+the production proof computes them only once, on the exact retained
+polynomial. Retain the diagnostic comparisons for investigation.
+
+Add opt-in CVDP --integrator graded-gronwall (fixed orders 5/5, existing
+1e-7 tolerance) using the common ordinary continuation benchmark. This
+isolates the configured numerical backend without attributing differences
+to QR geometry. The historical all workload is unchanged. No performance
+results yet; a like-for-like carried QR benchmark and public affine
+configuration remain necessary before retiring the specialized class.
+No dependencies or default correction changes; no assistant build/test.

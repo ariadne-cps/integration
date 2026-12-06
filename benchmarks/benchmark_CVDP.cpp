@@ -636,10 +636,10 @@ int main(int argc, const char* argv[]) {
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("cvdp",{
-            make_valued_argument_parser("","integrator","graded-series, preconditioned-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp or all",
+            make_valued_argument_parser("","integrator","graded-series, graded-gronwall, preconditioned-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp or all (existing methods)",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "graded-series" && selected != "preconditioned-series" &&
+                    if (selected != "all" && selected != "graded-series" && selected != "graded-gronwall" && selected != "preconditioned-series" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
                         throw std::invalid_argument("Unknown CVDP integrator");
@@ -761,6 +761,12 @@ int main(int argc, const char* argv[]) {
         }
         const GradedTaylorSeriesIntegrator series{StepMaximumError(tolerance_value)};
         const IntegratorInterface& adapter = series;
+        GradedTaylorSeriesIntegrator gronwall{StepMaximumError(tolerance_value)};
+        gronwall.set_minimum_spacial_order(5u);
+        gronwall.set_maximum_spacial_order(5u);
+        gronwall.set_minimum_temporal_order(5u);
+        gronwall.set_maximum_temporal_order(5u);
+        gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
         const PreconditionedGradedTaylorSeriesIntegrator preconditioned{StepMaximumError(tolerance_value)};
         const IntegratorInterface& preconditioned_adapter = preconditioned;
         const GradedTaylorPicardIntegrator picard{StepMaximumError(tolerance_value),
@@ -812,6 +818,9 @@ int main(int argc, const char* argv[]) {
         const auto field = coupled_van_der_pol();
         if (options.integrator == "all" || options.integrator == "graded-series") {
             compare(adapter,field,"graded-series",options,runner,timings,quality,profile_report,composition_report,shape_report);
+        }
+        if (options.integrator == "graded-gronwall") {
+            compare(gronwall,field,"graded-gronwall-5-5",options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         if (options.integrator == "all" || options.integrator == "preconditioned-series") {
             compare(preconditioned_adapter,field,"preconditioned-series",options,runner,timings,quality,profile_report,composition_report,shape_report);
