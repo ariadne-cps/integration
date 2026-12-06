@@ -170,6 +170,29 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertTrue(result.has_evolve_model())
             self.assert_encloses(result.evolve(), 0.03125, 0.15625)
 
+    def test_configured_original_affine_procedure(self):
+        solver = GradedTaylorSeriesIntegrator(1e-6)
+        self.assertEqual(solver.affine_bounding_coordinates(), AffineBoundingCoordinates.NATIVE)
+        self.assertEqual(solver.affine_evaluation(), GradedTaylorSeriesAffineEvaluation.TRANSFORMED_FUNCTION)
+        solver.set_minimum_spacial_order(3)
+        solver.set_maximum_spacial_order(3)
+        solver.set_minimum_temporal_order(3)
+        solver.set_maximum_temporal_order(3)
+        solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation.ORIGINAL_PROCEDURE)
+        solver.set_affine_preconditioning(TaylorSeriesPreconditioning.QR, 1e-6)
+        field = EffectiveVectorMultivariateFunction([
+            EffectiveScalarMultivariateFunction.constant(1, 1)])
+        initial = exact_box([(0.0, 0.125)])
+        h = Dyadic("0.03125")
+        for coordinates in (AffineBoundingCoordinates.NATIVE, AffineBoundingCoordinates.PHYSICAL):
+            solver.set_affine_bounding_coordinates(coordinates)
+            self.assertEqual(solver.affine_bounding_coordinates(), coordinates)
+            first = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, initial, h))
+            second = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, first, h))
+            self.assertTrue(second.has_affine_continuation())
+            self.assertEqual(second.final_time(), h + h)
+            self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+
     def test_configured_timed_equation(self):
         t = EffectiveScalarMultivariateFunction.coordinate(3, 1)
         p = EffectiveScalarMultivariateFunction.coordinate(3, 2)

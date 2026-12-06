@@ -42,6 +42,12 @@ namespace Ariadne {
 //! No preconditioning is a separate choice: bypass this operation.
 enum class TaylorSeriesPreconditioning { IDENTITY, QR };
 
+//! \brief Coordinates used for an autonomous affine flow bound.
+//! \details NATIVE preserves the ordinary solver's adaptive bounder.
+//! PHYSICAL first bounds the full physical image of the widened local
+//! initial box, then takes a conservative inverse affine image.
+enum class AffineBoundingCoordinates { NATIVE, PHYSICAL };
+
 //! \brief A factorisation of a parameterised state as x(s)=c+A*y(s).
 //!
 //! The normalised mapping y(s) retains the Taylor-model dependence on the
@@ -99,6 +105,15 @@ PreconditionedTaylorSeriesState precondition_taylor_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
     TaylorSeriesPreconditioning strategy);
+
+//! \brief Bound the physical image of a full local state box.
+//! \details Use the same patch arithmetic and outward widening as the
+//! original carried affine solver, not the narrower accumulated map.
+ExactBoxType affine_physical_state_box(
+    const ExactBoxType& local,
+    const Vector<FloatDP>& centre,
+    const Matrix<FloatDP>& linear_map,
+    const ValidatedFunctionPatchFactory& factory);
 
 //! \brief Conservative inverse affine image of a physical state box.
 //! \details Use a validated inverse, never assume that the computed

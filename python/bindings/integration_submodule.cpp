@@ -69,6 +69,9 @@ Void export_integrators(pybind11::module& module) {
     pybind11::enum_<TaylorSeriesPreconditioning>(module, "TaylorSeriesPreconditioning")
         .value("IDENTITY", TaylorSeriesPreconditioning::IDENTITY)
         .value("QR", TaylorSeriesPreconditioning::QR);
+    pybind11::enum_<AffineBoundingCoordinates>(module, "AffineBoundingCoordinates")
+        .value("NATIVE", AffineBoundingCoordinates::NATIVE)
+        .value("PHYSICAL", AffineBoundingCoordinates::PHYSICAL);
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
         .def("set_affine_preconditioning", [](IntegratorBase& integrator,
             TaylorSeriesPreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) {
@@ -81,7 +84,9 @@ Void export_integrators(pybind11::module& module) {
         .def("affine_minimum_step", &IntegratorBase::affine_minimum_step)
         .def("set_affine_bounder", &IntegratorBase::set_affine_bounder)
         .def("clear_affine_bounder", &IntegratorBase::clear_affine_bounder)
-        .def("affine_bounder", &IntegratorBase::affine_bounder, pybind11::return_value_policy::reference_internal);
+        .def("affine_bounder", &IntegratorBase::affine_bounder, pybind11::return_value_policy::reference_internal)
+        .def("set_affine_bounding_coordinates", &IntegratorBase::set_affine_bounding_coordinates)
+        .def("affine_bounding_coordinates", &IntegratorBase::affine_bounding_coordinates);
     pybind11::class_<SingleFlowIntegratorBase, IntegratorBase> single_flow_class(module, "SingleFlowIntegratorBase");
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&) const) & SingleFlowIntegratorBase::flow_step);
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & SingleFlowIntegratorBase::flow_step);
@@ -119,11 +124,16 @@ Void export_integrators(pybind11::module& module) {
     pybind11::enum_<GradedTaylorSeriesCandidate>(module, "GradedTaylorSeriesCandidate")
         .value("DIRECT", GradedTaylorSeriesCandidate::DIRECT)
         .value("TAYLOR_PATCH", GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+    pybind11::enum_<GradedTaylorSeriesAffineEvaluation>(module, "GradedTaylorSeriesAffineEvaluation")
+        .value("TRANSFORMED_FUNCTION", GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)
+        .value("ORIGINAL_PROCEDURE", GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
     pybind11::class_<GradedTaylorSeriesIntegrator, SingleFlowIntegratorBase> graded_taylor_series_integrator_class(module, "GradedTaylorSeriesIntegrator");
     graded_taylor_series_integrator_class.def("correction", &GradedTaylorSeriesIntegrator::correction);
     graded_taylor_series_integrator_class.def("set_correction", &GradedTaylorSeriesIntegrator::set_correction);
     graded_taylor_series_integrator_class.def("candidate_construction", &GradedTaylorSeriesIntegrator::candidate_construction);
     graded_taylor_series_integrator_class.def("set_candidate_construction", &GradedTaylorSeriesIntegrator::set_candidate_construction);
+    graded_taylor_series_integrator_class.def("affine_evaluation", &GradedTaylorSeriesIntegrator::affine_evaluation);
+    graded_taylor_series_integrator_class.def("set_affine_evaluation", &GradedTaylorSeriesIntegrator::set_affine_evaluation);
     graded_taylor_series_integrator_class.def("minimum_spacial_order", &GradedTaylorSeriesIntegrator::minimum_spacial_order);
     graded_taylor_series_integrator_class.def("minimum_temporal_order", &GradedTaylorSeriesIntegrator::minimum_temporal_order);
     graded_taylor_series_integrator_class.def("set_minimum_spacial_order", &GradedTaylorSeriesIntegrator::set_minimum_spacial_order);

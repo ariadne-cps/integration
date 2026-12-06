@@ -192,8 +192,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     const PreconditionedGradedTaylorSeriesIntegrator legacy(error);
-    GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error);
-    for (auto* solver: {&gronwall, &gronwall_patch, &series}) {
+    GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
+        series_physical(error), series_original(error), series_original_physical(error);
+    for (auto* solver: {&gronwall, &gronwall_patch, &series, &series_physical, &series_original, &series_original_physical}) {
         solver->set_minimum_spacial_order(5u);
         solver->set_maximum_spacial_order(5u);
         solver->set_minimum_temporal_order(5u);
@@ -203,10 +204,17 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
     gronwall_patch.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
     gronwall_patch.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
-    const IntegratorInterface* solvers[] = {&legacy, &gronwall, &gronwall_patch, &series};
-    const char* names[] = {"legacy-qr-auto", "configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series"};
-    const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-gronwall-patch", "affine-series"};
-    for (unsigned method = 0u; method != 4u; ++method) {
+    series_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    series_original.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    series_original_physical.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    series_original_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    const IntegratorInterface* solvers[] = {&legacy, &gronwall, &gronwall_patch, &series,
+        &series_physical, &series_original, &series_original_physical};
+    const char* names[] = {"legacy-qr-auto", "configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
+        "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical"};
+    const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-gronwall-patch", "affine-series",
+        "affine-series-physical", "affine-series-original", "affine-series-original-physical"};
+    for (unsigned method = 0u; method != 7u; ++method) {
         if (options.integrator != "affine-comparison" && options.integrator != selectors[method]) { continue; }
         const std::string label = problem + "/" + names[method];
         Result result(initial);

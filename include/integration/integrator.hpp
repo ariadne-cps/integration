@@ -433,6 +433,12 @@ enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL };
 //! used for the residual and Jacobian proof.
 enum class GradedTaylorSeriesCandidate { DIRECT, TAYLOR_PATCH };
 
+//! \brief Evaluation of an autonomous affine SERIES recurrence.
+//! \details ORIGINAL_PROCEDURE retains the actual original field and
+//! transforms the graded differential coefficients, not a surrogate patch.
+//! Supported for fixed orders. Independent of IDENTITY/QR and bounding.
+enum class GradedTaylorSeriesAffineEvaluation { TRANSFORMED_FUNCTION, ORIGINAL_PROCEDURE };
+
 //! \brief An integrator which computes the Taylor series of the flow function with remainder term.
 class GradedTaylorSeriesIntegrator
     : public BoundedIntegratorBase {
@@ -444,6 +450,7 @@ class GradedTaylorSeriesIntegrator
     DegreeType _maximum_temporal_order;
     GradedTaylorSeriesCorrection _correction = GradedTaylorSeriesCorrection::SERIES;
     GradedTaylorSeriesCandidate _candidate_construction = GradedTaylorSeriesCandidate::DIRECT;
+    GradedTaylorSeriesAffineEvaluation _affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
 
   public:
     //! \brief Constructor.
@@ -494,6 +501,10 @@ class GradedTaylorSeriesIntegrator
     //! \brief Configure the candidate construction; invalid combinations fail at integration.
     Void set_candidate_construction(GradedTaylorSeriesCandidate value) { _candidate_construction = value; }
 
+    //! \brief Configure the evaluation of fixed-order affine SERIES recurrences.
+    GradedTaylorSeriesAffineEvaluation affine_evaluation() const { return _affine_evaluation; }
+    Void set_affine_evaluation(GradedTaylorSeriesAffineEvaluation value) { _affine_evaluation = value; }
+
     virtual GradedTaylorSeriesIntegrator* clone() const;
     /** @brief Perform the integration operation. */
     virtual OutputStream& _write(OutputStream& os) const;
@@ -512,6 +523,21 @@ class GradedTaylorSeriesIntegrator
                   const UpperBoxType& bounding_box) const;
 
     using BoundedIntegratorBase::flow_step;
+
+  protected:
+    Void _validate_affine_request(const ValidatedIntegrationRequest& request) const override;
+    PreconditionedFlowStep _affine_autonomous_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedTaylorSeriesState& previous,
+        const Suggestion<StepSizeType>& maximum_step,
+        TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+        const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const override;
+    ValidatedIntegrationStep _affine_bounded_local_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunction& transformed,
+        const PreconditionedTaylorSeriesState& previous,
+        const StepSizeType& duration, const UpperBoxType& local_bound,
+        const UpperBoxType& physical_bound, const StepSizeType& initial_time) const override;
 };
 
 //! \brief Result of one preconditioned graded Taylor-series step.

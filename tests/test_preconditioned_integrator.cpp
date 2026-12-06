@@ -225,6 +225,58 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Check fixed-order original-field evaluation through common requests.
+    Void test_configured_original_affine_procedure() {
+        using X = FloatDPBounds;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
+        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const StepSizeType h(0.03125_x);
+        GradedTaylorSeriesIntegrator configured(step_maximum_error = 1e-7);
+        configured.set_minimum_spacial_order(5u);
+        configured.set_maximum_spacial_order(5u);
+        configured.set_minimum_temporal_order(5u);
+        configured.set_maximum_temporal_order(5u);
+        const auto& factory = configured.function_factory();
+        const auto id = factory.create_identity(domain);
+        auto initial = factory.create_zeros(2u, domain);
+        initial[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
+        initial[1u] = X(1, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
+        const Vector<X> point({X(1, dp), X(-1, dp)});
+        const auto value = initial(point);
+        for (const auto orientation: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+            configured.set_affine_preconditioning(orientation, ExactDouble(1e-7));
+            for (const auto bounding: {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+                configured.set_affine_bounding_coordinates(bounding);
+                for (const auto evaluation: {GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION,
+                                              GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE}) {
+                    configured.set_affine_evaluation(evaluation);
+                    std::unique_ptr<GradedTaylorSeriesIntegrator> owned(configured.clone());
+                    ARIADNE_TESTING_PROVE(owned->affine_bounding_coordinates() == bounding);
+                    ARIADNE_TESTING_PROVE(owned->affine_evaluation() == evaluation);
+                    const IntegratorInterface& solver = *owned;
+                    const auto first = solver.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+                    const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
+                    ARIADNE_TESTING_PROVE(first.has_affine_continuation());
+                    ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), domain);
+                    const X elapsed(second.final_time(), dp);
+                    const auto endpoint = second.evolve_model()(point);
+                    ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+                    const auto reach = second.reach_models()[0u](Vector<X>({point[0u], point[1u], X(0, dp)}));
+                    const X start(second.initial_time(), dp);
+                    ARIADNE_TESTING_PROVE(refines(value[0u]*cos(start)-value[1u]*sin(start), reach[0u]));
+                    ARIADNE_TESTING_PROVE(refines(value[0u]*sin(start)+value[1u]*cos(start), reach[1u]));
+                }
+            }
+        }
+        configured.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
+    }
+
     Void test_generic_preconditioned_flow() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
@@ -1041,6 +1093,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_preconditioning_geometry);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_original_affine_procedure);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_timed_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_stationary_component);

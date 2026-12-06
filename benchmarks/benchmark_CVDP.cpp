@@ -637,11 +637,12 @@ int main(int argc, const char* argv[]) {
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("cvdp",{
-            make_valued_argument_parser("","integrator","graded-series, graded-gronwall, preconditioned-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-gronwall-patch, affine-series or all (existing methods)",
+            make_valued_argument_parser("","integrator","graded-series, graded-gronwall, preconditioned-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical or all (existing methods)",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
                     if (selected != "all" && selected != "affine-comparison" && selected != "affine-legacy" &&
-                        selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "graded-series" && selected != "graded-gronwall" && selected != "preconditioned-series" &&
+                        selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
+                        selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "graded-series" && selected != "graded-gronwall" && selected != "preconditioned-series" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
                         throw std::invalid_argument("Unknown CVDP integrator");
@@ -760,7 +761,8 @@ int main(int argc, const char* argv[]) {
         if (!command_line.acquire(argc,argv)) { return 0; }
         if (options.integrator == "affine-comparison" || options.integrator == "affine-legacy" ||
             options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
-            options.integrator == "affine-series") {
+            options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
+            options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical") {
             if (options.policy != "interval" || options.profile_enabled || options.composition_profile_enabled) {
                 throw std::invalid_argument("Affine comparison requires --policy interval and diagnostics disabled");
             }

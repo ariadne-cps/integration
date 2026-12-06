@@ -235,3 +235,23 @@ migration validated before CI. The specialized Graded path is unchanged.
 No dependency or default numerical method change; no assistant build/test.
 Batch source, tests and journals into one commit rather than one per
 field capability.
+
+### Autonomous affine bounding and native numerical evaluation
+
+The common step orchestration owns the affine continuation and result
+composition. An integrator may supply a protected bounded local
+numerical capability that receives the original field and certified
+physical and local flow boxes, rather than requiring it to reconstruct
+a field expression from scratch. This is not a second public step
+interface. The autonomous PHYSICAL bounding configuration obtains a
+new bound for the full physical image of the widened affine local
+initial set and takes its validated inverse image; NATIVE retains the
+default solver path. Original-Procedure fixed-order SERIES is an
+explicit graded numerical configuration, independent of geometry.
+It evaluates the actual field in original coordinates, transforms
+graded coefficients and uses the common retry/acceptance/composition
+pipeline. Both settings are available in C++ and Python and cloned.
+Unsupported affine requests are rejected. The existing generic
+autonomous, timed and inclusion defaults are unchanged. The
+legacy representation and certification cannot be assumed equivalent:
+complete the numerical-equivalence audit before retiring it.

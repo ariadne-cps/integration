@@ -27,6 +27,7 @@
  */
 
 #include "integration/integrator.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "graded_flow_candidate.hpp"
 
 #include <chrono>
@@ -844,7 +845,8 @@ FlowStepTaylorModelType flow_function(const Vector<Differential<FloatBounds<DP>>
 // physical coordinates, evaluate the original sparse Procedure, and transform
 // only its result back to local coordinates.  This is a diagnostic path used
 // to separate expression densification from the graded-differential
-// representation itself.
+// representation itself. The same coefficient evaluator is now also used
+// by the configured fixed-order SERIES capability.
 Void graded_flow_iterate_affine_procedure(
     const Vector<ValidatedProcedure>& physical_p,
     const Vector<FloatDP>& centre,
@@ -856,7 +858,8 @@ Void graded_flow_iterate_affine_procedure(
     Vector<GradedValidatedDifferential>& local_yta,
     const Vector<ValidatedNumericType>* direct_physical_values,
     const char* diagnostic_branch,
-    DegreeType diagnostic_iteration) {
+    DegreeType diagnostic_iteration,
+    bool diagnostics) {
     const SizeType n = physical_p.result_size();
     // preconditioned_step() validates the autonomous field, local domain and square map.
     // graded_flow_init constructs n local arguments; inverse(A) is n by n.
@@ -907,8 +910,8 @@ Void graded_flow_iterate_affine_procedure(
         local_fy[i].append(gi);
     }
 
-    // The sole caller supplies the iteration index plus one.
-    {
+    // Do not inspect coefficient magnitudes on the production path.
+    if (diagnostics) {
         auto differential_coefficient_mag =
             [](const ValidatedDifferential& d) {
                 auto r = mag(d.value());
@@ -1438,9 +1441,11 @@ FlowStepTaylorModelType
         const UpperBoxType& physical_bounding_box,
         const Sweeper<FloatDP>& sweeper,
         DegreeType so,
-        DegreeType to) {
+        DegreeType to,
+        bool diagnostics = true) {
     const SizeType n = domy.dimension();
-    // The field and local domain dimensions were validated by preconditioned_step().
+    // The caller supplies validated bounds for all trajectories starting
+    // in the widened local initial box.
 
     Vector<ValidatedNumericType> dy = cast_singleton(domy);
     Scalar<ValidatedNumericType> dt = cast_singleton(domt);
@@ -1478,11 +1483,11 @@ FlowStepTaylorModelType
         graded_flow_iterate_affine_procedure(
             physical_p, centre, A, inverse_A,
             fdphic, physical_f_c, physical_tmp_c, dphic,
-            nullptr, "centre", i + 1u);
+            nullptr, "centre", i + 1u, diagnostics);
         graded_flow_iterate_affine_procedure(
             physical_p, centre, A, inverse_A,
             fdphib, physical_f_b, physical_tmp_b, dphib,
-            &physical_bounding_values, "bounding", i + 1u);
+            &physical_bounding_values, "bounding", i + 1u, diagnostics);
     }
 
     Vector<ValidatedDifferential> dphi =
@@ -1509,11 +1514,13 @@ FlowStepTaylorModelType
             return r;
         };
 
-    LOGGING_PRINTLN_AT(1, "[AffineProcedureFlowDiagnostic]"
-                              << " h=" << (domt.upper_bound() - domt.lower_bound())
-                              << " centre_dphi_coeff_mag=" << graded_vector_mag(dphic)
-                              << " bounding_dphi_coeff_mag=" << graded_vector_mag(dphib)
-                              << " tphi_errors=" << tphi.errors());
+    if (diagnostics) {
+        LOGGING_PRINTLN_AT(1, "[AffineProcedureFlowDiagnostic]"
+                                  << " h=" << (domt.upper_bound() - domt.lower_bound())
+                                  << " centre_dphi_coeff_mag=" << graded_vector_mag(dphic)
+                                  << " bounding_dphi_coeff_mag=" << graded_vector_mag(dphib)
+                                  << " tphi_errors=" << tphi.errors());
+    }
 
     return tphi;
 }
@@ -1954,6 +1961,57 @@ FlowStepModelType
     return tphi;
 }
 
+Void GradedTaylorSeriesIntegrator::_validate_affine_request(const ValidatedIntegrationRequest& request) const {
+    IntegratorBase::_validate_affine_request(request);
+    if (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
+        (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+         request.has_explicit_time() || request.has_external_conditioning() ||
+         this->correction() != GradedTaylorSeriesCorrection::SERIES ||
+         this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
+         this->minimum_spacial_order() != this->maximum_spacial_order() ||
+         this->minimum_temporal_order() != this->maximum_temporal_order())) {
+        throw std::invalid_argument("Original affine Procedure evaluation requires autonomous fixed-order SERIES");
+    }
+}
+
+PreconditionedFlowStep GradedTaylorSeriesIntegrator::_affine_autonomous_step(
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const Suggestion<StepSizeType>& maximum_step,
+    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+    const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
+    if (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
+        return this->_explicit_affine_autonomous_step(field, previous, maximum_step,
+            strategy, physical_error, initial_time, minimum_step);
+    }
+    return IntegratorBase::_affine_autonomous_step(field, previous, maximum_step,
+        strategy, physical_error, initial_time, minimum_step);
+}
+
+ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_step(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunction& transformed,
+    const PreconditionedTaylorSeriesState& previous,
+    const StepSizeType& duration, const UpperBoxType& local_bound,
+    const UpperBoxType& physical_bound, const StepSizeType& initial_time) const {
+    if (this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
+        return IntegratorBase::_affine_bounded_local_step(field, transformed, previous,
+            duration, local_bound, physical_bound, initial_time);
+    }
+    const auto inverse_A = inverse(previous.linear_map());
+    const ExactIntervalType time(0u, duration);
+    const auto model = graded_series_flow_step_affine_procedure(
+        Vector<ValidatedProcedure>(field), previous.centre(), previous.linear_map(), inverse_A,
+        previous.local_domain(), time, local_bound, physical_bound, this->sweeper(),
+        this->minimum_spacial_order(), this->minimum_temporal_order(), false);
+    if (!definitely(model.error() <= this->step_maximum_error())) {
+        throw FlowTimeStepException("Original affine Procedure SERIES exceeds local error tolerance");
+    }
+    return validated_integration_step(FlowStepModelType(model),
+        Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,
+        std::nullopt, false, ExactBoxType(0u));
+}
+
 OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
     os << "GradedTaylorSeriesIntegrator"
        << "( function_factory = " << this->function_factory()
@@ -1965,6 +2023,7 @@ OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
        << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "SERIES")
        << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH" : "DIRECT")
+       << ", affine_evaluation = " << (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "ORIGINAL_PROCEDURE" : "TRANSFORMED_FUNCTION")
        << " )";
     return os;
 }
@@ -2153,6 +2212,23 @@ PreconditionedTaylorSeriesState
     return precondition_taylor_state(state, this->function_factory(), this->preconditioning());
 }
 
+ExactBoxType affine_physical_state_box(
+    const ExactBoxType& local, const Vector<FloatDP>& centre,
+    const Matrix<FloatDP>& linear_map, const ValidatedFunctionPatchFactory& factory) {
+    const SizeType n = centre.size();
+    ARIADNE_PRECONDITION(local.dimension() == n);
+    ARIADNE_PRECONDITION(linear_map.row_size() == n && linear_map.column_size() == n);
+    const auto identity = factory.create_identity(local);
+    auto physical = factory.create_zeros(n, local);
+    for (SizeType i = 0u; i != n; ++i) {
+        physical[i] = factory.create_constant(local, centre[i]);
+        for (SizeType j = 0u; j != n; ++j) {
+            physical[i] = physical[i] + identity[j]*FloatDPBounds(linear_map[i][j]);
+        }
+    }
+    return cast_exact_box(widen(physical.range()));
+}
+
 UpperBoxType precondition_state_box(const UpperBoxType& physical,
                                     const Vector<FloatDP>& centre,
                                     const Matrix<FloatDP>& linear_map) {
@@ -2230,19 +2306,8 @@ PreconditionedTaylorSeriesStep
     // deliberately enlarges the initial box; constructing the transformed
     // vector field only on domy would therefore make it invalid exactly where
     // the bounder needs to evaluate it.
-    ValidatedVectorMultivariateFunctionPatch initial_y =
-        factory.create_identity(domy);
-    ValidatedVectorMultivariateFunctionPatch initial_x =
-        factory.create_zeros(n, domy);
-    for (SizeType i = 0u; i != n; ++i) {
-        initial_x[i] = factory.create_constant(domy, centre[i]);
-        for (SizeType j = 0u; j != n; ++j) {
-            initial_x[i] = initial_x[i] + initial_y[j] * FloatDPBounds(A[i][j]);
-        }
-    }
-
     const ExactBoxType physical_initial_domain =
-        cast_exact_box(widen(initial_x.range()));
+        affine_physical_state_box(domy, centre, A, factory);
 
     StepSizeType h;
     UpperBoxType physical_bounding_box;
@@ -2252,15 +2317,7 @@ PreconditionedTaylorSeriesStep
     // Transform the validated physical flow bound to local coordinates.
     // For a future non-diagonal (QR) A this interval matrix product remains
     // conservative.
-    UpperBoxType local_bounding_box(n);
-    for (SizeType i = 0u; i != n; ++i) {
-        FloatDPBounds yi(0, dp);
-        for (SizeType j = 0u; j != n; ++j) {
-            const FloatDPBounds xj = cast_singleton(physical_bounding_box[j]);
-            yi = yi + inverse_A[i][j] * (xj - centre[j]);
-        }
-        local_bounding_box[i] = UpperIntervalType(yi.lower(), yi.upper());
-    }
+    const UpperBoxType local_bounding_box = precondition_state_box(physical_bounding_box, centre, A);
 
     // Build the transformed vector field on the whole validated local flow
     // bound, not merely on the local initial domain.

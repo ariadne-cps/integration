@@ -1366,6 +1366,107 @@ const BounderInterface& IntegratorBase::affine_bounder() const {
     return _affine_bounder_override ? *_affine_bounder_override : _default_affine_bounder();
 }
 
+Void IntegratorBase::set_affine_bounding_coordinates(AffineBoundingCoordinates coordinates) {
+    if (coordinates != AffineBoundingCoordinates::NATIVE && coordinates != AffineBoundingCoordinates::PHYSICAL) {
+        throw std::invalid_argument("Unknown affine bounding coordinates");
+    }
+    _affine_bounding_coordinates = coordinates;
+}
+
+AffineBoundingCoordinates IntegratorBase::affine_bounding_coordinates() const {
+    return _affine_bounding_coordinates;
+}
+
+Void IntegratorBase::_validate_affine_request(const ValidatedIntegrationRequest& request) const {
+    if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL &&
+        (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+         request.has_explicit_time() || request.has_external_conditioning())) {
+        throw std::invalid_argument("Physical affine bounding currently requires an autonomous equation");
+    }
+}
+
+PreconditionedFlowStep IntegratorBase::_affine_autonomous_step(
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const Suggestion<StepSizeType>& maximum_step,
+    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+    const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
+    if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL) {
+        return this->_explicit_affine_autonomous_step(field, previous, maximum_step,
+            strategy, physical_error, initial_time, minimum_step);
+    }
+    return preconditioned_flow_step(*this, field, previous, maximum_step,
+        strategy, physical_error, initial_time, minimum_step);
+}
+
+ValidatedIntegrationStep IntegratorBase::_affine_bounded_local_step(
+    const ValidatedVectorMultivariateFunction&,
+    const ValidatedVectorMultivariateFunction& transformed,
+    const PreconditionedTaylorSeriesState& previous,
+    const StepSizeType& duration, const UpperBoxType& local_bound,
+    const UpperBoxType&, const StepSizeType& initial_time) const {
+    return this->_unconditioned_step(ValidatedIntegrationRequest(
+        transformed, previous.local_domain(), duration, local_bound, initial_time));
+}
+
+PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const Suggestion<StepSizeType>& maximum_step,
+    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+    const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
+    check_preconditioned_arguments(field, previous, ExactBoxType(0u), false, physical_error);
+    const auto cap = maximum_step.suggestion();
+    const StepSizeType minimum(minimum_step.value());
+    if (!(cap > StepSizeType(0u)) || !(minimum > StepSizeType(0u))) {
+        throw std::invalid_argument("Invalid explicit affine duration");
+    }
+    const auto& factory = this->function_factory();
+    const auto transformed = precondition_vector_field(field, previous.centre(), previous.linear_map());
+    StepSizeType h;
+    UpperBoxType physical_bound, local_bound;
+    if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL) {
+        // Bound the entire affine initial box, not merely the narrower
+        // physical image of the accumulated carried parameterization.
+        const auto initial = affine_physical_state_box(previous.local_domain(),
+            previous.centre(), previous.linear_map(), factory);
+        make_lpair(h, physical_bound) = this->affine_bounder().compute(field, initial, maximum_step);
+        local_bound = precondition_state_box(physical_bound, previous.centre(), previous.linear_map());
+    } else {
+        make_lpair(h, local_bound) = this->affine_bounder().compute(transformed, previous.local_domain(), maximum_step);
+        physical_bound = UpperBoxType(affine_physical_state_box(cast_exact_box(local_bound),
+            previous.centre(), previous.linear_map(), factory));
+    }
+    if (!(h > StepSizeType(0u)) || h > cap ||
+        !definitely(subset(previous.local_domain(), cast_exact_box(local_bound)))) {
+        throw FlowBoundsException("Invalid explicit affine flow bound");
+    }
+
+    // Match the existing graded/native reduction sequence and retain the
+    // original bound for all smaller trials. Both numeric and physical
+    // tolerances still apply; no certificate is accepted implicitly.
+    StepSizeType previous_h = h*1.5_dy;
+    for (unsigned attempt = 0u; attempt != 64u; ++attempt) {
+        try {
+            const auto local = this->_affine_bounded_local_step(field, transformed,
+                previous, h, local_bound, physical_bound, initial_time);
+            if (local.time_step() != h || local.initial_time() != initial_time ||
+                local.has_explicit_time() || local.constant_parameter_domain().dimension() != 0u) {
+                throw std::invalid_argument("Explicit affine kernel returned inconsistent time metadata");
+            }
+            return finish_preconditioned_flow(*this, field, local, previous, strategy, physical_error);
+        } catch (const FlowTimeStepException&) {
+            const StepSizeType smaller(FloatDP(hlf(previous_h), FloatDP::ROUND_DOWNWARD, dp));
+            if (attempt == 63u || !(smaller > StepSizeType(0u)) || !(smaller < h) || smaller < minimum) {
+                throw;
+            }
+            previous_h = h;
+            h = smaller;
+        }
+    }
+    throw FlowTimeStepException("Explicit affine retry limit");
+}
+
 namespace {
 
 // A physical bound proposes a local box, but does not certify the
@@ -1400,6 +1501,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
         }
         return this->_unconditioned_step(request);
     }
+    this->_validate_affine_request(request);
     const auto& configuration = *_affine_configuration;
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     const auto* autonomous = request.field_as<ValidatedBoxMultifunctionInterface>();
@@ -1440,7 +1542,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
                     request.initial_time(), duration, parameters, strategy,
                     configuration.physical_maximum_error);
             }
-            return preconditioned_flow_step(*local, *field, state, suggest(duration),
+            return local->_affine_autonomous_step(*field, state, suggest(duration),
                 strategy, configuration.physical_maximum_error, request.initial_time(),
                 configuration.minimum_step);
         }

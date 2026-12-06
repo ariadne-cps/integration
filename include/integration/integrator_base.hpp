@@ -38,6 +38,8 @@
 
 namespace Ariadne {
 
+struct PreconditionedFlowStep;
+
 //! \brief Shared configuration for every native validated integrator.
 //! \details The factory represents validated function patches; it does not
 //! impose a particular numerical method or a single-patch result.
@@ -72,6 +74,11 @@ class IntegratorBase : public IntegratorInterface {
     Void set_affine_bounder(const BounderInterface& bounder);
     Void clear_affine_bounder();
     const BounderInterface& affine_bounder() const;
+    //! \brief Select how the autonomous affine equation's flow bound is computed.
+    //! \details NATIVE is the default; PHYSICAL uses affine_bounder().
+    //! The physical option is currently restricted to autonomous equations.
+    Void set_affine_bounding_coordinates(AffineBoundingCoordinates coordinates);
+    AffineBoundingCoordinates affine_bounding_coordinates() const;
     const ValidatedFunctionPatchFactory& function_factory() const override;
     Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
 
@@ -79,6 +86,32 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Native numerical step without the common affine orchestration.
     virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
     virtual const BounderInterface& _default_affine_bounder() const;
+
+    //! \brief Reject unsupported combinations before starting an affine request.
+    virtual Void _validate_affine_request(const ValidatedIntegrationRequest& request) const;
+    //! \brief Autonomous numerical capability, with common carried continuation.
+    virtual PreconditionedFlowStep _affine_autonomous_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedTaylorSeriesState& previous,
+        const Suggestion<StepSizeType>& maximum_step,
+        TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+        const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
+    //! \brief Compute one certified local step with explicit validated bounds.
+    //! \details physical_bound encloses the same trajectories as local_bound.
+    //! The default uses the ordinary fixed-step solver on the transformed field.
+    virtual ValidatedIntegrationStep _affine_bounded_local_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunction& transformed,
+        const PreconditionedTaylorSeriesState& previous,
+        const StepSizeType& duration, const UpperBoxType& local_bound,
+        const UpperBoxType& physical_bound, const StepSizeType& initial_time) const;
+    //! \brief Shared bounding, adaptive retry and composition for explicit-bound kernels.
+    PreconditionedFlowStep _explicit_affine_autonomous_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedTaylorSeriesState& previous,
+        const Suggestion<StepSizeType>& maximum_step,
+        TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+        const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
 
   private:
     struct AffineConfiguration {
@@ -89,6 +122,7 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedFunctionPatchFactory _function_factory;
     std::optional<AffineConfiguration> _affine_configuration;
     std::shared_ptr<const BounderInterface> _affine_bounder_override;
+    AffineBoundingCoordinates _affine_bounding_coordinates = AffineBoundingCoordinates::NATIVE;
 };
 
 } // namespace Ariadne

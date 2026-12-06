@@ -2264,3 +2264,80 @@ benchmark_robe25 --integrator affine-gronwall-patch --policy interval --instance
 benchmark_CVDP --integrator affine-gronwall-patch --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1
 ```
 No dependency changes; no local build or benchmark execution by assistant.
+
+#### Re-establish numerical equivalence as the migration criterion
+
+ROBE25-3 at T=1/8: legacy 2.234184 s, 1013 steps, accumulated
+remainder 3.9758999238e-9; generic DIRECT Gronwall 68.890149 s,
+3593 steps, 2.4966240887e-7; patch proposal Gronwall 30.957177 s,
+3509 steps, 2.5050458170e-7; ordinary SERIES 13.309206 s,
+1012 steps, 7.2455838158e-9. All enclose mass. The SERIES path
+recovers the step count and most precision, but is 5.96x slower.
+CVDP patch proposal 2.517827 s, 13 steps, essentially the same
+remainder as the 1.855 s DIRECT baseline, so neither candidate
+construction dominates. Do not equate architectural generalization
+with introducing new numerical choices or assume a legacy patch
+derivative is a validated derivative of the original field.
+
+Inventory: legacy first bounds the physical image of the full
+widened affine initial box, inverse-transforms the certified bound,
+materializes the physical field on the local flow box and transforms
+its outputs, compiles one Procedure before retries, evaluates the
+two graded recurrences using the materialized patch, selects QR
+fixed-order Gronwall with SERIES fallback only when the certificate
+is unavailable, tests error after reconstructing the physical
+flow, evaluates time after reconstruction, then factors the fresh
+physical endpoint before composing the old carried map. The
+generic pipeline bounds the transformed function, compiles its
+Procedure on each trial, uses a selected certificate (no fallback),
+checks local and physical reach/endpoint tolerances, reconstructs the
+independently evaluated local endpoint, and uses the same factor-
+before-compose geometry, with a more general stationary-row proof.
+These differences must be separated. Exact legacy arithmetic is
+not an acceptance criterion if its derivative proof is not sound.
+
+First extraction: common autonomous explicit-bound capability.
+AffineBoundingCoordinates::{NATIVE,PHYSICAL} (default NATIVE) allows
+the legacy physical bounding strategy through the public integrator
+configuration, using the configured bounder and shared physical-box
+and inverse-box helpers. A physical bound is independently certified
+for the physical image of the entire widened local initial box.
+No merely supplied old enclosure is used as a flow proof. The
+native default is unchanged. PHYSICAL currently rejects timed and
+multifunction requests, rather than silently ignoring the choice.
+
+For fixed-order autonomous SERIES, extract the existing original-
+Procedure affine recurrence (formerly diagnostic only) as the
+explicit GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+configuration (default TRANSFORMED_FUNCTION). The original field
+is evaluated on the graded differentials of x=c+A*y and the new
+coefficient is transformed by the validated inverse. The bounding
+branch uses the independently validated physical flow box for the
+zero-order value and A for its local gradients. For NATIVE use the
+local bounder and an outward physical image of that bound; for
+PHYSICAL use the direct physical bound. The common explicit path
+reuses the bound across smaller trials and uses the common physical
+composition. Unsupported orders/certificates fail explicitly.
+Diagnostics are not computed in the original-Procedure production
+recurrence. This uses the actual field, not differentiation of a
+Taylor approximation's unknown remainder.
+
+The local and physical error tests, endpoint reconstruction order,
+and legacy fallback are deliberately NOT changed in this extraction.
+The new options are C++/Python configuration, retained by clones;
+the numerical kernel is a protected capability, not a downcast or
+separate specialized integrator. Regression: all combinations of
+orientation, bounding and evaluation on two carried rotation steps,
+including independent endpoint and reach values. Also Python
+constant-flow coverage and incompatible Gronwall rejection.
+
+Run the paired SERIES experiments, with the same tolerance and h:
+```sh
+benchmark_robe25 --integrator affine-series-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmark_robe25 --integrator affine-series-original --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmark_robe25 --integrator affine-series-original-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+```
+The fixed-order recurrence itself was reused; no new numerical
+certificate or tolerance. Do not retire the specialized class until
+correctness and performance are established. No dependency changes;
+no local build or benchmark execution by assistant.
