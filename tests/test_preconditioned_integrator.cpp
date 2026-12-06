@@ -178,7 +178,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 2u; ++k) {
                     const auto step = preconditioned_flow_step(*backend, field, state,
-                        suggest(h), mode, 1e-6_x, origin + elapsed);
+                        suggest(h), mode, ExactDouble(1e-6), origin + elapsed);
                     ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), origin + elapsed);
                     ARIADNE_TESTING_EXPECT_GREATER(step.physical.time_step(), StepSizeType(0u));
                     ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.physical.time_step(), h);
@@ -215,7 +215,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType start(1u), h(0.015625_x);
         const Vector<X> point({X(0.5_x, dp), X(2.5_x, dp)});
         const auto step = preconditioned_flow_step(integrator, bounder, field, state,
-            start, h, parameters, TaylorSeriesPreconditioning::QR, 1e-6_x);
+            start, h, parameters, TaylorSeriesPreconditioning::QR, ExactDouble(1e-6));
         ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), start);
         ARIADNE_TESTING_EXPECT_EQUAL(step.physical.time_step(), h);
         ARIADNE_TESTING_PROVE(step.physical.has_explicit_time());

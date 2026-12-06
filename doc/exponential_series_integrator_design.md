@@ -1586,3 +1586,16 @@ specialized implementation. These must be resolved before
 removing that legacy class. Evolution reconditioning and
 strategy configuration are not modified; no Function pin
 change. No compilation or tests performed by the assistant.
+
+#### Exact-double test tolerance portability
+
+Ubuntu 3e1c270: 14 existing cases pass; both new common
+preconditioning tests throw in ExactDouble::_checked_long_double.
+Both use the non-dyadic decimal literal 1e-6_x. Numeric's _x
+requires the long double literal to be exactly representable as a
+double; this fails on platforms with extended long double precision.
+Use ExactDouble(1e-6), explicitly taking the already rounded double
+as the exact tolerance, consistent with ordinary double-valued
+solver configuration. All dyadic time/state literals, numerical
+scenarios, assertions and solver code remain unchanged. The new
+common path still needs runtime validation after this fix.
