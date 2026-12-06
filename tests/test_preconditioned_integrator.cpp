@@ -102,6 +102,54 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                             Vector<FloatDPBounds>({1, -1, 1}, dp));
     }
 
+    //! \brief Common preconditioning without invoking a graded solver.
+    Void test_solver_independent_preconditioning() {
+        const auto factory = make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp));
+        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const auto id = factory.create_identity(domain);
+        auto state = factory.create_zeros(2u, domain);
+        state[0u] = id[0u] + FloatDPBounds(3, dp)*id[1u];
+        state[1u] = FloatDPBounds(2, dp)*id[0u] + hlf(id[1u]);
+        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+            const auto factored = precondition_taylor_state(state, factory, mode);
+            check_factorisation(factored, state, Vector<FloatDPBounds>({0, 0}, dp));
+            check_factorisation(factored, state, Vector<FloatDPBounds>({1, -1}, dp));
+        }
+
+        // A nonorthogonal but exactly invertible affine chart.
+        // x=(1+y0+y1, 2+y1), f=(x0+t+p, x1-p).
+        // g=(x0-x1+t+2*p, x1-p).
+        using X = FloatDPBounds;
+        const Vector<FloatDP> centre({FloatDP(1, dp), FloatDP(2, dp)});
+        Matrix<FloatDP> map = Matrix<FloatDP>::identity(2u, dp);
+        map[0u][1u] = FloatDP(1, dp);
+        const auto local = precondition_state_box(UpperBoxType{{0, 2}, {1, 3}}, centre, map);
+        ARIADNE_TESTING_PROVE(definitely(subset(ExactIntervalType(-2, 2), local[0u])));
+        ARIADNE_TESTING_PROVE(definitely(subset(ExactIntervalType(-1, 1), local[1u])));
+
+        const auto v = EffectiveScalarMultivariateFunction::coordinates(4u);
+        const ValidatedVectorMultivariateFunction field =
+            EffectiveVectorMultivariateFunction({v[0u]+v[2u]+v[3u], v[1u]-v[3u]});
+        const auto transformed = precondition_vector_field(field, centre, map);
+        ARIADNE_TESTING_EXPECT_EQUAL(transformed.argument_size(), 4u);
+        const auto values = transformed(Vector<X>({X(1,dp), X(-1,dp), X(3,dp), X(2,dp)}));
+        ARIADNE_TESTING_PROVE(refines(X(7,dp), values[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(-1,dp), values[1u]));
+
+        // A parameter-only field may be lifted to a legacy timed signature,
+        // with no change in its dependence on the parameter.
+        const auto p = EffectiveScalarMultivariateFunction::coordinates(3u);
+        const ValidatedVectorMultivariateFunction parameter_field =
+            EffectiveVectorMultivariateFunction({p[0u]+p[2u], p[1u]-p[2u]});
+        const auto lifted = precondition_vector_field(parameter_field, centre, map, true);
+        ARIADNE_TESTING_EXPECT_EQUAL(lifted.argument_size(), 4u);
+        for (const int time: {-3, 5}) {
+            const auto result = lifted(Vector<X>({X(1,dp), X(-1,dp), X(time,dp), X(2,dp)}));
+            ARIADNE_TESTING_PROVE(refines(X(4,dp), result[0u]));
+            ARIADNE_TESTING_PROVE(refines(X(-1,dp), result[1u]));
+        }
+    }
+
     Void test_rank_deficient_geometry() {
         PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
         ExactBoxType domain(2u, ExactIntervalType(-1.0_x, 1.0_x));
@@ -604,6 +652,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_preconditioning_geometry);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_rank_deficient_geometry);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_rotating_flow_and_carried_state);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_physical_flow_step);

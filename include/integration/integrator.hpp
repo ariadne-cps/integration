@@ -46,6 +46,7 @@
 #include "geometry/declarations.hpp"
 #include "integration/bounder.hpp"
 #include "integration/integrator_base.hpp"
+#include "integration/preconditioning.hpp"
 #include "logging/logging.hpp"
 #include "numeric/declarations.hpp"
 #include "numeric/dyadic.hpp"
@@ -489,46 +490,6 @@ class GradedTaylorSeriesIntegrator
     using BoundedIntegratorBase::flow_step;
 };
 
-//! \brief A factorisation of a parameterised state as x(s)=c+A*y(s).
-//!
-//! The normalised mapping y(s) retains the Taylor-model dependence on the
-//! original enclosure parameters.  Keeping this object separate from the local
-//! flow is the first step towards propagating Flow*-style local initial sets
-//! without storing mutable state in the integrator itself.
-class PreconditionedTaylorSeriesState {
-  private:
-    Vector<FloatDP> _centre;
-    Matrix<FloatDP> _linear_map;
-    ExactBoxType _local_domain;
-    ValidatedVectorMultivariateFunctionPatch _normalised_mapping;
-    // The original physical parameterisation is retained separately from the
-    // affine local representation: a stationary coordinate must not acquire
-    // rounding drift from repeated changes of preconditioning coordinates.
-    std::shared_ptr<const ValidatedVectorMultivariateFunctionPatch> _physical_mapping;
-
-  public:
-    PreconditionedTaylorSeriesState(
-        Vector<FloatDP> centre,
-        Matrix<FloatDP> linear_map,
-        ExactBoxType local_domain,
-        ValidatedVectorMultivariateFunctionPatch normalised_mapping);
-
-    PreconditionedTaylorSeriesState(
-        Vector<FloatDP> centre,
-        Matrix<FloatDP> linear_map,
-        ExactBoxType local_domain,
-        ValidatedVectorMultivariateFunctionPatch normalised_mapping,
-        ValidatedVectorMultivariateFunctionPatch physical_mapping);
-
-    Bool has_physical_mapping() const;
-    const ValidatedVectorMultivariateFunctionPatch& physical_mapping() const;
-    const Vector<FloatDP>& centre() const;
-    const Matrix<FloatDP>& linear_map() const;
-    const ExactBoxType& local_domain() const;
-    const ValidatedVectorMultivariateFunctionPatch& normalised_mapping() const;
-    const ExactBoxType parameter_domain() const;
-};
-
 //! \brief Result of one preconditioned graded Taylor-series step.
 class PreconditionedTaylorSeriesStep {
   private:
@@ -549,10 +510,6 @@ class PreconditionedTaylorSeriesStep {
     const ValidatedVectorMultivariateFunctionPatch& evolved_mapping() const;
     const PreconditionedTaylorSeriesState& final_state() const;
 };
-
-/** @brief Type representing taylor series preconditioning in integration algorithms. */
-enum class TaylorSeriesPreconditioning { IDENTITY,
-                                         QR };
 
 //! \brief A graded Taylor-series integrator with explicit preconditioning support.
 class PreconditionedGradedTaylorSeriesIntegrator

@@ -1835,15 +1835,15 @@ Bool exact_constant_taylor_model_component(
 
 } // namespace
 
-PreconditionedTaylorSeriesState
-    PreconditionedGradedTaylorSeriesIntegrator::precondition(
-        const ValidatedVectorMultivariateFunctionPatch& state) const {
+PreconditionedTaylorSeriesState precondition_taylor_state(
+    const ValidatedVectorMultivariateFunctionPatch& state,
+    const ValidatedFunctionPatchFactory& factory,
+    TaylorSeriesPreconditioning strategy) {
     const auto& state_taylor =
         dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP&>(
             state.reference());
 
     const SizeType n = state_taylor.size();
-    const auto& factory = this->function_factory();
 
     Vector<FloatDP> centre(n, FloatDP(dp));
     Vector<Bool> exactly_zero_centred(n, false);
@@ -1867,7 +1867,7 @@ PreconditionedTaylorSeriesState
     // coefficients; the same idea is used here.  If the parameter dimension
     // does not match the state dimension, retain the identity orientation.
     Matrix<FloatDP> rotation = Matrix<FloatDP>::identity(n, dp);
-    if (this->preconditioning() == TaylorSeriesPreconditioning::QR && state_taylor.argument_size() == n) {
+    if (strategy == TaylorSeriesPreconditioning::QR && state_taylor.argument_size() == n) {
         // Extract the first-order coefficients directly.  Calling the
         // jacobian_value template here would require a FloatDP instantiation
         // that is not exported by the algebra library.
@@ -1965,6 +1965,65 @@ PreconditionedTaylorSeriesState
     return PreconditionedTaylorSeriesState(
         std::move(centre), std::move(linear_map), std::move(local_domain),
         std::move(rotated), state);
+}
+
+PreconditionedTaylorSeriesState
+    PreconditionedGradedTaylorSeriesIntegrator::precondition(
+        const ValidatedVectorMultivariateFunctionPatch& state) const {
+    return precondition_taylor_state(state, this->function_factory(), this->preconditioning());
+}
+
+UpperBoxType precondition_state_box(const UpperBoxType& physical,
+                                    const Vector<FloatDP>& centre,
+                                    const Matrix<FloatDP>& linear_map) {
+    const SizeType n = centre.size();
+    ARIADNE_PRECONDITION(physical.dimension() == n);
+    ARIADNE_PRECONDITION(linear_map.row_size() == n && linear_map.column_size() == n);
+    const Matrix<FloatDPBounds> inverse_map = inverse(linear_map);
+    UpperBoxType local(n);
+    for (SizeType i = 0u; i != n; ++i) {
+        FloatDPBounds value(0u, dp);
+        for (SizeType j = 0u; j != n; ++j) {
+            value += inverse_map[i][j] * (cast_singleton(physical[j]) - centre[j]);
+        }
+        local[i] = UpperIntervalType(value.lower(), value.upper());
+    }
+    return local;
+}
+
+ValidatedVectorMultivariateFunction precondition_vector_field(
+    const ValidatedVectorMultivariateFunction& field,
+    const Vector<FloatDP>& centre,
+    const Matrix<FloatDP>& linear_map,
+    bool insert_unused_time) {
+    const SizeType n = centre.size();
+    ARIADNE_PRECONDITION(n != 0u && field.result_size() == n && field.argument_size() >= n);
+    ARIADNE_PRECONDITION(linear_map.row_size() == n && linear_map.column_size() == n);
+    const Matrix<FloatDPBounds> inverse_map = inverse(linear_map);
+    const SizeType offset = insert_unused_time ? 1u : 0u;
+    const SizeType arity = field.argument_size() + offset;
+    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(arity);
+    List<ValidatedScalarMultivariateFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        auto value = ValidatedScalarMultivariateFunction::constant(arity, FloatDPBounds(centre[i]));
+        for (SizeType j = 0u; j != n; ++j) {
+            value = value + coordinates[j] * FloatDPBounds(linear_map[i][j]);
+        }
+        arguments.append(value);
+    }
+    for (SizeType i = n; i != field.argument_size(); ++i) {
+        arguments.append(coordinates[i + offset]);
+    }
+    const auto physical_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
+    List<ValidatedScalarMultivariateFunction> components;
+    for (SizeType i = 0u; i != n; ++i) {
+        auto value = ValidatedScalarMultivariateFunction::constant(arity, 0);
+        for (SizeType j = 0u; j != n; ++j) {
+            value = value + physical_field[j] * inverse_map[i][j];
+        }
+        components.append(value);
+    }
+    return ValidatedVectorMultivariateFunction(components);
 }
 
 PreconditionedTaylorSeriesStep
@@ -2541,37 +2600,11 @@ FlowStepModelType parameter_preconditioned_flow(
     ARIADNE_PRECONDITION(state.local_domain().dimension() == n);
     ARIADNE_PRECONDITION(time.upper_bound() > time.lower_bound());
     const auto& factory = integrator.function_factory();
-    const auto inverse_map = inverse(state.linear_map());
-    UpperBoxType local_bound(n);
-    for (SizeType i = 0u; i != n; ++i) {
-        FloatDPBounds value(0u, dp);
-        for (SizeType j = 0u; j != n; ++j)
-            value += inverse_map[i][j] * (cast_singleton(physical_bound[j]) - state.centre()[j]);
-        local_bound[i] = UpperIntervalType(value.lower(), value.upper());
-    }
-    // Compose the actual numerical field with an affine function, retaining
-    // its rigorous derivatives instead of differentiating a Taylor surrogate.
-    const SizeType arity = n + 1u + np;
-    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(arity);
-    List<ValidatedScalarMultivariateFunction> arguments;
-    for (SizeType i = 0u; i != n; ++i) {
-        auto value = ValidatedScalarMultivariateFunction::constant(arity, FloatDPBounds(state.centre()[i]));
-        for (SizeType j = 0u; j != n; ++j)
-            value = value + coordinates[j] * FloatDPBounds(state.linear_map()[i][j]);
-        arguments.append(value);
-    }
+    const auto local_bound = precondition_state_box(physical_bound, state.centre(), state.linear_map());
+    // Retain the solver's legacy [state,time,parameters] argument order.
     const bool timed = field.argument_size() == n + 1u + np;
-    for (SizeType i = n; i != field.argument_size(); ++i)
-        arguments.append(coordinates[i + (timed ? 0u : 1u)]);
-    const auto physical_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
-    List<ValidatedScalarMultivariateFunction> local_components;
-    for (SizeType i = 0u; i != n; ++i) {
-        auto value = ValidatedScalarMultivariateFunction::constant(arity, 0);
-        for (SizeType j = 0u; j != n; ++j)
-            value = value + physical_field[j] * inverse_map[i][j];
-        local_components.append(value);
-    }
-    const ValidatedVectorMultivariateFunction local_field(local_components);
+    const auto local_field = precondition_vector_field(
+        field, state.centre(), state.linear_map(), !timed);
     const auto local_flow = Ariadne::graded_series_flow_step(
         local_field, state.local_domain(), time, parameters, local_bound,
         integrator.step_maximum_error(), integrator.sweeper(),

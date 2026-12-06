@@ -1439,3 +1439,85 @@ local directional proof, and remainder representation. All
 validated solvers with suitable structured flow maps can
 support the continuation in principle; current prototype is
 autonomous native DP, not a general implementation yet.
+
+
+### CVDP comparison and extraction of common preconditioning (2026-12-06)
+
+User-reported c385010, CVDP full initial box, DP, tolerance
+1e-7, ARCH cap .02, graded 3/5, compression, history growth
+4, three samples, profiling off, symbolic budget 128:
+
+| T | Policy | Steps/patches | Local s | Compose s | Combined s | Max width | Endpoint remainder |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| .5 | interval | 95 | .593069037 | 2.649080443 | 3.242149480 | .26508017805 | 1.8047855856e-6 |
+| .5 | symbolic/128 | 95 | .600721526 | 2.764987017 | 3.365708543 | .26507897996 | 1.2057434687e-6 |
+| .5 | directional | 95 | .606452028 | 2.725325417 | 3.331777444 | .26515168256 | 8.0432135528e-5 |
+| 1 | interval | 135 | .828057207 | 3.736310737 | 4.564367943 | .12430972903 | 1.8900129176e-6 |
+| 1 | symbolic/128 | 135 | .832598275 | 3.889766889 | 4.722365163 | .12430893060 | 1.5600070981e-6 |
+| 1 | directional | 135 | .849656388 | 3.847250731 | 4.696907119 | .12555082741 | 6.2215194244e-4 |
+| 2 | interval | 195 | 1.157234485 | 5.560363809 | 6.717598294 | .19963611277 | 2.0212453263e-5 |
+| 2 | symbolic/128 | 195 | 1.156995878 | 5.734214906 | 6.891210785 | .19963380590 | 1.8129904445e-5 |
+| 2 | directional | 202 | 1.241161221 | 5.895181558 | 7.136342779 | .30619499537 | 5.3287731528e-2 |
+
+All runs reached target, zero extra retries. Directional
+row (1,0,-1,0) in all nine rounds. Integral update counts
+0/95, 0/135, 18/202, identical across repetitions.
+The chart worsens remainder by 44.6, 329, 2636 times,
+even before an integral update is selected. Repeated
+physical materialization and reprojection are a likely
+cause; isolate before attributing the deterioration to a
+single operation. At T=2 max physical width +53.38%.
+Symbolic lowers endpoint remainder by 33.19%, 17.46%,
+10.30%, with measured combined overhead 3.81%, 3.46%,
+2.58%. These are representation errors, not total
+reachable-set widths. Do not select fixed charts as a
+universal production algorithm. Conclude that experiment.
+
+Five independent choices are now an explicit design goal:
+numerical solver; optional geometric preconditioning (none,
+QR, future); optional additional directional certificate;
+interval or symbolic remainder propagation; reconditioning
+strategy. In particular continuous Evolution currently
+disables reconditioning when it detects the specialized
+PreconditionedGradedTaylorSeriesIntegrator. Eliminate
+that coupling in the eventual common continuation, keeping
+state/time/dwell/parameter/constraint maps synchronized
+and conservative reconditioning common to UPPER/LOWER.
+
+First extract the existing state factorization into
+preconditioning.hpp and solver-independent
+precondition_taylor_state(state,factory,strategy).
+Preserve the exact existing QR orientation selection,
+rank-deficient/rectangular identity fallback and carried
+map contract. Extract precondition_state_box and
+precondition_vector_field for the true transformed field
+A^{-1} f(c+A*y,t,p), preserving trailing arguments and
+validated derivatives. The existing timed graded path
+delegates to these helpers, with identical legacy time
+insertion; the specialized autonomous QR/Gronwall path
+and all solver acceptance logic remain intact. IDENTITY
+means centring without rotating, not no preconditioning.
+
+Next build a generic validated step/continuation strategy
+over IntegratorInterface, with independent endpoint and
+reach slabs, physical error acceptance, validated affine
+inverse and native time/parameter metadata. Retain the
+two-layer QR carried-map regression: re-factor the fresh
+local transition before composition, rather than repeatedly
+boxing the accumulated physical map. Do not assume all
+backends have the same capabilities: set-valued inclusion
+fields require a validated affine image of the entire
+multifunction, not just of one selection. Never silently
+drop preconditioning. Preserve specialized graded
+certification as an internal optional numerical optimization
+until a generic path is equivalent or better. The final
+public API should not require a separate preconditioned
+subclass for each solver.
+
+Test standalone affine factorization, exact shear inverse
+box and time/parameter field transforms; retain legacy
+tests. No changes to public step interface, default solver,
+or dependency pins in this extraction. Function branch
+c267b77 has new correlated primitives, pending validation
+before pinning it or propagating all consumers. No builds
+or test runs performed by the assistant.
