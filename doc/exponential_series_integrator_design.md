@@ -1788,3 +1788,17 @@ resampling, and rejection of mismatched domains and an invalid clock.
 This is a scalar regression with a supplied local bound; no new
 adaptive inclusion acceptance policy, box-only continuation, dependency
 change, or assistant build/test. CI validation is pending.
+
+#### Guard optional conditioning before logical predicates
+
+2ac3946 failed all five CI workflows. User-supplied UBSan trace
+identifies a null member call in inclusion_flow_arguments at line 623,
+while running the previously passing autonomous structured inclusion.
+The mixed logical expression combines a pointer guard with Ariadne
+logical predicates, whose overloaded operators cannot guarantee
+short-circuit evaluation. Separate the null test from the conditioning
+map checks in control flow. Likewise guard indexing the old fixed
+parameter prefix separately: external maps need not have that prefix.
+Keep the common implementation and every regression unchanged; no
+numerical algorithm or dependency changes. No assistant build/test;
+CI must confirm the fix and the new correlated inclusion test.

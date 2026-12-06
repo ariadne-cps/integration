@@ -620,18 +620,28 @@ ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
     const SizeType np = parameters.dimension(), nt = time_index ? 1u : 0u;
     const SizeType prefix = n+np+nt;
     if ((!conditioning && m < n+np) || local_domain.dimension() < prefix ||
-        (conditioning && (conditioning->result_size() != np ||
-                          !(conditioning->domain() == previous.domain()))) ||
         (time_index && (*time_index < n || *time_index > n+np))) {
         throw std::invalid_argument("Incompatible local inclusion arguments");
+    }
+    // Ariadne logical predicates may overload &&/||; do not combine
+    // pointer guards with predicates that could dereference the pointer.
+    if (conditioning != nullptr) {
+        if (conditioning->result_size() != np ||
+            !(conditioning->domain() == previous.domain())) {
+            throw std::invalid_argument("Incompatible external inclusion conditioning");
+        }
     }
     const auto old_domain = previous.domain();
     for (SizeType j = 0u; j != np; ++j) {
         const SizeType k = n+j;
         const SizeType local = k + (time_index && *time_index <= k ? 1u : 0u);
-        if ((!conditioning && !(old_domain[k] == parameters[j])) ||
-            !(local_domain[local] == parameters[j])) {
-            throw std::invalid_argument("Inclusion must retain fixed parameter coordinates");
+        if (conditioning == nullptr) {
+            if (!(old_domain[k] == parameters[j])) {
+                throw std::invalid_argument("Inclusion must retain fixed parameter coordinates");
+            }
+        }
+        if (!(local_domain[local] == parameters[j])) {
+            throw std::invalid_argument("Incompatible local inclusion parameter domain");
         }
     }
     ExactBoxType appended(local_domain.dimension()-n-np);
