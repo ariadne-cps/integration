@@ -1161,3 +1161,69 @@ particularly vector-valued posterior correction, while retaining
 short controlled benchmarks for development. A 30% reduction in
 total runtime corresponds to 100.4892 s; this is a research
 target, not a prediction. No algorithm or default change.
+
+
+## 2026-12-06 — Componentwise differential comparison, short ROBE25-3
+
+User-reported Release standalone run following b91149a (exact
+run revision not independently established), unchanged short
+ROBE25-3 interval settings: T=1/8, max step 1/32, tolerance
+1e-10, graded-only order 3, defect order 5, compression on,
+history growth 4, three samples, profile off.
+
+| Certificate | Steps | Patches | Mean local (s) | Mean compose (s) | Mean combined (s) | Max width | Mass width |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Scalar global/sequential | 178 | 284 | .759729264 | .019671908 | .779401172 | 4.0035846860e-9 | 5.9952369735e-9 |
+| Scalar plus vector comparison | 86 | 190 | .501855432 | .012012109 | .513867542 | 3.3153421397e-9 | 3.5554011957e-9 |
+
+All three new runs reached the horizon, zero extra retries,
+verified yes. Min/mean/max h 1.5258789062e-5/1.4534883721e-3/
+7.8125e-3. Combined min/max/MAD .506044375/.527323497/
+.002190378 s. Local min/max/MAD .494241167/.514979040/
+.002104923 s; compose .011803208/.012344457/.000085455 s.
+Relative reductions: 51.69, 33.10, 33.94, 38.94, 34.07, 17.19, 40.70 percent in table metric order.
+Maximum observed step is four times the scalar maximum.
+All printed time checkpoints through accepted step 64 coincide
+with the scalar baseline (T=.00891113 at step 64); the remaining
+horizon requires 22 versus 114 accepted steps. This suggests
+that the largest benefit occurs after the initial transient,
+not that the new certificate improves every initial domain.
+The 34% combined time reduction exceeds the 30% research target on
+this short benchmark, with improved endpoint enclosure widths.
+The timing ranges do not overlap. This is not a fixed-domain
+ablation or evidence of preserved mass correlations.
+Next obtain the profile-enabled sample, confirm regression
+tests, then compare full ARCH evolver runs with cap 0.5 and
+unchanged settings. Do not propagate dependencies before the
+user confirms upstream validation. No algorithm or default change.
+
+
+### Profile-enabled comparison
+
+One additional sample, same numerical configuration, identical step
+and patch counts and endpoint widths. Local .519502831 s,
+compose .012300541 s, combined .531803372 s (33.46% below
+the scalar/sequential profiled .799249040 s). Accepted/rejected
+attempts 86/21 versus 178/40; accepted/rejected reference
+slabs 249/142 versus 364/146. Graded forcing .130762504 s,
+refined reference .144096753 s, successful/unsuccessful
+certification .178794371/.051987209 s. Polynomial defect
+.189356758 s; field composition .104028245 s, preparation
+.009475707 s, linear product .014069751 s, forcing patch
+.038257448 s, subtraction/range .023326700 s. Residual Jacobian
+.010422829 s, scalar semigroup .000345087 s, correction/assembly
+.018381549 s, compression .010026793 s. Vector comparison slab
+certified 218 calls/.010720617 s, uncertified 21 calls/.001302251 s:
+239 calls, 91.21% certified, total .012022868 s (2.31% of local
+time), approximately 50.3 microseconds per evaluation. Reference
+matrix phi .030365866 s (316 calls), direct sections .039328771 s,
+temporal assembly .025554492 s, recurrence .048131296 s.
+Inclusive profile rows must not be added indiscriminately.
+The comparison counters are slab-level outcomes, not counts of
+steps accepted exclusively by the vector proof. Once a comparison
+slab fails, subsequent slabs of that candidate need not evaluate it.
+The new certificate's computational overhead is small relative to
+the saved forcing and reference work on this case. All GitHub
+workflows (Ubuntu, macOS, Windows, Coverage, Sanitizers) on b91149a
+were observed completed successfully. Full-horizon ARCH performance
+and the user validation/propagation gate remain outstanding.
