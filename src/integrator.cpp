@@ -29,6 +29,7 @@
 #include "integration/integrator.hpp"
 #include "graded_flow_candidate.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <optional>
@@ -1296,21 +1297,25 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const ValidatedVectorMultivariateFunction& f,
     const ExactBoxType& initial, const ExactIntervalType& time,
     const UpperBoxType& bound, const ValidatedFunctionPatchFactory& factory,
-    FlowStepTaylorModelType candidate) {
+    FlowStepTaylorModelType candidate, const char** diagnostic_status = nullptr) {
+    const auto reject = [&](const char* reason) -> std::optional<FlowStepTaylorModelType> {
+        if (diagnostic_status != nullptr) { *diagnostic_status = reason; }
+        return std::nullopt;
+    };
     const SizeType n = initial.dimension();
     if (n == 0u || f.argument_size() != n || f.result_size() != n ||
         bound.dimension() != n || candidate.argument_size() != n+1u) {
-        return std::nullopt;
+        return reject("invalid-dimensions");
     }
     const auto exact_bound = cast_exact_box(bound);
     if (!definitely(subset(initial, exact_bound))) {
-        return std::nullopt;
+        return reject("initial-outside-bound");
     }
     for (SizeType i = 0u; i != n; ++i) {
         candidate.model(i).clobber();
     }
     if (!definitely(subset(candidate.range(), exact_bound))) {
-        return std::nullopt;
+        return reject("polynomial-outside-bound");
     }
     const ValidatedVectorMultivariateFunctionPatch initial_polynomial =
         partial_evaluate(candidate, n, StepSizeType(time.lower_bound()));
@@ -1324,7 +1329,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const FloatDP H = FloatDPBounds(h, dp).upper_raw();
     const FloatDP zero_bound(0u, dp);
     if (!(H > zero_bound) || !is_finite(H)) {
-        return std::nullopt;
+        return reject("nonpositive-or-nonfinite-duration");
     }
     Vector<FloatDP> q(n, zero_bound), rows(n, zero_bound);
     FloatDP Q = zero_bound, L = zero_bound;
@@ -1336,23 +1341,52 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
             rows[i] = add(up, rows[i], mag(jacobian[i].gradient()[j]).raw());
         }
         if (!is_finite(q[i]) || !is_finite(rows[i])) {
-            return std::nullopt;
+            return reject("nonfinite-defect-or-jacobian");
         }
         Q = max(Q, q[i]);
         L = max(L, rows[i]);
     }
     const FloatDP U = mul(up, exp(up, mul(up, L, H)), Q);
     if (!is_finite(U)) {
-        return std::nullopt;
+        return reject("nonfinite-gronwall-radius");
     }
     for (SizeType i = 0u; i != n; ++i) {
         const FloatDP radius = min(U, add(up, q[i], mul(up, mul(up, H, rows[i]), U)));
         candidate.model(i).set_error(Error<FloatDP>(radius));
     }
+    if (diagnostic_status != nullptr) { *diagnostic_status = "certified"; }
     return candidate;
 }
 
 } // namespace
+
+IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& field,
+    const ExactBoxType& initial, const StepSizeType& duration,
+    const UpperBoxType& bound) {
+    using Clock = std::chrono::steady_clock;
+    GradedGronwallProbe result;
+    if (solver.minimum_spacial_order() != solver.maximum_spacial_order() ||
+        solver.minimum_temporal_order() != solver.maximum_temporal_order() ||
+        !(duration > StepSizeType(0u)) ||
+        field.argument_size() != initial.dimension() || field.result_size() != initial.dimension()) {
+        result.status = "unsupported-probe";
+        return result;
+    }
+    const ExactIntervalType time(0u, duration);
+    const auto start = Clock::now();
+    auto recurrence = graded_series_centre_polynomial_step(
+        Vector<ValidatedProcedure>(field), initial, time, solver.sweeper(),
+        solver.minimum_spacial_order(), solver.minimum_temporal_order(), false);
+    const auto generated = Clock::now();
+    result.candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
+        solver.function_factory(), std::move(recurrence.polynomial), &result.status);
+    const auto certified = Clock::now();
+    result.recurrence_seconds = std::chrono::duration<double>(generated-start).count();
+    result.certificate_seconds = std::chrono::duration<double>(certified-generated).count();
+    return result;
+}
 
 namespace {
 

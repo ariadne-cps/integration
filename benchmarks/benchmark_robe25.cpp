@@ -783,10 +783,10 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.instance = selected; };
                 }),
-            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-series or all",
+            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-series, affine-probe or all",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "affine-comparison" && selected != "affine-legacy" &&
+                    if (selected != "all" && selected != "affine-probe" && selected != "affine-comparison" && selected != "affine-legacy" &&
                         selected != "affine-gronwall" && selected != "affine-series" && selected != "graded-series" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
@@ -909,6 +909,17 @@ int main(int argc, const char* argv[]) {
                 })
         }));
         if (!command_line.acquire(argc,argv)) { return 0; }
+        if (options.integrator == "affine-probe") {
+            if (options.policy != "interval") {
+                throw std::invalid_argument("Affine probe requires --policy interval");
+            }
+            for (unsigned instance: {1u,2u,3u}) {
+                if (options.instance != 0u && options.instance != instance) { continue; }
+                AffineBenchmark::probe("ROBE25-"+std::to_string(instance), robertson(instance),
+                    initial_state(), options, tolerance_value);
+            }
+            return 0;
+        }
         if (options.integrator == "affine-comparison" || options.integrator == "affine-legacy" ||
             options.integrator == "affine-gronwall" || options.integrator == "affine-series") {
             if (options.policy != "interval" || options.profile_enabled || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {

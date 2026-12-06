@@ -2140,3 +2140,34 @@ affine-gronwall or affine-series to isolate each path without waiting
 for the other methods. Retain affine-comparison for the full comparison.
 No change to tolerances, fixed orders, mathematical certificates, or
 dependencies. No assistant build or benchmark execution.
+
+#### Diagnose the stiff ROBE25 regression on shared affine frames
+
+The CVDP short-horizon comparison at T=1/8 reached the horizon:
+legacy 7.301079 s (12 steps), configured QR Gronwall 1.860786,
+1.847401 and 1.857959 s (13 steps), essentially the same physical
+endpoint width and slightly lower accumulated remainder. The ROBE25-3
+first accepted duration instead fell from 2.34375e-5 to 7.32422e-7
+(32x smaller), and the configured full comparison was interrupted.
+Do not retire the specialized class on the CVDP result alone.
+
+Add opt-in ROBE25 --integrator affine-probe --policy interval --instance 3.
+It does not run the full trajectory or repeat samples. Compare the
+physical-bound/inverse-image strategy and the local bounder, and the
+symbolic transformed field and legacy materialized Taylor patch, as a
+2x2 experiment on the same initial frame and a shared frame after 32
+legacy accepted steps. Reuse the same duration grid for each comparison,
+skipping trials larger than the corresponding certified cap. Report the
+bounder cap, box, field-construction time, polynomial recurrence time,
+certificate time and explicit certificate rejection reason. Inspect the
+existing raw Gronwall candidate before numerical acceptance, and report
+local versus reconstructed physical reach/endpoint error acceptance.
+This diagnostic does not change any production tolerance or choose
+fallbacks. The patch-based experiment reproduces the legacy representation;
+it does not establish a general proof for differentiating arbitrary
+validated patches. The old SERIES fallback remains a separate possible
+cause of the observed difference. The physical-error check is before
+stationary-row restoration (ROBE25 has no individually stationary rows).
+The diagnostic is internal, not a new configuration option for integration.
+No dependency changes; no local build or benchmark execution by assistant.
+All five workflows of 595ea2f passed before this change.

@@ -28,6 +28,7 @@
 #ifndef ARIADNE_GRADED_FLOW_CANDIDATE_HPP
 #define ARIADNE_GRADED_FLOW_CANDIDATE_HPP
 
+#include <optional>
 #include <vector>
 
 #include "function/taylor_function.hpp"
@@ -51,6 +52,28 @@ std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residu
     const StepSizeType& duration,
     DegreeType spatial_degree,
     DegreeType residual_degree);
+
+namespace IntegrationDetail {
+
+//! \brief Diagnostic observation of the existing fixed-order Gronwall proof.
+//! \details No tolerance acceptance or adaptive retry is performed here.
+//! The caller supplies a bound for the actual solution on the whole slab.
+//! A candidate must never be treated as a proof if that premise is absent.
+struct GradedGronwallProbe {
+    std::optional<ValidatedVectorMultivariateTaylorFunctionModelDP> candidate;
+    const char* status = "not-run";
+    double recurrence_seconds = 0.0;
+    double certificate_seconds = 0.0;
+};
+
+//! \brief Inspect the unchanged recurrence and certificate at a prescribed h.
+GradedGronwallProbe probe_graded_gronwall(
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& field,
+    const ExactBoxType& initial, const StepSizeType& duration,
+    const UpperBoxType& bound);
+
+} // namespace IntegrationDetail
 
 } // namespace Ariadne
 

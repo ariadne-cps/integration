@@ -21,6 +21,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/validated_step_integrator.hpp"
+#include "../src/graded_flow_candidate.hpp"
 
 namespace Ariadne::AffineBenchmark {
 
@@ -261,6 +262,153 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             number(native(result.endpoint).error().raw().get_d()), mass_lower, mass_upper, mass_width,
             verified, endpoint_text.str()});
     }
+}
+
+//! \brief Reproduce the two production field representations on a shared box.
+//! \details The patch branch is a diagnostic reproduction of the legacy
+//! representation, not a new proof of differentiability of an arbitrary patch.
+inline Patch physical_image(const Patch& local, const PreconditionedTaylorSeriesState& frame,
+    const ValidatedFunctionPatchFactory& factory) {
+    const SizeType n = frame.centre().size();
+    auto physical = factory.create_zeros(n, local.domain());
+    for (SizeType i = 0u; i != n; ++i) {
+        physical[i] = factory.create_constant(local.domain(), frame.centre()[i]);
+        for (SizeType j = 0u; j != n; ++j) {
+            if (frame.linear_map()[i][j].get_d() != 0.0) {
+                physical[i] = physical[i] + local[j]*FloatDPBounds(frame.linear_map()[i][j]);
+            }
+        }
+    }
+    return physical;
+}
+
+inline void probe_frame(const std::string& label, const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& field, const PreconditionedTaylorSeriesState& frame,
+    const StepSizeType& cap) {
+    const auto& factory = solver.function_factory();
+    const auto& initial = frame.local_domain();
+    const SizeType n = initial.dimension();
+    const auto inv = inverse(frame.linear_map());
+    std::cerr << label << " cap=" << number(cap.get_d())
+              << " initial=" << initial << " centre=" << frame.centre()
+              << " A=" << frame.linear_map() << std::endl;
+    std::optional<ValidatedVectorMultivariateFunction> symbolic;
+    const double transform_ns = Bench::measure_ns([&] {
+        symbolic.emplace(precondition_vector_field(field, frame.centre(), frame.linear_map()));
+    });
+    const auto physical_initial = cast_exact_box(widen(
+        physical_image(factory.create_identity(initial), frame, factory).range()));
+    std::cerr << label << " symbolic-transform-s=" << number(transform_ns/1e9) << std::endl;
+
+    using Bound = Pair<StepSizeType, UpperBoxType>;
+    std::optional<Bound> physical, local;
+    const double physical_ns = Bench::measure_ns([&] {
+        try {
+            physical.emplace(solver.flow_bounds(field, physical_initial, suggest(cap)));
+        } catch (const BoundingNotFoundException&) {}
+    });
+    const double local_ns = Bench::measure_ns([&] {
+        try {
+            local.emplace(solver.flow_bounds(*symbolic, initial, suggest(cap)));
+        } catch (const BoundingNotFoundException&) {}
+    });
+    if (physical) {
+        physical->second = precondition_state_box(physical->second, frame.centre(), frame.linear_map());
+        std::cerr << label << " bound=physical cap=" << number(physical->first.get_d())
+                  << " bound-s=" << number(physical_ns/1e9) << " local-box=" << physical->second << std::endl;
+    } else {
+        std::cerr << label << " bound=physical unavailable" << std::endl;
+    }
+    if (local) {
+        std::cerr << label << " bound=local cap=" << number(local->first.get_d())
+                  << " bound-s=" << number(local_ns/1e9) << " local-box=" << local->second << std::endl;
+    } else {
+        std::cerr << label << " bound=local unavailable" << std::endl;
+    }
+    if (!physical && !local) { return; }
+    const auto base = physical && local ? max(physical->first, local->first)
+        : (physical ? physical->first : local->first);
+    for (bool physical_bound: {true, false}) {
+        const auto& bounded = physical_bound ? physical : local;
+        if (!bounded) { continue; }
+        const auto& bound = bounded->second;
+        const auto domain = cast_exact_box(bound);
+        std::optional<ValidatedVectorMultivariateFunction> patch_field;
+        const double patch_ns = Bench::measure_ns([&] {
+            const auto x = physical_image(factory.create_identity(domain), frame, factory);
+            const auto f = compose(field, x);
+            auto g = factory.create_zeros(n, domain);
+            for (SizeType i = 0u; i != n; ++i) {
+                for (SizeType j = 0u; j != n; ++j) {
+                    g[i] = g[i] + f[j]*inv[i][j];
+                }
+            }
+            patch_field.emplace(cast_unrestricted(g));
+        });
+        const std::string prefix = label + " bound=" + (physical_bound ? "physical" : "local");
+        std::cerr << prefix << " patch-transform-s=" << number(patch_ns/1e9) << std::endl;
+        for (bool patch: {false, true}) {
+            const auto& g = patch ? *patch_field : *symbolic;
+            const auto name = prefix + " field=" + (patch ? "patch" : "symbolic");
+            // Match the historical alternating h, 3h/4, h/2 reduction
+            // sequence, using the SAME durations for all four combinations.
+            auto h = base;
+            for (unsigned k = 0u; k != 15u; ++k, h = hlf(h)) {
+                for (const auto& trial: {h, StepSizeType(h*0.75_dy)}) {
+                    if (trial > bounded->first || !(trial > StepSizeType(0u))) { continue; }
+                    const auto observation = IntegrationDetail::probe_graded_gronwall(
+                        solver, g, initial, trial, bound);
+                    std::cerr << name << " h=" << number(trial.get_d())
+                              << " proof=" << observation.status
+                              << " recurrence-s=" << number(observation.recurrence_seconds)
+                              << " certificate-s=" << number(observation.certificate_seconds);
+                    if (observation.candidate) {
+                        const Patch candidate(*observation.candidate);
+                        const auto physical_flow = physical_image(candidate, frame, factory);
+                        const auto endpoint = partial_evaluate(physical_flow, n, trial);
+                        const bool local_ok = definitely(candidate.error() <= solver.step_maximum_error());
+                        const bool physical_ok = definitely(physical_flow.error() <= solver.step_maximum_error())
+                            && definitely(endpoint.error() <= solver.step_maximum_error());
+                        std::cerr << " local-error=" << candidate.error()
+                                  << " physical-reach-error=" << physical_flow.error()
+                                  << " physical-end-error=" << endpoint.error()
+                                  << " local-ok=" << local_ok << " physical-ok=" << physical_ok;
+                    }
+                    std::cerr << std::endl;
+                }
+            }
+        }
+    }
+}
+
+//! \brief Probe the initial frame and a later frame shared by both variants.
+//! \details The later frame is obtained from the legacy trajectory only to
+//! hold the input geometry fixed. The probes do not advance that trajectory.
+template<class Options>
+void probe(const std::string& label, const ValidatedVectorMultivariateFunction& field,
+    const Patch& initial, const Options& options, double tolerance) {
+    const PreconditionedGradedTaylorSeriesIntegrator legacy{StepMaximumError(tolerance)};
+    GradedTaylorSeriesIntegrator solver{StepMaximumError(tolerance)};
+    solver.set_minimum_spacial_order(5u);
+    solver.set_maximum_spacial_order(5u);
+    solver.set_minimum_temporal_order(5u);
+    solver.set_maximum_temporal_order(5u);
+    auto frame = legacy.precondition(initial);
+    probe_frame(label + "/initial", solver, field, frame, options.maximum_step);
+    AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
+    StepSizeType elapsed(0u);
+    for (SizeType i = 0u; i != 32u; ++i) {
+        const auto cap = history.propose(options.maximum_step);
+        const auto step = legacy.preconditioned_step(field, frame, suggest(cap));
+        history.accept(cap, step.time_step());
+        elapsed += step.time_step();
+        frame = step.final_state();
+        if (i == 0u) {
+            std::cerr << label << " legacy-first-accepted-h=" << number(step.time_step().get_d()) << std::endl;
+        }
+    }
+    std::cerr << label << " shared-later-frame T=" << number(elapsed.get_d()) << std::endl;
+    probe_frame(label + "/after-32", solver, field, frame, history.propose(options.maximum_step));
 }
 
 inline Bench::Table quality_table() {
