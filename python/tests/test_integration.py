@@ -71,6 +71,32 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertEqual(second.evolve_model().domain(), BoxDomainType(initial))
         self.assert_encloses(second.evolve(), 0.0625, 0.1875)
 
+    def test_directional_interval_continuation(self):
+        x = EffectiveScalarMultivariateFunction.coordinate(2, 0)
+        conservative = EffectiveVectorMultivariateFunction([-x, x])
+        drifting = EffectiveVectorMultivariateFunction([-x, x + 1])
+        initial = exact_box([(1.0, 1.125), (0.0, 0.125)])
+        bound = FloatDPUpperBox(exact_box([(-2.0, 2.0), (-2.0, 2.0)]))
+        h = Dyadic("0.125")
+        solver = TaylorSeriesIntegrator(1e-6, 8)
+        self.assertFalse(solver.directional_continuation_enabled())
+        solver.set_directional_continuation(True)
+        self.assertIsNone(solver.affine_preconditioning())
+        first = solver.step(ValidatedIntegrationRequest(conservative, initial, h, bound))
+        second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound))
+        self.assertFalse(second.has_affine_continuation())
+        directional = second.directional_continuation()
+        self.assertIsNotNone(directional)
+        self.assertEqual(len(directional.reach_models), len(second.reach_models()))
+        self.assertEqual(directional.evolve_model.domain(), second.evolve_model().domain())
+        point = FloatDPBoundsVector([1, 0], dp)
+        observed = directional.evolve_model(point)
+        physical = second.evolve_model()(point)
+        ordinary_sum = physical[0] + physical[1]
+        self.assertTrue(refines(FloatDPBounds(exact(1.125), dp), observed))
+        self.assertGreater(observed.lower().raw(), ordinary_sum.lower().raw())
+        self.assertLess(observed.upper().raw(), ordinary_sum.upper().raw())
+
     def test_configured_affine_continuation(self):
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])

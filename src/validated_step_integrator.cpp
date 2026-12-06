@@ -129,6 +129,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
+                                                                                             _directional_continuation(previous._directional_continuation),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -1596,7 +1597,14 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
         if (request.has_external_conditioning() || request.has_affine_local_bound()) {
             throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");
         }
-        return this->_unconditioned_step(request);
+        auto result = this->_unconditioned_step(request);
+        if (_directional_continuation_enabled) {
+            this->_attach_directional_continuation(request, result);
+        }
+        return result;
+    }
+    if (_directional_continuation_enabled) {
+        throw std::invalid_argument("Directional continuation currently requires affine preconditioning to be disabled");
     }
     this->_validate_affine_request(request);
     const auto& configuration = *_affine_configuration;

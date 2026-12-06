@@ -45,6 +45,14 @@ std::vector<ValidatedVectorMultivariateFunctionPatch> python_patches(
 Void export_validated_steps(pybind11::module& module) {
     namespace py = pybind11;
 
+    py::class_<DirectionalContinuation>(module, "DirectionalContinuation")
+        .def_property_readonly("direction", [](const DirectionalContinuation& data) { return data.direction; })
+        .def_property_readonly("reach_models", [](const DirectionalContinuation& data) {
+            return std::vector<ValidatedScalarMultivariateFunctionPatch>(
+                data.reach_models.begin(), data.reach_models.end());
+        })
+        .def_property_readonly("evolve_model", [](const DirectionalContinuation& data) { return data.evolve_model; });
+
     py::class_<ValidatedIntegrationStep>(module, "ValidatedIntegrationStep")
         .def("time_step", &ValidatedIntegrationStep::time_step, py::return_value_policy::copy)
         .def("initial_time", &ValidatedIntegrationStep::initial_time, py::return_value_policy::copy)
@@ -61,6 +69,7 @@ Void export_validated_steps(pybind11::module& module) {
             return python_patches(step.reach_sections(time));
         })
         .def("has_affine_continuation", &ValidatedIntegrationStep::has_affine_continuation)
+        .def("directional_continuation", &ValidatedIntegrationStep::directional_continuation, py::return_value_policy::reference_internal)
         .def("has_evolve_model", &ValidatedIntegrationStep::has_evolve_model)
         .def("evolve_model", &ValidatedIntegrationStep::evolve_model, py::return_value_policy::copy);
 

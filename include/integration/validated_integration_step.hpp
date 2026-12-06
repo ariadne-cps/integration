@@ -40,6 +40,16 @@
 
 namespace Ariadne {
 
+//! \brief Certified scalar maps for one physical linear observable.
+//! \details Each map encloses the same trajectory and uses the same arguments
+//! as the corresponding physical map. Reach patches follow the physical
+//! partition. The endpoint is independently certified and used for continuation.
+struct DirectionalContinuation {
+    Matrix<FloatDPBounds> direction;
+    List<ValidatedScalarMultivariateFunctionPatch> reach_models;
+    ValidatedScalarMultivariateFunctionPatch evolve_model;
+};
+
 /** @brief Common, validated enclosures of a single integration step.
  *
  *  reach() contains every intermediate state; evolve() contains every final
@@ -67,6 +77,7 @@ class ValidatedIntegrationStep {
     ExactBoxType _constant_parameter_domain;
     std::any _representation;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
+    std::shared_ptr<const DirectionalContinuation> _directional_continuation;
     friend class IntegratorBase;
     friend class ValidatedIntegrationRequest;
 
@@ -142,6 +153,9 @@ class ValidatedIntegrationStep {
     bool has_affine_continuation() const { return static_cast<bool>(_affine_continuation); }
     //! \brief Read-only continuation data, or nullptr for ordinary results.
     const AffineContinuation* affine_continuation() const { return _affine_continuation.get(); }
+
+    //! \brief The certified physical observable, or nullptr if unavailable.
+    const DirectionalContinuation* directional_continuation() const { return _directional_continuation.get(); }
 
     bool has_representation() const;
 

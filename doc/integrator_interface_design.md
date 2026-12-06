@@ -369,6 +369,32 @@ Unsupported capabilities or inconsistent domains raise `std::invalid_argument`
 structured output, configured affine continuation, timed equations with fixed
 parameters, and explicit failure handling.
 
+### Configured directional continuation
+
+Enable `set_directional_continuation(true)` on a native solver and submit
+an autonomous equation via `step(ValidatedIntegrationRequest(...))`.
+This mode uses ordinary DP Taylor patches with interval remainders and
+requires affine preconditioning to be disabled. It leaves step selection,
+physical reach patches and the physical endpoint with the native solver.
+
+On the first certified step, a point Jacobian suggests a physical row
+`l`. Over the already certified physical tube, apply `l` to the field
+before taking interval ranges. Integrating `l*f` on each slab provides
+signed partial increments for the tube and a separate full increment for
+the endpoint. Each scalar map shares the original arguments of its physical
+counterpart. When the integral estimate has a larger uniform remainder,
+the direct scalar projection provides the certified map instead.
+
+`directional_continuation()` gives the physical row, the corresponding
+scalar reach maps in slab order, and the independent scalar endpoint.
+The scalar reach maps use the step's existing time index and offset.
+Continue with the previous step to reuse both the physical endpoint and
+the separately certified scalar endpoint. A request supplied with just a
+box or ordinary patch starts a fresh directional proof. A failed
+directional proof or an unsupported tube structure leaves the ordinary
+result available with empty directional data. The directional scalar
+map is a value enclosure on its slab.
+
 ### Configured affine continuation
 
 Affine preconditioning is an optional configuration of a native validated

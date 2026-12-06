@@ -69,6 +69,7 @@ class ValidatedIntegrationRequest {
     std::optional<UpperBoxType> _bounding_box;
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
+    std::shared_ptr<const DirectionalContinuation> _directional_continuation;
     struct ExternalConditioning {
         ValidatedScalarMultivariateFunctionPatch clock;
         ValidatedVectorMultivariateFunctionPatch parameters;

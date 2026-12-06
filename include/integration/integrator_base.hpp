@@ -54,6 +54,13 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Dispatch the configured continuation around the native numerical step.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const final;
 
+    //! \brief Enable continuation of a certified physical linear observable.
+    //! \details Disabled by default. Available for autonomous equation steps
+    //! with native DP Taylor maps and affine preconditioning disabled.
+    //! The physical maps remain available when no direction can be certified.
+    Void set_directional_continuation(bool enabled) { _directional_continuation_enabled = enabled; }
+    bool directional_continuation_enabled() const { return _directional_continuation_enabled; }
+
     //! \brief Configure affine preconditioning for common step requests.
     //! \details Disabled by default. IDENTITY centres without rotating.
     //! The physical error budget is distinct from the numerical local budget.
@@ -126,6 +133,10 @@ class IntegratorBase : public IntegratorInterface {
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
 
   private:
+    Void _attach_directional_continuation(
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result) const;
+
+    bool _directional_continuation_enabled = false;
     struct AffineConfiguration {
         AffinePreconditioning strategy;
         ExactDouble physical_maximum_error;

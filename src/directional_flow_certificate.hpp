@@ -175,25 +175,18 @@ inline FloatDPBounds directional_polynomial_drift(
     return cast_singleton(projected.range()[0u]);
 }
 
-//! \brief Independently bound directional error on an already certified autonomous flow.
-//! \details For any exact fixed row l, l*(x(t)-P(x0,t)) equals the integral
-//! of l*f(x(s)) from 0 to t minus l*(P(x0,t)-x0).
-//! Every exact trajectory stays in the corresponding validated reach slab.
-//! Compose f with affine coordinates of its physical box, then apply l in
-//! coefficient space BEFORE taking a range. This preserves polynomial
-//! cancellation between field components; truncation and roundoff errors
-//! remain included. Integrate the resulting interval over each slab,
-//! using the uniform partial integral for the tube and full integral
-//! for its endpoint. This proves an error bound even when l*f is nonzero
-//! and even when l was a poor candidate. Intersect the symmetric bound
-//! with the original error-box support by taking the smaller radius.
-//! No state or polynomial is changed. No claim is made about preservation
-//! of the directional constraint in downstream consumers of the box.
-//! \pre The supplied step is a sound certificate for this field and its
-//!       original initial domain. Only native DP autonomous maps with an
-//!       ordered contiguous partition and time-last layout are supported.
-//! \return nullopt on unsupported structure or nonfinite arithmetic.
-inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
+//! \brief Enclose signed increments of a physical observable on a certified tube.
+struct DirectionalFlowIncrements {
+    std::vector<FloatDPBounds> tube;
+    FloatDPBounds endpoint;
+    FloatDP maximum_derivative;
+};
+
+//! \details Integrate l*f separately on each physical slab. Apply the row
+//! before taking a range to retain cancellations between field components.
+//! The proof also accepts already-composed maps on an original parameter domain.
+//! Consecutive slabs must cover the whole step, with time in the last argument.
+inline std::optional<DirectionalFlowIncrements> integrate_directional_observable(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& step,
     const Matrix<FloatDPBounds>& direction,
@@ -205,8 +198,13 @@ inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
     if (n == 0u || field.argument_size() != n ||
         direction.row_size() != 1u || direction.column_size() != n ||
         step.has_explicit_time() || step.constant_parameter_domain().dimension() != 0u ||
-        !step.has_evolve_model() || !step.has_reach_models() ||
-        !step.reach_time_index().has_value() || step.reach_time_index().value() != n) {
+        !step.has_evolve_model() || !step.has_reach_models() || !step.reach_time_index()) {
+        return std::nullopt;
+    }
+    const auto* endpoint = dynamic_cast<const P*>(step.evolve_model().raw_pointer());
+    const SizeType time_index = *step.reach_time_index();
+    if (endpoint == nullptr || endpoint->result_size() != n ||
+        endpoint->argument_size() != time_index) {
         return std::nullopt;
     }
     bool nonzero = false;
@@ -215,43 +213,32 @@ inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
         if (!finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
             return std::nullopt;
         }
-        if (entry.lower_raw() != zero) {
-            nonzero = true;
-        }
+        nonzero |= entry.lower_raw() != zero;
     }
     if (!nonzero) {
         return std::nullopt;
     }
-    const auto* endpoint = dynamic_cast<const P*>(step.evolve_model().raw_pointer());
-    if (endpoint == nullptr || endpoint->result_size() != n ||
-        endpoint->argument_size() != n) {
-        return std::nullopt;
-    }
     const auto initial_domain = endpoint->domain();
-    DirectionalFlowCertificate result{{}, zero, zero, zero, {}, X(zero)};
-    result.tube_radii.reserve(step.reach_models().size());
-    result.tube_increments.reserve(step.reach_models().size());
+    DirectionalFlowIncrements result{{}, X(zero), zero};
+    result.tube.reserve(step.reach_models().size());
     const Sweeper<FloatDP> field_sweeper = GradedSweeper<FloatDP>(dp, field_degree);
-    X accumulated(zero);
     StepSizeType previous_end = step.initial_time() - step.reach_time_offset();
     for (const auto& model: step.reach_models()) {
         const auto* native = dynamic_cast<const P*>(model.raw_pointer());
-        if (native == nullptr || native->argument_size() != n + 1u ||
+        if (native == nullptr || native->argument_size() != time_index + 1u ||
             native->result_size() != n) {
             return std::nullopt;
         }
         const auto domain = native->domain();
-        for (SizeType j = 0u; j != n; ++j) {
-            if (not(domain[j] == initial_domain[j])) {
-                return std::nullopt;
-            }
+        if (not(domain[range(0u, time_index)] == initial_domain)) {
+            return std::nullopt;
         }
-        const StepSizeType left(domain[n].lower_bound());
-        const StepSizeType right(domain[n].upper_bound());
+        const StepSizeType left(domain[time_index].lower_bound());
+        const StepSizeType right(domain[time_index].upper_bound());
         if (left != previous_end || !(right > left)) {
             return std::nullopt;
         }
-        const X length(right-left, dp);
+        const X length(right - left, dp);
         if (!finite_interval(length) || !(length.lower_raw() > zero)) {
             return std::nullopt;
         }
@@ -267,35 +254,62 @@ inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
         if (derivative_radius > result.maximum_derivative) {
             result.maximum_derivative = derivative_radius;
         }
-        const X drift = directional_polynomial_drift(direction, *native);
-        const X increment = accumulated + X(zero, length.upper_raw())*derivative;
-        const X error = increment - drift;
-        const FloatDP box = directional_box_radius(direction, *native);
-        if (!finite_interval(error) || !is_finite(box) || box < zero) {
+        const X partial = result.endpoint + X(zero, length.upper_raw()) * derivative;
+        result.endpoint += length * derivative;
+        if (!finite_interval(partial) || !finite_interval(result.endpoint)) {
             return std::nullopt;
         }
-        const FloatDP radius = abs(error).upper_raw();
-        result.tube_radii.push_back(radius < box ? radius : box);
-        result.tube_increments.push_back(increment);
-        accumulated += length*derivative;
-        if (!finite_interval(accumulated)) {
-            return std::nullopt;
-        }
+        result.tube.push_back(partial);
         previous_end = right;
     }
     if (previous_end != step.final_time() - step.reach_time_offset()) {
         return std::nullopt;
     }
-    result.endpoint_increment = accumulated;
-    const X endpoint_error = accumulated - directional_polynomial_drift(direction, *endpoint);
-    result.endpoint_box_radius = directional_box_radius(direction, *endpoint);
+    return result;
+}
+
+//! \brief Independently bound directional error on an already certified local flow.
+//! \details The error from the local point polynomial is the signed integral
+//! of l*f minus l*(P(x0,t)-x0), capped by the ordinary error-box support.
+inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedIntegrationStep& step,
+    const Matrix<FloatDPBounds>& direction,
+    DegreeType field_degree = 5u) {
+    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    using X = FloatDPBounds;
+    const FloatDP zero(0u, dp);
+    if (step.reach_time_index() != field.result_size()) {
+        return std::nullopt;
+    }
+    auto increments = integrate_directional_observable(field, step, direction, field_degree);
+    if (!increments) {
+        return std::nullopt;
+    }
+    DirectionalFlowCertificate result{{}, zero, zero, increments->maximum_derivative, std::move(increments->tube), increments->endpoint};
+    result.tube_radii.reserve(step.reach_models().size());
+    SizeType slab = 0u;
+    for (const auto& model: step.reach_models()) {
+        const auto& native = dynamic_cast<const P&>(*model.raw_pointer());
+        const X error = result.tube_increments[slab++] - directional_polynomial_drift(direction, native);
+        const FloatDP box = directional_box_radius(direction, native);
+        if (!finite_interval(error) || !is_finite(box) || box < zero) {
+            return std::nullopt;
+        }
+        const FloatDP radius = abs(error).upper_raw();
+        result.tube_radii.push_back(radius < box ? radius : box);
+    }
+    const auto& endpoint = dynamic_cast<const P&>(*step.evolve_model().raw_pointer());
+    const X endpoint_error = result.endpoint_increment - directional_polynomial_drift(direction, endpoint);
+    result.endpoint_box_radius = directional_box_radius(direction, endpoint);
     if (!finite_interval(endpoint_error) || !is_finite(result.endpoint_box_radius) ||
         result.endpoint_box_radius < zero) {
         return std::nullopt;
     }
     const FloatDP radius = abs(endpoint_error).upper_raw();
     result.endpoint_radius = radius < result.endpoint_box_radius
-        ? radius : result.endpoint_box_radius;
+                               ? radius
+                               : result.endpoint_box_radius;
     return result;
 }
 
