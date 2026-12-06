@@ -213,7 +213,9 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
         if (!finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
             return std::nullopt;
         }
-        nonzero |= entry.lower_raw() != zero;
+        if (entry.lower_raw() != zero) {
+            nonzero = true;
+        }
     }
     if (!nonzero) {
         return std::nullopt;
