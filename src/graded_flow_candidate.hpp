@@ -71,7 +71,7 @@ GradedGronwallProbe probe_graded_gronwall(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& field,
     const ExactBoxType& initial, const StepSizeType& duration,
-    const UpperBoxType& bound);
+    const UpperBoxType& bound, bool allow_jacobian_extension = false);
 
 } // namespace IntegrationDetail
 

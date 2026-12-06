@@ -33,6 +33,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/validated_step_integrator.hpp"
+#include "../src/graded_flow_candidate.hpp"
 #include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
 
@@ -927,6 +928,39 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Unattainable fixed-step certificates must terminate rather than halve forever.
+    Void test_gronwall_candidate_outside_solution_bound() {
+        // x'=-x, x(0) in [1,9/8]. The true solution for 0<=t<=1/4
+        // is in [99/128,9/8], but the degree-one time polynomial
+        // x(1-t) takes the value 3/4, outside that certified box.
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-x});
+        const ExactBoxType initial{{1.0_x, 1.125_x}};
+        const UpperBoxType bound{{0.7734375_x, 1.125_x}};
+        const StepSizeType h(0.25_x);
+        GradedTaylorSeriesIntegrator solver(step_maximum_error = 0.125);
+        solver.set_sweeper(GradedSweeper<FloatDP>(dp, 6u));
+        solver.set_minimum_spacial_order(1u);
+        solver.set_maximum_spacial_order(1u);
+        solver.set_minimum_temporal_order(1u);
+        solver.set_maximum_temporal_order(1u);
+        solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+        ARIADNE_TESTING_PROVE(refines(exp(FloatDPBounds(-0.25_x, dp)), FloatDPBounds(0.7734375_x, 1.125_x, dp)));
+        const auto strict = IntegrationDetail::probe_graded_gronwall(solver, field, initial, h, bound);
+        ARIADNE_TESTING_PROVE(!strict.candidate.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string(strict.status), std::string("polynomial-outside-bound"));
+        const auto extended = IntegrationDetail::probe_graded_gronwall(solver, field, initial, h, bound, true);
+        ARIADNE_TESTING_PROVE(extended.candidate.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string(extended.status), std::string("certified-expanded-jacobian"));
+        const auto flow = solver.flow_step(field, initial, h, bound);
+        ARIADNE_TESTING_PROVE(definitely(flow.error() <= solver.step_maximum_error()));
+        for (const auto& t: {0.0_x, 0.125_x, 0.25_x}) {
+            for (const auto& u: {1.0_x, 1.0625_x, 1.125_x}) {
+                const Vector<FloatDPBounds> point({FloatDPBounds(u, dp), FloatDPBounds(t, dp)});
+                ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-point[1u]), flow(point)[0u]));
+            }
+        }
+    }
+
     Void test_bounded_adaptive_rejection_terminates() {
         class RejectingIntegrator final : public GradedTaylorSeriesIntegrator {
           public:
@@ -996,6 +1030,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_zero_order_step);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_constant_component_in_coupled_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_parameterised_component);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_gronwall_candidate_outside_solution_bound);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_bounded_adaptive_rejection_terminates);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_adaptive_orders_and_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_physical_time_and_parameter_fields);

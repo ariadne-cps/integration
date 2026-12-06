@@ -354,10 +354,13 @@ inline void probe_frame(const std::string& label, const GradedTaylorSeriesIntegr
             // sequence, using the SAME durations for all four combinations.
             auto h = base;
             for (unsigned k = 0u; k != 15u; ++k, h = hlf(h)) {
-                for (const auto& trial: {h, StepSizeType(h*0.75_dy)}) {
+                for (const auto& unrounded: {h, StepSizeType(h*0.75_dy)}) {
+                    // Products with 3/4 need not be exactly DP-representable.
+                    // Round downward as in the trajectory harness.
+                    const StepSizeType trial(FloatDP(unrounded, FloatDP::ROUND_DOWNWARD, dp));
                     if (trial > bounded->first || !(trial > StepSizeType(0u))) { continue; }
                     const auto observation = IntegrationDetail::probe_graded_gronwall(
-                        solver, g, initial, trial, bound);
+                        solver, g, initial, trial, bound, !patch);
                     std::cerr << name << " h=" << number(trial.get_d())
                               << " proof=" << observation.status
                               << " recurrence-s=" << number(observation.recurrence_seconds)

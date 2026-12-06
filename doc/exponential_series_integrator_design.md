@@ -2171,3 +2171,41 @@ stationary-row restoration (ROBE25 has no individually stationary rows).
 The diagnostic is internal, not a new configuration option for integration.
 No dependency changes; no local build or benchmark execution by assistant.
 All five workflows of 595ea2f passed before this change.
+
+#### Separate the solution enclosure from the Jacobian enclosure in Gronwall
+
+ROBE25-3 probe: both bounders propose h=3.7499997416e-4; all
+four bound/representation combinations first certify h=7.3242182452e-7.
+The intervening candidates are rejected as polynomial-outside-bound,
+not because of the tolerance. The first accepted symbolic candidate
+error is 7.87531914e-13 against 1e-10. The patch recurrence and
+certificate cost about 2.974 ms together, symbolic 6.075 ms, on that
+same physical-bound trial. The legacy accepts h=2.3437498385e-5,
+consistent with its SERIES fallback rather than a larger strict
+Gronwall candidate. The later-frame probe aborted because 3h/4 was
+not exactly DP-representable; round every trial downward, preserving
+its certified cap. At the one observed later-frame trial, both
+physical and local tolerances failed.
+
+The Gronwall proof does not require the exact candidate polynomial
+P to lie in the true solution enclosure B. Only the segment between
+P(s,t) and the true solution x(s,t) must lie in the Jacobian enclosure.
+Use C=hull(B,range(P)) for the validated Jacobian of the actual
+unrestricted vector field. Retain the certified B for existence,
+the initial defect and the actual f(P) residual, and the same
+upward-rounded coupled Gronwall formula and numerical tolerance.
+Reject a nonfinite C. No claim that P or the resulting Taylor
+enclosure is itself contained in B. This is valid for fields admitting
+validated evaluation on C, not for extrapolating a bounded patch.
+The old specialized materialized-patch path retains its strict
+domain check; the symbolic diagnostic branch uses the new proof,
+the patch branch remains the historical comparison. No change to
+SERIES or the fallback policy.
+
+Add a regression x'=-x, x0 in [1,9/8], h=1/4, true bound
+[99/128,9/8]. The first-order candidate x(1-t) lies outside B.
+The strict probe must reject, the expanded Jacobian probe must
+certify, and the ordinary fixed-step solver must enclose analytic
+values. This tests the missing mathematical case, not just
+performance. No changes to the earlier coupled-error test.
+No dependency changes; no local build or benchmark execution.

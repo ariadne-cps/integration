@@ -1287,7 +1287,11 @@ CentrePolynomialRecurrenceResult
 // Certify the EXACT retained polynomial, not a truncated differential
 // composition and not the derivative of an unknown Taylor remainder.
 // The true solution is covered by the caller's validated flow bound B.
-// If P is also in B, every segment between P and the solution lies in B.
+// Bound J on the convex hull of B and P's range, rather than requiring
+// P to be contained in the solution bound B. Every segment connecting
+// the true solution and P is in this hull. The caller must supply a
+// genuine field admitting validated evaluation on the hull; the legacy
+// bounded Taylor-patch representation cannot be extrapolated.
 // Let q_i = |e_i(0)| + h sup|P'_i-f_i(P)|, R_i = sum_j sup|J_ij|,
 // L=max_i R_i, and U=exp(L*h)*max_i q_i. Gronwall bounds ||e||_inf
 // by U for the entire slab. Integrating each component then bounds
@@ -1297,7 +1301,8 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const ValidatedVectorMultivariateFunction& f,
     const ExactBoxType& initial, const ExactIntervalType& time,
     const UpperBoxType& bound, const ValidatedFunctionPatchFactory& factory,
-    FlowStepTaylorModelType candidate, const char** diagnostic_status = nullptr) {
+    FlowStepTaylorModelType candidate, const char** diagnostic_status = nullptr,
+    bool allow_jacobian_extension = false) {
     const auto reject = [&](const char* reason) -> std::optional<FlowStepTaylorModelType> {
         if (diagnostic_status != nullptr) { *diagnostic_status = reason; }
         return std::nullopt;
@@ -1314,8 +1319,15 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     for (SizeType i = 0u; i != n; ++i) {
         candidate.model(i).clobber();
     }
-    if (!definitely(subset(candidate.range(), exact_bound))) {
+    const UpperBoxType polynomial_range(candidate.range());
+    const bool contained = definitely(subset(polynomial_range, exact_bound));
+    if (!contained && !allow_jacobian_extension) {
         return reject("polynomial-outside-bound");
+    }
+    const UpperBoxType jacobian_box = contained ? bound : hull(bound, polynomial_range);
+    const auto exact_jacobian_box = cast_exact_box(jacobian_box);
+    if (exact_jacobian_box.is_empty() || !exact_jacobian_box.is_bounded()) {
+        return reject("nonfinite-jacobian-domain");
     }
     const ValidatedVectorMultivariateFunctionPatch initial_polynomial =
         partial_evaluate(candidate, n, StepSizeType(time.lower_bound()));
@@ -1323,7 +1335,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
         initial_polynomial - factory.create_identity(initial);
     const auto initial_ranges = initial_defect.range();
     const Vector<ValidatedTaylorModelDP> field_models = f(candidate.models());
-    const Vector<ValidatedNumericType> bound_values = cast_singleton(bound);
+    const Vector<ValidatedNumericType> bound_values = cast_singleton(jacobian_box);
     const Vector<ValidatedDifferential> jacobian = f.differential(bound_values, 1u);
     const StepSizeType h = StepSizeType(time.upper_bound())-StepSizeType(time.lower_bound());
     const FloatDP H = FloatDPBounds(h, dp).upper_raw();
@@ -1354,7 +1366,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
         const FloatDP radius = min(U, add(up, q[i], mul(up, mul(up, H, rows[i]), U)));
         candidate.model(i).set_error(Error<FloatDP>(radius));
     }
-    if (diagnostic_status != nullptr) { *diagnostic_status = "certified"; }
+    if (diagnostic_status != nullptr) { *diagnostic_status = contained ? "certified" : "certified-expanded-jacobian"; }
     return candidate;
 }
 
@@ -1364,7 +1376,7 @@ IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& field,
     const ExactBoxType& initial, const StepSizeType& duration,
-    const UpperBoxType& bound) {
+    const UpperBoxType& bound, bool allow_jacobian_extension) {
     using Clock = std::chrono::steady_clock;
     GradedGronwallProbe result;
     if (solver.minimum_spacial_order() != solver.maximum_spacial_order() ||
@@ -1381,7 +1393,7 @@ IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
         solver.minimum_spacial_order(), solver.minimum_temporal_order(), false);
     const auto generated = Clock::now();
     result.candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
-        solver.function_factory(), std::move(recurrence.polynomial), &result.status);
+        solver.function_factory(), std::move(recurrence.polynomial), &result.status, allow_jacobian_extension);
     const auto certified = Clock::now();
     result.recurrence_seconds = std::chrono::duration<double>(generated-start).count();
     result.certificate_seconds = std::chrono::duration<double>(certified-generated).count();
@@ -1895,7 +1907,8 @@ FlowStepModelType
         auto recurrence = graded_series_centre_polynomial_step(
             Vector<ValidatedProcedure>(f), domx, domt, this->sweeper(), init_so, init_to, false);
         auto candidate = certify_graded_gronwall_candidate(
-            f, domx, domt, bndx, this->function_factory(), std::move(recurrence.polynomial));
+            f, domx, domt, bndx, this->function_factory(), std::move(recurrence.polynomial),
+            nullptr, true);
         if (!candidate.has_value() || !definitely(candidate->error() <= max_err)) {
             throw FlowTimeStepException("Graded Gronwall candidate did not meet the validated bound and error tolerance");
         }
