@@ -17,11 +17,12 @@
 #include <stdexcept>
 #include <string>
 
-#include "ariadne-benchmarking.hpp"
+#include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/validated_step_integrator.hpp"
-#include "../src/affine_step_profile.hpp"
+
+#include "ariadne-benchmarking.hpp"
 
 namespace Ariadne::AffineBenchmark {
 
@@ -81,8 +82,10 @@ inline ExactBoxType check_map(const Patch& map, const ExactBoxType& domain, Size
 //! \brief Accumulate a rigorous upper bound over the physical reach maps.
 //! \details Does not decide safety from the endpoint alone or from samples.
 inline void observe_coordinate(Result& result, const ExactBoxType& bounds,
-    const CoordinateUpperLimit* safety) {
-    if (safety == nullptr) { return; }
+                               const CoordinateUpperLimit* safety) {
+    if (safety == nullptr) {
+        return;
+    }
     const auto upper = cast_singleton(bounds[safety->coordinate]).upper_raw();
     if (!result.reach_coordinate_upper || upper > *result.reach_coordinate_upper) {
         result.reach_coordinate_upper = upper;
@@ -95,22 +98,24 @@ inline void observe_coordinate(Result& result, const ExactBoxType& bounds,
 //! composition; checks and progress reporting are outside it.
 template<class Options>
 Result trajectory(const ValidatedVectorMultivariateFunction& field,
-    const Patch& initial, const Options& options,
-    const IntegratorInterface& configured, const std::string& label,
-    const CoordinateUpperLimit* safety = nullptr) {
+                  const Patch& initial, const Options& options,
+                  const IntegratorInterface& configured, const std::string& label,
+                  const CoordinateUpperLimit* safety = nullptr) {
     Result result(initial);
     const auto original = initial.domain();
     const SizeType n = initial.result_size();
     if (safety != nullptr) {
-        if (safety->coordinate >= n) { throw std::invalid_argument("Invalid reach safety coordinate"); }
+        if (safety->coordinate >= n) {
+            throw std::invalid_argument("Invalid reach safety coordinate");
+        }
         observe_coordinate(result, check_map(initial, original, n), safety);
     }
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
     std::optional<ValidatedIntegrationStep> previous;
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
-        const StepSizeType remaining = options.horizon-result.elapsed;
+        const StepSizeType remaining = options.horizon - result.elapsed;
         auto proposal = options.step_strategy == "history" ? history.propose(remaining)
-            : min(remaining, options.maximum_step);
+                                                           : min(remaining, options.maximum_step);
         proposal = StepSizeType(FloatDP(proposal, FloatDP::ROUND_DOWNWARD, dp));
         if (!(proposal > StepSizeType(0u))) {
             result.status = "unrepresentable-step";
@@ -120,15 +125,15 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         SizeType patches = 0u;
         std::optional<ValidatedIntegrationStep> new_step;
         if (options.progress >= 2u || result.steps == 0u) {
-            std::cerr << label << " attempting step=" << result.steps+1u
+            std::cerr << label << " attempting step=" << result.steps + 1u
                       << " T=" << result.elapsed << " cap=" << proposal << std::endl;
         }
         // Catch expected numerical failures INSIDE the timer.
         result.nanoseconds += Bench::measure_ns([&] {
             try {
                 const auto request = previous
-                    ? ValidatedIntegrationRequest(field, *previous, suggest(proposal))
-                    : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
+                                       ? ValidatedIntegrationRequest(field, *previous, suggest(proposal))
+                                       : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
                 new_step.emplace(configured.step(request));
                 accepted = new_step->time_step();
                 patches = new_step->reach_models().size();
@@ -169,27 +174,35 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         }
         check_map(new_step->evolve_model(), original, n);
         result.endpoint = new_step->evolve_model();
-        if (options.step_strategy == "history") { history.accept(proposal, accepted); }
+        if (options.step_strategy == "history") {
+            history.accept(proposal, accepted);
+        }
         result.elapsed += accepted;
         ++result.steps;
         result.patches += patches;
-        if (result.steps == 1u || accepted < result.minimum_step) { result.minimum_step = accepted; }
-        if (accepted > result.maximum_step) { result.maximum_step = accepted; }
+        if (result.steps == 1u || accepted < result.minimum_step) {
+            result.minimum_step = accepted;
+        }
+        if (accepted > result.maximum_step) {
+            result.maximum_step = accepted;
+        }
         if (options.progress >= 2u || (options.progress == 1u &&
-            ((result.steps & (result.steps-1u)) == 0u || result.elapsed == options.horizon))) {
+                                       ((result.steps & (result.steps - 1u)) == 0u || result.elapsed == options.horizon))) {
             std::cerr << label << " steps=" << result.steps << " T=" << result.elapsed.get_d()
-                      << " h=" << accepted.get_d() << " combined_s=" << result.nanoseconds/1e9 << std::endl;
+                      << " h=" << accepted.get_d() << " combined_s=" << result.nanoseconds / 1e9 << std::endl;
         }
     }
-    if (result.status == "ok" && result.elapsed != options.horizon) { result.status = "step-limit"; }
+    if (result.status == "ok" && result.elapsed != options.horizon) {
+        result.status = "step-limit";
+    }
     return result;
 }
 
 template<class Options>
 void compare(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
-    const Patch& initial, const Options& options, const Bench::Runner& runner,
-    double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
-    const CoordinateUpperLimit* safety = nullptr) {
+             const Patch& initial, const Options& options, const Bench::Runner& runner,
+             double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
+             const CoordinateUpperLimit* safety = nullptr) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -225,37 +238,34 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     auto gronwall_series_degree15 = gronwall_series_physical;
     gronwall_series_degree15.set_gronwall_residual_evaluation_degree(15u);
     const IntegratorInterface* solvers[] = {&gronwall, &gronwall_patch, &series,
-        &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
-        &gronwall_series_physical, &gronwall_series_degree15};
+                                            &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
+                                            &gronwall_series_physical, &gronwall_series_degree15};
     const char* names[] = {"configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
-        "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical",
-        "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical", "configured-qr-gronwall-series-degree15"};
+                           "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical",
+                           "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical", "configured-qr-gronwall-series-degree15"};
     const char* selectors[] = {"affine-gronwall", "affine-gronwall-patch", "affine-series",
-        "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical", "affine-gronwall-series-degree15"};
+                               "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical", "affine-gronwall-series-degree15"};
     for (unsigned method = 0u; method != 10u; ++method) {
         const std::string selector(selectors[method]);
         const bool reference_method = selector == "affine-gronwall" ||
-            selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
+                                      selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
         if (options.integrator != "affine-comparison" && options.integrator != selector &&
-            !(options.integrator == "affine-reference-comparison" && reference_method)) { continue; }
+            !(options.integrator == "affine-reference-comparison" && reference_method)) {
+            continue;
+        }
         const std::string label = problem + "/" + names[method];
         Result result(initial);
         std::optional<Result> expected;
         Bench::Samples samples;
         unsigned round = 0u;
         IntegrationDetail::AffineStepProfile affine_profile;
-        (void)runner.run(label, options.samples,
-            [&] {
+        (void)runner.run(label, options.samples, [&] {
                 result = Result(initial);
                 affine_profile = IntegrationDetail::AffineStepProfile{};
                 std::cerr << label << " round=" << round+1u
-                          << " horizon=" << options.horizon << " starting" << std::endl;
-            },
-            [&] {
+                          << " horizon=" << options.horizon << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
-                result = trajectory(field, initial, options, *solvers[method], label, safety);
-            },
-            [&] {
+                result = trajectory(field, initial, options, *solvers[method], label, safety); }, [&] {
                 if (expected) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||
@@ -291,8 +301,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                         }
                     }
                 }
-                ++round;
-            });
+                ++round; });
         timings.add_row({problem, names[method], result.status, number(result.elapsed.get_d())},
                         Bench::summarize(samples));
         const auto bounds = UpperBoxType(result.endpoint.range());
@@ -306,39 +315,39 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         std::string mass_lower = "-", mass_upper = "-", mass_width = "-", verified = "-";
         if (check_mass) {
             const auto values = native(result.endpoint)(Vector<FloatDPBounds>(initial.argument_size(), FloatDPBounds(0u, dp)));
-            const auto mass = values[0u]+values[1u]+values[2u];
+            const auto mass = values[0u] + values[1u] + values[2u];
             const auto mw = sub(up, mass.upper_raw(), mass.lower_raw());
             mass_lower = number(mass.lower_raw().get_d());
             mass_upper = number(mass.upper_raw().get_d());
             mass_width = number(mw.get_d());
-            const FloatDP limit = (FloatDPBounds(1u, dp)/FloatDPBounds(100000u, dp)).lower_raw();
+            const FloatDP limit = (FloatDPBounds(1u, dp) / FloatDPBounds(100000u, dp)).lower_raw();
             verified = result.status == "ok" && definitely(refines(FloatDPBounds(1u, dp), mass)) &&
-                mw < limit ? "yes" : "no";
+                               mw < limit
+                         ? "yes"
+                         : "no";
         }
         if (safety != nullptr) {
             const auto coordinate_bounds = cast_singleton(bounds[safety->coordinate]);
             const auto coordinate_width = sub(up, coordinate_bounds.upper_raw(), coordinate_bounds.lower_raw());
             const bool safe = result.status == "ok" && result.elapsed == options.horizon &&
-                result.reach_coordinate_upper.has_value() && *result.reach_coordinate_upper < safety->limit;
-            std::cerr << label << " reach-safety coordinate=" << safety->coordinate+1u
+                              result.reach_coordinate_upper.has_value() && *result.reach_coordinate_upper < safety->limit;
+            std::cerr << label << " reach-safety coordinate=" << safety->coordinate + 1u
                       << " upper=" << number(result.reach_coordinate_upper->get_d())
                       << " strict-limit=" << number(safety->limit.get_d())
                       << " endpoint-coordinate-width=" << number(coordinate_width.get_d())
                       << " verified=" << (safe ? "yes" : "not-proved") << std::endl;
         }
-        const double mean = result.steps == 0u ? 0.0 : result.elapsed.get_d()/static_cast<double>(result.steps);
+        const double mean = result.steps == 0u ? 0.0 : result.elapsed.get_d() / static_cast<double>(result.steps);
         quality.add_row({problem, names[method], result.status, number(result.elapsed.get_d()),
-            std::to_string(result.steps), std::to_string(result.patches), number(result.minimum_step.get_d()),
-            number(mean), number(result.maximum_step.get_d()), number(width.get_d()),
-            number(native(result.endpoint).error().raw().get_d()), mass_lower, mass_upper, mass_width,
-            verified, endpoint_text.str()});
+                         std::to_string(result.steps), std::to_string(result.patches), number(result.minimum_step.get_d()),
+                         number(mean), number(result.maximum_step.get_d()), number(width.get_d()),
+                         number(native(result.endpoint).error().raw().get_d()), mass_lower, mass_upper, mass_width,
+                         verified, endpoint_text.str()});
     }
 }
 
 inline Bench::Table quality_table() {
-    return Bench::Table({{"Problem"},{"Method"},{"Status"},{"Reached T"},{"Steps"},{"Patches"},
-        {"Min h"},{"Mean h"},{"Max h"},{"Max width"},{"Endpoint remainder"},{"Mass lower"},
-        {"Mass upper"},{"Mass width"},{"Verified"},{"Physical endpoint box"}}, Bench::TableOptions::ruled());
+    return Bench::Table({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Max width"}, {"Endpoint remainder"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}, {"Physical endpoint box"}}, Bench::TableOptions::ruled());
 }
 
 } // namespace Ariadne::AffineBenchmark

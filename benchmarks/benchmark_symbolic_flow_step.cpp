@@ -30,8 +30,9 @@
 #include <type_traits>
 #include <vector>
 
-#include "ariadne-benchmarking.hpp"
 #include "integration/symbolic_flow_step.hpp"
+
+#include "ariadne-benchmarking.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -84,8 +85,7 @@ void measure_case(const std::string& workload, const std::string& policy_label,
                 current = propagated.evolve_model();
             }
         }
-        Bench::keep_alive(current);
-    }, [&] {
+        Bench::keep_alive(current); }, [&] {
         if (current.result_size() != initial.result_size() || current.argument_size() != initial.argument_size()) {
             throw std::runtime_error("Flow continuation changed dimension: " + name);
         }
@@ -93,8 +93,7 @@ void measure_case(const std::string& workload, const std::string& policy_label,
             if (current.symbolic_remainder().number_of_generators() > current.remainder_policy().max_generators) {
                 throw std::runtime_error("Generator budget exceeded: " + name);
             }
-        }
-    }, static_cast<double>(continuation_steps));
+        } }, static_cast<double>(continuation_steps));
     timings.add_row({workload, policy_label}, Bench::summarize(samples));
 
     const Vector<FloatDP> axis_x({FloatDP(1u, dp), FloatDP(0u, dp)});
@@ -130,10 +129,16 @@ void measure_workload(bool nonlinear, const Bench::Runner& runner,
     const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
     const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
     const EffectiveVectorMultivariateFunction field = nonlinear
-        ? EffectiveVectorMultivariateFunction({-x-y+sqr(x)/16, x-y+x*y/16})
-        : EffectiveVectorMultivariateFunction({-x-y, x-y});
-    const BoxDomainType local_domain{{-0.25_x, 0.25_x}, {-0.25_x, 0.25_x}};
-    const UpperBoxType bound{{-0.5_x, 0.5_x}, {-0.5_x, 0.5_x}};
+                                                        ? EffectiveVectorMultivariateFunction({-x - y + sqr(x) / 16, x - y + x * y / 16})
+                                                        : EffectiveVectorMultivariateFunction({-x - y, x - y});
+    const BoxDomainType local_domain{
+        {-0.25_x, 0.25_x},
+        {-0.25_x, 0.25_x}
+    };
+    const UpperBoxType bound{
+        {-0.5_x, 0.5_x},
+        {-0.5_x, 0.5_x}
+    };
     const StepSizeType h(0.03125_x);
     const TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
     const auto flow = solver.flow_step(field, local_domain, h, bound);
@@ -142,7 +147,7 @@ void measure_workload(bool nonlinear, const Bench::Runner& runner,
     StepSizeType start(0u);
     for (unsigned k = 0u; k != continuation_steps; ++k) {
         local_steps.push_back(validated_integration_step(flow,
-            Interval<StepSizeType>(StepSizeType(0u), h), start));
+                                                         Interval<StepSizeType>(StepSizeType(0u), h), start));
         start += h;
     }
     const auto* local_tube = dynamic_cast<const TaylorPatch*>(local_steps.front().reach_models()[0u].raw_pointer());
@@ -150,7 +155,10 @@ void measure_workload(bool nonlinear, const Bench::Runner& runner,
     if (local_tube == nullptr || local_endpoint == nullptr) {
         throw std::runtime_error("Benchmark requires native DP Taylor local flow patches");
     }
-    const BoxDomainType original_domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+    const BoxDomainType original_domain{
+        {-0.125_x, 0.125_x},
+        {-0.125_x, 0.125_x}
+    };
     const Sweeper<FloatDP> sweeper = GradedSweeper<FloatDP>(dp, 4u);
     TaylorPatch initial = TaylorPatch::identity(original_domain, sweeper);
     for (SizeType i = 0u; i != 2u; ++i) {
@@ -181,14 +189,17 @@ int main(int argc, const char* argv[]) {
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
         timings.set_parameter_header("DP | 32 steps | h=1/32 | 7 samples | TaylorSeries order 8 | carried degree 4 | local solve excluded");
         Bench::Table quality({
-            {"Workload"}, {"Policy"}, {"Generators", 0u, Bench::TableAlignment::Right},
-            {"h(1,0)", 0u, Bench::TableAlignment::Right},
-            {"h(0,1)", 0u, Bench::TableAlignment::Right},
-            {"h(1,1)", 0u, Bench::TableAlignment::Right},
-            {"h(1,-1)", 0u, Bench::TableAlignment::Right},
-            {"width x", 0u, Bench::TableAlignment::Right},
-            {"width y", 0u, Bench::TableAlignment::Right}
-        }, style);
+                                 {"Workload"},
+                                 {"Policy"},
+                                 {"Generators", 0u, Bench::TableAlignment::Right},
+                                 {"h(1,0)", 0u, Bench::TableAlignment::Right},
+                                 {"h(0,1)", 0u, Bench::TableAlignment::Right},
+                                 {"h(1,1)", 0u, Bench::TableAlignment::Right},
+                                 {"h(1,-1)", 0u, Bench::TableAlignment::Right},
+                                 {"width x", 0u, Bench::TableAlignment::Right},
+                                 {"width y", 0u, Bench::TableAlignment::Right}
+        },
+                             style);
         measure_workload(false, runner, timings, quality);
         measure_workload(true, runner, timings, quality);
         timings.print();

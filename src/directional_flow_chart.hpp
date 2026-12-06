@@ -49,9 +49,13 @@ inline std::optional<Matrix<FloatDPBounds>> choose_chart_direction(
     const Matrix<FloatDPBounds>& linear) {
     using X = FloatDPBounds;
     const auto near_null = choose_near_null_direction(linear);
-    if (near_null.has_value()) { return near_null; }
+    if (near_null.has_value()) {
+        return near_null;
+    }
     const SizeType n = linear.row_size();
-    if (n < 2u || linear.column_size() != n) { return std::nullopt; }
+    if (n < 2u || linear.column_size() != n) {
+        return std::nullopt;
+    }
     double scale = 0.0;
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
@@ -62,16 +66,18 @@ inline std::optional<Matrix<FloatDPBounds>> choose_chart_direction(
             scale = std::max(scale, std::abs(entry.lower_raw().get_d()));
         }
     }
-    if (!(scale > 0.0)) { return std::nullopt; }
+    if (!(scale > 0.0)) {
+        return std::nullopt;
+    }
     double best = std::numeric_limits<double>::infinity();
     std::optional<Matrix<X>> result;
     for (SizeType i = 0u; i != n; ++i) {
-        for (SizeType j = i+1u; j != n; ++j) {
+        for (SizeType j = i + 1u; j != n; ++j) {
             for (const int sign: {-1, 1}) {
                 double score = 0.0;
                 for (SizeType k = 0u; k != n; ++k) {
-                    score += std::abs(linear[i][k].lower_raw().get_d()/scale +
-                                      sign*linear[j][k].lower_raw().get_d()/scale);
+                    score += std::abs(linear[i][k].lower_raw().get_d() / scale +
+                                      sign * linear[j][k].lower_raw().get_d() / scale);
                 }
                 if (score < best) {
                     best = score;
@@ -207,7 +213,7 @@ inline DirectionalChartStep compose_directional_chart_step(
     using P = DirectionalFlowChart::P;
     const auto physical = chart.physical(previous);
     const auto composed = compose_validated_flow_step(local,
-        ValidatedVectorMultivariateFunctionPatch(physical));
+                                                      ValidatedVectorMultivariateFunctionPatch(physical));
     if (composed.reach_models().size() != certificate.tube_increments.size() ||
         !composed.reach_time_index().has_value() ||
         composed.reach_time_index().value() != previous.argument_size()) {
@@ -247,12 +253,12 @@ inline DirectionalChartStep compose_directional_chart_step(
         const auto lifted = embed(previous, domain[previous.argument_size()]);
         bool used_integral = false;
         reaches.push_back(update(native(model), lifted, certificate.tube_increments[index],
-            used_integral));
+                                 used_integral));
         ++index;
     }
     bool endpoint_integral_used = false;
     auto endpoint = update(native(composed.evolve_model()), previous,
-        certificate.endpoint_increment, endpoint_integral_used);
+                           certificate.endpoint_increment, endpoint_integral_used);
     return {std::move(reaches), std::move(endpoint), endpoint_integral_used};
 }
 

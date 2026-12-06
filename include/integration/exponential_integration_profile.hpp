@@ -80,7 +80,7 @@ struct ExponentialProfileMeasurement {
 //! \brief Caller-owned collection; do not share a mutable collection between threads.
 struct ExponentialIntegrationProfile {
     static constexpr std::size_t stage_count = static_cast<std::size_t>(ExponentialProfileStage::Count);
-    std::array<ExponentialProfileMeasurement,stage_count> measurements{};
+    std::array<ExponentialProfileMeasurement, stage_count> measurements{};
     const ExponentialProfileMeasurement& measurement(ExponentialProfileStage stage) const noexcept {
         return measurements[static_cast<std::size_t>(stage)];
     }
@@ -92,6 +92,7 @@ struct ExponentialIntegrationProfile {
 class ScopedExponentialIntegrationProfile {
     inline static thread_local ExponentialIntegrationProfile* _active = nullptr;
     ExponentialIntegrationProfile* _previous;
+
   public:
     explicit ScopedExponentialIntegrationProfile(ExponentialIntegrationProfile* collection) noexcept
         : _previous(_active) { _active = collection; }
@@ -109,16 +110,19 @@ class ExponentialProfileTimer {
     ExponentialIntegrationProfile* _collection;
     ExponentialProfileStage _stage;
     Clock::time_point _start{};
+
   public:
     explicit ExponentialProfileTimer(ExponentialProfileStage stage) noexcept
         : _collection(ScopedExponentialIntegrationProfile::current()), _stage(stage) {
-        if (_collection != nullptr) { _start = Clock::now(); }
+        if (_collection != nullptr) {
+            _start = Clock::now();
+        }
     }
     ~ExponentialProfileTimer() {
         if (_collection != nullptr) {
             auto& record = _collection->measurements[static_cast<std::size_t>(_stage)];
             ++record.calls;
-            record.seconds += std::chrono::duration<double>(Clock::now()-_start).count();
+            record.seconds += std::chrono::duration<double>(Clock::now() - _start).count();
         }
     }
     ExponentialProfileTimer(const ExponentialProfileTimer&) = delete;

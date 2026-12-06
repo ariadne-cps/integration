@@ -124,7 +124,9 @@ int main() {
     const auto clock = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
     const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
     const ValidatedVectorMultivariateFunction timed = EffectiveVectorMultivariateFunction({clock + parameter});
-    const ExactBoxType parameters{{0.125_x, 0.25_x}};
+    const ExactBoxType parameters{
+        {0.125_x, 0.25_x}
+    };
     const StepSizeType origin(0.5_x);
     TaylorPicardIntegrator timed_solver(step_maximum_error = 1e-6);
     timed_solver.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-5));

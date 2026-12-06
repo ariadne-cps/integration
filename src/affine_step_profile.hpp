@@ -18,15 +18,29 @@ namespace Ariadne::IntegrationDetail {
 
 //! \brief Inclusive stages; numerical sub-stages are nested in local attempts.
 enum class AffineProfileStage : std::size_t {
-    Bounds, FieldPreparation, LocalAttempt, ProcedurePreparation,
-    SeriesRecurrence, CentreProposal, GronwallCertificate, FlowAssembly,
-    Reconstruction, Composition, Transition, ProposalPreparation, Count
+    Bounds,
+    FieldPreparation,
+    LocalAttempt,
+    ProcedurePreparation,
+    SeriesRecurrence,
+    CentreProposal,
+    GronwallCertificate,
+    FlowAssembly,
+    Reconstruction,
+    Composition,
+    Transition,
+    ProposalPreparation,
+    Count
 };
 
 //! \brief Counts of numerical outcomes, independent of timing stages.
 enum class AffineProfileEvent : std::size_t {
-    GronwallUncertified, GronwallLocalRejected, GronwallLocalAccepted,
-    PhysicalReachRejected, PhysicalEndpointRejected, Count
+    GronwallUncertified,
+    GronwallLocalRejected,
+    GronwallLocalAccepted,
+    PhysicalReachRejected,
+    PhysicalEndpointRejected,
+    Count
 };
 
 //! \brief Caller-owned cumulative wall-clock measurements and outcome counts.
@@ -45,6 +59,7 @@ struct AffineStepProfile {
 class ScopedAffineStepProfile {
     inline static thread_local AffineStepProfile* _active = nullptr;
     AffineStepProfile* _previous;
+
   public:
     explicit ScopedAffineStepProfile(AffineStepProfile* profile) noexcept
         : _previous(_active) { _active = profile; }
@@ -68,11 +83,14 @@ class AffineProfileTimer {
     AffineProfileStage _stage;
     Clock::time_point _start{};
     bool _running;
+
   public:
     explicit AffineProfileTimer(AffineProfileStage stage) noexcept
         : _profile(ScopedAffineStepProfile::current()), _stage(stage),
           _running(_profile != nullptr) {
-        if (_running) { _start = Clock::now(); }
+        if (_running) {
+            _start = Clock::now();
+        }
     }
     ~AffineProfileTimer() { stop(); }
     AffineProfileTimer(const AffineProfileTimer&) = delete;
@@ -81,7 +99,7 @@ class AffineProfileTimer {
         if (_running) {
             auto& record = _profile->measurements[static_cast<std::size_t>(_stage)];
             ++record.calls;
-            record.seconds += std::chrono::duration<double>(Clock::now()-_start).count();
+            record.seconds += std::chrono::duration<double>(Clock::now() - _start).count();
             _running = false;
         }
     }
@@ -89,27 +107,43 @@ class AffineProfileTimer {
         stop();
         _stage = stage;
         _running = _profile != nullptr;
-        if (_running) { _start = Clock::now(); }
+        if (_running) {
+            _start = Clock::now();
+        }
     }
 };
 
 //! \brief Diagnostic labels shared by the affine benchmark reports.
 inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept {
     switch (stage) {
-        case AffineProfileStage::Bounds: return "bounds";
-        case AffineProfileStage::FieldPreparation: return "field-preparation";
-        case AffineProfileStage::LocalAttempt: return "local-attempt";
-        case AffineProfileStage::ProcedurePreparation: return "procedure-preparation";
-        case AffineProfileStage::SeriesRecurrence: return "series-recurrence";
-        case AffineProfileStage::CentreProposal: return "centre-proposal";
-        case AffineProfileStage::GronwallCertificate: return "gronwall-certificate";
-        case AffineProfileStage::FlowAssembly: return "flow-assembly";
-        case AffineProfileStage::Reconstruction: return "reconstruction";
-        case AffineProfileStage::Composition: return "composition";
-        case AffineProfileStage::Transition: return "transition";
-        case AffineProfileStage::ProposalPreparation: return "proposal-preparation";
-        case AffineProfileStage::Count: break;
-        default: break;
+        case AffineProfileStage::Bounds:
+            return "bounds";
+        case AffineProfileStage::FieldPreparation:
+            return "field-preparation";
+        case AffineProfileStage::LocalAttempt:
+            return "local-attempt";
+        case AffineProfileStage::ProcedurePreparation:
+            return "procedure-preparation";
+        case AffineProfileStage::SeriesRecurrence:
+            return "series-recurrence";
+        case AffineProfileStage::CentreProposal:
+            return "centre-proposal";
+        case AffineProfileStage::GronwallCertificate:
+            return "gronwall-certificate";
+        case AffineProfileStage::FlowAssembly:
+            return "flow-assembly";
+        case AffineProfileStage::Reconstruction:
+            return "reconstruction";
+        case AffineProfileStage::Composition:
+            return "composition";
+        case AffineProfileStage::Transition:
+            return "transition";
+        case AffineProfileStage::ProposalPreparation:
+            return "proposal-preparation";
+        case AffineProfileStage::Count:
+            break;
+        default:
+            break;
     }
     return "unknown";
 }
@@ -117,13 +151,20 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
 //! \brief Diagnostic outcome labels, with no associated duration.
 inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept {
     switch (event) {
-        case AffineProfileEvent::GronwallUncertified: return "gronwall-uncertified";
-        case AffineProfileEvent::GronwallLocalRejected: return "gronwall-local-rejected";
-        case AffineProfileEvent::GronwallLocalAccepted: return "gronwall-local-accepted";
-        case AffineProfileEvent::PhysicalReachRejected: return "physical-reach-rejected";
-        case AffineProfileEvent::PhysicalEndpointRejected: return "physical-endpoint-rejected";
-        case AffineProfileEvent::Count: break;
-        default: break;
+        case AffineProfileEvent::GronwallUncertified:
+            return "gronwall-uncertified";
+        case AffineProfileEvent::GronwallLocalRejected:
+            return "gronwall-local-rejected";
+        case AffineProfileEvent::GronwallLocalAccepted:
+            return "gronwall-local-accepted";
+        case AffineProfileEvent::PhysicalReachRejected:
+            return "physical-reach-rejected";
+        case AffineProfileEvent::PhysicalEndpointRejected:
+            return "physical-endpoint-rejected";
+        case AffineProfileEvent::Count:
+            break;
+        default:
+            break;
     }
     return "unknown";
 }

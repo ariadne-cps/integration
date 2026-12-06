@@ -129,39 +129,39 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state);
 //! implementation choices. This operation is independent of the local
 //! integration method; it does not implement Section IV's decomposition.
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
-                                                 const SymbolicTaylorState& previous);
+                                                  const SymbolicTaylorState& previous);
 
 //! \brief Compute and propagate an autonomous step of a prescribed duration.
 //! \details The supplied state bound must satisfy the local solver's
 //! certification contract. Preserve the reported absolute start time without
 //! adding an explicit time argument to the autonomous equation field.
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const StepSizeType& time_step,
-                                        const UpperBoxType& bounding_box,
-                                        const StepSizeType& initial_time = StepSizeType(0u));
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const StepSizeType& time_step,
+                                          const UpperBoxType& bounding_box,
+                                          const StepSizeType& initial_time = StepSizeType(0u));
 
 //! \brief Compute and propagate an adaptive autonomous common-interface step.
 //! \details The numerical solver chooses the duration; all local patches
 //! are composed with the same symbolic state. No solver type is assumed.
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const Suggestion<StepSizeType>& maximum_step,
-                                        const StepSizeType& initial_time = StepSizeType(0u));
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const Suggestion<StepSizeType>& maximum_step,
+                                          const StepSizeType& initial_time = StepSizeType(0u));
 
 //! \brief Compute and propagate a prescribed timed common-interface step.
 //! \details Preserves fixed parameter coordinates and the solver's time
 //! metadata. The bounding box must contain the symbolic initial domain
 //! and satisfy the selected solver's local certification contract.
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const StepSizeType& initial_time,
-                                        const StepSizeType& time_step,
-                                        const ExactBoxType& constant_parameters,
-                                        const UpperBoxType& bounding_box);
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const StepSizeType& initial_time,
+                                          const StepSizeType& time_step,
+                                          const ExactBoxType& constant_parameters,
+                                          const UpperBoxType& bounding_box);
 
 } // namespace Ariadne
 

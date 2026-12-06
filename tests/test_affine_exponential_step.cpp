@@ -26,8 +26,8 @@
  *  @brief Analytic checks of the affine exponential tube and endpoint.
  */
 
-#include "integration/affine_exponential_step.hpp"
 #include "function/taylor_function.hpp"
+#include "integration/affine_exponential_step.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -38,7 +38,7 @@ namespace {
 
 //! \brief Evaluate a native patch without losing the underlying bounds type.
 Vector<FloatDPBounds> evaluate_native(const ValidatedVectorMultivariateFunctionPatch& patch,
-                                     const Vector<FloatDPBounds>& argument) {
+                                      const Vector<FloatDPBounds>& argument) {
     const auto* concrete = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(patch.raw_pointer());
     if (concrete == nullptr) {
         throw std::runtime_error("Expected native affine exponential Taylor patch");
@@ -58,11 +58,14 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         Matrix<FloatDPBounds> linear(2u, 2u, zero);
         linear[0u][1u] = FloatDPBounds(2u, dp);
         const Vector<FloatDPBounds> offset(2u, FloatDPBounds(1u, dp));
-        const ExactBoxType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType start(0.25_x);
         const StepSizeType duration(0.5_x);
         const auto step = affine_exponential_step(linear, offset, domain, duration,
-                                                   StepMaximumError(1e-8), TemporalOrder(4u), 16u, start);
+                                                  StepMaximumError(1e-8), TemporalOrder(4u), 16u, start);
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
         ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), StepSizeType(0.75_x));
         ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 2u);
@@ -93,10 +96,13 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         linear[0u][0u] = FloatDPBounds(-128, dp);
         linear[1u][1u] = FloatDPBounds(-1, dp);
         const Vector<FloatDPBounds> offset(2u, zero);
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType duration(1u);
         const auto step = affine_exponential_step(linear, offset, domain, duration,
-                                                   StepMaximumError(1e-7), TemporalOrder(8u));
+                                                  StepMaximumError(1e-7), TemporalOrder(8u));
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
         ARIADNE_TESTING_PROVE(step.reach_models().size() > 1u);
         const Vector<FloatDPBounds> initial(2u, FloatDPBounds(1u, dp));
@@ -104,10 +110,9 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         const FloatDP tube_width_limit = (FloatDPBounds(1u, dp) / FloatDPBounds(1000000u, dp)).lower_raw();
         const FloatDP endpoint_width_limit = (FloatDPBounds(1u, dp) / FloatDPBounds(1000000000000ULL, dp)).lower_raw();
         for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.0078125_x),
-                                         StepSizeType(0.125_x), StepSizeType(0.5_x), duration}) {
+                                        StepSizeType(0.125_x), StepSizeType(0.5_x), duration}) {
             const FloatDPBounds elapsed(time, dp);
-            const Vector<FloatDPBounds> expected({
-                exp(FloatDPBounds(-128, dp) * elapsed), exp(-elapsed)});
+            const Vector<FloatDPBounds> expected({exp(FloatDPBounds(-128, dp) * elapsed), exp(-elapsed)});
             for (const auto& section: step.reach_sections(time)) {
                 const auto actual = evaluate_native(section, initial);
                 for (SizeType i = 0u; i != 2u; ++i) {
@@ -131,7 +136,7 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(end[0u].upper_raw() >= expected.lower_raw());
         ARIADNE_TESTING_PROVE(sub(up, end[0u].upper_raw(), end[0u].lower_raw()) < endpoint_width_limit);
         ARIADNE_TESTING_EXPECT_EXCEPTION(affine_exponential_step(linear, offset, domain, duration,
-                                                                StepMaximumError(1e-7), TemporalOrder(8u), 1u));
+                                                                 StepMaximumError(1e-7), TemporalOrder(8u), 1u));
     }
 
     //! \brief Dense symmetric matrix with rotated fast and slow directions.
@@ -139,10 +144,13 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         Matrix<FloatDPBounds> linear(2u, 2u, FloatDPBounds(7.5_x, dp));
         linear[0u][0u] = linear[1u][1u] = FloatDPBounds(-8.5_x, dp);
         const Vector<FloatDPBounds> offset(2u, FloatDPBounds(0u, dp));
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType duration(0.5_x);
         const auto step = affine_exponential_step(linear, offset, domain, duration,
-                                                   StepMaximumError(1e-7), TemporalOrder(8u));
+                                                  StepMaximumError(1e-7), TemporalOrder(8u));
         const Vector<FloatDPBounds> slow(2u, FloatDPBounds(1u, dp));
         const Vector<FloatDPBounds> fast({FloatDPBounds(1u, dp), FloatDPBounds(-1, dp)});
         const auto slow_end = evaluate_native(step.evolve_model(), slow);

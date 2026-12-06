@@ -31,8 +31,8 @@
 
 #include <iosfwd>
 #include <memory>
-#include <string>
 #include <stdexcept>
+#include <string>
 
 #include "algebra/declarations.hpp"
 #include "function/declarations.hpp"
@@ -79,7 +79,8 @@ typedef Dyadic StepSizeType;
 
 class ValidatedIntegrationRequest;
 class ValidatedIntegrationStep;
-template<class P> class FunctionPatchFactory;
+template<class P>
+class FunctionPatchFactory;
 using ValidatedFunctionPatchFactory = FunctionPatchFactory<ValidatedTag>;
 
 //! \ingroup DifferentialEquationSubModule

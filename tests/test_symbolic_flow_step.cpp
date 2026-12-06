@@ -28,6 +28,7 @@
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "logging/test_runner.hpp"
+
 #include "ariadne-testing.hpp"
 
 using namespace Ariadne;
@@ -45,13 +46,17 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     //! \brief A shared initial error in both state coordinates.
     static SymbolicTaylorState initial_state() {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
         const P polynomial = P::identity(domain, sweeper);
         const FloatDP zero(0u, dp);
         const FloatDP radius(0.03125_x, dp);
         return SymbolicTaylorState(polynomial,
-            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius),
-              Vector<FloatDP>(2u, zero)), SymbolicRemainderPolicy(32u));
+                                   SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius),
+                                                                  Vector<FloatDP>(2u, zero)),
+                                   SymbolicRemainderPolicy(32u));
     }
 
     //! \brief Exact flow maps retain shared error and original parameters across steps.
@@ -60,7 +65,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> sweeper = initial.properties();
         const StepSizeType h(0.125_x);
         const StepSizeType t0(0.5_x);
-        const BoxDomainType local_domain{{-1, 1}, {-1, 1}, {0, 0.125_x}};
+        const BoxDomainType local_domain{
+            {-1,       1},
+            {-1,       1},
+            { 0, 0.125_x}
+        };
         const P coordinates = P::identity(local_domain, sweeper);
         const auto x = coordinates[0u];
         const auto y = coordinates[1u];
@@ -68,7 +77,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const P patch({x + time, y - time});
         const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
         const auto local = validated_integration_step(flow,
-            Interval<StepSizeType>(StepSizeType(0u), h), t0);
+                                                      Interval<StepSizeType>(StepSizeType(0u), h), t0);
         const auto first = compose_symbolic_flow_step(local, initial);
         ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), t0);
         ARIADNE_TESTING_EXPECT_EQUAL(first.final_time(), t0 + h);
@@ -86,7 +95,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
         ARIADNE_TESTING_PROVE(first.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
         const auto local2 = validated_integration_step(flow,
-            Interval<StepSizeType>(StepSizeType(0u), h), first.final_time());
+                                                       Interval<StepSizeType>(StepSizeType(0u), h), first.final_time());
         const auto second = compose_symbolic_flow_step(local2, first.evolve_model());
         ARIADNE_TESTING_PROVE(second.evolve_model().domain() == initial.domain());
         ARIADNE_TESTING_PROVE(second.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
@@ -107,7 +116,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType start(0.5_x);
         const StepSizeType duration(0.125_x);
         const StepSizeType middle(0.0625_x);
-        const ExactBoxType state_domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType state_domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const P coordinates = P::identity(state_domain, sweeper);
         const P endpoint({coordinates[0u] + X(duration, dp), coordinates[1u] - X(duration, dp)});
         List<ValidatedVectorMultivariateFunctionPatch> reaches;
@@ -200,7 +212,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             EffectiveScalarMultivariateFunction::constant(2u, 1),
             EffectiveScalarMultivariateFunction::constant(2u, -1)};
         const StepSizeType h(0.03125_x);
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
         const auto first = symbolic_flow_step(solver, field, initial, h, bound);
         const auto second = symbolic_flow_step(solver, field, first.evolve_model(), h, bound, first.final_time());
@@ -219,7 +234,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(adaptive.evolve_model().domain() == initial.domain());
 
         const ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+                                                      TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
         const IntegratorInterface& common = exponential;
         const StepSizeType origin(2u);
         const auto fixed = symbolic_flow_step(common, field, initial, h, bound, origin);
@@ -243,7 +258,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const EffectiveVectorMultivariateFunction field = {
             sqr(y), EffectiveScalarMultivariateFunction::constant(2u, 0)};
         const StepSizeType h(0.125_x);
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         const TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
         const auto first = symbolic_flow_step(solver, field, initial, h, bound);
         const auto second = symbolic_flow_step(solver, field, first.evolve_model(), h, bound, first.final_time());
@@ -267,8 +285,13 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     //! \details For x'=t+a, x(t)=x0+(t-t0)*a+(t*t-t0*t0)/2.
     void test_timed_solver() {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {  0.25_x,   0.5_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         const P coordinates = P::identity(domain, sweeper);
         const auto initial = make_taylor_function_with_remainder(
             P({coordinates[0u]}), SymbolicRemainderPolicy(32u));
@@ -277,11 +300,13 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const EffectiveVectorMultivariateFunction field = {time + parameter};
         const StepSizeType start(0.5_x);
         const StepSizeType h(0.125_x);
-        const UpperBoxType bound{{-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1}
+        };
         const TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
         const auto first = symbolic_flow_step(solver, field, initial, start, h, parameters, bound);
         const auto second = symbolic_flow_step(solver, field, first.evolve_model(),
-                                              first.final_time(), h, parameters, bound);
+                                               first.final_time(), h, parameters, bound);
         ARIADNE_TESTING_PROVE(second.has_explicit_time());
         ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
@@ -312,22 +337,30 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     //! remains attached to the original coordinates.
     void test_timed_exponential_solver() {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const ExactBoxType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x},
+            {  0.25_x,   0.5_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         const P coordinates = P::identity(domain, sweeper);
         const FloatDP zero(0u, dp);
         const FloatDP radius(0.015625_x, dp);
         const SymbolicTaylorState initial(P({coordinates[0u]}),
-            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
-                Vector<FloatDP>(1u, zero)), SymbolicRemainderPolicy(32u));
+                                          SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
+                                                                         Vector<FloatDP>(1u, zero)),
+                                          SymbolicRemainderPolicy(32u));
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
-        const EffectiveVectorMultivariateFunction field = {time+parameter};
+        const EffectiveVectorMultivariateFunction field = {time + parameter};
         const StepSizeType start(0.5_x);
         const StepSizeType h(0.125_x);
-        const UpperBoxType bound{{-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1}
+        };
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-8), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+                                                 TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
         const IntegratorInterface& common_solver = solver;
         const auto first = symbolic_flow_step(common_solver, field, initial, start, h, parameters, bound);
         const auto second = symbolic_flow_step(common_solver, field, first.evolve_model(),
@@ -336,8 +369,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_PROVE(second.has_explicit_time());
         ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index(), 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), start+h);
-        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start+h+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), start + h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start + h + h);
         const Vector<X> low({X(0u, dp), X(0.25_x, dp)});
         const Vector<X> high({X(0u, dp), X(0.5_x, dp)});
         const auto end_low = second.evolve_model()(low);
@@ -358,7 +391,6 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(common.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(common.reach_time_index().value(), 2u);
     }
-
 };
 
 } // namespace

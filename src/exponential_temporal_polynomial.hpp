@@ -10,8 +10,8 @@
 #ifndef ARIADNE_EXPONENTIAL_TEMPORAL_POLYNOMIAL_HPP
 #define ARIADNE_EXPONENTIAL_TEMPORAL_POLYNOMIAL_HPP
 
-#include <utility>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "function/taylor_model.hpp"
@@ -158,7 +158,7 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
                         upper = fma(rounded, value,
                                     nonnegative ? weight.upper_raw() : weight.lower_raw(), upper);
                         negative_lower = fma(rounded, -value,
-                                    nonnegative ? weight.lower_raw() : weight.upper_raw(), negative_lower);
+                                             nonnegative ? weight.lower_raw() : weight.upper_raw(), negative_lower);
                     }
                 }
                 const auto& centre = centres[offset + j];

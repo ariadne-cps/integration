@@ -34,8 +34,8 @@
 #include <optional>
 #include <vector>
 
-#include "integration/validated_integration_step.hpp"
 #include "exponential_coefficient_matrix.hpp"
+#include "integration/validated_integration_step.hpp"
 #include "state_jacobian_bound.hpp"
 
 namespace Ariadne::IntegrationDetail {
@@ -78,7 +78,7 @@ inline std::optional<Matrix<FloatDPBounds>> choose_near_null_direction(
         }
     }
     const double threshold = 128.0 * std::numeric_limits<double>::epsilon() *
-        static_cast<double>(n);
+                             static_cast<double>(n);
     SizeType rank = 0u;
     for (SizeType j = 0u; j != n && rank != n; ++j) {
         SizeType pivot = rank;
@@ -170,7 +170,7 @@ inline FloatDPBounds directional_polynomial_drift(
     patch.set_properties(sweeper);
     const auto domain = patch.domain();
     const P identity = domain.dimension() == n ? P::identity(domain, sweeper)
-        : P::projection(domain, range(0u, n), sweeper);
+                                               : P::projection(domain, range(0u, n), sweeper);
     const auto projected = coefficient_matrix_product(direction, patch - identity);
     return cast_singleton(projected.range()[0u]);
 }

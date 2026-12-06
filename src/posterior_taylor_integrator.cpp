@@ -26,14 +26,15 @@
  *  @brief Classical polynomial flow candidates and independent correction proof.
  */
 
+#include "integration/posterior_taylor_integrator.hpp"
+
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "function/taylor_function.hpp"
-#include "integration/posterior_correction.hpp"
-#include "integration/posterior_taylor_integrator.hpp"
 #include "graded_flow_candidate.hpp"
+#include "integration/posterior_correction.hpp"
 #include "state_jacobian_bound.hpp"
 
 namespace Ariadne {
@@ -96,7 +97,7 @@ P taylor_candidate(const ValidatedVectorMultivariateFunction& field,
     const SizeType time_index = domain.dimension();
     const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
     const auto identity = time_index == n ? P::identity(domain, sweeper)
-        : P::projection(domain, range(0u, n), sweeper);
+                                          : P::projection(domain, range(0u, n), sweeper);
     const IntervalDomainType time_domain(StepSizeType(0u), duration);
     const auto embedded = embed(identity, time_domain);
     const auto time = S::coordinate(embedded.domain(), time_index, sweeper);
@@ -104,7 +105,7 @@ P taylor_candidate(const ValidatedVectorMultivariateFunction& field,
     auto integrated = embed(coefficients.back(), time_domain);
     for (SizeType j = coefficients.size() - 1u; j != 0u; --j) {
         integrated = embed(coefficients[j - 1u], time_domain) +
-            (unit_time / X(static_cast<unsigned>(j + 1u), dp)) * integrated;
+                     (unit_time / X(static_cast<unsigned>(j + 1u), dp)) * integrated;
     }
     auto candidate = embedded + time * integrated;
     if (!is_finite(candidate.error().raw())) {
@@ -128,7 +129,7 @@ P field_on_candidate(const ValidatedVectorMultivariateFunction& field, P candida
     const auto domain = candidate.domain();
     const SizeType n = candidate.result_size();
     const auto clock = S::coordinate(domain, n + parameter_count, evaluation_sweeper) +
-        X(initial_time, dp);
+                       X(initial_time, dp);
     auto arguments = join(candidate, clock);
     for (SizeType j = 0u; j != parameter_count; ++j) {
         arguments = join(arguments, S::coordinate(domain, n + j, evaluation_sweeper));
@@ -204,7 +205,7 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
         throw std::invalid_argument("Taylor posterior field does not match state, time and parameters");
     }
     const FloatDP limit(cast_exact(_tolerance.value()), dp);
-    const FloatDP trial_radius = (X(limit)*X(3u, dp)/X(4u, dp)).lower_raw();
+    const FloatDP trial_radius = (X(limit) * X(3u, dp) / X(4u, dp)).lower_raw();
     const X h(duration, dp);
     const IntervalDomainType time_domain(StepSizeType(0u), duration);
     // The native scaled derivative divides by the interval radius.
@@ -223,10 +224,10 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
     }
     const Matrix<X> zero_linear(n, n, X(0u, dp));
     const P candidate = taylor_candidate(field, zero_linear, initial, parameters,
-        initial_time, duration, _spatial_degree.value(), _temporal_degree.value());
+                                         initial_time, duration, _spatial_degree.value(), _temporal_degree.value());
     const Sweeper<FloatDP> exact_sweeper = TrivialSweeper<FloatDP>(dp);
     const P identity = np == 0u ? P::identity(argument_domain, exact_sweeper)
-        : P::projection(argument_domain, range(0u, n), exact_sweeper);
+                                : P::projection(argument_domain, range(0u, n), exact_sweeper);
     const FloatDP initial_defect = patch_radius(partial_evaluate(candidate, time_index, StepSizeType(0u)) - identity);
 
     // Differentiation is valid because candidate denotes a selected exact
@@ -242,8 +243,8 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
 
     const ExactBoxType state_box = expanded_candidate(candidate, trial_radius);
     const ExactBoxType jacobian_box = timed
-        ? product(state_box, to_time_bounds(initial_time, initial_time + duration), parameters)
-        : state_box;
+                                        ? product(state_box, to_time_bounds(initial_time, initial_time + duration), parameters)
+                                        : state_box;
     const auto eta = residual_lipschitz(field, jacobian_box, zero_linear);
     if (!eta.has_value()) {
         throw FlowTimeStepException("Inconclusive Taylor posterior Jacobian");
@@ -254,13 +255,16 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
     // The state box contains p and every p+e in the trial ball. The
     // clock and fixed parameters are not perturbed. The shared proof
     // checks strict self-inclusion and contraction, not sample accuracy.
-    const X b = X(initial_defect) + h*X(defect);
-    const X q = h*X(eta.value());
+    const X b = X(initial_defect) + h * X(defect);
+    const X q = h * X(eta.value());
     if (!finite_interval(b) || !finite_interval(q)) {
         throw FlowTimeStepException("Nonfinite Taylor posterior correction bounds");
     }
     const PosteriorCorrectionBounds observation{b.upper_raw(), q.upper_raw()};
-    const auto radius = certify_contractive_correction({{observation, observation}}, trial_radius);
+    const auto radius = certify_contractive_correction({
+                                                           {observation, observation}
+    },
+                                                       trial_radius);
     if (!radius.has_value()) {
         throw FlowTimeStepException("Taylor posterior residual does not certify the requested step");
     }
@@ -273,8 +277,8 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
     return ValidatedIntegrationStep(duration, UpperBoxType(reach.range()), UpperBoxType(endpoint.range()),
-        {}, std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint), initial_time,
-        time_index, timed, parameters, initial_time);
+                                    {}, std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint), initial_time,
+                                    time_index, timed, parameters, initial_time);
 }
 
 ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
@@ -283,7 +287,8 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const Va
         throw std::invalid_argument("Taylor posterior solver requires a single-valued equation");
     }
     const ExactBoxType current = request.has_initial_mapping()
-        ? cast_exact_box(UpperBoxType(request.initial_mapping().range())) : request.initial();
+                                   ? cast_exact_box(UpperBoxType(request.initial_mapping().range()))
+                                   : request.initial();
     if (request.has_bounding_box()) {
         if (not definitely(subset(current, cast_exact_box(request.bounding_box())))) {
             throw std::invalid_argument("Taylor posterior initial domain exceeds supplied state bound");
@@ -291,7 +296,7 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const Va
     }
     StepSizeType duration = request.time_step();
     const StepSizeType retry_limit(_minimum_step.value());
-    for (unsigned retry = 0u; ; ++retry) {
+    for (unsigned retry = 0u;; ++retry) {
         try {
             auto result = _step(*field, current, duration, request.initial_time(),
                                 request.constant_parameter_domain(), request.has_explicit_time());

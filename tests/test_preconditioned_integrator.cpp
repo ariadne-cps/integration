@@ -30,10 +30,10 @@
 #include <memory>
 #include <sstream>
 
+#include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/validated_step_integrator.hpp"
-#include "../src/affine_step_profile.hpp"
 #include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
 
@@ -62,15 +62,17 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
-
     //! \brief Common preconditioning without invoking a graded solver.
     Void test_solver_independent_preconditioning() {
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const auto id = factory.create_identity(domain);
         auto state = factory.create_zeros(2u, domain);
-        state[0u] = id[0u] + FloatDPBounds(3, dp)*id[1u];
-        state[1u] = FloatDPBounds(2, dp)*id[0u] + hlf(id[1u]);
+        state[0u] = id[0u] + FloatDPBounds(3, dp) * id[1u];
+        state[1u] = FloatDPBounds(2, dp) * id[0u] + hlf(id[1u]);
         for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             const auto factored = precondition_state(state, factory, mode);
             check_factorisation(factored, state, Vector<FloatDPBounds>({0, 0}, dp));
@@ -84,7 +86,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const Vector<FloatDP> centre({FloatDP(1, dp), FloatDP(2, dp)});
         Matrix<FloatDP> map = Matrix<FloatDP>::identity(2u, dp);
         map[0u][1u] = FloatDP(1, dp);
-        const auto local = precondition_state_box(UpperBoxType{{0, 2}, {1, 3}}, centre, map);
+        const auto local = precondition_state_box(UpperBoxType{
+                                                      {0, 2},
+                                                      {1, 3}
+        },
+                                                  centre, map);
         // Check containment in the actual outer enclosure, not a
         // validated comparison against unknown one-sided endpoints.
         ARIADNE_TESTING_PROVE(refines(X(-2, 2, dp), cast_singleton(local[0u])));
@@ -92,24 +98,24 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
 
         const auto v = EffectiveScalarMultivariateFunction::coordinates(4u);
         const ValidatedVectorMultivariateFunction field =
-            EffectiveVectorMultivariateFunction({v[0u]+v[2u]+v[3u], v[1u]-v[3u]});
+            EffectiveVectorMultivariateFunction({v[0u] + v[2u] + v[3u], v[1u] - v[3u]});
         const auto transformed = precondition_vector_field(field, centre, map);
         ARIADNE_TESTING_EXPECT_EQUAL(transformed.argument_size(), 4u);
-        const auto values = transformed(Vector<X>({X(1,dp), X(-1,dp), X(3,dp), X(2,dp)}));
-        ARIADNE_TESTING_PROVE(refines(X(7,dp), values[0u]));
-        ARIADNE_TESTING_PROVE(refines(X(-1,dp), values[1u]));
+        const auto values = transformed(Vector<X>({X(1, dp), X(-1, dp), X(3, dp), X(2, dp)}));
+        ARIADNE_TESTING_PROVE(refines(X(7, dp), values[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(-1, dp), values[1u]));
 
         // A parameter-only field may be lifted to a legacy timed signature,
         // with no change in its dependence on the parameter.
         const auto p = EffectiveScalarMultivariateFunction::coordinates(3u);
         const ValidatedVectorMultivariateFunction parameter_field =
-            EffectiveVectorMultivariateFunction({p[0u]+p[2u], p[1u]-p[2u]});
+            EffectiveVectorMultivariateFunction({p[0u] + p[2u], p[1u] - p[2u]});
         const auto lifted = precondition_vector_field(parameter_field, centre, map, true);
         ARIADNE_TESTING_EXPECT_EQUAL(lifted.argument_size(), 4u);
         for (const int time: {-3, 5}) {
-            const auto result = lifted(Vector<X>({X(1,dp), X(-1,dp), X(time,dp), X(2,dp)}));
-            ARIADNE_TESTING_PROVE(refines(X(4,dp), result[0u]));
-            ARIADNE_TESTING_PROVE(refines(X(-1,dp), result[1u]));
+            const auto result = lifted(Vector<X>({X(1, dp), X(-1, dp), X(time, dp), X(2, dp)}));
+            ARIADNE_TESTING_PROVE(refines(X(4, dp), result[0u]));
+            ARIADNE_TESTING_PROVE(refines(X(-1, dp), result[1u]));
         }
     }
 
@@ -120,9 +126,15 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
-        const ExactBoxType domain{{0.5_x, 1.0_x}, {-0.25_x, 0.25_x}};
+        const ExactBoxType domain{
+            {  0.5_x,  1.0_x},
+            {-0.25_x, 0.25_x}
+        };
         const StepSizeType origin(1u), h(0.03125_x);
-        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
         const ExactDouble tolerance(1e-6);
         const GradedTaylorSeriesIntegrator plain(step_maximum_error = 1e-8);
         for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
@@ -134,7 +146,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(owned->affine_physical_maximum_error(), tolerance);
             const IntegratorInterface& solver = *owned;
             auto state = precondition_state(plain.function_factory().create_identity(domain),
-                                                  plain.function_factory(), mode);
+                                            plain.function_factory(), mode);
             const auto reference1 = preconditioned_flow_step(plain, field, state, suggest(h),
                                                              mode, tolerance, origin);
             const auto initial_map = plain.function_factory().create_identity(domain);
@@ -156,17 +168,17 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             const auto& carried = second.affine_continuation()->state;
             ARIADNE_TESTING_EXPECT_EQUAL(carried.local_domain(), reference2.next.local_domain());
             ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(carried.normalised_mapping().range())) ==
-                cast_exact_box(UpperBoxType(reference2.next.normalised_mapping().range())));
+                                  cast_exact_box(UpperBoxType(reference2.next.normalised_mapping().range())));
             const Vector<X> point({X(0.75_x, dp), X(0, dp)});
-            const X elapsed(second.final_time()-origin, dp);
+            const X elapsed(second.final_time() - origin, dp);
             const auto endpoint = second.evolve_model()(point);
-            ARIADNE_TESTING_PROVE(refines(point[0u]*cos(elapsed), endpoint[0u]));
-            ARIADNE_TESTING_PROVE(refines(point[0u]*sin(elapsed), endpoint[1u]));
+            ARIADNE_TESTING_PROVE(refines(point[0u] * cos(elapsed), endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(point[0u] * sin(elapsed), endpoint[1u]));
             const auto fixed = solver.step(ValidatedIntegrationRequest(field, domain, h, bound, origin));
             ARIADNE_TESTING_EXPECT_EQUAL(fixed.time_step(), h);
             ARIADNE_TESTING_PROVE(fixed.has_affine_continuation());
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                owned->set_affine_preconditioning(mode, ExactDouble(0u)));
+                                          owned->set_affine_preconditioning(mode, ExactDouble(0u)));
             ARIADNE_TESTING_PROVE(owned->affine_preconditioning().value() == mode);
             owned->clear_affine_preconditioning();
             const auto ordinary = solver.step(ValidatedIntegrationRequest(field, second, suggest(h)));
@@ -175,13 +187,13 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             // Start from a non-identity parameterization, rather than a box restart.
             owned->set_affine_preconditioning(mode, tolerance);
             const auto restarted = solver.step(ValidatedIntegrationRequest(field,
-                second.evolve_model(), suggest(h), second.final_time()));
+                                                                           second.evolve_model(), suggest(h), second.final_time()));
             ARIADNE_TESTING_PROVE(restarted.has_affine_continuation());
             ARIADNE_TESTING_EXPECT_EQUAL(restarted.evolve_model().domain(), domain);
-            const X restarted_elapsed(restarted.final_time()-origin, dp);
+            const X restarted_elapsed(restarted.final_time() - origin, dp);
             const auto restarted_endpoint = restarted.evolve_model()(point);
-            ARIADNE_TESTING_PROVE(refines(point[0u]*cos(restarted_elapsed), restarted_endpoint[0u]));
-            ARIADNE_TESTING_PROVE(refines(point[0u]*sin(restarted_elapsed), restarted_endpoint[1u]));
+            ARIADNE_TESTING_PROVE(refines(point[0u] * cos(restarted_elapsed), restarted_endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(point[0u] * sin(restarted_elapsed), restarted_endpoint[1u]));
         }
     }
 
@@ -191,7 +203,10 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType h(0.03125_x);
         GradedTaylorSeriesIntegrator configured(step_maximum_error = 1e-7);
         configured.set_minimum_spacial_order(5u);
@@ -201,8 +216,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto& factory = configured.function_factory();
         const auto id = factory.create_identity(domain);
         auto initial = factory.create_zeros(2u, domain);
-        initial[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
-        initial[1u] = X(1, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
+        initial[0u] = X(1, dp) + X(0.125_x, dp) * id[0u] + X(0.25_x, dp) * id[1u];
+        initial[1u] = X(1, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
         const Vector<X> point({X(1, dp), X(-1, dp)});
         const auto value = initial(point);
         for (const auto orientation: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
@@ -210,7 +225,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             for (const auto bounding: {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
                 configured.set_affine_bounding_coordinates(bounding);
                 for (const auto evaluation: {GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION,
-                                              GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE}) {
+                                             GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE}) {
                     for (const auto endpoint_evaluation: {AffineEndpointEvaluation::NATIVE_ENDPOINT,
                                                           AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION}) {
                         configured.set_affine_endpoint_evaluation(endpoint_evaluation);
@@ -227,29 +242,29 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), domain);
                         const X elapsed(second.final_time(), dp);
                         const auto endpoint = second.evolve_model()(point);
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * cos(elapsed) - value[1u] * sin(elapsed), endpoint[0u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * sin(elapsed) + value[1u] * cos(elapsed), endpoint[1u]));
                         const auto reach = second.reach_models()[0u](Vector<X>({point[0u], point[1u], X(0, dp)}));
                         const X start(second.initial_time(), dp);
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(start)-value[1u]*sin(start), reach[0u]));
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(start)+value[1u]*cos(start), reach[1u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * cos(start) - value[1u] * sin(start), reach[0u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * sin(start) + value[1u] * cos(start), reach[1u]));
                         const auto final_sections = second.reach_sections(second.final_time());
                         ARIADNE_TESTING_PROVE(final_sections.size() == 1u);
                         const auto final_section = final_sections[0u](point);
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), final_section[0u]));
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), final_section[1u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * cos(elapsed) - value[1u] * sin(elapsed), final_section[0u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * sin(elapsed) + value[1u] * cos(elapsed), final_section[1u]));
                     }
                 }
             }
         }
         configured.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
+                                      configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
         // The hybrid configuration uses the original Procedure only for
         // SERIES fallback, while certifying the proposal on the true field.
         configured.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
         for (const auto construction: {GradedTaylorSeriesCandidate::TAYLOR_PATCH,
-                                        GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH}) {
+                                       GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH}) {
             configured.set_candidate_construction(construction);
             std::unique_ptr<GradedTaylorSeriesIntegrator> hybrid(configured.clone());
             ARIADNE_TESTING_PROVE(hybrid->candidate_construction() == construction);
@@ -259,8 +274,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(second.has_affine_continuation());
             const X elapsed(second.final_time(), dp);
             const auto endpoint = second.evolve_model()(point);
-            ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
-            ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+            ARIADNE_TESTING_PROVE(refines(value[0u] * cos(elapsed) - value[1u] * sin(elapsed), endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(value[0u] * sin(elapsed) + value[1u] * cos(elapsed), endpoint[1u]));
         }
         // A separate residual degree must survive cloning in the explicit
         // affine path, without changing the configured candidate orders.
@@ -272,14 +287,14 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(high_second.has_affine_continuation());
         const X high_elapsed(high_second.final_time(), dp);
         const auto high_endpoint = high_second.evolve_model()(point);
-        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(high_elapsed)-value[1u]*sin(high_elapsed), high_endpoint[0u]));
-        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(high_elapsed)+value[1u]*cos(high_elapsed), high_endpoint[1u]));
+        ARIADNE_TESTING_PROVE(refines(value[0u] * cos(high_elapsed) - value[1u] * sin(high_elapsed), high_endpoint[0u]));
+        ARIADNE_TESTING_PROVE(refines(value[0u] * sin(high_elapsed) + value[1u] * cos(high_elapsed), high_endpoint[1u]));
         configured.set_gronwall_residual_evaluation_degree(0u);
 
         // The physical proposal must not silently become an ordinary patch.
         configured.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
+                                      configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
 
         // The new section option must not be silently applied to timed
         // requests or to backends certifying their endpoints independently.
@@ -290,16 +305,22 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto tx = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
         const auto ty = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const ValidatedVectorMultivariateFunction timed = EffectiveVectorMultivariateFunction({-ty, tx});
-        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            configured.step(ValidatedIntegrationRequest(timed, domain, StepSizeType(0u), h, ExactBoxType(0u), bound)));
+                                      configured.step(ValidatedIntegrationRequest(timed, domain, StepSizeType(0u), h, ExactBoxType(0u), bound)));
     }
 
     Void test_generic_preconditioned_flow() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType h(0.03125_x);
         const StepSizeType origin(1u);
         GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8);
@@ -313,34 +334,34 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         using X = FloatDPBounds;
         const Vector<X> point({X(1, dp), X(-1, dp)});
         for (const IntegratorInterface* backend: {
-            static_cast<const IntegratorInterface*>(&graded),
-            static_cast<const IntegratorInterface*>(&gronwall),
-            static_cast<const IntegratorInterface*>(&picard)}) {
+                 static_cast<const IntegratorInterface*>(&graded),
+                 static_cast<const IntegratorInterface*>(&gronwall),
+                 static_cast<const IntegratorInterface*>(&picard)}) {
             const auto& factory = backend->function_factory();
             const auto id = factory.create_identity(domain);
             auto mapping = factory.create_zeros(2u, domain);
-            mapping[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
-            mapping[1u] = X(1, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
+            mapping[0u] = X(1, dp) + X(0.125_x, dp) * id[0u] + X(0.25_x, dp) * id[1u];
+            mapping[1u] = X(1, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
             const auto initial = mapping(point);
             for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
                 auto state = precondition_state(mapping, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 2u; ++k) {
                     const auto step = preconditioned_flow_step(*backend, field, state,
-                        suggest(h), mode, ExactDouble(1e-6), origin + elapsed);
+                                                               suggest(h), mode, ExactDouble(1e-6), origin + elapsed);
                     ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), origin + elapsed);
                     ARIADNE_TESTING_EXPECT_GREATER(step.physical.time_step(), StepSizeType(0u));
                     ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.physical.time_step(), h);
                     const X before(elapsed, dp);
                     const auto section = step.physical.reach_sections(origin + elapsed);
                     const auto reach = section[0u](point);
-                    ARIADNE_TESTING_PROVE(refines(initial[0u]*cos(before)-initial[1u]*sin(before), reach[0u]));
-                    ARIADNE_TESTING_PROVE(refines(initial[0u]*sin(before)+initial[1u]*cos(before), reach[1u]));
+                    ARIADNE_TESTING_PROVE(refines(initial[0u] * cos(before) - initial[1u] * sin(before), reach[0u]));
+                    ARIADNE_TESTING_PROVE(refines(initial[0u] * sin(before) + initial[1u] * cos(before), reach[1u]));
                     elapsed += step.physical.time_step();
                     const X time(elapsed, dp);
                     const auto endpoint = step.physical.evolve_model()(point);
-                    ARIADNE_TESTING_PROVE(refines(initial[0u]*cos(time)-initial[1u]*sin(time), endpoint[0u]));
-                    ARIADNE_TESTING_PROVE(refines(initial[0u]*sin(time)+initial[1u]*cos(time), endpoint[1u]));
+                    ARIADNE_TESTING_PROVE(refines(initial[0u] * cos(time) - initial[1u] * sin(time), endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(initial[0u] * sin(time) + initial[1u] * cos(time), endpoint[1u]));
                     ARIADNE_TESTING_PROVE(step.next.parameter_domain() == domain);
                     state = step.next;
                 }
@@ -355,15 +376,24 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const EulerBounder bounder;
         const auto coordinates = EffectiveScalarMultivariateFunction::coordinates(3u);
         const ValidatedVectorMultivariateFunction field =
-            EffectiveVectorMultivariateFunction({coordinates[1u]+coordinates[2u]});
-        const ExactBoxType domain{{0, 1}, {2, 3}};
-        const ExactBoxType parameters{{2, 3}};
+            EffectiveVectorMultivariateFunction({coordinates[1u] + coordinates[2u]});
+        const ExactBoxType domain{
+            {0, 1},
+            {2, 3}
+        };
+        const ExactBoxType parameters{
+            {2, 3}
+        };
         integrator.set_affine_bounder(bounder);
         integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
         const StepSizeType start(1u), h(0.015625_x);
         const Vector<X> point({X(0.5_x, dp), X(2.5_x, dp)});
-        const ExactBoxType initial{{0, 1}};
-        const UpperBoxType bound{{-1, 2}};
+        const ExactBoxType initial{
+            {0, 1}
+        };
+        const UpperBoxType bound{
+            {-1, 2}
+        };
         const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, start, h, parameters, bound));
         ARIADNE_TESTING_PROVE(step.has_affine_continuation());
         ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), start);
@@ -372,10 +402,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(step.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_PROVE(step.affine_continuation()->state.parameter_domain() == domain);
         const X duration(h, dp);
-        const X expected = point[0u] + (X(start, dp)+point[1u])*duration + hlf(sqr(duration));
+        const X expected = point[0u] + (X(start, dp) + point[1u]) * duration + hlf(sqr(duration));
         ARIADNE_TESTING_PROVE(refines(expected, step.evolve_model()(point)[0u]));
     }
-
 
     //! \brief Retain the original rotation scenario with the common carried API.
     Void test_rotating_flow_and_carried_state() {
@@ -396,8 +425,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             StepSizeType elapsed(0u);
             for (SizeType k = 0u; k != 2u; ++k) {
                 const auto request = previous
-                    ? ValidatedIntegrationRequest(field, *previous, suggest(h))
-                    : ValidatedIntegrationRequest(field, initial, suggest(h));
+                                       ? ValidatedIntegrationRequest(field, *previous, suggest(h))
+                                       : ValidatedIntegrationRequest(field, initial, suggest(h));
                 const auto step = solver.step(request);
                 ARIADNE_TESTING_EXPECT_GREATER(step.time_step(), StepSizeType(0u));
                 ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.time_step(), h);
@@ -405,8 +434,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 const FloatDPBounds t(elapsed, dp);
                 const Vector<FloatDPBounds> point({1, 1}, dp);
                 const auto value = step.evolve_model()(point);
-                ARIADNE_TESTING_PROVE(refines(cos(t)-sin(t), value[0u]));
-                ARIADNE_TESTING_PROVE(refines(sin(t)+cos(t), value[1u]));
+                ARIADNE_TESTING_PROVE(refines(cos(t) - sin(t), value[0u]));
+                ARIADNE_TESTING_PROVE(refines(sin(t) + cos(t), value[1u]));
                 ARIADNE_TESTING_REQUIRE(step.has_affine_continuation());
                 ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.centre().size(), 2u);
                 ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.parameter_domain(), domain);
@@ -425,71 +454,67 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         TaylorPicardIntegrator picard(step_maximum_error = 1e-7);
         const EulerBounder bounder;
         for (const IntegratorInterface* backend: {
-            static_cast<const IntegratorInterface*>(&graded),
-            static_cast<const IntegratorInterface*>(&picard)}) {
-          for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
-            const auto& factory = backend->function_factory();
-            const auto id = factory.create_identity(domain);
-            auto initial = factory.create_zeros(2u, domain);
-            initial[0u] = 1 + id[0u] + 2 * id[1u];
-            initial[1u] = 3 - id[0u] + id[1u];
-            const auto origin = 2 + id[0u] / 8;
-            auto parameters = factory.create_zeros(2u, domain);
-            parameters[0u] = 1 + id[1u] / 4;
-            parameters[1u] = -1 + id[0u] / 8;
-            std::unique_ptr<IntegratorBase> configured(dynamic_cast<const IntegratorBase&>(*backend).clone());
-            configured->set_affine_preconditioning(mode, ExactDouble(1e-6));
-            configured->set_affine_bounder(bounder);
-            std::optional<ValidatedIntegrationStep> previous;
-            StepSizeType total(0u);
-            for (Nat tick = 0u; tick != 3u; ++tick) {
-                const auto request = previous
-                    ? ValidatedIntegrationRequest::with_conditioning(field, *previous, origin + total, parameters, suggest(maximum))
-                    : ValidatedIntegrationRequest::with_conditioning(field, initial, origin + total, parameters, suggest(maximum));
-                const auto result = configured->step(request);
-                ARIADNE_TESTING_PROVE(result.has_affine_continuation());
-                ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
-                ARIADNE_TESTING_PROVE(result.time_step() <= maximum);
-                const auto next_time = total + result.time_step();
-                const auto expected = initial[0u] + parameters[0u] * (origin * FloatDPBounds(next_time, dp) + FloatDPBounds(next_time * next_time / 2, dp)) + parameters[1u] * FloatDPBounds(next_time, dp);
-                const auto residual = result.evolve_model()[0u] - expected;
-                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
-                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), domain);
-                for (int first: {-1, 1})
-                    for (int second: {-1, 1}) {
-                        const Vector<FloatDPBounds> point({first, second}, dp);
-                        const FloatDPBounds duration(next_time, dp);
-                        const FloatDPBounds clock = FloatDPBounds(2, dp) + FloatDPBounds(first, dp) / 8;
-                        const FloatDPBounds p0 = FloatDPBounds(1, dp) + FloatDPBounds(second, dp) / 4;
-                        const FloatDPBounds p1 = FloatDPBounds(-1, dp) + FloatDPBounds(first, dp) / 8;
-                        const auto exact = FloatDPBounds(1 + first + 2 * second, dp) + p0 * (clock * duration + duration * duration / 2) + p1 * duration;
-                        ARIADNE_TESTING_PROVE(refines(exact, result.evolve_model()(point)[0u]));
-                    }
-                ARIADNE_TESTING_EXPECT_EQUAL(result.affine_continuation()->state.centre().size(), 2u);
-                ARIADNE_TESTING_EXPECT_EQUAL(result.affine_continuation()->state.parameter_domain(), domain);
-                check_stationary_parameterised_component(result.evolve_model(), initial);
-                ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), 1u);
-                ARIADNE_TESTING_PROVE(!result.has_explicit_time());
-                ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), StepSizeType(0u));
-                ARIADNE_TESTING_EXPECT_EQUAL(result.constant_parameter_domain().dimension(), 0u);
-                const auto& tube = result.reach_models()[0u];
-                ARIADNE_TESTING_EXPECT_EQUAL(tube.domain(), product(domain, ExactIntervalType(0, result.time_step())));
-                const auto elapsed = factory.create_coordinate(tube.domain(), domain.dimension()) + total;
-                const ExactIntervalType step_time(0, result.time_step());
-                const auto expected_tube = embed(initial.get(0u), step_time) + embed(parameters.get(0u), step_time) * (embed(origin, step_time) * elapsed + elapsed * elapsed / 2) + embed(parameters.get(1u), step_time) * elapsed;
-                const auto tube_residual = tube[0u] - expected_tube;
-                ARIADNE_TESTING_PROVE(subset(cast_exact_interval(tube_residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
-                previous = result;
-                total = next_time;
+                 static_cast<const IntegratorInterface*>(&graded),
+                 static_cast<const IntegratorInterface*>(&picard)}) {
+            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+                const auto& factory = backend->function_factory();
+                const auto id = factory.create_identity(domain);
+                auto initial = factory.create_zeros(2u, domain);
+                initial[0u] = 1 + id[0u] + 2 * id[1u];
+                initial[1u] = 3 - id[0u] + id[1u];
+                const auto origin = 2 + id[0u] / 8;
+                auto parameters = factory.create_zeros(2u, domain);
+                parameters[0u] = 1 + id[1u] / 4;
+                parameters[1u] = -1 + id[0u] / 8;
+                std::unique_ptr<IntegratorBase> configured(dynamic_cast<const IntegratorBase&>(*backend).clone());
+                configured->set_affine_preconditioning(mode, ExactDouble(1e-6));
+                configured->set_affine_bounder(bounder);
+                std::optional<ValidatedIntegrationStep> previous;
+                StepSizeType total(0u);
+                for (Nat tick = 0u; tick != 3u; ++tick) {
+                    const auto request = previous
+                                           ? ValidatedIntegrationRequest::with_conditioning(field, *previous, origin + total, parameters, suggest(maximum))
+                                           : ValidatedIntegrationRequest::with_conditioning(field, initial, origin + total, parameters, suggest(maximum));
+                    const auto result = configured->step(request);
+                    ARIADNE_TESTING_PROVE(result.has_affine_continuation());
+                    ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
+                    ARIADNE_TESTING_PROVE(result.time_step() <= maximum);
+                    const auto next_time = total + result.time_step();
+                    const auto expected = initial[0u] + parameters[0u] * (origin * FloatDPBounds(next_time, dp) + FloatDPBounds(next_time * next_time / 2, dp)) + parameters[1u] * FloatDPBounds(next_time, dp);
+                    const auto residual = result.evolve_model()[0u] - expected;
+                    ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), domain);
+                    for (int first: {-1, 1})
+                        for (int second: {-1, 1}) {
+                            const Vector<FloatDPBounds> point({first, second}, dp);
+                            const FloatDPBounds duration(next_time, dp);
+                            const FloatDPBounds clock = FloatDPBounds(2, dp) + FloatDPBounds(first, dp) / 8;
+                            const FloatDPBounds p0 = FloatDPBounds(1, dp) + FloatDPBounds(second, dp) / 4;
+                            const FloatDPBounds p1 = FloatDPBounds(-1, dp) + FloatDPBounds(first, dp) / 8;
+                            const auto exact = FloatDPBounds(1 + first + 2 * second, dp) + p0 * (clock * duration + duration * duration / 2) + p1 * duration;
+                            ARIADNE_TESTING_PROVE(refines(exact, result.evolve_model()(point)[0u]));
+                        }
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.affine_continuation()->state.centre().size(), 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.affine_continuation()->state.parameter_domain(), domain);
+                    check_stationary_parameterised_component(result.evolve_model(), initial);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), 1u);
+                    ARIADNE_TESTING_PROVE(!result.has_explicit_time());
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), StepSizeType(0u));
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.constant_parameter_domain().dimension(), 0u);
+                    const auto& tube = result.reach_models()[0u];
+                    ARIADNE_TESTING_EXPECT_EQUAL(tube.domain(), product(domain, ExactIntervalType(0, result.time_step())));
+                    const auto elapsed = factory.create_coordinate(tube.domain(), domain.dimension()) + total;
+                    const ExactIntervalType step_time(0, result.time_step());
+                    const auto expected_tube = embed(initial.get(0u), step_time) + embed(parameters.get(0u), step_time) * (embed(origin, step_time) * elapsed + elapsed * elapsed / 2) + embed(parameters.get(1u), step_time) * elapsed;
+                    const auto tube_residual = tube[0u] - expected_tube;
+                    ARIADNE_TESTING_PROVE(subset(cast_exact_interval(tube_residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                    previous = result;
+                    total = next_time;
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(parameters.domain(), domain);
             }
-            ARIADNE_TESTING_EXPECT_EQUAL(parameters.domain(), domain);
-          }
         }
     }
-
-
-
-
 
     // Check the structural Taylor invariant, not merely set inclusion.
     Void check_stationary_component(
@@ -540,8 +565,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             std::optional<ValidatedIntegrationStep> previous;
             for (SizeType k = 0u; k != 3u; ++k) {
                 const auto request = previous
-                    ? ValidatedIntegrationRequest(field, *previous, suggest(h))
-                    : ValidatedIntegrationRequest(field, initial, suggest(h));
+                                       ? ValidatedIntegrationRequest(field, *previous, suggest(h))
+                                       : ValidatedIntegrationRequest(field, initial, suggest(h));
                 const auto step = integrator.step(request);
                 ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
                 for (const auto& reach: step.reach_models()) {
@@ -610,14 +635,14 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             std::optional<ValidatedIntegrationStep> previous;
             for (SizeType k = 0u; k != 3u; ++k) {
                 const auto request = previous
-                    ? ValidatedIntegrationRequest(field, *previous, suggest(h))
-                    : ValidatedIntegrationRequest(field, initial, suggest(h));
+                                       ? ValidatedIntegrationRequest(field, *previous, suggest(h))
+                                       : ValidatedIntegrationRequest(field, initial, suggest(h));
                 const auto step = integrator.step(request);
                 ARIADNE_TESTING_EXPECT_GREATER(step.time_step(), StepSizeType(0u));
                 check_stationary_parameterised_component(step.evolve_model(), initial);
                 for (const auto& reach: step.reach_models()) {
                     check_stationary_parameterised_component(reach,
-                        embed(initial, ExactIntervalType(0, step.time_step())));
+                                                             embed(initial, ExactIntervalType(0, step.time_step())));
                 }
                 previous = step;
             }
@@ -630,27 +655,30 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto b = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const auto zero = EffectiveScalarMultivariateFunction::constant(2u, 0);
-        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x+b, zero});
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x + b, zero});
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType h(0.03125_x);
         GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8);
         TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
         const Vector<X> point({X(1, dp), X(-1, dp)});
         for (const IntegratorInterface* backend: {
-            static_cast<const IntegratorInterface*>(&graded),
-            static_cast<const IntegratorInterface*>(&picard)}) {
+                 static_cast<const IntegratorInterface*>(&graded),
+                 static_cast<const IntegratorInterface*>(&picard)}) {
             const auto& factory = backend->function_factory();
             const auto id = factory.create_identity(domain);
             auto initial = factory.create_zeros(2u, domain);
-            initial[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
-            initial[1u] = X(2, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
+            initial[0u] = X(1, dp) + X(0.125_x, dp) * id[0u] + X(0.25_x, dp) * id[1u];
+            initial[1u] = X(2, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
             const auto values = initial(point);
             for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
                 auto state = precondition_state(initial, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 3u; ++k) {
                     const auto step = preconditioned_flow_step(*backend, field, state,
-                        suggest(h), mode, ExactDouble(1e-6), elapsed);
+                                                               suggest(h), mode, ExactDouble(1e-6), elapsed);
                     check_stationary_parameterised_component(step.physical.evolve_model(), initial);
                     check_stationary_parameterised_component(step.next.physical_mapping(), initial);
                     for (const auto& reach: step.physical.reach_models()) {
@@ -660,7 +688,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     elapsed = step.physical.final_time();
                     const auto endpoint = step.physical.evolve_model()(point);
                     ARIADNE_TESTING_PROVE(refines(
-                        (values[0u]+values[1u])*exp(X(elapsed, dp))-values[1u], endpoint[0u]));
+                        (values[0u] + values[1u]) * exp(X(elapsed, dp)) - values[1u], endpoint[0u]));
                     state = step.next;
                 }
             }
@@ -680,8 +708,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
         const Vector<X> point({X(0, dp), X(0.25_x, dp)});
         for (const IntegratorInterface* backend: {
-            static_cast<const IntegratorInterface*>(&graded),
-            static_cast<const IntegratorInterface*>(&picard)}) {
+                 static_cast<const IntegratorInterface*>(&graded),
+                 static_cast<const IntegratorInterface*>(&picard)}) {
             const auto& factory = backend->function_factory();
             auto initial = factory.create_zeros(2u, domain);
             initial[0u] = factory.create_constant(domain, constant);
@@ -691,7 +719,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 3u; ++k) {
                     const auto step = preconditioned_flow_step(*backend, field, state,
-                        suggest(h), mode, ExactDouble(1e-6), elapsed);
+                                                               suggest(h), mode, ExactDouble(1e-6), elapsed);
                     check_stationary_component(step.physical.evolve_model(), constant);
                     for (const auto& reach: step.physical.reach_models()) {
                         check_stationary_component(reach, constant);
@@ -700,7 +728,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(step.next.centre()[0u], constant);
                     elapsed = step.physical.final_time();
                     const auto endpoint = step.physical.evolve_model()(point);
-                    ARIADNE_TESTING_PROVE(refines(point[1u]*exp(X(elapsed, dp)), endpoint[1u]));
+                    ARIADNE_TESTING_PROVE(refines(point[1u] * exp(X(elapsed, dp)), endpoint[1u]));
                     state = step.next;
                 }
             }
@@ -714,8 +742,12 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         // x(1-t) takes the value 3/4, outside that certified box.
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-x});
-        const ExactBoxType initial{{1.0_x, 1.125_x}};
-        const UpperBoxType bound{{0.7734375_x, 1.125_x}};
+        const ExactBoxType initial{
+            {1.0_x, 1.125_x}
+        };
+        const UpperBoxType bound{
+            {0.7734375_x, 1.125_x}
+        };
         const StepSizeType h(0.25_x);
         GradedTaylorSeriesIntegrator solver(step_maximum_error = 0.125);
         solver.set_sweeper(GradedSweeper<FloatDP>(dp, 6u));
@@ -733,7 +765,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(high_degree->gronwall_residual_evaluation_degree(), 15u);
         const auto higher_flow = high_degree->flow_step(field, initial, h, bound);
         ARIADNE_TESTING_PROVE(definitely(higher_flow.error() <= solver.step_maximum_error()));
-        ARIADNE_TESTING_PROVE(refines(check_point[0u]*exp(-check_point[1u]), higher_flow(check_point)[0u]));
+        ARIADNE_TESTING_PROVE(refines(check_point[0u] * exp(-check_point[1u]), higher_flow(check_point)[0u]));
         solver.set_gronwall_residual_evaluation_degree(0u);
         ARIADNE_TESTING_EXPECT_EQUAL(solver.gronwall_residual_evaluation_degree(), 0u);
         for (const auto construction: {GradedTaylorSeriesCandidate::DIRECT, GradedTaylorSeriesCandidate::TAYLOR_PATCH}) {
@@ -745,7 +777,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             for (const auto& t: {0.0_x, 0.125_x, 0.25_x}) {
                 for (const auto& u: {1.0_x, 1.0625_x, 1.125_x}) {
                     const Vector<FloatDPBounds> point({FloatDPBounds(u, dp), FloatDPBounds(t, dp)});
-                    ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-point[1u]), flow(point)[0u]));
+                    ARIADNE_TESTING_PROVE(refines(point[0u] * exp(-point[1u]), flow(point)[0u]));
                 }
             }
             // Exercise the configured public continuation, not a separate
@@ -760,7 +792,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), initial);
                 const Vector<FloatDPBounds> point({FloatDPBounds(1.0625_x, dp)});
                 const FloatDPBounds elapsed(second.final_time(), dp);
-                ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-elapsed), second.evolve_model()(point)[0u]));
+                ARIADNE_TESTING_PROVE(refines(point[0u] * exp(-elapsed), second.evolve_model()(point)[0u]));
             }
         }
         solver.set_correction(GradedTaylorSeriesCorrection::SERIES);
@@ -796,19 +828,18 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(definitely(fallback.error() <= hybrid.step_maximum_error()));
         for (const auto& t: {0.0_x, 0.125_x, 0.25_x}) {
             const Vector<FloatDPBounds> point({FloatDPBounds(1.0625_x, dp), FloatDPBounds(t, dp)});
-            ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-point[1u]), fallback(point)[0u]));
+            ARIADNE_TESTING_PROVE(refines(point[0u] * exp(-point[1u]), fallback(point)[0u]));
         }
     }
-
 
     Void test_bounded_adaptive_rejection_terminates() {
         class RejectingIntegrator final : public GradedTaylorSeriesIntegrator {
           public:
-            using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
             using GradedTaylorSeriesIntegrator::flow_step;
+            using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
             mutable SizeType attempts = 0u;
             FlowStepModelType flow_step(const ValidatedVectorMultivariateFunction&,
-                const ExactBoxType&, const StepSizeType&, const UpperBoxType&) const override {
+                                        const ExactBoxType&, const StepSizeType&, const UpperBoxType&) const override {
                 ++attempts;
                 throw FlowTimeStepException("Deliberately rejected certificate");
             }
@@ -816,12 +847,13 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         RejectingIntegrator solver(step_maximum_error = 1e-6);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-            solver.flow_step(field, domain, suggest(StepSizeType(0.03125_x))));
+                                      solver.flow_step(field, domain, suggest(StepSizeType(0.03125_x))));
         ARIADNE_TESTING_EXPECT_EQUAL(solver.attempts, 64u);
     }
-
 
     //! \brief Retain geometry edge cases independently of the specialized solver.
     Void test_common_preconditioning_geometry_contracts() {
@@ -830,8 +862,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const ExactBoxType domain(2u, ExactIntervalType(-1, 1));
         const auto id = factory.create_identity(domain);
         auto mapping = factory.create_zeros(2u, domain);
-        mapping[0u] = FloatDPBounds(1, dp) + id[0u] + FloatDPBounds(3, dp)*id[1u];
-        mapping[1u] = FloatDPBounds(2, dp) + FloatDPBounds(2, dp)*id[0u] + hlf(id[1u]);
+        mapping[0u] = FloatDPBounds(1, dp) + id[0u] + FloatDPBounds(3, dp) * id[1u];
+        mapping[1u] = FloatDPBounds(2, dp) + FloatDPBounds(2, dp) * id[0u] + hlf(id[1u]);
         for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             const auto state = precondition_state(mapping, factory, mode);
             check_factorisation(state, mapping, Vector<FloatDPBounds>({1, -1}, dp));
@@ -840,7 +872,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 for (SizeType j = 0u; j != 2u; ++j) {
                     double dot = 0.0;
                     for (SizeType k = 0u; k != 2u; ++k) {
-                        dot += state.linear_map()[k][i].get_d()*state.linear_map()[k][j].get_d();
+                        dot += state.linear_map()[k][i].get_d() * state.linear_map()[k][j].get_d();
                     }
                     ARIADNE_TESTING_EXPECT_WITHIN(dot, (i == j ? 1.0 : 0.0), 1e-12);
                 }
@@ -857,7 +889,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         for (SizeType i = 0u; i != 2u; ++i) {
             for (SizeType j = 0u; j != 2u; ++j) {
                 ARIADNE_TESTING_EXPECT_EQUAL(rectangular_state.linear_map()[i][j],
-                    FloatDP(i == j ? 1u : 0u, dp));
+                                             FloatDP(i == j ? 1u : 0u, dp));
             }
         }
 
@@ -869,9 +901,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(rank_deficient.linear_map()[0u][0u], FloatDP(1, dp));
         ARIADNE_TESTING_EXPECT_EQUAL(rank_deficient.linear_map()[1u][1u], FloatDP(1, dp));
 
-        const ExactBoxType large_domain{{-1, 1}};
+        const ExactBoxType large_domain{
+            {-1, 1}
+        };
         auto large = factory.create_identity(large_domain);
-        large[0u] = large[0u]*FloatDPBounds(0x1p1020_x, dp);
+        large[0u] = large[0u] * FloatDPBounds(0x1p1020_x, dp);
         const auto large_state = precondition_state(large, factory, AffinePreconditioning::QR);
         ARIADNE_TESTING_EXPECT_EQUAL(large_state.linear_map()[0u][0u], FloatDP(1, dp));
         check_factorisation(large_state, large, Vector<FloatDPBounds>({FloatDPBounds(1, dp)}));
@@ -880,7 +914,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     //! \brief Reject malformed supplied frames before calling the numerical backend.
     Void test_common_affine_dimension_contracts() {
         const GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         const auto& factory = integrator.function_factory();
         const auto mapping = factory.create_identity(domain);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -902,9 +938,12 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const PreconditionedState wrong_columns(centre, Matrix<FloatDP>(1u, 0u, dp), domain, mapping);
         const PreconditionedState wrong_domain(centre, Matrix<FloatDP>::identity(1u, dp), ExactBoxType(), mapping);
         const PreconditionedState wrong_image(centre, Matrix<FloatDP>::identity(1u, dp), domain,
-            factory.create_zeros(2u, domain));
+                                              factory.create_zeros(2u, domain));
         const PreconditionedState outside(centre, Matrix<FloatDP>::identity(1u, dp),
-            ExactBoxType{{-0.5_x, 0.5_x}}, mapping);
+                                          ExactBoxType{
+                                              {-0.5_x, 0.5_x}
+        },
+                                          mapping);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, wrong_rows));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, wrong_columns));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, advance(field, wrong_domain));
@@ -916,7 +955,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_common_affine_stationary_zero_order() {
         const auto zero = EffectiveScalarMultivariateFunction::constant(1u, 0);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({zero});
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         const StepSizeType h(0.03125_x);
         for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
@@ -926,7 +967,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             integrator.set_maximum_temporal_order(0u);
             integrator.set_affine_preconditioning(mode, ExactDouble(1e-6));
             const auto initial = integrator.function_factory().create_constants(domain,
-                Vector<FloatDPBounds>({FloatDPBounds(1, dp)}));
+                                                                                Vector<FloatDPBounds>({FloatDPBounds(1, dp)}));
             const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
             ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
             ARIADNE_TESTING_PROVE(step.has_affine_continuation());
@@ -944,7 +985,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_common_affine_adaptive_orders_and_step_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         const StepSizeType h(0.125_x);
         for (unsigned configuration: {0u, 1u, 2u}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
@@ -960,10 +1003,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_LESS(step.time_step(), h);
             ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.evolve_model().error(), 1e-6_pr);
             const auto value = step.evolve_model()(Vector<FloatDPBounds>({FloatDPBounds(0.5_x, dp)}));
-            ARIADNE_TESTING_PROVE(refines(FloatDPBounds(0.5_x, dp)*exp(FloatDPBounds(step.time_step(), dp)), value[0u]));
+            ARIADNE_TESTING_PROVE(refines(FloatDPBounds(0.5_x, dp) * exp(FloatDPBounds(step.time_step(), dp)), value[0u]));
         }
     }
-
 
     //! \brief Prescribed parameter-only and timed equations on the common chart.
     //! \details Retain the legacy field cases, singleton initial states and
@@ -971,7 +1013,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_common_prescribed_time_and_parameter_fields() {
         using X = FloatDPBounds;
         const StepSizeType origin(2u), h(0.125_x);
-        const UpperBoxType bound{{-4, 4}};
+        const UpperBoxType bound{
+            {-4, 4}
+        };
         // EulerBounder uses the full state/time/parameter Jacobian.
         // For f(x,t,p)=t*p, its norm reaches 5.25 over the two
         // prescribed steps, so 0.125 exceeds the default Lipschitz cap.
@@ -992,61 +1036,64 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 }
                 for (Nat kind: {0u, 1u, 2u}) {
                     const bool timed = kind != 0u, parameterised = kind != 1u;
-                    const SizeType arity = 1u+(timed ? 1u : 0u)+(parameterised ? 1u : 0u);
+                    const SizeType arity = 1u + (timed ? 1u : 0u) + (parameterised ? 1u : 0u);
                     const auto c = EffectiveScalarMultivariateFunction::coordinates(arity);
                     const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction(
-                        {timed && parameterised ? c[1u]*c[2u] : c[1u]});
-                    const ExactBoxType parameters = parameterised ? ExactBoxType{{-2, 3}} : ExactBoxType(0u);
+                        {timed && parameterised ? c[1u] * c[2u] : c[1u]});
+                    const ExactBoxType parameters = parameterised ? ExactBoxType{
+                                                                        {-2, 3}
+                    }
+                                                                  : ExactBoxType(0u);
                     for (const auto& initial: {ExactBoxType{{-1, 1}}, ExactBoxType{{0, 0}}}) {
                         ARIADNE_TESTING_NOTE("Prescribed equation kind=" << kind
-                            << ", affine=" << affine
-                            << ", orientation=" << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY")
-                            << ", initial=" << initial);
+                                                                         << ", affine=" << affine
+                                                                         << ", orientation=" << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY")
+                                                                         << ", initial=" << initial);
                         const auto original = product(initial, parameters);
                         const ValidatedIntegrationRequest request(field, initial, origin, h, parameters, bound);
                         ARIADNE_TESTING_PROVE(request.has_explicit_time());
                         ARIADNE_TESTING_EXPECT_EQUAL(request.constant_parameter_domain(), parameters);
                         ARIADNE_TESTING_EXPECT_EQUAL(request.field_as<ValidatedVectorMultivariateFunction>()->argument_size(),
-                            2u+parameters.dimension());
+                                                     2u + parameters.dimension());
                         const auto first = integrator.step(request);
                         const auto second = integrator.step(ValidatedIntegrationRequest(field, first, h, bound));
                         ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
-                        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), origin+h);
-                        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), origin+2*h);
+                        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), origin + h);
+                        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), origin + 2 * h);
                         ARIADNE_TESTING_EXPECT_EQUAL(second.has_affine_continuation(), affine);
                         ARIADNE_TESTING_PROVE(second.has_explicit_time());
                         ARIADNE_TESTING_EXPECT_EQUAL(second.constant_parameter_domain(), parameters);
                         ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), original);
                         const auto id = integrator.function_factory().create_identity(original);
                         const auto& factory = integrator.function_factory();
-                        for (const auto& time: {origin, origin+hlf(h), origin+h, origin+h+hlf(h), origin+2*h}) {
-                            const auto& step = time <= origin+h ? first : second;
-                            const X integral = timed ? (sqr(X(time, dp))-4)/2 : X(time-origin, dp);
-                            const auto expected = id[0u]+integral*(parameterised ? id[1u] :
-                                factory.create_constant(original, 1));
+                        for (const auto& time: {origin, origin + hlf(h), origin + h, origin + h + hlf(h), origin + 2 * h}) {
+                            const auto& step = time <= origin + h ? first : second;
+                            const X integral = timed ? (sqr(X(time, dp)) - 4) / 2 : X(time - origin, dp);
+                            const auto expected = id[0u] + integral * (parameterised ? id[1u] : factory.create_constant(original, 1));
                             const auto sections = step.reach_sections(time);
                             ARIADNE_TESTING_EXPECT_EQUAL(sections.size(), 1u);
                             for (const auto& map: sections) {
                                 ARIADNE_TESTING_EXPECT_EQUAL(map.domain(), original);
-                                const auto residual = map[0u]-expected;
+                                const auto residual = map[0u] - expected;
                                 ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()),
-                                    ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                                                             ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
                                 for (int sign: {-1, 1}) {
                                     const X x0(initial[0u].midpoint(), dp);
                                     Vector<X> point(original.dimension(), X(0, dp));
                                     point[0u] = x0;
                                     const X p0(sign < 0 ? -2 : 3, dp);
-                                    if (parameterised) { point[1u] = p0; }
-                                    ARIADNE_TESTING_PROVE(refines(x0+integral*(parameterised ? p0 : X(1, dp)), map(point)[0u]));
+                                    if (parameterised) {
+                                        point[1u] = p0;
+                                    }
+                                    ARIADNE_TESTING_PROVE(refines(x0 + integral * (parameterised ? p0 : X(1, dp)), map(point)[0u]));
                                 }
                             }
                         }
-                        const X integral = timed ? (sqr(X(second.final_time(), dp))-4)/2 : X(2*h, dp);
-                        const auto expected = id[0u]+integral*(parameterised ? id[1u] :
-                            factory.create_constant(original, 1));
-                        const auto residual = second.evolve_model()[0u]-expected;
+                        const X integral = timed ? (sqr(X(second.final_time(), dp)) - 4) / 2 : X(2 * h, dp);
+                        const auto expected = id[0u] + integral * (parameterised ? id[1u] : factory.create_constant(original, 1));
+                        const auto residual = second.evolve_model()[0u] - expected;
                         ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()),
-                            ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                                                     ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
                     }
                 }
             }
@@ -1056,9 +1103,14 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     //! \brief A prescribed step must reject a shorter certified bound.
     Void test_common_prescribed_bounder_cap() {
         const auto c = EffectiveScalarMultivariateFunction::coordinates(3u);
-        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[1u]*c[2u]});
-        const ExactBoxType initial{{-1, 1}}, parameters{{-2, 3}};
-        const UpperBoxType bound{{-4, 4}};
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[1u] * c[2u]});
+        const ExactBoxType initial{
+            {-1, 1}
+        },
+            parameters{{-2, 3}};
+        const UpperBoxType bound{
+            {-4, 4}
+        };
         const StepSizeType origin(2u), h(0.125_x);
         const EulerBounder bounder;
         const auto bounded = bounder.compute(field, initial, origin, parameters, suggest(h));
@@ -1086,13 +1138,13 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, integrator.step(request));
         const auto step = clone->step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
-        ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), origin+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), origin + h);
         ARIADNE_TESTING_PROVE(step.has_affine_continuation());
         const auto id = clone->function_factory().create_identity(product(initial, parameters));
-        const FloatDPBounds integral = (sqr(FloatDPBounds(origin+h, dp))-sqr(FloatDPBounds(origin, dp)))/2;
-        const auto residual = step.evolve_model()[0u]-(id[0u]+integral*id[1u]);
+        const FloatDPBounds integral = (sqr(FloatDPBounds(origin + h, dp)) - sqr(FloatDPBounds(origin, dp))) / 2;
+        const auto residual = step.evolve_model()[0u] - (id[0u] + integral * id[1u]);
         ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()),
-            ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                                     ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
     }
 
     //! \brief Preserve parameter-only and time-only correlated continuation.
@@ -1101,12 +1153,16 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             for (bool timed: {false, true}) {
                 GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
                 integrator.set_affine_preconditioning(mode, ExactDouble(1e-7));
-                const ExactBoxType domain{{-1, 1}};
+                const ExactBoxType domain{
+                    {-1, 1}
+                };
                 const auto& factory = integrator.function_factory();
                 const auto coordinate = factory.create_coordinate(domain, 0u);
                 auto parameters = factory.create_zeros(timed ? 0u : 1u, domain);
-                if (!timed) { parameters[0u] = 1+coordinate/4; }
-                const auto origin = 2+coordinate/8;
+                if (!timed) {
+                    parameters[0u] = 1 + coordinate / 4;
+                }
+                const auto origin = 2 + coordinate / 8;
                 const auto argument = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
                 const ValidatedVectorMultivariateFunction field =
                     EffectiveVectorMultivariateFunction({timed ? sin(argument) : argument});
@@ -1116,8 +1172,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 const StepSizeType maximum(0.03125_x);
                 for (Nat tick = 0u; tick != 2u; ++tick) {
                     const auto request = previous
-                        ? ValidatedIntegrationRequest::with_conditioning(field, *previous, origin+total, parameters, suggest(maximum))
-                        : ValidatedIntegrationRequest::with_conditioning(field, initial, origin+total, parameters, suggest(maximum));
+                                           ? ValidatedIntegrationRequest::with_conditioning(field, *previous, origin + total, parameters, suggest(maximum))
+                                           : ValidatedIntegrationRequest::with_conditioning(field, initial, origin + total, parameters, suggest(maximum));
                     const auto result = integrator.step(request);
                     ARIADNE_TESTING_PROVE(result.has_affine_continuation());
                     ARIADNE_TESTING_PROVE(!result.has_explicit_time());
@@ -1125,11 +1181,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_GREATER(result.time_step(), StepSizeType(0u));
                     ARIADNE_TESTING_EXPECT_LESS_EQUAL(result.time_step(), maximum);
                     total += result.time_step();
-                    const auto expected = timed ? cos(origin)-cos(origin+total)
-                                                : parameters[0u]*FloatDPBounds(total, dp);
-                    const auto residual = result.evolve_model()[0u]-expected;
+                    const auto expected = timed ? cos(origin) - cos(origin + total)
+                                                : parameters[0u] * FloatDPBounds(total, dp);
+                    const auto residual = result.evolve_model()[0u] - expected;
                     ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()),
-                        ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                                                 ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
                     ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), domain);
                     previous = result;
                 }
@@ -1137,12 +1193,13 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
-
     //! \brief Common replacement of the legacy physical autonomous flow contract.
     Void test_common_prescribed_physical_autonomous_flow() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
-        const UpperBoxType bound{{0.5_x, 2.0_x}};
+        const UpperBoxType bound{
+            {0.5_x, 2.0_x}
+        };
         const StepSizeType h(0.03125_x);
         for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
@@ -1169,7 +1226,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(refines(exp(FloatDPBounds(h, dp)), step.evolve_model()(point)[0u]));
             }
 
-            const ExactBoxType domain{{0.875_x, 1.125_x}};
+            const ExactBoxType domain{
+                {0.875_x, 1.125_x}
+            };
             integrator.set_minimum_spacial_order(1u);
             integrator.set_maximum_spacial_order(1u);
             integrator.set_minimum_temporal_order(1u);
@@ -1177,16 +1236,16 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             integrator.set_step_maximum_error(1e-16);
             integrator.set_affine_preconditioning(mode, ExactDouble(1e-16));
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-                solver.step(ValidatedIntegrationRequest(field, domain, h, bound)));
+                                          solver.step(ValidatedIntegrationRequest(field, domain, h, bound)));
             const ValidatedVectorMultivariateFunction wrong_result = EffectiveVectorMultivariateFunction({x, x});
             const auto extra = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
             const ValidatedVectorMultivariateFunction wrong_arguments = EffectiveVectorMultivariateFunction({extra});
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                solver.step(ValidatedIntegrationRequest(wrong_result, domain, h, bound)));
+                                          solver.step(ValidatedIntegrationRequest(wrong_result, domain, h, bound)));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                solver.step(ValidatedIntegrationRequest(wrong_arguments, domain, h, bound)));
+                                          solver.step(ValidatedIntegrationRequest(wrong_arguments, domain, h, bound)));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                solver.step(ValidatedIntegrationRequest(field, domain, h, UpperBoxType(0u))));
+                                          solver.step(ValidatedIntegrationRequest(field, domain, h, UpperBoxType(0u))));
         }
     }
 
@@ -1194,7 +1253,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_common_prescribed_physical_timed_tube() {
         using X = FloatDPBounds;
         const StepSizeType origin(2u), h(0.125_x);
-        const UpperBoxType bound{{-4, 4}};
+        const UpperBoxType bound{
+            {-4, 4}
+        };
         const EulerBounder bounder(LipschitzTolerance(1.0_x));
         for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
@@ -1208,11 +1269,14 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             const auto& factory = integrator.function_factory();
             for (Nat kind: {0u, 1u, 2u}) {
                 const bool timed = kind != 0u, parameterised = kind != 1u;
-                const SizeType arity = 1u+(timed ? 1u : 0u)+(parameterised ? 1u : 0u);
+                const SizeType arity = 1u + (timed ? 1u : 0u) + (parameterised ? 1u : 0u);
                 const auto c = EffectiveScalarMultivariateFunction::coordinates(arity);
                 const ValidatedVectorMultivariateFunction field =
-                    EffectiveVectorMultivariateFunction({timed && parameterised ? c[1u]*c[2u] : c[1u]});
-                const ExactBoxType parameters = parameterised ? ExactBoxType{{-2, 3}} : ExactBoxType(0u);
+                    EffectiveVectorMultivariateFunction({timed && parameterised ? c[1u] * c[2u] : c[1u]});
+                const ExactBoxType parameters = parameterised ? ExactBoxType{
+                                                                    {-2, 3}
+                }
+                                                              : ExactBoxType(0u);
                 for (const auto& initial: {ExactBoxType{{-1, 1}}, ExactBoxType{{0, 0}}}) {
                     ARIADNE_TESTING_NOTE("Whole prescribed tube kind=" << kind << ", initial=" << initial);
                     const auto step = solver.step(ValidatedIntegrationRequest(field, initial, origin, h, parameters, bound));
@@ -1226,30 +1290,30 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     const auto& flow = step.reach_models()[0u];
                     const auto offset = step.reach_time_offset();
                     ARIADNE_TESTING_EXPECT_EQUAL(flow.domain(),
-                        product(original, ExactIntervalType(origin-offset, origin+h-offset)));
+                                                 product(original, ExactIntervalType(origin - offset, origin + h - offset)));
                     ARIADNE_TESTING_EXPECT_EQUAL(flow.result_size(), 1u);
                     const auto id = factory.create_identity(flow.domain());
-                    const auto time = id[original.dimension()]+offset;
-                    const auto integral = timed ? (sqr(time)-4)/2 : time-2;
-                    const auto expected = id[0u]+integral*(parameterised ? id[1u] :
-                        factory.create_constant(flow.domain(), 1));
-                    const auto residual = flow[0u]-expected;
+                    const auto time = id[original.dimension()] + offset;
+                    const auto integral = timed ? (sqr(time) - 4) / 2 : time - 2;
+                    const auto expected = id[0u] + integral * (parameterised ? id[1u] : factory.create_constant(flow.domain(), 1));
+                    const auto residual = flow[0u] - expected;
                     // Retain the original whole-tube residual and error checks.
                     ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()),
-                        ExactIntervalType(-0x1p-24_x, 0x1p-24_x)));
+                                                 ExactIntervalType(-0x1p-24_x, 0x1p-24_x)));
                     ARIADNE_TESTING_PROVE(flow.error() <= integrator.step_maximum_error());
                     for (int sign: {-1, 1}) {
                         const X x0(initial[0u].midpoint(), dp);
                         const X p0(sign < 0 ? -2 : 3, dp);
-                        for (const auto& absolute_time: {origin, origin+hlf(h), origin+h}) {
+                        for (const auto& absolute_time: {origin, origin + hlf(h), origin + h}) {
                             Vector<X> point(flow.argument_size(), X(0, dp));
                             point[0u] = x0;
-                            if (parameterised) { point[1u] = p0; }
-                            point[original.dimension()] = X(absolute_time-offset, dp);
-                            const X exact_integral = timed ? (sqr(X(absolute_time, dp))-4)/2 :
-                                X(absolute_time-origin, dp);
-                            ARIADNE_TESTING_PROVE(refines(x0+exact_integral*(parameterised ? p0 : X(1, dp)),
-                                flow(point)[0u]));
+                            if (parameterised) {
+                                point[1u] = p0;
+                            }
+                            point[original.dimension()] = X(absolute_time - offset, dp);
+                            const X exact_integral = timed ? (sqr(X(absolute_time, dp)) - 4) / 2 : X(absolute_time - origin, dp);
+                            ARIADNE_TESTING_PROVE(refines(x0 + exact_integral * (parameterised ? p0 : X(1, dp)),
+                                                          flow(point)[0u]));
                         }
                     }
                 }
@@ -1266,9 +1330,14 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_maximum_temporal_order(5u);
         integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-7));
         const auto c = EffectiveScalarMultivariateFunction::coordinates(3u);
-        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[1u]+c[2u]});
-        const ExactBoxType initial{{0, 0.125_x}}, parameters{{-1, 1}};
-        const UpperBoxType bound{{-1, 2}};
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[1u] + c[2u]});
+        const ExactBoxType initial{
+            {0, 0.125_x}
+        },
+            parameters{{-1, 1}};
+        const UpperBoxType bound{
+            {-1, 2}
+        };
         const StepSizeType h(0.0625_x), origin(2u);
         const auto request = ValidatedIntegrationRequest(field, initial, origin, h, parameters, bound);
         const auto first = integrator.step(request);
@@ -1280,31 +1349,31 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
         ARIADNE_TESTING_PROVE(second.has_affine_continuation());
         ARIADNE_TESTING_EXPECT_EQUAL(second.constant_parameter_domain(), parameters);
-        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), origin+h);
-        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), origin+2*h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), origin + h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), origin + 2 * h);
         ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), product(initial, parameters));
         const auto& factory = integrator.function_factory();
         const auto id = factory.create_identity(second.evolve_model().domain());
-        const auto expected = id[0u]+2*origin*h+2*h*h+2*h*id[1u];
-        const auto residual = second.evolve_model()[0u]-expected;
+        const auto expected = id[0u] + 2 * origin * h + 2 * h * h + 2 * h * id[1u];
+        const auto residual = second.evolve_model()[0u] - expected;
         ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()),
-            ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
+                                     ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
         const auto mapping = factory.create_identity(initial);
         const auto clock = factory.create_constant(initial, 2);
         auto p = factory.create_zeros(1u, initial);
         p[0u] = factory.create_constant(initial, 1);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            solver.step(ValidatedIntegrationRequest::with_conditioning(field, mapping, clock, p, suggest(StepSizeType(0u)))));
+                                      solver.step(ValidatedIntegrationRequest::with_conditioning(field, mapping, clock, p, suggest(StepSizeType(0u)))));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            solver.step(ValidatedIntegrationRequest::with_conditioning(field, mapping,
-                factory.create_constant(ExactBoxType(0u), 2), p, suggest(h))));
+                                      solver.step(ValidatedIntegrationRequest::with_conditioning(field, mapping,
+                                                                                                 factory.create_constant(ExactBoxType(0u), 2), p, suggest(h))));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            solver.step(ValidatedIntegrationRequest::with_conditioning(field, mapping, clock,
-                factory.create_zeros(3u, initial), suggest(h))));
+                                      solver.step(ValidatedIntegrationRequest::with_conditioning(field, mapping, clock,
+                                                                                                 factory.create_zeros(3u, initial), suggest(h))));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            solver.step(ValidatedIntegrationRequest(field, initial, origin, StepSizeType(0u), parameters, bound)));
+                                      solver.step(ValidatedIntegrationRequest(field, initial, origin, StepSizeType(0u), parameters, bound)));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            solver.step(ValidatedIntegrationRequest(field, initial, origin, h, parameters, UpperBoxType(0u))));
+                                      solver.step(ValidatedIntegrationRequest(field, initial, origin, h, parameters, UpperBoxType(0u))));
         integrator.set_minimum_spacial_order(1u);
         integrator.set_maximum_spacial_order(1u);
         integrator.set_minimum_temporal_order(1u);
@@ -1312,9 +1381,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_step_maximum_error(1e-16);
         integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-16));
         const ValidatedVectorMultivariateFunction nonlinear =
-            EffectiveVectorMultivariateFunction({c[0u]*c[0u]+c[1u]*c[2u]});
+            EffectiveVectorMultivariateFunction({c[0u] * c[0u] + c[1u] * c[2u]});
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-            solver.step(ValidatedIntegrationRequest(nonlinear, initial, origin, h, parameters, bound)));
+                                      solver.step(ValidatedIntegrationRequest(nonlinear, initial, origin, h, parameters, bound)));
     }
 
     //! \brief Changing orientation must refactor the physical endpoint.
@@ -1323,7 +1392,10 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType origin(1u), h(0.03125_x);
         const ExactDouble tolerance(1e-6), minimum(0.0009765625);
         GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
@@ -1334,14 +1406,15 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto& factory = integrator.function_factory();
         const auto id = factory.create_identity(domain);
         auto initial = factory.create_zeros(2u, domain);
-        initial[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
-        initial[1u] = X(1, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
+        initial[0u] = X(1, dp) + X(0.125_x, dp) * id[0u] + X(0.25_x, dp) * id[1u];
+        initial[1u] = X(1, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
         for (auto orientation: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             integrator.set_affine_preconditioning(orientation, tolerance, MinimumStepSize(minimum));
             const auto first = integrator.step(ValidatedIntegrationRequest(field, initial, suggest(h), origin));
             ARIADNE_TESTING_REQUIRE(first.has_affine_continuation());
             const auto other = orientation == AffinePreconditioning::QR
-                ? AffinePreconditioning::IDENTITY : AffinePreconditioning::QR;
+                                 ? AffinePreconditioning::IDENTITY
+                                 : AffinePreconditioning::QR;
             integrator.set_affine_preconditioning(other, tolerance, MinimumStepSize(minimum));
             std::unique_ptr<GradedTaylorSeriesIntegrator> clone(integrator.clone());
             ARIADNE_TESTING_EXPECT_EQUAL(clone->affine_minimum_step(), minimum);
@@ -1352,7 +1425,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             const IntegratorInterface& solver = *clone;
             const auto switched = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
             const auto restarted = solver.step(ValidatedIntegrationRequest(field, first.evolve_model(),
-                suggest(h), first.final_time()));
+                                                                           suggest(h), first.final_time()));
             ARIADNE_TESTING_REQUIRE(switched.has_affine_continuation());
             ARIADNE_TESTING_PROVE(switched.affine_continuation()->strategy == other);
             ARIADNE_TESTING_PROVE(first.affine_continuation()->strategy == orientation);
@@ -1362,23 +1435,23 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(cast_exact_box(switched.reach()) == cast_exact_box(restarted.reach()));
             ARIADNE_TESTING_PROVE(cast_exact_box(switched.evolve()) == cast_exact_box(restarted.evolve()));
             for (const Vector<X>& point: {Vector<X>({X(1, dp), X(-1, dp)}),
-                                         Vector<X>({X(-1, dp), X(1, dp)})}) {
+                                          Vector<X>({X(-1, dp), X(1, dp)})}) {
                 const auto value = initial(point);
                 for (const auto& time: {switched.initial_time(), switched.final_time()}) {
-                    const X elapsed(time-origin, dp);
+                    const X elapsed(time - origin, dp);
                     const auto sections = switched.reach_sections(time);
                     ARIADNE_TESTING_REQUIRE(!sections.empty());
                     for (const auto& section: sections) {
                         ARIADNE_TESTING_EXPECT_EQUAL(section.domain(), domain);
                         const auto image = section(point);
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), image[0u]));
-                        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), image[1u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * cos(elapsed) - value[1u] * sin(elapsed), image[0u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u] * sin(elapsed) + value[1u] * cos(elapsed), image[1u]));
                     }
                 }
-                const X elapsed(switched.final_time()-origin, dp);
+                const X elapsed(switched.final_time() - origin, dp);
                 const auto endpoint = switched.evolve_model()(point);
-                ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
-                ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+                ARIADNE_TESTING_PROVE(refines(value[0u] * cos(elapsed) - value[1u] * sin(elapsed), endpoint[0u]));
+                ARIADNE_TESTING_PROVE(refines(value[0u] * sin(elapsed) + value[1u] * cos(elapsed), endpoint[1u]));
             }
         }
     }
@@ -1387,8 +1460,13 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_affine_prescribed_physical_bound() {
         const auto one = EffectiveScalarMultivariateFunction::constant(1u, 1);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({one});
-        const ExactBoxType domain{{0, 0.125_x}};
-        const UpperBoxType wide{{-1, 1}}, too_narrow{{0, 0.125_x}}, excludes_initial{{0, 0.0625_x}};
+        const ExactBoxType domain{
+            {0, 0.125_x}
+        };
+        const UpperBoxType wide{
+            {-1, 1}
+        },
+            too_narrow{{0, 0.125_x}}, excludes_initial{{0, 0.0625_x}};
         const StepSizeType h(0.03125_x);
         GradedTaylorSeriesIntegrator solver(step_maximum_error = 1e-6);
         solver.set_minimum_spacial_order(5u);
@@ -1404,9 +1482,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 const Vector<FloatDPBounds> point({FloatDPBounds(0.125_x, dp)});
                 ARIADNE_TESTING_PROVE(refines(FloatDPBounds(0.15625_x, dp), step.evolve_model()(point)[0u]));
                 ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                    solver.step(ValidatedIntegrationRequest(field, domain, h, excludes_initial)));
+                                              solver.step(ValidatedIntegrationRequest(field, domain, h, excludes_initial)));
                 ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-                    solver.step(ValidatedIntegrationRequest(field, domain, h, too_narrow)));
+                                              solver.step(ValidatedIntegrationRequest(field, domain, h, too_narrow)));
             }
         }
     }
@@ -1415,8 +1493,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_original_affine_series_fallback() {
         class ExplicitKernel final : public GradedTaylorSeriesIntegrator {
           public:
-            using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
             using GradedTaylorSeriesIntegrator::_affine_bounded_local_step;
+            using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
         };
         ExplicitKernel solver(step_maximum_error = 0.0625);
         solver.set_sweeper(GradedSweeper<FloatDP>(dp, 6u));
@@ -1429,15 +1507,19 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-x});
-        const ExactBoxType initial{{1.0_x, 1.125_x}};
-        const UpperBoxType bound{{0.7734375_x, 1.125_x}};
+        const ExactBoxType initial{
+            {1.0_x, 1.125_x}
+        };
+        const UpperBoxType bound{
+            {0.7734375_x, 1.125_x}
+        };
         const StepSizeType h(0.25_x);
         const auto mapping = solver.function_factory().create_identity(initial);
         const Vector<FloatDP> centre({FloatDP(0u, dp)});
         const PreconditionedState state(centre, Matrix<FloatDP>::identity(1u, dp), initial, mapping);
         const auto advance = [&] {
             return solver._affine_bounded_local_step(field, field, state,
-                h, bound, bound, ExactDouble(1.0), StepSizeType(0u));
+                                                     h, bound, bound, ExactDouble(1.0), StepSizeType(0u));
         };
         const auto quiet = advance();
         IntegrationDetail::AffineStepProfile profile;
@@ -1461,13 +1543,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             const auto sections = result.reach_sections(time);
             ARIADNE_TESTING_REQUIRE(!sections.empty());
             for (const auto& section: sections) {
-                ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-FloatDPBounds(time, dp)), section(point)[0u]));
+                ARIADNE_TESTING_PROVE(refines(point[0u] * exp(-FloatDPBounds(time, dp)), section(point)[0u]));
             }
         }
-        ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-FloatDPBounds(h, dp)), result.evolve_model()(point)[0u]));
+        ARIADNE_TESTING_PROVE(refines(point[0u] * exp(-FloatDPBounds(h, dp)), result.evolve_model()(point)[0u]));
     }
-
-
 };
 
 } // namespace

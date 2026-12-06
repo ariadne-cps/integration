@@ -27,13 +27,11 @@
  */
 
 #include "integration/integrator.hpp"
-#include "integration/validated_step_integrator.hpp"
-#include "graded_flow_candidate.hpp"
-#include "affine_step_profile.hpp"
 
 #include <cmath>
 #include <optional>
 
+#include "affine_step_profile.hpp"
 #include "algebra/algebra.hpp"
 #include "algebra/differential.hpp"
 #include "algebra/expansion.inl.hpp"
@@ -49,7 +47,9 @@
 #include "function/scaling.hpp"
 #include "function/taylor_function.hpp"
 #include "function/taylor_model.hpp"
+#include "graded_flow_candidate.hpp"
 #include "integration/bounder.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "interval/interval.hpp"
 #include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
@@ -905,7 +905,6 @@ std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residu
 
 namespace {
 
-
 FlowStepTaylorModelType
     graded_series_centre_polynomial_step(
         const Vector<ValidatedProcedure>& p,
@@ -993,14 +992,14 @@ ValidatedVectorMultivariateFunction graded_physical_affine_proposal_field(
     for (SizeType i = 0u; i != n; ++i) {
         x_of_y[i] = factory.create_constant(domain, previous.centre()[i]);
         for (SizeType j = 0u; j != n; ++j) {
-            x_of_y[i] = x_of_y[i] + y[j]*FloatDPBounds(A[i][j]);
+            x_of_y[i] = x_of_y[i] + y[j] * FloatDPBounds(A[i][j]);
         }
     }
     const ValidatedVectorMultivariateFunctionPatch physical_patch = compose(physical_field, x_of_y);
     auto local_patch = factory.create_zeros(n, domain);
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
-            local_patch[i] = local_patch[i] + physical_patch[j]*inverse_A[i][j];
+            local_patch[i] = local_patch[i] + physical_patch[j] * inverse_A[i][j];
         }
     }
     return cast_unrestricted(local_patch);
@@ -1027,7 +1026,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::GronwallCertificate);
     const SizeType n = initial.dimension();
     if (n == 0u || f.argument_size() != n || f.result_size() != n ||
-        bound.dimension() != n || candidate.argument_size() != n+1u) {
+        bound.dimension() != n || candidate.argument_size() != n + 1u) {
         return std::nullopt;
     }
     const auto exact_bound = cast_exact_box(bound);
@@ -1061,7 +1060,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const Vector<ValidatedTaylorModelDP> field_models = f(polynomial.models());
     const Vector<ValidatedNumericType> bound_values = cast_singleton(jacobian_box);
     const Vector<ValidatedDifferential> jacobian = f.differential(bound_values, 1u);
-    const StepSizeType h = StepSizeType(time.upper_bound())-StepSizeType(time.lower_bound());
+    const StepSizeType h = StepSizeType(time.upper_bound()) - StepSizeType(time.lower_bound());
     const FloatDP H = FloatDPBounds(h, dp).upper_raw();
     const FloatDP zero_bound(0u, dp);
     if (!(H > zero_bound) || !is_finite(H)) {
@@ -1071,7 +1070,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     FloatDP Q = zero_bound, L = zero_bound;
     for (SizeType i = 0u; i != n; ++i) {
         const ValidatedTaylorModelDP residual =
-            derivative(polynomial.get(i), n).model()-field_models[i];
+            derivative(polynomial.get(i), n).model() - field_models[i];
         const FloatDP initial_error = mag(initial_ranges[i]).raw();
         const FloatDP residual_error = mag(residual.range()).raw();
         q[i] = add(up, initial_error, mul(up, H, residual_error));
@@ -1121,10 +1120,12 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
         solver.minimum_temporal_order());
     const auto residual_degree = solver.gronwall_residual_evaluation_degree();
     std::optional<Sweeper<FloatDP>> residual_sweeper;
-    if (residual_degree != 0u) { residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, residual_degree)); }
+    if (residual_degree != 0u) {
+        residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, residual_degree));
+    }
     auto candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
-        solver.function_factory(), std::move(recurrence),
-        residual_sweeper.has_value() ? &*residual_sweeper : nullptr);
+                                                       solver.function_factory(), std::move(recurrence),
+                                                       residual_sweeper.has_value() ? &*residual_sweeper : nullptr);
     if (!candidate.has_value()) {
         record_affine_profile_event(AffineProfileEvent::GronwallUncertified);
         return std::nullopt;
@@ -1622,7 +1623,9 @@ FlowStepModelType
             throw std::invalid_argument("Graded Gronwall correction requires a positive duration");
         }
         const auto candidate = try_graded_gronwall_step(*this, f, domx, domt, bndx);
-        if (candidate.has_value()) { return FlowStepModelType(*candidate); }
+        if (candidate.has_value()) {
+            return FlowStepModelType(*candidate);
+        }
         if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL) {
             throw FlowTimeStepException("Graded Gronwall candidate did not meet the validated bound and error tolerance");
         }
@@ -1670,10 +1673,10 @@ PreconditionedFlowStep GradedTaylorSeriesIntegrator::_affine_autonomous_step(
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
     if (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
         return this->_explicit_affine_autonomous_step(field, previous, maximum_step,
-            strategy, physical_error, initial_time, minimum_step);
+                                                      strategy, physical_error, initial_time, minimum_step);
     }
     return IntegratorBase::_affine_autonomous_step(field, previous, maximum_step,
-        strategy, physical_error, initial_time, minimum_step);
+                                                   strategy, physical_error, initial_time, minimum_step);
 }
 
 ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_step(
@@ -1685,16 +1688,16 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
     const StepSizeType& initial_time) const {
     if (this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
         return IntegratorBase::_affine_bounded_local_step(field, transformed, previous,
-            duration, local_bound, physical_bound, physical_error, initial_time);
+                                                          duration, local_bound, physical_bound, physical_error, initial_time);
     }
     const ExactIntervalType time(0u, duration);
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
         const auto candidate = try_graded_gronwall_step(*this, transformed,
-            previous.local_domain(), time, local_bound, &previous, &field);
+                                                        previous.local_domain(), time, local_bound, &previous, &field);
         if (candidate.has_value()) {
             return validated_integration_step(FlowStepModelType(*candidate),
-                Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,
-                std::nullopt, false, ExactBoxType(0u));
+                                              Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,
+                                              std::nullopt, false, ExactBoxType(0u));
         }
     }
     IntegrationDetail::AffineProfileTimer preparation(IntegrationDetail::AffineProfileStage::ProcedurePreparation);
@@ -1709,8 +1712,8 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
         throw FlowTimeStepException("Original affine Procedure SERIES exceeds local error tolerance");
     }
     return validated_integration_step(FlowStepModelType(model),
-        Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,
-        std::nullopt, false, ExactBoxType(0u));
+                                      Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,
+                                      std::nullopt, false, ExactBoxType(0u));
 }
 
 OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
@@ -1722,11 +1725,11 @@ OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", minimum_temporal_order = " << this->minimum_temporal_order()
        << ", maximum_temporal_order = " << this->maximum_temporal_order()
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
-       << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::SERIES ? "SERIES" :
-           this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "GRONWALL_WITH_SERIES_FALLBACK")
+       << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::SERIES ? "SERIES" : this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL"
+                                                                                                                                                                     : "GRONWALL_WITH_SERIES_FALLBACK")
        << ", gronwall_residual_evaluation_degree = " << this->gronwall_residual_evaluation_degree()
-       << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::DIRECT ? "DIRECT" :
-           this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH" : "PHYSICAL_AFFINE_PATCH")
+       << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::DIRECT ? "DIRECT" : this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH"
+                                                                                                                                                                                                           : "PHYSICAL_AFFINE_PATCH")
        << ", affine_evaluation = " << (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "ORIGINAL_PROCEDURE" : "TRANSFORMED_FUNCTION")
        << " )";
     return os;
@@ -1897,7 +1900,7 @@ ExactBoxType affine_physical_state_box(
     for (SizeType i = 0u; i != n; ++i) {
         physical[i] = factory.create_constant(local, centre[i]);
         for (SizeType j = 0u; j != n; ++j) {
-            physical[i] = physical[i] + identity[j]*FloatDPBounds(linear_map[i][j]);
+            physical[i] = physical[i] + identity[j] * FloatDPBounds(linear_map[i][j]);
         }
     }
     return cast_exact_box(widen(physical.range()));

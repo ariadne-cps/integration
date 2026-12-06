@@ -32,8 +32,8 @@
 
 #include "algebra/sweeper.hpp"
 #include "function/function_patch.hpp"
-#include "integration/integrator_interface.hpp"
 #include "integration/bounder.hpp"
+#include "integration/integrator_interface.hpp"
 #include "integration/preconditioning.hpp"
 
 namespace Ariadne {

@@ -406,12 +406,12 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         TaylorMultifunctionIntegrator low_order;
         const IntegratorInterface& common = low_order;
         auto box_step = common.step(ValidatedIntegrationRequest(field_view, ExactBoxType({
-                                                         {0.0_x, 0.125_x}
+                                                                                {0.0_x, 0.125_x}
         }),
-                                         StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}})));
+                                                                StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}})));
         ARIADNE_TESTING_EXPECT_EQUAL(box_step.time_step(), StepSizeType(0.03125_x));
         ARIADNE_TESTING_PROVE(definitely(inside(box_step.reach(), ExactBoxType({
-                                                                    {-1.0_x, 1.0_x}
+                                                                      {-1.0_x, 1.0_x}
         }))));
         ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.evolve())));
 
@@ -499,9 +499,9 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         // The same high-order integrator now accepts the interval Taylor
         // model through the capability interface rather than concrete RTTI.
         auto step = common.step(ValidatedIntegrationRequest(unstructured, ExactBoxType({
-                                                       {0.0_x, 0.125_x}
+                                                                              {0.0_x, 0.125_x}
         }),
-                                     StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}})));
+                                                            StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}})));
         ARIADNE_TESTING_PROVE(definitely(is_bounded(step.reach())));
         ARIADNE_TESTING_PROVE(definitely(is_bounded(step.evolve())));
     }
@@ -562,9 +562,9 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
                                                              InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.reach_index(), ZeroApproximation().index());
         const auto step = integrator.step(ValidatedIntegrationRequest(vector_field, ExactBoxType({
-                                                                 {1.0_x, 1.0_x}
+                                                                                        {1.0_x, 1.0_x}
         }),
-                                               StepSizeType(0.03125_x), UpperBoxType({{0.5_x, 1.5_x}})));
+                                                                      StepSizeType(0.03125_x), UpperBoxType({{0.5_x, 1.5_x}})));
         ARIADNE_TESTING_PROVE(definitely(is_bounded(step.reach())));
         ARIADNE_TESTING_PROVE(definitely(is_bounded(step.evolve())));
         ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({
@@ -606,12 +606,12 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
                                                              InputApproximation(ZeroApproximation()), InputApproximation(AffineApproximation()));
         const StepSizeType h(0.03125_x);
         const auto step = integrator.step(ValidatedIntegrationRequest(field,
-                                               ExactBoxType({
-                                                   {0.0_x, 0.0_x},
-                                                   {0.0_x, 0.0_x}
+                                                                      ExactBoxType({
+                                                                          {0.0_x, 0.0_x},
+                                                                          {0.0_x, 0.0_x}
         }),
-                                               h,
-                                               UpperBoxType({{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}})));
+                                                                      h,
+                                                                      UpperBoxType({{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}})));
 
         const ExactBoxType positive_constant_input({
             {      0.03125_x,       0.03125_x},

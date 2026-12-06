@@ -40,13 +40,15 @@ namespace Ariadne {
 //! \brief Orientation selection for affine state preconditioning.
 //! \details IDENTITY retains centring without rotating the coordinates.
 //! No preconditioning is a separate choice: bypass this operation.
-enum class AffinePreconditioning { IDENTITY, QR };
+enum class AffinePreconditioning { IDENTITY,
+                                   QR };
 
 //! \brief Coordinates used for an autonomous affine flow bound.
 //! \details NATIVE preserves the ordinary solver's adaptive bounder.
 //! PHYSICAL first bounds the full physical image of the widened local
 //! initial box, then takes a conservative inverse affine image.
-enum class AffineBoundingCoordinates { NATIVE, PHYSICAL };
+enum class AffineBoundingCoordinates { NATIVE,
+                                       PHYSICAL };
 
 //! \brief Order of physical reconstruction and endpoint section evaluation.
 //! \details NATIVE_ENDPOINT preserves the numerical backend's endpoint map.
@@ -54,7 +56,8 @@ enum class AffineBoundingCoordinates { NATIVE, PHYSICAL };
 //! then evaluates its final time before composing the carried initial map.
 //! The latter requires a backend explicitly supporting a single-flow endpoint;
 //! independently certified endpoint maps are never implicitly discarded.
-enum class AffineEndpointEvaluation { NATIVE_ENDPOINT, PHYSICAL_FLOW_SECTION };
+enum class AffineEndpointEvaluation { NATIVE_ENDPOINT,
+                                      PHYSICAL_FLOW_SECTION };
 
 //! \brief A factorisation of a parameterised state as x(s)=c+A*y(s).
 //!

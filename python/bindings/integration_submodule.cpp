@@ -31,15 +31,13 @@
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/integrator_interface.hpp"
-#include "integration/validated_step_integrator.hpp"
 #include "integration/runge_kutta_integrator.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "pybind11.hpp"
 
 #include "function-utilities.hpp"
 
 using namespace Ariadne;
-
-
 
 Void export_integrators(pybind11::module& module) {
     pybind11::class_<FlowStepModelType, pybind11::bases<ValidatedVectorMultivariateFunctionPatch>> flow_step_model_class(module, "FlowStepModelType");
@@ -64,9 +62,10 @@ Void export_integrators(pybind11::module& module) {
     pybind11::class_<BounderInterface>(module, "BounderInterface");
     pybind11::class_<EulerBounder, BounderInterface>(module, "EulerBounder")
         .def(pybind11::init([](const ExactDouble& lipschitz, const ExactDouble& minimum_step) {
-            return EulerBounder(LipschitzTolerance(lipschitz), MinimumStepSize(minimum_step));
-        }), pybind11::arg("lipschitz") = DEFAULT_LIPSCHITZ_TOLERANCE.value(),
-            pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
+                 return EulerBounder(LipschitzTolerance(lipschitz), MinimumStepSize(minimum_step));
+             }),
+             pybind11::arg("lipschitz") = DEFAULT_LIPSCHITZ_TOLERANCE.value(),
+             pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
 
     pybind11::enum_<AffinePreconditioning>(module, "AffinePreconditioning")
         .value("IDENTITY", AffinePreconditioning::IDENTITY)
@@ -80,11 +79,7 @@ Void export_integrators(pybind11::module& module) {
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
         .def("set_directional_continuation", &IntegratorBase::set_directional_continuation, pybind11::arg("enabled"))
         .def("directional_continuation_enabled", &IntegratorBase::directional_continuation_enabled)
-        .def("set_affine_preconditioning", [](IntegratorBase& integrator,
-            AffinePreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) {
-                integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step));
-            }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"),
-            pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
+        .def("set_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) { integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step)); }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
         .def("clear_affine_preconditioning", &IntegratorBase::clear_affine_preconditioning)
         .def("affine_preconditioning", &IntegratorBase::affine_preconditioning)
         .def("affine_physical_maximum_error", &IntegratorBase::affine_physical_maximum_error)

@@ -208,7 +208,7 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
                         upper = fma(rounded, value,
                                     nonnegative ? weight.upper : weight.lower, upper);
                         negative_lower = fma(rounded, -value,
-                                    nonnegative ? weight.lower : weight.upper, negative_lower);
+                                             nonnegative ? weight.lower : weight.upper, negative_lower);
                     }
                 }
                 if (!is_finite(upper) || !is_finite(negative_lower)) {
@@ -251,7 +251,7 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     const Matrix<FloatDPBounds>& matrix,
     const ValidatedVectorMultivariateTaylorFunctionModelDP& patch) {
     return coefficient_matrix_product(matrix, patch.domain(), patch.result_size(),
-        [&](SizeType j) -> const ValidatedTaylorModelDP& { return patch.model(j); });
+                                      [&](SizeType j) -> const ValidatedTaylorModelDP& { return patch.model(j); });
 }
 
 } // namespace Ariadne::IntegrationDetail

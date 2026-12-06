@@ -205,7 +205,6 @@ class SelectedParametricMultifunctionIntegrator : public IntegratorBase {
         const ExactBoxType& parameters,
         const UpperBoxType& state_bound,
         const ValidatedVectorMultivariateFunctionPatch* previous = nullptr) const;
-
 };
 
 } // namespace Ariadne

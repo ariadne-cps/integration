@@ -28,8 +28,8 @@
 #ifndef ARIADNE_EXPONENTIAL_SERIES_INTEGRATOR_HPP
 #define ARIADNE_EXPONENTIAL_SERIES_INTEGRATOR_HPP
 
-#include "integration/exponential_polynomial_step.hpp"
 #include "integration/exponential_bounder.hpp"
+#include "integration/exponential_polynomial_step.hpp"
 #include "integration/validated_step_integrator.hpp"
 
 namespace Ariadne {
@@ -43,7 +43,7 @@ enum class ExponentialResidualConstruction {
 //! \brief Selection of independently constructed graded residual candidates.
 enum class ExponentialGradedCandidatePolicy {
     BASELINE_AND_GRADED, //!< Try both, retaining the best certified result.
-    GRADED_ONLY         //!< Skip the baseline for positive graded order.
+    GRADED_ONLY          //!< Skip the baseline for positive graded order.
 };
 
 //! \brief Exponential series solver with an independently certified residual.

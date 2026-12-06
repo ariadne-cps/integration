@@ -50,8 +50,8 @@ inline bool finite_interval(const BoundsScalar& value) {
 //! columns are deliberately excluded; their values are held constant in
 //! the mean-value argument in the state variables.
 inline std::optional<FloatDP> residual_lipschitz(const ValidatedVectorMultivariateFunction& f,
-                                         const BoxDomainType& arguments,
-                                         const Matrix<BoundsScalar>& linear) {
+                                                 const BoxDomainType& arguments,
+                                                 const Matrix<BoundsScalar>& linear) {
     const auto jac = f.jacobian(cast_singleton(arguments));
     FloatDP largest_row(0u, dp);
     for (SizeType i = 0u; i != linear.row_size(); ++i) {

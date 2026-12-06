@@ -25,11 +25,11 @@
  *  @brief Test the private polynomial recurrence via its public integrator.
  */
 
+#include "../src/affine_step_profile.hpp"
 #include "function/function.hpp"
 #include "function/taylor_model.hpp"
 #include "integration/integrator.hpp"
 #include "integration/validated_step_integrator.hpp"
-#include "../src/affine_step_profile.hpp"
 #include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
 
@@ -62,13 +62,18 @@ class TestPolynomialProcedure : public Ariadne::Testing::ContextFixture {
             solver.set_candidate_construction(construction);
             for (Nat kind: {0u, 1u, 2u, 3u}) {
                 const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction(
-                    {kind == 0u ? sqr(x)-x : kind == 1u ? 1/x : sin(x)});
-                const ExactBoxType domain = kind == 0u ? ExactBoxType{{0.375_x, 0.625_x}}
-                    : kind == 3u ? ExactBoxType{{-0.125_x, 0.125_x}}
-                                 : ExactBoxType{{0.875_x, 1.125_x}};
-                const X x0(kind == 0u ? 0.5_x : kind == 3u ? 0.0_x : 1.0_x, dp);
+                    {kind == 0u ? sqr(x) - x : kind == 1u ? 1 / x
+                                                          : sin(x)});
+                const ExactBoxType domain = kind == 0u ? ExactBoxType{
+                                                             {0.375_x, 0.625_x}
+                }
+                                          : kind == 3u ? ExactBoxType{{-0.125_x, 0.125_x}}
+                                                       : ExactBoxType{{0.875_x, 1.125_x}};
+                const X x0(kind == 0u ? 0.5_x : kind == 3u ? 0.0_x
+                                                           : 1.0_x,
+                           dp);
                 ARIADNE_TESTING_NOTE("Common recurrence field kind=" << kind
-                    << ", construction=" << (construction == GradedTaylorSeriesCandidate::DIRECT ? "DIRECT" : "TAYLOR_PATCH"));
+                                                                     << ", construction=" << (construction == GradedTaylorSeriesCandidate::DIRECT ? "DIRECT" : "TAYLOR_PATCH"));
                 const auto initial = solver.function_factory().create_identity(domain);
                 const ValidatedIntegrationRequest request(field, initial, suggest(cap));
                 const auto quiet = solver.step(request);
@@ -95,10 +100,16 @@ class TestPolynomialProcedure : public Ariadne::Testing::ContextFixture {
                 const Vector<X> point({x0});
                 const auto exact = [&](const StepSizeType& time) -> X {
                     const X t(time, dp);
-                    if (kind == 0u) { return X(1, dp)/(X(1, dp)+exp(t)); }
-                    if (kind == 1u) { return sqrt(X(1, dp)+2*t); }
-                    if (kind == 3u) { return X(0, dp); }
-                    return 2*atan(exp(t)*tan(hlf(x0)));
+                    if (kind == 0u) {
+                        return X(1, dp) / (X(1, dp) + exp(t));
+                    }
+                    if (kind == 1u) {
+                        return sqrt(X(1, dp) + 2 * t);
+                    }
+                    if (kind == 3u) {
+                        return X(0, dp);
+                    }
+                    return 2 * atan(exp(t) * tan(hlf(x0)));
                 };
                 for (const auto& time: {StepSizeType(0u), hlf(step.time_step()), step.time_step()}) {
                     const auto sections = step.reach_sections(time);
@@ -112,7 +123,6 @@ class TestPolynomialProcedure : public Ariadne::Testing::ContextFixture {
             }
         }
     }
-
 };
 
 } // namespace

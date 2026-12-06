@@ -265,7 +265,7 @@ ValidatedIntegrationStep compose_validated_flow_step(
 //! \brief Common physical step and its carried affine state factorization.
 struct PreconditionedFlowStep {
     ValidatedIntegrationStep physical; //!< Certified physical reach slabs and independent endpoint.
-    PreconditionedState next; //!< Factorized continuation on the original parameter domain.
+    PreconditionedState next;          //!< Factorized continuation on the original parameter domain.
 };
 
 //! \brief Adaptive preconditioned equation step using any compatible common solver.

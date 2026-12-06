@@ -32,8 +32,8 @@
 #include <sstream>
 #include <stdexcept>
 
-#include "algebra/vector.hpp"
 #include "algebra/matrix.hpp"
+#include "algebra/vector.hpp"
 #include "function/function.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_multifunction.hpp"
@@ -167,10 +167,10 @@ class PreconditionedBoxMultifunction : public ValidatedBoxMultifunctionInterface
 
   public:
     PreconditionedBoxMultifunction(const ValidatedBoxMultifunctionInterface& field,
-        const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
-        const BoxDomainType& local_domain);
+                                   const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+                                   const BoxDomainType& local_domain);
     PreconditionedBoxMultifunction(const ValidatedBoxMultifunctionInterface&&,
-        const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
+                                   const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
     SizeType argument_size() const override;
     SizeType result_size() const override;
     BoxDomainType domain() const override;
@@ -192,10 +192,10 @@ class PreconditionedTimedBoxMultifunction : public ValidatedTimedBoxMultifunctio
 
   public:
     PreconditionedTimedBoxMultifunction(const ValidatedTimedBoxMultifunctionInterface& field,
-        const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
-        const BoxDomainType& local_domain);
+                                        const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+                                        const BoxDomainType& local_domain);
     PreconditionedTimedBoxMultifunction(const ValidatedTimedBoxMultifunctionInterface&&,
-        const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
+                                        const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
     SizeType argument_size() const override;
     SizeType result_size() const override;
     BoxDomainType domain() const override;
@@ -256,6 +256,7 @@ class TaylorMultifunctionIntegrator : public IntegratorBase {
   private:
     //! \brief Native validated Taylor reach and independent endpoint maps.
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+
   public:
     TaylorMultifunctionIntegrator* clone() const override;
     OutputStream& _write(OutputStream& os) const override;

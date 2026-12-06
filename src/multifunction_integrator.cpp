@@ -8,9 +8,10 @@
  *  @brief Validated box multifunction adapter and first-order integration methods.
  */
 
+#include "integration/multifunction_integrator.hpp"
+
 #include <vector>
 
-#include "integration/multifunction_integrator.hpp"
 #include "integration/preconditioning.hpp"
 #include "integration/validated_step_integrator.hpp"
 #include "numeric/rational.hpp"
@@ -76,8 +77,8 @@ namespace {
 // Forward interval image of a local box. This is intentionally a box
 // extension, not a claim that the inverse image of a box is a box.
 UpperBoxType physical_state_box(const UpperBoxType& local,
-                               const Vector<FloatDP>& centre,
-                               const Matrix<FloatDP>& linear_map) {
+                                const Vector<FloatDP>& centre,
+                                const Matrix<FloatDP>& linear_map) {
     const SizeType n = centre.size();
     UpperBoxType physical(n);
     for (SizeType i = 0u; i != n; ++i) {
@@ -96,7 +97,7 @@ UpperBoxType physical_state_box(const UpperBoxType& local,
 using RationalRows = std::vector<std::vector<Rational>>;
 RationalRows exact_affine_inverse(const Matrix<FloatDP>& linear_map) {
     const SizeType n = linear_map.row_size();
-    RationalRows rows(n, std::vector<Rational>(2u*n, Rational(0u)));
+    RationalRows rows(n, std::vector<Rational>(2u * n, Rational(0u)));
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
             if (!is_finite(linear_map[i][j])) {
@@ -104,7 +105,7 @@ RationalRows exact_affine_inverse(const Matrix<FloatDP>& linear_map) {
             }
             rows[i][j] = Rational(linear_map[i][j]);
         }
-        rows[i][n+i] = Rational(1u);
+        rows[i][n + i] = Rational(1u);
     }
     for (SizeType j = 0u; j != n; ++j) {
         SizeType pivot = j;
@@ -116,7 +117,7 @@ RationalRows exact_affine_inverse(const Matrix<FloatDP>& linear_map) {
         }
         std::swap(rows[j], rows[pivot]);
         const Rational divisor = rows[j][j];
-        for (SizeType k = 0u; k != 2u*n; ++k) {
+        for (SizeType k = 0u; k != 2u * n; ++k) {
             rows[j][k] /= divisor;
         }
         for (SizeType i = 0u; i != n; ++i) {
@@ -127,7 +128,7 @@ RationalRows exact_affine_inverse(const Matrix<FloatDP>& linear_map) {
             if (is_zero(factor)) {
                 continue;
             }
-            for (SizeType k = 0u; k != 2u*n; ++k) {
+            for (SizeType k = 0u; k != 2u * n; ++k) {
                 rows[i][k] -= factor * rows[j][k];
             }
         }
@@ -135,7 +136,7 @@ RationalRows exact_affine_inverse(const Matrix<FloatDP>& linear_map) {
     RationalRows inverse_rows(n, std::vector<Rational>(n, Rational(0u)));
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
-            inverse_rows[i][j] = rows[i][n+j];
+            inverse_rows[i][j] = rows[i][n + j];
         }
     }
     return inverse_rows;
@@ -184,8 +185,8 @@ InclusionIntegratorFieldData transform_inclusion_data(
         for (SizeType j = 0u; j != n; ++j) {
             if (linear_map[i][j].get_d() != 0.0) {
                 arguments[i] = arguments[i] +
-                    EffectiveFormula::constant(EffectiveNumber(Rational(linear_map[i][j]))) *
-                    EffectiveFormula::coordinate(j);
+                               EffectiveFormula::constant(EffectiveNumber(Rational(linear_map[i][j]))) *
+                                   EffectiveFormula::coordinate(j);
             }
         }
     }
@@ -195,7 +196,7 @@ InclusionIntegratorFieldData transform_inclusion_data(
         for (SizeType j = 0u; j != n; ++j) {
             if (!is_zero(inverse_rows[i][j])) {
                 local[i] = local[i] +
-                    EffectiveFormula::constant(EffectiveNumber(inverse_rows[i][j])) * physical[j];
+                           EffectiveFormula::constant(EffectiveNumber(inverse_rows[i][j])) * physical[j];
             }
         }
     }
@@ -212,7 +213,7 @@ PreconditionedBoxMultifunction::PreconditionedBoxMultifunction(
     const BoxDomainType& local_domain)
     : _field(field), _centre(centre), _linear_map(linear_map), _local_domain(local_domain) {
     check_affine_multifunction(field.argument_size(), field.result_size(),
-        field.domain(), centre, linear_map, local_domain);
+                               field.domain(), centre, linear_map, local_domain);
 }
 
 SizeType PreconditionedBoxMultifunction::argument_size() const { return _centre.size(); }
@@ -242,7 +243,7 @@ PreconditionedTimedBoxMultifunction::PreconditionedTimedBoxMultifunction(
     const BoxDomainType& local_domain)
     : _field(field), _centre(centre), _linear_map(linear_map), _local_domain(local_domain) {
     check_affine_multifunction(field.argument_size(), field.result_size(),
-        field.domain(), centre, linear_map, local_domain);
+                               field.domain(), centre, linear_map, local_domain);
 }
 
 SizeType PreconditionedTimedBoxMultifunction::argument_size() const { return _centre.size(); }
@@ -269,7 +270,7 @@ InclusionIntegratorFieldData PreconditionedTimedBoxMultifunction::timed_inclusio
         throw std::invalid_argument("Original timed multifunction lacks structured inclusion field data");
     }
     return transform_inclusion_data(provider->timed_inclusion_integrator_field(),
-        _centre, _linear_map, 1u+parameter_domain().dimension());
+                                    _centre, _linear_map, 1u + parameter_domain().dimension());
 }
 
 ValidatedTimedInputFieldBoxAdapterDP::ValidatedTimedInputFieldBoxAdapterDP(const EffectiveVectorMultivariateFunction& field,
@@ -345,7 +346,7 @@ void certify_first_order_inclusion(
     UpperBoxType reach(initial.dimension());
     for (SizeType i = 0u; i != initial.dimension(); ++i) {
         const UpperIntervalType x(initial[i]);
-        reach[i] = x + duration*values[i];
+        reach[i] = x + duration * values[i];
     }
     if (!definitely(inside(reach, cast_exact_box(bound)))) {
         std::ostringstream message;
@@ -356,7 +357,7 @@ void certify_first_order_inclusion(
 }
 
 UpperBoxType first_order_velocities(const ValidatedBoxMultifunctionInterface& field,
-    const ExactBoxType& initial, const StepSizeType& h, const UpperBoxType& bound) {
+                                    const ExactBoxType& initial, const StepSizeType& h, const UpperBoxType& bound) {
     if (!(h > StepSizeType(0u)) || field.argument_size() != field.result_size() ||
         initial.dimension() != field.argument_size() || bound.dimension() != initial.dimension()) {
         throw std::invalid_argument("Invalid first-order inclusion dimensions or duration");
@@ -368,20 +369,20 @@ UpperBoxType first_order_velocities(const ValidatedBoxMultifunctionInterface& fi
 }
 
 UpperBoxType first_order_velocities(const ValidatedTimedBoxMultifunctionInterface& field,
-    const ExactBoxType& initial, const StepSizeType& start, const StepSizeType& h,
-    const ExactBoxType& parameters, const UpperBoxType& bound) {
+                                    const ExactBoxType& initial, const StepSizeType& start, const StepSizeType& h,
+                                    const ExactBoxType& parameters, const UpperBoxType& bound) {
     if (!(h > StepSizeType(0u)) || field.argument_size() != field.result_size() ||
         initial.dimension() != field.argument_size() || bound.dimension() != initial.dimension() ||
         parameters.dimension() != field.parameter_domain().dimension()) {
         throw std::invalid_argument("Invalid timed first-order inclusion dimensions or duration");
     }
-    const IntervalDomainType times(start, start+h);
+    const IntervalDomainType times(start, start + h);
     if (!definitely(subset(bound, field.domain())) ||
         !definitely(subset(times, field.time_domain())) ||
         !definitely(subset(parameters, field.parameter_domain()))) {
         throw std::invalid_argument("Timed multifunction step is outside its numerical field domain");
     }
-    return field.evaluate(bound, UpperIntervalType(start, start+h), UpperBoxType(parameters));
+    return field.evaluate(bound, UpperIntervalType(start, start + h), UpperBoxType(parameters));
 }
 
 // Parameterize the integral enclosure itself, never a reconstructed
@@ -420,23 +421,23 @@ ValidatedIntegrationStep first_order_inclusion_maps(
             const FloatDPBounds v(velocity[i].lower_bound());
             // Keep structurally stationary rows exactly.
             if (!(velocity[i].lower_bound() == FloatDP(0u, dp))) {
-                reach[i] = reach.get(i) + elapsed*v;
-                endpoint[i] = endpoint.get(i) + duration*v;
+                reach[i] = reach.get(i) + elapsed * v;
+                endpoint[i] = endpoint.get(i) + duration * v;
             }
         } else {
-            const auto v_reach = factory.create_coordinate(reach_domain, m+1u+next);
-            const auto v_end = factory.create_coordinate(endpoint_domain, m+next);
-            reach[i] = reach.get(i) + elapsed*v_reach;
-            endpoint[i] = endpoint.get(i) + duration*v_end;
+            const auto v_reach = factory.create_coordinate(reach_domain, m + 1u + next);
+            const auto v_end = factory.create_coordinate(endpoint_domain, m + next);
+            reach[i] = reach.get(i) + elapsed * v_reach;
+            endpoint[i] = endpoint.get(i) + duration * v_end;
             ++next;
         }
     }
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     reaches.append(reach);
     return ValidatedIntegrationStep(request.time_step(), UpperBoxType(reach.range()),
-        UpperBoxType(endpoint.range()), {}, std::move(reaches), endpoint,
-        request.initial_time(), m, request.has_explicit_time(), request.constant_parameter_domain(),
-        request.initial_time());
+                                    UpperBoxType(endpoint.range()), {}, std::move(reaches), endpoint,
+                                    request.initial_time(), m, request.has_explicit_time(), request.constant_parameter_domain(),
+                                    request.initial_time());
 }
 
 } // namespace
@@ -449,15 +450,15 @@ ValidatedIntegrationStep TaylorMultifunctionIntegrator::_unconditioned_step(
     const auto& factory = function_factory();
     const auto parameters = request.constant_parameter_domain();
     const auto initial = request.has_initial_mapping() ? request.initial_mapping()
-        : factory.create_projection(product(request.initial(), parameters),
-                                    range(0u, request.initial().dimension()));
+                                                       : factory.create_projection(product(request.initial(), parameters),
+                                                                                   range(0u, request.initial().dimension()));
     // The carried map's range, not its original domain, is the current state.
     const auto current = cast_exact_box(UpperBoxType(initial.range()));
     const auto& bound = request.bounding_box();
     UpperBoxType velocities(current.dimension());
     if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
         velocities = first_order_velocities(*timed, current, request.initial_time(),
-            request.time_step(), parameters, bound);
+                                            request.time_step(), parameters, bound);
     } else if (const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>()) {
         if (parameters.dimension() != 0u || request.has_explicit_time()) {
             throw std::invalid_argument("Autonomous inclusion cannot consume timed conditioning");

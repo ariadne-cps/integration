@@ -26,8 +26,8 @@
  *  @brief Tests of method-independent correction certificates.
  */
 
-#include "integration/posterior_correction.hpp"
 #include "../src/vector_posterior_correction.hpp"
+#include "integration/posterior_correction.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -51,18 +51,21 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
     void test_classical_picard() {
         const FloatDP trial(0.0625_x, dp);
         const PosteriorCorrectionBounds full{FloatDP(0.03125_x, dp), FloatDP(0.25_x, dp)};
-        const auto radius = certify_contractive_correction({{full, full}}, trial);
+        const auto radius = certify_contractive_correction({
+                                                               {full, full}
+        },
+                                                           trial);
         ARIADNE_TESTING_PROVE(radius.has_value());
-        const auto theoretical = X(1u, dp)/X(24u, dp);
+        const auto theoretical = X(1u, dp) / X(24u, dp);
         ARIADNE_TESTING_PROVE(radius.value() >= theoretical.lower_raw());
         ARIADNE_TESTING_PROVE(radius.value() <= theoretical.upper_raw());
-        const X exact_error = exp(X(0.25_x, dp))-X(1.25_x, dp);
+        const X exact_error = exp(X(0.25_x, dp)) - X(1.25_x, dp);
         ARIADNE_TESTING_PROVE(radius.value() >= exact_error.upper_raw());
         const PosteriorCorrectionBounds first{FloatDP(0.0078125_x, dp), FloatDP(0.125_x, dp)};
         const auto local = localize_posterior_correction(first, radius.value());
         ARIADNE_TESTING_PROVE(local.has_value());
         ARIADNE_TESTING_PROVE(local.value() < radius.value());
-        const X first_error = exp(X(0.125_x, dp))-X(1.125_x, dp);
+        const X first_error = exp(X(0.125_x, dp)) - X(1.125_x, dp);
         ARIADNE_TESTING_PROVE(local.value() >= first_error.upper_raw());
     }
 
@@ -74,12 +77,24 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         const PosteriorCorrectionBounds noncontractive{zero, one};
         ARIADNE_TESTING_PROVE(posterior_strict_self_inclusion(half, one));
         ARIADNE_TESTING_PROVE(!posterior_strict_self_inclusion(one, one));
-        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{noncontractive, noncontractive}}, one).has_value());
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({
+                                                                  {noncontractive, noncontractive}
+        },
+                                                              one)
+                                   .has_value());
         const PosteriorCorrectionBounds boundary{half, half};
-        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{boundary, boundary}}, one).has_value());
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({
+                                                                  {boundary, boundary}
+        },
+                                                              one)
+                                   .has_value());
         const PosteriorCorrectionBounds invalid{FloatDP(-1, dp), zero};
         ARIADNE_TESTING_PROVE(!posterior_correction_image(invalid, one).has_value());
-        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{boundary, invalid}}, one).has_value());
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({
+                                                                  {boundary, invalid}
+        },
+                                                              one)
+                                   .has_value());
         ARIADNE_TESTING_PROVE(!certify_contractive_correction({}, one).has_value());
     }
 
@@ -89,7 +104,11 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         const PosteriorCorrectionBounds first{FloatDP(0.0625_x, dp), FloatDP(0.25_x, dp)};
         const PosteriorCorrectionBounds last{FloatDP(0.03125_x, dp), FloatDP(0.125_x, dp)};
         const PosteriorCorrectionBounds endpoint{FloatDP(0.015625_x, dp), FloatDP(0.0625_x, dp)};
-        const auto radius = certify_contractive_correction({{first, last}, {last, endpoint}}, trial);
+        const auto radius = certify_contractive_correction({
+                                                               {first,     last},
+                                                               { last, endpoint}
+        },
+                                                           trial);
         ARIADNE_TESTING_PROVE(radius.has_value());
         const auto end = localize_posterior_correction(endpoint, radius.value());
         ARIADNE_TESTING_PROVE(end.has_value());
@@ -109,7 +128,13 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         const PosteriorCorrectionBounds global_second{FloatDP(0.03125_x, dp), unit};
         const PosteriorCorrectionBounds global_third{FloatDP(0.046875_x, dp), FloatDP(1.5_x, dp)};
         ARIADNE_TESTING_PROVE(!certify_contractive_correction(
-            {{local, local}, {global_second, global_second}, {global_third, global_third}}, trial).has_value());
+                                   {
+                                       {        local,         local},
+                                       {global_second, global_second},
+                                       { global_third,  global_third}
+        },
+                                   trial)
+                                   .has_value());
         const auto radii = certify_sequential_correction({transfer, transfer, transfer}, trial);
         ARIADNE_TESTING_PROVE(radii.has_value());
         if (radii.has_value()) {
@@ -121,13 +146,14 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(slab.tube == expected[i]);
                 ARIADNE_TESTING_PROVE(slab.endpoint == expected[i]);
                 const X exact_error = X(0.03125_x, dp) *
-                    (exp(X(static_cast<unsigned>(i+1u), dp)*X(half))-X(unit));
+                                      (exp(X(static_cast<unsigned>(i + 1u), dp) * X(half)) - X(unit));
                 ARIADNE_TESTING_PROVE(slab.endpoint >= exact_error.upper_raw());
             }
         }
         // A fourth slab cannot be certified in the same trial ball.
         ARIADNE_TESTING_PROVE(!certify_sequential_correction(
-            {transfer, transfer, transfer, transfer}, trial).has_value());
+                                   {transfer, transfer, transfer, transfer}, trial)
+                                   .has_value());
         ARIADNE_TESTING_PROVE(!certify_sequential_correction({}, trial).has_value());
         const PosteriorSlabTransferBounds invalid{FloatDP(-1, dp), unit, local};
         ARIADNE_TESTING_PROVE(!certify_sequential_correction({invalid}, trial).has_value());
@@ -139,7 +165,8 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         const FloatDP half(0.5_x, dp);
         const FloatDP trial(0.25_x, dp);
         const PosteriorSlabTransferBounds transfer{
-            unit, half, {FloatDP(0.015625_x, dp), half}};
+            unit, half, {FloatDP(0.015625_x, dp), half}
+        };
         const auto radii = certify_sequential_correction({transfer, transfer, transfer}, trial);
         ARIADNE_TESTING_PROVE(radii.has_value());
         if (radii.has_value()) {
@@ -165,7 +192,11 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         comparison[1u][0u] = X(1u, dp);
         comparison[1u][1u] = X(-1, dp);
         const PosteriorCorrectionBounds scalar{forcing, zero};
-        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{scalar, scalar}}, trial).has_value());
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({
+                                                                  {scalar, scalar}
+        },
+                                                              trial)
+                                   .has_value());
         const auto radii = IntegrationDetail::certify_comparison_slab(
             comparison, {zero, zero}, {forcing, zero}, X(1u, dp), trial);
         ARIADNE_TESTING_PROVE(radii.has_value());
@@ -173,9 +204,9 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
             const X one(1u, dp);
             const X fast = exp(X(-128, dp));
             const X slow = exp(X(-1, dp));
-            const X exact_first = X(forcing)*(one-fast)/X(128u, dp);
-            const X exact_second = X(forcing)/X(128u, dp) *
-                ((one-slow)-(slow-fast)/X(127u, dp));
+            const X exact_first = X(forcing) * (one - fast) / X(128u, dp);
+            const X exact_second = X(forcing) / X(128u, dp) *
+                                   ((one - slow) - (slow - fast) / X(127u, dp));
             ARIADNE_TESTING_PROVE(radii->endpoint[0u] >= exact_first.upper_raw());
             ARIADNE_TESTING_PROVE(radii->endpoint[1u] >= exact_second.upper_raw());
             for (SizeType i = 0u; i != 2u; ++i) {
@@ -199,9 +230,9 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
             comparison, {initial, zero}, {zero, zero}, X(1u, dp), trial);
         ARIADNE_TESTING_PROVE(radii.has_value());
         if (radii.has_value()) {
-            const X exact_end = X(initial)*exp(X(-1, dp));
+            const X exact_end = X(initial) * exp(X(-1, dp));
             const X half(0.5_x, dp);
-            const X exact_middle = X(initial)*half*exp(-half);
+            const X exact_middle = X(initial) * half * exp(-half);
             ARIADNE_TESTING_PROVE(radii->tube[0u] >= initial);
             ARIADNE_TESTING_PROVE(radii->tube[1u] >= exact_middle.upper_raw());
             ARIADNE_TESTING_PROVE(radii->endpoint[0u] >= exact_end.upper_raw());
@@ -217,13 +248,16 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(uncertain->endpoint[1u] == uncertain->tube[1u]);
         }
         ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
-            comparison, {initial, zero}, {zero, zero}, X(1u, dp), initial).has_value());
+                                   comparison, {initial, zero}, {zero, zero}, X(1u, dp), initial)
+                                   .has_value());
         comparison[0u][1u] = X(-1, dp);
         ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
-            comparison, {initial, zero}, {zero, zero}, X(1u, dp), trial).has_value());
+                                   comparison, {initial, zero}, {zero, zero}, X(1u, dp), trial)
+                                   .has_value());
         Matrix<X> stationary(2u, 2u, X(zero));
         ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
-            stationary, {zero, zero}, {trial, zero}, X(1u, dp), trial).has_value());
+                                   stationary, {zero, zero}, {trial, zero}, X(1u, dp), trial)
+                                   .has_value());
     }
 };
 

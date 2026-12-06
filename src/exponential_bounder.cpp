@@ -26,13 +26,14 @@
  *  @brief Certified residual-based exponential flow bounding.
  */
 
+#include "integration/exponential_bounder.hpp"
+
 #include <optional>
 #include <stdexcept>
 
 #include "algebra/matrix_semigroup.hpp"
 #include "function/function.hpp"
 #include "function/taylor_model.hpp"
-#include "integration/exponential_bounder.hpp"
 #include "state_jacobian_bound.hpp"
 
 namespace Ariadne {
@@ -153,8 +154,7 @@ std::optional<UpperBoxType> certify_bound(
     if (!forcing) {
         return std::nullopt;
     }
-    const BoundsScalar base = BoundsScalar(semigroup.raw()) * BoundsScalar(initial_radius)
-                            + BoundsScalar(integral.raw()) * BoundsScalar(*forcing);
+    const BoundsScalar base = BoundsScalar(semigroup.raw()) * BoundsScalar(initial_radius) + BoundsScalar(integral.raw()) * BoundsScalar(*forcing);
     if (!finite_interval(base)) {
         return std::nullopt;
     }

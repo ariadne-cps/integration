@@ -179,7 +179,6 @@ class SingleFlowIntegratorBase
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
                   const UpperBoxType& bounding_box) const = 0;
-
 };
 
 /** @brief Type representing bounded integrator base in integration algorithms. */
@@ -428,7 +427,9 @@ class TaylorSeriesBounderIntegrator
 //! \details Both Gronwall modes require fixed orders and an autonomous equation.
 //! The fallback mode tries SERIES at the same duration if the Gronwall
 //! certificate is unavailable or does not meet the local error tolerance.
-enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL, GRONWALL_WITH_SERIES_FALLBACK };
+enum class GradedTaylorSeriesCorrection { SERIES,
+                                          GRONWALL,
+                                          GRONWALL_WITH_SERIES_FALLBACK };
 
 //! \brief Construction of the polynomial proposed to the Gronwall certificate.
 //! \details TAYLOR_PATCH materializes the field on the certified flow bound
@@ -436,13 +437,16 @@ enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL, GRONWALL_WITH_SERIES
 //! used for the residual and Jacobian proof. PHYSICAL_AFFINE_PATCH
 //! materializes the physical field before transforming its outputs; it
 //! requires the autonomous original-Procedure affine hybrid path.
-enum class GradedTaylorSeriesCandidate { DIRECT, TAYLOR_PATCH, PHYSICAL_AFFINE_PATCH };
+enum class GradedTaylorSeriesCandidate { DIRECT,
+                                         TAYLOR_PATCH,
+                                         PHYSICAL_AFFINE_PATCH };
 
 //! \brief Evaluation of an autonomous affine SERIES recurrence.
 //! \details ORIGINAL_PROCEDURE retains the actual original field and
 //! transforms the graded differential coefficients, not a surrogate patch.
 //! Supported for fixed orders. Independent of IDENTITY/QR and bounding.
-enum class GradedTaylorSeriesAffineEvaluation { TRANSFORMED_FUNCTION, ORIGINAL_PROCEDURE };
+enum class GradedTaylorSeriesAffineEvaluation { TRANSFORMED_FUNCTION,
+                                                ORIGINAL_PROCEDURE };
 
 //! \brief An integrator which computes the Taylor series of the flow function with remainder term.
 class GradedTaylorSeriesIntegrator

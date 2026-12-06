@@ -77,7 +77,8 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     SizeType parameter = 0u;
     for (SizeType i = n; i != count; ++i) {
         const SizeType coordinate = time.has_value() && i == local_time_index
-            ? m : n + parameter++;
+                                      ? m
+                                      : n + parameter++;
         polynomial = join(polynomial, S::coordinate(argument_domain, coordinate, properties));
     }
     Matrix<Raw> lift(n + np + (time ? 1u : 0u), n, Raw(0u, dp));
@@ -85,8 +86,8 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
         lift[i][i] = Raw(1u, dp);
     }
     return SymbolicTaylorState(std::move(polynomial),
-                              previous.symbolic_remainder().linear_image(lift),
-                              previous.remainder_policy());
+                               previous.symbolic_remainder().linear_image(lift),
+                               previous.remainder_policy());
 }
 
 } // namespace
@@ -173,7 +174,7 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state) {
 }
 
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
-                                                 const SymbolicTaylorState& previous) {
+                                                  const SymbolicTaylorState& previous) {
     const SizeType n = previous.result_size();
     const SizeType np = local.constant_parameter_domain().dimension();
     const auto time = local.reach_time_index();
@@ -210,11 +211,11 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
 }
 
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const StepSizeType& time_step,
-                                        const UpperBoxType& bounding_box,
-                                        const StepSizeType& initial_time) {
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const StepSizeType& time_step,
+                                          const UpperBoxType& bounding_box,
+                                          const StepSizeType& initial_time) {
     const auto domain = symbolic_flow_domain(previous);
     if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
         throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
@@ -225,22 +226,22 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
 }
 
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const Suggestion<StepSizeType>& maximum_step,
-                                        const StepSizeType& initial_time) {
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const Suggestion<StepSizeType>& maximum_step,
+                                          const StepSizeType& initial_time) {
     const auto local = integrator.step(ValidatedIntegrationRequest(
         field, symbolic_flow_domain(previous), maximum_step, initial_time));
     return compose_symbolic_flow_step(local, previous);
 }
 
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const StepSizeType& initial_time,
-                                        const StepSizeType& time_step,
-                                        const ExactBoxType& constant_parameters,
-                                        const UpperBoxType& bounding_box) {
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const StepSizeType& initial_time,
+                                          const StepSizeType& time_step,
+                                          const ExactBoxType& constant_parameters,
+                                          const UpperBoxType& bounding_box) {
     const auto domain = symbolic_flow_domain(previous);
     if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
         throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
