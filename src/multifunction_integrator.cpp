@@ -12,6 +12,7 @@
 
 #include "integration/multifunction_integrator.hpp"
 #include "integration/preconditioning.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "numeric/rational.hpp"
 
 namespace Ariadne {
@@ -330,95 +331,161 @@ UpperBoxType ValidatedTimedInputFieldBoxAdapterDP::evaluate(const UpperBoxType& 
     });
 }
 
-ValidatedMultiflowStep FirstOrderMultifunctionIntegrator::flow_step(const ValidatedBoxMultifunctionInterface& field,
-                                                                    const ExactBoxType& initial,
-                                                                    const StepSizeType& time_step,
-                                                                    const UpperBoxType& state_bound) const {
-    if (not(time_step > StepSizeType(0u))) {
-        throw std::invalid_argument("Multifunction integration requires a positive time step");
-    }
-    if (field.argument_size() != field.result_size() ||
-        initial.dimension() != field.argument_size() ||
-        state_bound.dimension() != field.argument_size()) {
-        throw std::invalid_argument("Multifunction integration requires matching state and field dimensions");
-    }
-    if (not definitely(subset(state_bound, field.domain()))) {
-        throw std::invalid_argument("Multifunction integration bound must lie inside the field domain");
-    }
+namespace {
 
-    const UpperBoxType values = field.evaluate(state_bound);
-    if (values.dimension() != field.result_size()) {
-        throw std::invalid_argument("Invalid multifunction box extension result dimension");
+// Shared numerical proof for the Taylor step and explicit box projection.
+ValidatedMultiflowStep certify_first_order_inclusion(
+    const ExactBoxType& initial, const StepSizeType& h,
+    const UpperBoxType& bound, const UpperBoxType& values) {
+    if (values.dimension() != initial.dimension() || !values.is_bounded() || values.is_empty()) {
+        throw std::invalid_argument("Invalid first-order inclusion velocity enclosure");
     }
-
-    const UpperIntervalType duration(0u, time_step);
-    const UpperIntervalType final_time(time_step);
-    UpperBoxType reach(initial.dimension());
-    UpperBoxType evolve(initial.dimension());
-    for (SizeType i = 0; i != initial.dimension(); ++i) {
-        const UpperIntervalType start(initial[i]);
-        reach[i] = start + duration * values[i];
-        evolve[i] = start + final_time * values[i];
+    const UpperIntervalType duration(0u, h), final_duration(h);
+    UpperBoxType reach(initial.dimension()), evolve(initial.dimension());
+    for (SizeType i = 0u; i != initial.dimension(); ++i) {
+        const UpperIntervalType x(initial[i]);
+        reach[i] = x + duration*values[i];
+        evolve[i] = x + final_duration*values[i];
     }
-    // The supplied bounding box is defined by its exact floating-point
-    // endpoints. Comparison between two outer-enclosure boxes alone may
-    // be indeterminate even for strictly separated bounds.
-    if (not definitely(inside(reach, cast_exact_box(state_bound)))) {
+    if (!definitely(inside(reach, cast_exact_box(bound)))) {
         std::ostringstream message;
-        message << "Cannot certify multifunction tube: reach=" << reach << " bound=" << state_bound
-                << " field_values=" << values << " step=" << time_step;
+        message << "Cannot certify multifunction tube: reach=" << reach
+                << " bound=" << bound << " field_values=" << values << " step=" << h;
         throw FlowBoundsException(message.str());
     }
-    return ValidatedMultiflowStep{time_step, reach, evolve};
+    return ValidatedMultiflowStep{h, reach, evolve};
 }
 
-ValidatedMultiflowStep FirstOrderMultifunctionIntegrator::flow_step(
-    const ValidatedTimedBoxMultifunctionInterface& field,
-    const ExactBoxType& initial,
-    const StepSizeType& initial_time,
-    const StepSizeType& time_step,
-    const ExactBoxType& parameters,
-    const UpperBoxType& state_bound) const {
-    if (not(time_step > StepSizeType(0u))) {
-        throw std::invalid_argument("Timed multifunction integration requires a positive time step");
+UpperBoxType first_order_velocities(const ValidatedBoxMultifunctionInterface& field,
+    const ExactBoxType& initial, const StepSizeType& h, const UpperBoxType& bound) {
+    if (!(h > StepSizeType(0u)) || field.argument_size() != field.result_size() ||
+        initial.dimension() != field.argument_size() || bound.dimension() != initial.dimension()) {
+        throw std::invalid_argument("Invalid first-order inclusion dimensions or duration");
     }
-    if (field.argument_size() != field.result_size() ||
-        initial.dimension() != field.argument_size() ||
-        state_bound.dimension() != field.argument_size() ||
+    if (!definitely(subset(bound, field.domain()))) {
+        throw std::invalid_argument("Multifunction integration bound must lie inside the field domain");
+    }
+    return field.evaluate(bound);
+}
+
+UpperBoxType first_order_velocities(const ValidatedTimedBoxMultifunctionInterface& field,
+    const ExactBoxType& initial, const StepSizeType& start, const StepSizeType& h,
+    const ExactBoxType& parameters, const UpperBoxType& bound) {
+    if (!(h > StepSizeType(0u)) || field.argument_size() != field.result_size() ||
+        initial.dimension() != field.argument_size() || bound.dimension() != initial.dimension() ||
         parameters.dimension() != field.parameter_domain().dimension()) {
-        throw std::invalid_argument("Timed multifunction integration has incompatible state or parameter dimensions");
+        throw std::invalid_argument("Invalid timed first-order inclusion dimensions or duration");
     }
-    const IntervalDomainType times(initial_time, initial_time + time_step);
-    if (not definitely(subset(state_bound, field.domain())) ||
-        not definitely(subset(times, field.time_domain())) ||
-        not definitely(subset(parameters, field.parameter_domain()))) {
+    const IntervalDomainType times(start, start+h);
+    if (!definitely(subset(bound, field.domain())) ||
+        !definitely(subset(times, field.time_domain())) ||
+        !definitely(subset(parameters, field.parameter_domain()))) {
         throw std::invalid_argument("Timed multifunction step is outside its numerical field domain");
     }
+    return field.evaluate(bound, UpperIntervalType(start, start+h), UpperBoxType(parameters));
+}
 
-    const UpperBoxType values = field.evaluate(
-        state_bound, UpperIntervalType(initial_time, initial_time + time_step),
-        UpperBoxType(parameters));
-    if (values.dimension() != field.result_size()) {
-        throw std::invalid_argument("Invalid timed multifunction box extension result dimension");
+// Parameterize the integral enclosure itself, never a reconstructed
+// endpoint box. At every positive elapsed time the mean velocity of
+// each actual solution belongs to V by convexity. Different sections
+// can require different v; this is not a trajectory derivative model.
+ValidatedIntegrationStep first_order_inclusion_maps(
+    const ValidatedFunctionPatchFactory& factory,
+    const ValidatedVectorMultivariateFunctionPatch& initial,
+    const UpperBoxType& values, const ValidatedIntegrationRequest& request) {
+    const SizeType n = initial.result_size(), m = initial.argument_size();
+    const auto velocity = cast_exact_box(values);
+    SizeType count = 0u;
+    for (SizeType i = 0u; i != n; ++i) {
+        if (!(velocity[i].lower_bound() == velocity[i].upper_bound())) {
+            ++count;
+        }
     }
+    ExactBoxType axes(count);
+    SizeType next = 0u;
+    for (SizeType i = 0u; i != n; ++i) {
+        if (!(velocity[i].lower_bound() == velocity[i].upper_bound())) {
+            axes[next++] = velocity[i];
+        }
+    }
+    const IntervalDomainType times(0u, request.time_step());
+    const auto reach_suffix = product(ExactBoxType(1u, times), axes);
+    auto reach = embed(initial, reach_suffix);
+    auto endpoint = count ? embed(initial, axes) : initial;
+    const auto reach_domain = reach.domain(), endpoint_domain = endpoint.domain();
+    const auto elapsed = factory.create_coordinate(reach_domain, m);
+    const FloatDPBounds duration(request.time_step(), dp);
+    next = 0u;
+    for (SizeType i = 0u; i != n; ++i) {
+        if (velocity[i].lower_bound() == velocity[i].upper_bound()) {
+            const FloatDPBounds v(velocity[i].lower_bound());
+            // Keep structurally stationary rows exactly.
+            if (!(velocity[i].lower_bound() == FloatDP(0u, dp))) {
+                reach[i] = reach.get(i) + elapsed*v;
+                endpoint[i] = endpoint.get(i) + duration*v;
+            }
+        } else {
+            const auto v_reach = factory.create_coordinate(reach_domain, m+1u+next);
+            const auto v_end = factory.create_coordinate(endpoint_domain, m+next);
+            reach[i] = reach.get(i) + elapsed*v_reach;
+            endpoint[i] = endpoint.get(i) + duration*v_end;
+            ++next;
+        }
+    }
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    reaches.append(reach);
+    return ValidatedIntegrationStep(request.time_step(), UpperBoxType(reach.range()),
+        UpperBoxType(endpoint.range()), {}, std::move(reaches), endpoint,
+        request.initial_time(), m, request.has_explicit_time(), request.constant_parameter_domain(),
+        request.initial_time());
+}
 
-    const UpperIntervalType duration(0u, time_step);
-    const UpperIntervalType final_duration(time_step);
-    UpperBoxType reach(initial.dimension());
-    UpperBoxType evolve(initial.dimension());
-    for (SizeType i = 0u; i != initial.dimension(); ++i) {
-        const UpperIntervalType start(initial[i]);
-        reach[i] = start + duration * values[i];
-        evolve[i] = start + final_duration * values[i];
+} // namespace
+
+ValidatedMultiflowStep TaylorMultifunctionIntegrator::flow_step(
+    const ValidatedBoxMultifunctionInterface& field,
+    const ExactBoxType& initial, const StepSizeType& time_step,
+    const UpperBoxType& state_bound) const {
+    return certify_first_order_inclusion(initial, time_step, state_bound,
+        first_order_velocities(field, initial, time_step, state_bound));
+}
+
+ValidatedMultiflowStep TaylorMultifunctionIntegrator::flow_step(
+    const ValidatedTimedBoxMultifunctionInterface& field,
+    const ExactBoxType& initial, const StepSizeType& initial_time,
+    const StepSizeType& time_step, const ExactBoxType& parameters,
+    const UpperBoxType& state_bound) const {
+    return certify_first_order_inclusion(initial, time_step, state_bound,
+        first_order_velocities(field, initial, initial_time, time_step, parameters, state_bound));
+}
+
+ValidatedIntegrationStep TaylorMultifunctionIntegrator::step(
+    const ValidatedIntegrationRequest& request) const {
+    if (request.step_size_is_maximum() || !request.has_bounding_box()) {
+        throw std::invalid_argument("Taylor inclusion requires a prescribed step and state bound");
     }
-    if (not definitely(inside(reach, cast_exact_box(state_bound)))) {
-        std::ostringstream message;
-        message << "Cannot certify timed multifunction tube: reach=" << reach
-                << " bound=" << state_bound << " field_values=" << values
-                << " time=[" << initial_time << "," << initial_time + time_step << "]";
-        throw FlowBoundsException(message.str());
+    const auto& factory = function_factory();
+    const auto parameters = request.constant_parameter_domain();
+    const auto initial = request.has_initial_mapping() ? request.initial_mapping()
+        : factory.create_projection(product(request.initial(), parameters),
+                                    range(0u, request.initial().dimension()));
+    // The carried map's range, not its original domain, is the current state.
+    const auto current = cast_exact_box(UpperBoxType(initial.range()));
+    const auto& bound = request.bounding_box();
+    UpperBoxType velocities(current.dimension());
+    if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
+        velocities = first_order_velocities(*timed, current, request.initial_time(),
+            request.time_step(), parameters, bound);
+    } else if (const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>()) {
+        if (parameters.dimension() != 0u || request.has_explicit_time()) {
+            throw std::invalid_argument("Autonomous inclusion cannot consume timed conditioning");
+        }
+        velocities = first_order_velocities(*field, current, request.time_step(), bound);
+    } else {
+        throw std::invalid_argument("Taylor integration requires a validated multifunction");
     }
-    return ValidatedMultiflowStep{time_step, reach, evolve};
+    static_cast<void>(certify_first_order_inclusion(current, request.time_step(), bound, velocities));
+    return first_order_inclusion_maps(factory, initial, velocities, request);
 }
 
 } // namespace Ariadne

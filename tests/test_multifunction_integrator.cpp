@@ -105,7 +105,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         Scalar uncertain = Scalar::constant(domain, Ivl(-1, 1, dp), sweeper);
         VectorModel model({uncertain});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
-        FirstOrderMultifunctionIntegrator integrator;
+        TaylorMultifunctionIntegrator integrator;
         const MultifunctionIntegratorInterface& polymorphic = integrator;
 
         ExactBoxType initial({
@@ -140,7 +140,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         Scalar uncertain = Scalar::constant(domain, Ivl(-1, 1, dp), sweeper);
         VectorModel model({uncertain, x});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
-        FirstOrderMultifunctionIntegrator integrator;
+        TaylorMultifunctionIntegrator integrator;
         ExactBoxType initial({
             {0, 0},
             {0, 0}
@@ -167,7 +167,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         Scalar uncertain = Scalar::constant(domain, Ivl(-1, 1, dp), sweeper);
         VectorModel model({uncertain});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
-        FirstOrderMultifunctionIntegrator integrator;
+        TaylorMultifunctionIntegrator integrator;
         ExactBoxType initial({
             {0, 0}
         });
@@ -199,7 +199,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         Scalar uncertain = Scalar::constant(domain, Ivl(-1, 1, dp), sweeper);
         VectorModel model({uncertain});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
-        FirstOrderMultifunctionIntegrator integrator;
+        TaylorMultifunctionIntegrator integrator;
         ExactBoxType initial({
             {0, 0}
         });
@@ -253,7 +253,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         Scalar x = Scalar::coordinate(domain, 0u, sweeper);
         VectorModel model({x, x});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
-        FirstOrderMultifunctionIntegrator integrator;
+        TaylorMultifunctionIntegrator integrator;
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, integrator.flow_step(field, ExactBoxType({
                                                                                              {0, 0}
         }),

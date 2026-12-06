@@ -119,7 +119,7 @@ Void export_validated_steps(pybind11::module& module) {
 
     py::class_<MultifunctionIntegratorInterface>(module, "MultifunctionIntegratorInterface");
     py::class_<TimedMultifunctionIntegratorInterface>(module, "TimedMultifunctionIntegratorInterface");
-    py::class_<FirstOrderMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "FirstOrderMultifunctionIntegrator")
+    py::class_<TaylorMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "TaylorMultifunctionIntegrator")
         .def(py::init<>());
     py::class_<SelectedParametricMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface>(module, "SelectedParametricMultifunctionIntegrator")
         .def(py::init<const SingleFlowIntegratorBase&, const InputApproximation&, const InputApproximation&>(),

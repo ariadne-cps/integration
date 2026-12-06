@@ -285,17 +285,20 @@ class TimedMultifunctionIntegratorInterface {
  *
  *  Given B with X0 + [0,h] F(B) strictly inside B, continuity/continuation
  *  ensures every solution starting in X0 stays in B through time h.
- *  The method returns X0 + [0,h] F(B) for reach and X0 + h F(B) for evolve.
- *  The selection of uncertain coefficients is allowed to vary with time.
+ *  The native step returns Taylor maps x(s)+elapsed*v and x(s)+h*v,
+ *  with v in the certified box of mean velocities. This is a first-order
+ *  temporal enclosure, not a frozen input trajectory. Retain the original
+ *  parameterisation and append fresh velocity coordinates as needed.
+ *  The explicitly selected legacy flow_step returns their box projection.
  *  No enclosure is returned when the strict continuation test fails.
  */
-class FirstOrderMultifunctionIntegrator : public IntegratorBase,
+class TaylorMultifunctionIntegrator : public IntegratorBase,
                                           public MultifunctionIntegratorInterface,
                                           public TimedMultifunctionIntegratorInterface {
   public:
-    //! \brief Common validated box-only integration.
+    //! \brief Common validated Taylor reach and independent endpoint maps.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
-    FirstOrderMultifunctionIntegrator* clone() const override;
+    TaylorMultifunctionIntegrator* clone() const override;
     OutputStream& _write(OutputStream& os) const override;
 
     virtual ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,

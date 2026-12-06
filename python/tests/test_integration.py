@@ -46,7 +46,7 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertTrue(result.has_evolve_model())
             self.assertTrue(result.has_reach_models())
             self.assert_encloses(result.evolve(), 0.03125, 0.15625)
-        self.assertIsInstance(FirstOrderMultifunctionIntegrator(), IntegratorInterface)
+        self.assertIsInstance(TaylorMultifunctionIntegrator(), IntegratorInterface)
         self.assertIsInstance(SelectedParametricMultifunctionIntegrator(
             TaylorSeriesIntegrator(1e-6, 8),
             InputApproximation(ZeroApproximation()),
@@ -136,10 +136,10 @@ class TestValidatedSteps(unittest.TestCase):
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         parameters = exact_box([(0.125, 0.25)])
         h = Dyadic("0.03125")
-        box_solver = FirstOrderMultifunctionIntegrator()
+        taylor_solver = TaylorMultifunctionIntegrator()
         structured_solver = SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()))
-        for solver in (box_solver, structured_solver):
+        for solver in (taylor_solver, structured_solver):
             first = solver.step(ValidatedIntegrationRequest(
                 field, initial, Dyadic("0.5"), h, parameters, bound))
             second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
@@ -149,7 +149,9 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertEqual(second.constant_parameter_domain(), parameters)
             # Exact integral of t+p+u(t) for t in [1/2,9/16].
             self.assert_encloses(second.evolve(), 0.033203125, 0.056640625)
-        self.assertTrue(second.has_evolve_model())
+            self.assertTrue(second.has_evolve_model())
+            self.assertTrue(second.has_reach_models())
+            self.assertGreater(second.evolve_model().argument_size(), first.evolve_model().argument_size())
 
     def test_unsupported_capability_and_failed_certification_raise(self):
         u = EffectiveScalarMultivariateFunction.coordinate(2, 1)
@@ -166,5 +168,5 @@ class TestValidatedSteps(unittest.TestCase):
             SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(AffineApproximation()), InputApproximation(ConstantApproximation()))
         with self.assertRaises(RuntimeError):
-            FirstOrderMultifunctionIntegrator().step(
+            TaylorMultifunctionIntegrator().step(
                 ValidatedIntegrationRequest(field, initial, Dyadic("0.03125"), FloatDPUpperBox(initial)))

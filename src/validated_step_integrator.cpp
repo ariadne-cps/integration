@@ -1216,12 +1216,12 @@ OutputStream& MultiflowStepIntegratorAdapter::_write(OutputStream& os) const {
     return os;
 }
 
-FirstOrderMultifunctionIntegrator* FirstOrderMultifunctionIntegrator::clone() const {
-    return new FirstOrderMultifunctionIntegrator(*this);
+TaylorMultifunctionIntegrator* TaylorMultifunctionIntegrator::clone() const {
+    return new TaylorMultifunctionIntegrator(*this);
 }
 
-OutputStream& FirstOrderMultifunctionIntegrator::_write(OutputStream& os) const {
-    os << "FirstOrderMultifunctionIntegrator";
+OutputStream& TaylorMultifunctionIntegrator::_write(OutputStream& os) const {
+    os << "TaylorMultifunctionIntegrator";
     return os;
 }
 
@@ -1339,10 +1339,6 @@ ValidatedIntegrationStep box_inclusion_step(const MultifunctionIntegratorInterfa
 }
 
 } // namespace
-
-ValidatedIntegrationStep FirstOrderMultifunctionIntegrator::step(const ValidatedIntegrationRequest& request) const {
-    return box_inclusion_step(*this, request);
-}
 
 ValidatedIntegrationStep MultiflowStepIntegratorAdapter::step(const ValidatedIntegrationRequest& request) const {
     return box_inclusion_step(_integrator, request);

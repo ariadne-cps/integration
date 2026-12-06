@@ -104,3 +104,13 @@ common integrator virtual operation and all native overrides with its
 OutputStream& return contract. Preserve the existing configuration text.
 Test chained output through the interface, both bases and the concrete
 Taylor solver. No numerical changes.
+
+## 2026-12-06 — Native Taylor inclusion results
+
+Rename FirstOrderMultifunctionIntegrator to TaylorMultifunctionIntegrator.
+Its common step now provides native Taylor reach and independent endpoint
+maps. The first-order numerical certificate is unchanged; the structured
+result retains the incoming map and adds mean-velocity enclosure axes.
+The explicit MultiflowStepIntegratorAdapter remains a lossy compatibility
+projection, not the native solver's continuation path. Do not add a
+separate box-only affine continuation for this solver.

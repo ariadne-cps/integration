@@ -1802,3 +1802,28 @@ parameter prefix separately: external maps need not have that prefix.
 Keep the common implementation and every regression unchanged; no
 numerical algorithm or dependency changes. No assistant build/test;
 CI must confirm the fix and the new correlated inclusion test.
+
+#### Native Taylor multifunction integration
+
+The user clarified that native inclusion integrators must provide Taylor
+maps like equation integrators and requested TaylorMultifunctionIntegrator
+as the name of the former FirstOrderMultifunctionIntegrator. Do not add a
+box-only affine continuation to accommodate an inconsistent native result.
+Share the existing first-order strict tube proof X+[0,h]V inside B with
+V the validated velocity enclosure on B and the entire time/parameter
+domains. Construct x(s)+elapsed*v and x(s)+h*v from this numerical proof,
+not from the projected endpoint box. Every actual trajectory's mean
+velocity at each positive time lies in V by convexity. Fresh coordinates
+are enclosure variables, not frozen inputs or differentiable trajectory
+certificates. Append only non-singleton velocity coordinates, and reach
+time, retaining old axes and exact stationary rows. A box extension may
+lose velocity dependence on state, clock and p, but not dependence of
+the carried initial map. Reach uses elapsed time with the appropriate
+absolute-time offset. Retain the explicit legacy flow_step and box adapter
+as compatibility projections only. Rename all integration C++ and Python
+callers; downstream users will need migration when the branch is merged.
+Tests cover native and preconditioned continuation, timed/autonomous
+fields, both orientations, old axes, conditional extremes, stationarity
+and switching selections. No assistant build or dependency changes.
+This replaces the pending box-only preconditioning task; validate before
+migrating Graded optimizations.
