@@ -8,7 +8,11 @@
  *  @brief Validated box multifunction adapter and first-order integration methods.
  */
 
+#include <vector>
+
 #include "integration/multifunction_integrator.hpp"
+#include "integration/preconditioning.hpp"
+#include "numeric/rational.hpp"
 
 namespace Ariadne {
 
@@ -64,6 +68,207 @@ InclusionIntegratorFieldData ValidatedIntervalTaylorBoxMultifunctionDP::inclusio
         EffectiveVectorMultivariateFunction(
             EffectiveVectorMultivariateFormulaFunction(arguments, expressions)),
         inputs};
+}
+
+namespace {
+
+// Forward interval image of a local box. This is intentionally a box
+// extension, not a claim that the inverse image of a box is a box.
+UpperBoxType physical_state_box(const UpperBoxType& local,
+                               const Vector<FloatDP>& centre,
+                               const Matrix<FloatDP>& linear_map) {
+    const SizeType n = centre.size();
+    UpperBoxType physical(n);
+    for (SizeType i = 0u; i != n; ++i) {
+        FloatDPBounds value(centre[i]);
+        for (SizeType j = 0u; j != n; ++j) {
+            value += FloatDPBounds(linear_map[i][j]) * cast_singleton(local[j]);
+        }
+        physical[i] = UpperIntervalType(value.lower(), value.upper());
+    }
+    return physical;
+}
+
+// Exact rational inverse of the finite floating-point affine map.
+// Do not use the transpose of a rounded QR matrix, or turn the
+// validated inverse's interval entries into nominal coefficients.
+using RationalRows = std::vector<std::vector<Rational>>;
+RationalRows exact_affine_inverse(const Matrix<FloatDP>& linear_map) {
+    const SizeType n = linear_map.row_size();
+    RationalRows rows(n, std::vector<Rational>(2u*n, Rational(0u)));
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            if (!is_finite(linear_map[i][j])) {
+                throw std::invalid_argument("Nonfinite inclusion preconditioner");
+            }
+            rows[i][j] = Rational(linear_map[i][j]);
+        }
+        rows[i][n+i] = Rational(1u);
+    }
+    for (SizeType j = 0u; j != n; ++j) {
+        SizeType pivot = j;
+        while (pivot != n && is_zero(rows[pivot][j])) {
+            ++pivot;
+        }
+        if (pivot == n) {
+            throw std::invalid_argument("Singular inclusion preconditioner");
+        }
+        std::swap(rows[j], rows[pivot]);
+        const Rational divisor = rows[j][j];
+        for (SizeType k = 0u; k != 2u*n; ++k) {
+            rows[j][k] /= divisor;
+        }
+        for (SizeType i = 0u; i != n; ++i) {
+            if (i == j) {
+                continue;
+            }
+            const Rational factor = rows[i][j];
+            if (is_zero(factor)) {
+                continue;
+            }
+            for (SizeType k = 0u; k != 2u*n; ++k) {
+                rows[i][k] -= factor * rows[j][k];
+            }
+        }
+    }
+    RationalRows inverse_rows(n, std::vector<Rational>(n, Rational(0u)));
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            inverse_rows[i][j] = rows[i][n+j];
+        }
+    }
+    return inverse_rows;
+}
+
+void check_affine_multifunction(SizeType arguments, SizeType results,
+                                const BoxDomainType& physical_domain,
+                                const Vector<FloatDP>& centre,
+                                const Matrix<FloatDP>& linear_map,
+                                const BoxDomainType& local_domain) {
+    const SizeType n = centre.size();
+    if (n == 0u || arguments != n || results != n ||
+        local_domain.dimension() != n || physical_domain.dimension() != n ||
+        linear_map.row_size() != n || linear_map.column_size() != n ||
+        local_domain.is_empty() || !local_domain.is_bounded()) {
+        throw std::invalid_argument("Incompatible affine inclusion geometry");
+    }
+    for (SizeType i = 0u; i != n; ++i) {
+        if (!is_finite(centre[i])) {
+            throw std::invalid_argument("Nonfinite inclusion centre");
+        }
+    }
+    // Prove nonsingularity independently of any numerical solver.
+    static_cast<void>(exact_affine_inverse(linear_map));
+    if (!definitely(subset(physical_state_box(UpperBoxType(local_domain), centre, linear_map),
+                           physical_domain))) {
+        throw std::invalid_argument("Local inclusion domain exceeds physical field domain");
+    }
+}
+
+InclusionIntegratorFieldData transform_inclusion_data(
+    const InclusionIntegratorFieldData& data,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+    SizeType fixed_arguments) {
+    const SizeType n = centre.size(), arity = data.field.argument_size();
+    if (data.field.result_size() != n ||
+        arity != n + fixed_arguments + data.inputs.dimension()) {
+        throw std::invalid_argument("Incompatible structured inclusion field data");
+    }
+    const auto inverse_rows = exact_affine_inverse(linear_map);
+    Vector<EffectiveFormula> arguments(arity, [&](SizeType i) {
+        return EffectiveFormula::coordinate(i);
+    });
+    for (SizeType i = 0u; i != n; ++i) {
+        arguments[i] = EffectiveFormula::constant(EffectiveNumber(Rational(centre[i])));
+        for (SizeType j = 0u; j != n; ++j) {
+            if (linear_map[i][j].get_d() != 0.0) {
+                arguments[i] = arguments[i] +
+                    EffectiveFormula::constant(EffectiveNumber(Rational(linear_map[i][j]))) *
+                    EffectiveFormula::coordinate(j);
+            }
+        }
+    }
+    const Vector<EffectiveFormula> physical = data.field(arguments);
+    Vector<EffectiveFormula> local(n, EffectiveFormula::zero());
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            if (!is_zero(inverse_rows[i][j])) {
+                local[i] = local[i] +
+                    EffectiveFormula::constant(EffectiveNumber(inverse_rows[i][j])) * physical[j];
+            }
+        }
+    }
+    return InclusionIntegratorFieldData{
+        EffectiveVectorMultivariateFunction(EffectiveVectorMultivariateFormulaFunction(arity, local)),
+        data.inputs};
+}
+
+} // namespace
+
+PreconditionedBoxMultifunction::PreconditionedBoxMultifunction(
+    const ValidatedBoxMultifunctionInterface& field,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+    const BoxDomainType& local_domain)
+    : _field(field), _centre(centre), _linear_map(linear_map), _local_domain(local_domain) {
+    check_affine_multifunction(field.argument_size(), field.result_size(),
+        field.domain(), centre, linear_map, local_domain);
+}
+
+SizeType PreconditionedBoxMultifunction::argument_size() const { return _centre.size(); }
+SizeType PreconditionedBoxMultifunction::result_size() const { return _centre.size(); }
+BoxDomainType PreconditionedBoxMultifunction::domain() const { return _local_domain; }
+
+UpperBoxType PreconditionedBoxMultifunction::evaluate(const UpperBoxType& box) const {
+    if (box.dimension() != argument_size() || !definitely(subset(box, _local_domain))) {
+        throw std::invalid_argument("Local multifunction evaluation outside its domain");
+    }
+    const auto values = _field.evaluate(physical_state_box(box, _centre, _linear_map));
+    return precondition_state_box(values, Vector<FloatDP>(_centre.size(), FloatDP(0u, dp)),
+                                  _linear_map);
+}
+
+InclusionIntegratorFieldData PreconditionedBoxMultifunction::inclusion_integrator_field() const {
+    const auto* provider = dynamic_cast<const InclusionIntegratorFieldProvider*>(&_field);
+    if (!provider) {
+        throw std::invalid_argument("Original multifunction lacks structured inclusion field data");
+    }
+    return transform_inclusion_data(provider->inclusion_integrator_field(), _centre, _linear_map, 0u);
+}
+
+PreconditionedTimedBoxMultifunction::PreconditionedTimedBoxMultifunction(
+    const ValidatedTimedBoxMultifunctionInterface& field,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+    const BoxDomainType& local_domain)
+    : _field(field), _centre(centre), _linear_map(linear_map), _local_domain(local_domain) {
+    check_affine_multifunction(field.argument_size(), field.result_size(),
+        field.domain(), centre, linear_map, local_domain);
+}
+
+SizeType PreconditionedTimedBoxMultifunction::argument_size() const { return _centre.size(); }
+SizeType PreconditionedTimedBoxMultifunction::result_size() const { return _centre.size(); }
+BoxDomainType PreconditionedTimedBoxMultifunction::domain() const { return _local_domain; }
+IntervalDomainType PreconditionedTimedBoxMultifunction::time_domain() const { return _field.time_domain(); }
+BoxDomainType PreconditionedTimedBoxMultifunction::parameter_domain() const { return _field.parameter_domain(); }
+
+UpperBoxType PreconditionedTimedBoxMultifunction::evaluate(
+    const UpperBoxType& states, const UpperIntervalType& time, const UpperBoxType& parameters) const {
+    if (states.dimension() != argument_size() || !definitely(subset(states, _local_domain)) ||
+        parameters.dimension() != parameter_domain().dimension() ||
+        !definitely(subset(time, time_domain())) || !definitely(subset(parameters, parameter_domain()))) {
+        throw std::invalid_argument("Local timed multifunction evaluation outside its domain");
+    }
+    const auto values = _field.evaluate(physical_state_box(states, _centre, _linear_map), time, parameters);
+    return precondition_state_box(values, Vector<FloatDP>(_centre.size(), FloatDP(0u, dp)),
+                                  _linear_map);
+}
+
+InclusionIntegratorFieldData PreconditionedTimedBoxMultifunction::timed_inclusion_integrator_field() const {
+    const auto* provider = dynamic_cast<const TimedInclusionIntegratorFieldProvider*>(&_field);
+    if (!provider) {
+        throw std::invalid_argument("Original timed multifunction lacks structured inclusion field data");
+    }
+    return transform_inclusion_data(provider->timed_inclusion_integrator_field(),
+        _centre, _linear_map, 1u+parameter_domain().dimension());
 }
 
 ValidatedTimedInputFieldBoxAdapterDP::ValidatedTimedInputFieldBoxAdapterDP(const EffectiveVectorMultivariateFunction& field,

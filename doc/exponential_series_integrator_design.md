@@ -1676,3 +1676,28 @@ Function, Evolution or dependency pins. No assistant build/test.
 The 8808ecb macOS compilation failed because FunctionPatchCreator::create
 is non-const. Use a mutable local creator in conditioned_flow_arguments,
 matching ordinary_flow_arguments. No change to numerical semantics or tests.
+
+#### Affine numerical adapters for inclusions
+
+0fcb650 passed Ubuntu, macOS, Coverage and Sanitizers; Windows
+was still running at inspection. Begin inclusion generalization
+with autonomous and timed affine field adapters, independent of
+integration algorithm. Transform only states and velocities, not
+time, fixed parameters or freely varying input coordinates. The
+box extension uses validated forward and inverse affine images.
+A supplied local box must map entirely inside the physical field
+domain, not merely be the bounding box of its inverse image.
+For structured input providers, compute the exact rational inverse
+of the finite binary coefficients by pivoted Gauss-Jordan elimination;
+never treat rounded QR as exactly orthogonal or freeze interval
+inverse entries into an effective field. Construct an exact
+formula field, keeping input domains unchanged. Unsupported
+provider access explicitly rejects. Tests use a nonorthogonal map
+with inverse entries involving thirds, timed and autonomous
+fields, domain rejection and singular map rejection. This is
+only the field-transformation layer; no generic inclusion flow
+continuation or box-to-structured conversion is claimed yet.
+Structured inclusion steps can introduce different numbers of new
+input coordinates in reach and endpoint, so the equation-only
+composition helper cannot be reused without adapting its domain
+contract. No Function or dependency change; no assistant build.

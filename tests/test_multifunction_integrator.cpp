@@ -30,6 +30,7 @@
 
 #include "function/taylor_multifunction.hpp"
 #include "integration/multifunction_integrator.hpp"
+#include "integration/selected_inclusion_integrator.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -45,6 +46,56 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
 
   public:
     using ContextFixture::ContextFixture;
+
+    //! \brief Exact affine transformation with a non-dyadic inverse.
+    Void test_preconditioned_multifunction_fields() {
+        using X = FloatDPBounds;
+        const Vector<FloatDP> centre({FloatDP(1u, dp), FloatDP(2u, dp)});
+        const Matrix<FloatDP> map({{FloatDP(2u, dp), FloatDP(1u, dp)},
+                                   {FloatDP(1u, dp), FloatDP(2u, dp)}});
+        const BoxDomainType physical{{-10, 10}, {-10, 10}};
+        const BoxDomainType local{{-1, 1}, {-1, 1}};
+        const BoxDomainType inputs{{-1, 1}};
+        const auto c = EffectiveScalarMultivariateFunction::coordinates(3u);
+        // At y=(1,-1), x=(2,1); u=1 gives f=(3,0).
+        const EffectiveVectorMultivariateFunction f({c[0u]+c[2u], c[1u]-c[2u]});
+        const ValidatedInputFieldBoxAdapterDP field(f, inputs, physical);
+        const PreconditionedBoxMultifunction transformed(field, centre, map, local);
+        const auto data = transformed.inclusion_integrator_field();
+        ARIADNE_TESTING_EXPECT_EQUAL(data.inputs, inputs);
+        const auto v = data.field(Vector<X>({X(1, dp), X(-1, dp), X(1, dp)}));
+        ARIADNE_TESTING_PROVE(refines(X(2, dp), v[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(-1, dp), v[1u]));
+        const UpperBoxType point{{1, 1}, {-1, -1}};
+        const auto box = transformed.evaluate(point);
+        ARIADNE_TESTING_PROVE(refines(X(2, dp), cast_singleton(box[0u])));
+        ARIADNE_TESTING_PROVE(refines(X(-1, dp), cast_singleton(box[1u])));
+
+        const auto q = EffectiveScalarMultivariateFunction::coordinates(5u);
+        // f=(x0+t+p+u,x1-u), at x=(2,1),t=2,p=1,u=1:
+        // f=(6,0), A^{-1}f=(4,-2).
+        const EffectiveVectorMultivariateFunction timed_f({q[0u]+q[2u]+q[3u]+q[4u], q[1u]-q[4u]});
+        const IntervalDomainType times(0, 4);
+        const BoxDomainType parameters{{0, 2}};
+        const ValidatedTimedInputFieldBoxAdapterDP timed(timed_f, physical, times, parameters, inputs);
+        const PreconditionedTimedBoxMultifunction timed_local(timed, centre, map, local);
+        ARIADNE_TESTING_EXPECT_EQUAL(timed_local.time_domain(), times);
+        ARIADNE_TESTING_EXPECT_EQUAL(timed_local.parameter_domain(), parameters);
+        const auto timed_data = timed_local.timed_inclusion_integrator_field();
+        ARIADNE_TESTING_EXPECT_EQUAL(timed_data.inputs, inputs);
+        const auto tv = timed_data.field(Vector<X>({X(1, dp), X(-1, dp), X(2, dp), X(1, dp), X(1, dp)}));
+        ARIADNE_TESTING_PROVE(refines(X(4, dp), tv[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(-2, dp), tv[1u]));
+        const auto tb = timed_local.evaluate(point, UpperIntervalType(2, 2), UpperBoxType{{1, 1}});
+        ARIADNE_TESTING_PROVE(refines(X(4, dp), cast_singleton(tb[0u])));
+        ARIADNE_TESTING_PROVE(refines(X(-2, dp), cast_singleton(tb[1u])));
+        const BoxDomainType too_wide{{-10, 10}, {-10, 10}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            PreconditionedBoxMultifunction(field, centre, map, too_wide));
+        const Matrix<FloatDP> singular(2u, 2u, FloatDP(1u, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            PreconditionedBoxMultifunction(field, centre, singular, local));
+    }
 
     Void test_constant_inclusion() {
         BoxDomainType domain({
@@ -214,6 +265,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_multifunction_integrator");
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_preconditioned_multifunction_fields);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_constant_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_time_varying_selection);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_uncertified_bound);

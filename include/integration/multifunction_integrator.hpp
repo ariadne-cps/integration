@@ -33,6 +33,7 @@
 #include <stdexcept>
 
 #include "algebra/vector.hpp"
+#include "algebra/matrix.hpp"
 #include "function/function.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_multifunction.hpp"
@@ -170,6 +171,61 @@ class ValidatedTimedBoxMultifunctionInterface {
     virtual UpperBoxType evaluate(const UpperBoxType& states,
                                   const UpperIntervalType& time,
                                   const UpperBoxType& parameters) const = 0;
+};
+
+//! \brief Affine local-coordinate box extension of an autonomous inclusion.
+//! \details y'=A^{-1}F(c+A*y). The supplied local domain must map
+//! entirely inside the original physical field domain. The field is
+//! borrowed and must outlive the adapter. Structured field data, when
+//! available, is transformed with exact rational coefficients; input
+//! coordinates and domains are unchanged. If unavailable, the provider
+//! accessor throws rather than inventing a structured representation.
+class PreconditionedBoxMultifunction : public ValidatedBoxMultifunctionInterface,
+                                       public InclusionIntegratorFieldProvider {
+    const ValidatedBoxMultifunctionInterface& _field;
+    Vector<FloatDP> _centre;
+    Matrix<FloatDP> _linear_map;
+    BoxDomainType _local_domain;
+
+  public:
+    PreconditionedBoxMultifunction(const ValidatedBoxMultifunctionInterface& field,
+        const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+        const BoxDomainType& local_domain);
+    PreconditionedBoxMultifunction(const ValidatedBoxMultifunctionInterface&&,
+        const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
+    SizeType argument_size() const override;
+    SizeType result_size() const override;
+    BoxDomainType domain() const override;
+    UpperBoxType evaluate(const UpperBoxType& box) const override;
+    InclusionIntegratorFieldData inclusion_integrator_field() const override;
+};
+
+//! \brief Affine local-coordinate box extension of a timed inclusion.
+//! \details Only state coordinates are transformed. Absolute time,
+//! trajectory-constant parameters and freely varying inputs retain
+//! their original roles. The same lifetime and capability contract as
+//! PreconditionedBoxMultifunction applies.
+class PreconditionedTimedBoxMultifunction : public ValidatedTimedBoxMultifunctionInterface,
+                                            public TimedInclusionIntegratorFieldProvider {
+    const ValidatedTimedBoxMultifunctionInterface& _field;
+    Vector<FloatDP> _centre;
+    Matrix<FloatDP> _linear_map;
+    BoxDomainType _local_domain;
+
+  public:
+    PreconditionedTimedBoxMultifunction(const ValidatedTimedBoxMultifunctionInterface& field,
+        const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+        const BoxDomainType& local_domain);
+    PreconditionedTimedBoxMultifunction(const ValidatedTimedBoxMultifunctionInterface&&,
+        const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
+    SizeType argument_size() const override;
+    SizeType result_size() const override;
+    BoxDomainType domain() const override;
+    IntervalDomainType time_domain() const override;
+    BoxDomainType parameter_domain() const override;
+    UpperBoxType evaluate(const UpperBoxType& states, const UpperIntervalType& time,
+                          const UpperBoxType& parameters) const override;
+    InclusionIntegratorFieldData timed_inclusion_integrator_field() const override;
 };
 
 /** @brief Validated numerical adapter for f(x,t,p,u), with time-varying u.
