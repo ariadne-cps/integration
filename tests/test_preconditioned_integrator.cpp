@@ -152,6 +152,80 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief The same carried QR pipeline uses two independent ODE solvers.
+    Void test_generic_preconditioned_flow() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
+        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const StepSizeType h(0.03125_x);
+        const StepSizeType origin(1u);
+        GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8);
+        TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
+        using X = FloatDPBounds;
+        const Vector<X> point({X(1, dp), X(-1, dp)});
+        for (const IntegratorInterface* backend: {
+            static_cast<const IntegratorInterface*>(&graded),
+            static_cast<const IntegratorInterface*>(&picard)}) {
+            const auto& factory = backend->function_factory();
+            const auto id = factory.create_identity(domain);
+            auto mapping = factory.create_zeros(2u, domain);
+            mapping[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
+            mapping[1u] = X(1, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
+            const auto initial = mapping(point);
+            for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+                auto state = precondition_taylor_state(mapping, factory, mode);
+                StepSizeType elapsed(0u);
+                for (SizeType k = 0u; k != 2u; ++k) {
+                    const auto step = preconditioned_flow_step(*backend, field, state,
+                        suggest(h), mode, 1e-6_x, origin + elapsed);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), origin + elapsed);
+                    ARIADNE_TESTING_EXPECT_GREATER(step.physical.time_step(), StepSizeType(0u));
+                    ARIADNE_TESTING_EXPECT_LESS_EQUAL(step.physical.time_step(), h);
+                    const X before(elapsed, dp);
+                    const auto section = step.physical.reach_sections(origin + elapsed);
+                    const auto reach = section[0u](point);
+                    ARIADNE_TESTING_PROVE(refines(initial[0u]*cos(before)-initial[1u]*sin(before), reach[0u]));
+                    ARIADNE_TESTING_PROVE(refines(initial[0u]*sin(before)+initial[1u]*cos(before), reach[1u]));
+                    elapsed += step.physical.time_step();
+                    const X time(elapsed, dp);
+                    const auto endpoint = step.physical.evolve_model()(point);
+                    ARIADNE_TESTING_PROVE(refines(initial[0u]*cos(time)-initial[1u]*sin(time), endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(initial[0u]*sin(time)+initial[1u]*cos(time), endpoint[1u]));
+                    ARIADNE_TESTING_PROVE(step.next.parameter_domain() == domain);
+                    state = step.next;
+                }
+            }
+        }
+    }
+
+    //! \brief Timed generic step preserves an original fixed parameter.
+    Void test_generic_preconditioned_timed_flow() {
+        using X = FloatDPBounds;
+        TaylorPicardIntegrator integrator(step_maximum_error = 1e-8);
+        const EulerBounder bounder;
+        const auto& factory = integrator.function_factory();
+        const auto coordinates = EffectiveScalarMultivariateFunction::coordinates(3u);
+        const ValidatedVectorMultivariateFunction field =
+            EffectiveVectorMultivariateFunction({coordinates[1u]+coordinates[2u]});
+        const ExactBoxType domain{{0, 1}, {2, 3}};
+        const ExactBoxType parameters{{2, 3}};
+        const auto mapping = factory.create_projection(domain, range(0u, 1u));
+        auto state = precondition_taylor_state(mapping, factory, TaylorSeriesPreconditioning::QR);
+        const StepSizeType start(1u), h(0.015625_x);
+        const Vector<X> point({X(0.5_x, dp), X(2.5_x, dp)});
+        const auto step = preconditioned_flow_step(integrator, bounder, field, state,
+            start, h, parameters, TaylorSeriesPreconditioning::QR, 1e-6_x);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.physical.time_step(), h);
+        ARIADNE_TESTING_PROVE(step.physical.has_explicit_time());
+        ARIADNE_TESTING_PROVE(step.physical.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(step.next.parameter_domain() == domain);
+        const X duration(h, dp);
+        const X expected = point[0u] + (X(start, dp)+point[1u])*duration + hlf(sqr(duration));
+        ARIADNE_TESTING_PROVE(refines(expected, step.physical.evolve_model()(point)[0u]));
+    }
+
     Void test_rank_deficient_geometry() {
         PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
         ExactBoxType domain(2u, ExactIntervalType(-1.0_x, 1.0_x));
@@ -655,6 +729,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_preconditioning_geometry);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_flow);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_timed_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_rank_deficient_geometry);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_rotating_flow_and_carried_state);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_physical_flow_step);

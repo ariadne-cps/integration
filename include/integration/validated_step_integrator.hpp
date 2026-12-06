@@ -193,6 +193,47 @@ ValidatedIntegrationStep compose_validated_flow_step(
     const ValidatedIntegrationStep& local,
     const ValidatedVectorMultivariateFunctionPatch& previous);
 
+//! \brief Common physical step and its carried affine state factorization.
+struct PreconditionedFlowStep {
+    ValidatedIntegrationStep physical; //!< Certified physical reach slabs and independent endpoint.
+    PreconditionedTaylorSeriesState next; //!< Factorized continuation on the original parameter domain.
+};
+
+//! \brief Adaptive preconditioned equation step using any compatible common solver.
+//! \details Accept physical local-map error, not just the error in local
+//! coordinates. Retry a smaller suggestion on a failed local certificate.
+//! Re-factor the fresh physical local endpoint before composing its
+//! normalized mapping with the old carried state. Native DP Taylor maps
+//! and structured equation reach/endpoint certificates are required;
+//! an incompatible capability is rejected, never silently bypassed.
+//! No preconditioning is obtained by using the ordinary step directly.
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const Suggestion<StepSizeType>& maximum_step,
+    TaylorSeriesPreconditioning strategy,
+    const ExactDouble& physical_maximum_error,
+    const StepSizeType& initial_time = StepSizeType(0u),
+    const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
+
+//! \brief Prescribed explicit-time equation step with fixed parameters.
+//! \details Certify a fresh local bound using the supplied bounder. An
+//! inverse image of the old physical bound alone need not certify the
+//! entire widened local initial box. No shortening of a prescribed
+//! step is permitted; failure is explicit. Constant parameters retain
+//! the original domain prefix after the state coordinates.
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const BounderInterface& bounder,
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    const ExactBoxType& constant_parameters,
+    TaylorSeriesPreconditioning strategy,
+    const ExactDouble& physical_maximum_error);
+
 /** @brief Explicitly select a box-only inclusion capability, even on a structured backend. */
 class MultiflowStepIntegratorAdapter : public IntegratorBase {
     std::shared_ptr<const MultifunctionIntegratorInterface> _owned;

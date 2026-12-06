@@ -1548,3 +1548,41 @@ cast_singleton retains the outward endpoints and Bounds::refines
 compares both stored raw endpoints in the containment direction.
 No weaker analytic expectations, tolerance, or production change.
 The correction remains to be tested.
+
+
+#### Common equation continuation over IntegratorInterface
+
+148df47 passed Ubuntu, macOS and Coverage; Windows and
+Sanitizers still running at the time of this change.
+Add PreconditionedFlowStep and independent preconditioned_flow_step
+overloads in validated_step_integrator. No downcast to a
+numerical integrator. Autonomous adaptive requests use the
+backend's ordinary bound/step selection; physical local reach
+and independent endpoint are checked against an explicit
+physical error tolerance, and a failed certificate retries
+with half the attempted duration down to the configured minimum.
+Prescribed timed steps instead require a supplied BounderInterface
+to certify the entire widened local initial box. A rotated
+physical bound alone need not prove existence for that box.
+Do not shorten a prescribed step. Preserve absolute time,
+time offset, all reach slabs and fixed parameter metadata.
+Carry the re-factorized fresh physical local endpoint composed
+with the previous normalized map; never re-factor the already
+composed physical enclosure. Result exposes physical common
+step and next carried state separately; neither is mutable
+solver state. The original integrator API remains unchanged.
+
+New analytic tests use ordinary GradedTaylorSeriesIntegrator
+and TaylorPicardIntegrator on two rotation steps under both
+identity orientation and QR, with a nontrivial initial map and
+nonzero absolute start, plus a prescribed timed Picard equation
+with a constant parameter. This first generic path supports
+structured single-valued equations with native DP Taylor state
+maps and the existing common parameter-prefix convention.
+No support yet for arbitrary external clock/parameter maps,
+set-valued numerical fields, symbolic carried state, or
+stationary-component exact map preservation of the old
+specialized implementation. These must be resolved before
+removing that legacy class. Evolution reconditioning and
+strategy configuration are not modified; no Function pin
+change. No compilation or tests performed by the assistant.
