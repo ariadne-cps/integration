@@ -389,8 +389,65 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
     }
 }
 
+// A zero physical derivative on the complete certified tube proves that
+// the corresponding original physical map is valid at every time.
+// Do not infer this property from a local coordinate or a midpoint.
+ValidatedIntegrationStep preserve_stationary_components(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedIntegrationStep& physical,
+    const PreconditionedTaylorSeriesState& previous) {
+    if (!previous.has_physical_mapping()) {
+        return physical;
+    }
+    const auto& original = previous.physical_mapping();
+    if (!(original.domain() == physical.evolve_model().domain())) {
+        throw std::invalid_argument("Original physical map has incompatible continuation domain");
+    }
+    const auto field_domain = physical.has_explicit_time()
+        ? product(product(cast_exact_box(physical.reach()),
+            ExactIntervalType(physical.initial_time(), physical.final_time())),
+            physical.constant_parameter_domain())
+        : cast_exact_box(physical.reach());
+    const auto ranges = apply(field, field_domain);
+    Vector<Bool> stationary(original.result_size(), false);
+    bool any_stationary = false;
+    for (SizeType i = 0u; i != original.result_size(); ++i) {
+        stationary[i] = definitely(subset(ranges[i], ExactIntervalType(0, 0)));
+        any_stationary = any_stationary || stationary[i];
+    }
+    if (!any_stationary) {
+        return physical;
+    }
+    auto endpoint = physical.evolve_model();
+    for (SizeType i = 0u; i != original.result_size(); ++i) {
+        if (stationary[i]) {
+            endpoint[i] = original[i];
+        }
+    }
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube;
+    for (const auto& model: physical.reach_models()) {
+        auto reach = model;
+        const auto domain = model.domain();
+        const auto time = domain[*physical.reach_time_index()];
+        for (SizeType i = 0u; i != original.result_size(); ++i) {
+            if (stationary[i]) {
+                reach[i] = embed(original[i], time);
+            }
+        }
+        const UpperBoxType box(reach.range());
+        tube = tube.has_value() ? hull(*tube, box) : box;
+        reaches.append(reach);
+    }
+    return ValidatedIntegrationStep(physical.time_step(), *tube,
+        UpperBoxType(endpoint.range()), {}, std::move(reaches), endpoint,
+        physical.initial_time(), physical.reach_time_index(), physical.has_explicit_time(),
+        physical.constant_parameter_domain(), physical.reach_time_offset());
+}
+
 PreconditionedFlowStep finish_preconditioned_flow(
     const IntegratorInterface& integrator,
+    const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& local,
     const PreconditionedTaylorSeriesState& previous,
     TaylorSeriesPreconditioning strategy,
@@ -419,7 +476,8 @@ PreconditionedFlowStep finish_preconditioned_flow(
         local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
         std::move(reaches), endpoint, local.initial_time(), local.reach_time_index(),
         local.has_explicit_time(), parameters, local.reach_time_offset());
-    auto physical = compose_validated_flow_step(physical_local, previous.normalised_mapping());
+    auto physical = preserve_stationary_components(field,
+        compose_validated_flow_step(physical_local, previous.normalised_mapping()), previous);
 
     // Factor the fresh local transition before carrying the old map.
     // The local endpoint's argument domain is [old local state, parameters].
@@ -462,7 +520,7 @@ PreconditionedFlowStep preconditioned_flow_step(
                 throw std::invalid_argument("Preconditioned backend returned inconsistent step metadata");
             }
             attempted = local.time_step();
-            return finish_preconditioned_flow(integrator, local, previous, strategy, physical_maximum_error);
+            return finish_preconditioned_flow(integrator, field, local, previous, strategy, physical_maximum_error);
         } catch (const FlowTimeStepException&) {
             duration = hlf(attempted);
             if (duration < minimum) {
@@ -498,7 +556,7 @@ PreconditionedFlowStep preconditioned_flow_step(
         !local.has_explicit_time() || !(local.constant_parameter_domain() == constant_parameters)) {
         throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
     }
-    return finish_preconditioned_flow(integrator, local, previous, strategy, physical_maximum_error);
+    return finish_preconditioned_flow(integrator, field, local, previous, strategy, physical_maximum_error);
 }
 
 MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator) : _integrator(integrator) {}

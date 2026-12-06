@@ -693,6 +693,49 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Retain stationary correlated physical maps with independent solvers.
+    Void test_generic_stationary_component() {
+        using X = FloatDPBounds;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto b = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const auto zero = EffectiveScalarMultivariateFunction::constant(2u, 0);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x+b, zero});
+        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const StepSizeType h(0.03125_x);
+        GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8);
+        TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
+        const Vector<X> point({X(1, dp), X(-1, dp)});
+        for (const IntegratorInterface* backend: {
+            static_cast<const IntegratorInterface*>(&graded),
+            static_cast<const IntegratorInterface*>(&picard)}) {
+            const auto& factory = backend->function_factory();
+            const auto id = factory.create_identity(domain);
+            auto initial = factory.create_zeros(2u, domain);
+            initial[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
+            initial[1u] = X(2, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
+            const auto values = initial(point);
+            for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+                auto state = precondition_taylor_state(initial, factory, mode);
+                StepSizeType elapsed(0u);
+                for (SizeType k = 0u; k != 3u; ++k) {
+                    const auto step = preconditioned_flow_step(*backend, field, state,
+                        suggest(h), mode, ExactDouble(1e-6), elapsed);
+                    check_stationary_parameterised_component(step.physical.evolve_model(), initial);
+                    check_stationary_parameterised_component(step.next.physical_mapping(), initial);
+                    for (const auto& reach: step.physical.reach_models()) {
+                        const auto time = reach.domain()[*step.physical.reach_time_index()];
+                        check_stationary_parameterised_component(reach, embed(initial, time));
+                    }
+                    elapsed = step.physical.final_time();
+                    const auto endpoint = step.physical.evolve_model()(point);
+                    ARIADNE_TESTING_PROVE(refines(
+                        (values[0u]+values[1u])*exp(X(elapsed, dp))-values[1u], endpoint[0u]));
+                    state = step.next;
+                }
+            }
+        }
+    }
+
     Void test_adaptive_orders_and_step_rejection() {
         auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
@@ -731,6 +774,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_timed_flow);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_stationary_component);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_rank_deficient_geometry);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_rotating_flow_and_carried_state);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_physical_flow_step);

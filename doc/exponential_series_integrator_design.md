@@ -1599,3 +1599,23 @@ as the exact tolerance, consistent with ordinary double-valued
 solver configuration. All dyadic time/state literals, numerical
 scenarios, assertions and solver code remain unchanged. The new
 common path still needs runtime validation after this fix.
+
+#### Stationary physical components in the common pipeline
+
+ab41acf passed Ubuntu, macOS, Windows, Coverage and Sanitizers.
+Preserve the original physical map when the actual physical field
+component is certified zero over the complete composed reach box
+(and absolute time interval and fixed parameter domain for timed
+steps). Never use a local transformed coordinate's derivative or
+sample to infer stationarity. Restore the original component for
+the independent endpoint and embed it over every reach slab's own
+time interval; rebuild the outer boxes. The two-layer carried
+local map stays independently conservative; the restored physical
+map is carried as metadata for the next step. This change does not
+alter the local tolerance or add a new local solver optimization.
+The generic test covers three steps with two backends, both
+orientations, a nontrivial shared initial parameterization, exact
+stationary coefficients/remainder and the analytic moving component.
+The generic path still needs the old specialized constant local
+coordinate optimization, external correlated clocks/parameters,
+and inclusion capability. No Function pin change or assistant build.
