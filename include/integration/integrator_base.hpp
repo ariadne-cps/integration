@@ -55,8 +55,9 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Configure affine preconditioning for common step requests.
     //! \details Disabled by default. IDENTITY centres without rotating.
     //! The physical error budget is distinct from the numerical local budget.
-    //! Currently enabled for autonomous equation requests; other capabilities
-    //! are rejected explicitly until their configured bound path is available.
+    //! Supported for common autonomous, timed and externally conditioned
+    //! equations and structured inclusion requests. Unsupported numerical
+    //! solver/field combinations are rejected, not silently replaced.
     Void set_affine_preconditioning(TaylorSeriesPreconditioning strategy,
                                     const ExactDouble& physical_maximum_error,
                                     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
@@ -65,12 +66,19 @@ class IntegratorBase : public IntegratorInterface {
     std::optional<TaylorSeriesPreconditioning> affine_preconditioning() const;
     ExactDouble affine_physical_maximum_error() const;
     ExactDouble affine_minimum_step() const;
+    //! \brief Override the bounder for prescribed timed and correlated equations.
+    //! \details By default a bounded numerical solver's own bounder is used;
+    //! otherwise use EulerBounder. Configuration owns a clone.
+    Void set_affine_bounder(const BounderInterface& bounder);
+    Void clear_affine_bounder();
+    const BounderInterface& affine_bounder() const;
     const ValidatedFunctionPatchFactory& function_factory() const override;
     Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
 
   protected:
     //! \brief Native numerical step without the common affine orchestration.
     virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
+    virtual const BounderInterface& _default_affine_bounder() const;
 
   private:
     struct AffineConfiguration {
@@ -80,6 +88,7 @@ class IntegratorBase : public IntegratorInterface {
     };
     ValidatedFunctionPatchFactory _function_factory;
     std::optional<AffineConfiguration> _affine_configuration;
+    std::shared_ptr<const BounderInterface> _affine_bounder_override;
 };
 
 } // namespace Ariadne

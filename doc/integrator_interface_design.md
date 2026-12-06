@@ -194,3 +194,44 @@ clone, analytic endpoint, retained domain, prescribed duration and
 disabling the policy. Python exercises public configuration and
 prescribed continuation. No numerical certificate, dependency,
 default, or assistant build/test changes.
+
+## 2026-12-06 — Complete affine configuration dispatch
+
+Connect all six existing preconditioned_flow_step overloads to the
+common configured IntegratorBase::step in one architectural change.
+The timed equation path uses a clone-owned configurable affine bounder
+(default: the numerical bounded solver's own bounder, otherwise Euler).
+The request carries optional external clock and parameter maps by value;
+the factory methods for initial maps and preceding results preserve the
+original domain and affine continuation. Conditioned results use elapsed
+time as before; the caller advances/embeds its external maps. Ordinary
+requests and disabled preconditioning retain their previous behavior.
+External conditioning is currently an affine continuation capability:
+the new external requests are explicitly rejected when that capability
+is disabled, not silently resampled.
+
+Prescribed inclusion requests carry a physical bound. Its inverse
+affine image is only a local candidate, not a certificate. An explicit
+per-request local box can instead be supplied (in current-frame
+coordinates). Independently certify the entire widened local initial
+box by the strict interval continuation test, with the original field
+domain checked by the existing affine adapter. Reject unsuitable boxes
+rather than shorten a prescribed step or silently choose another solver.
+The resulting physical reach and endpoint must fit the supplied bound.
+The simple inverse-box proposal can fail conservatively in rotated
+charts near the field-domain boundary; the explicit local box is the
+escape hatch. No change to numerical methods or affine propagation
+proofs; the new bound check just establishes the helper's precondition.
+
+Expose the conditioning requests, local-bound data and Euler bounder
+configuration in Python. Reuse existing analytic regression cases for
+timed and correlated equations, timed/autonomous and correlated
+high-order inclusions, and first-order Taylor multifuntion integration,
+routing through public configuration and retaining their existing
+assertions. Extend Python's timed inclusion scenario to both affine
+orientations and add a timed equation smoke case. Retain low-level
+helper tests for rejection and stationary components. Do not mark the
+migration validated before CI. The specialized Graded path is unchanged.
+No dependency or default numerical method change; no assistant build/test.
+Batch source, tests and journals into one commit rather than one per
+field capability.

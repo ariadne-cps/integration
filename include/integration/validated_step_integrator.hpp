@@ -69,6 +69,12 @@ class ValidatedIntegrationRequest {
     std::optional<UpperBoxType> _bounding_box;
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
+    struct ExternalConditioning {
+        ValidatedScalarMultivariateFunctionPatch clock;
+        ValidatedVectorMultivariateFunctionPatch parameters;
+    };
+    std::optional<ExternalConditioning> _external_conditioning;
+    std::optional<UpperBoxType> _affine_local_bound;
     friend class IntegratorBase;
     bool _maximum_step = false;
     bool _has_explicit_time = false;
@@ -101,7 +107,8 @@ class ValidatedIntegrationRequest {
     ValidatedIntegrationRequest(std::reference_wrapper<const ValidatedBoxMultifunctionInterface> field,
                                 const ExactBoxType& initial,
                                 const StepSizeType& time_step,
-                                const UpperBoxType& bounding_box);
+                                const UpperBoxType& bounding_box,
+                                const StepSizeType& initial_time = StepSizeType(0u));
 
     /** @brief Fresh nonautonomous equation step with fixed parameters.
      *  The field arguments are [state, absolute time, constant parameters].
@@ -153,6 +160,47 @@ class ValidatedIntegrationRequest {
                                 const StepSizeType& time_step,
                                 const UpperBoxType& bounding_box);
 
+    //! \brief Adaptive equation step with correlated external clock and parameter maps.
+    //! \details All maps share the original parameter domain. Result times are elapsed.
+    static ValidatedIntegrationRequest with_conditioning(
+        const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& initial,
+        const ValidatedScalarMultivariateFunctionPatch& clock,
+        const ValidatedVectorMultivariateFunctionPatch& parameters,
+        const Suggestion<StepSizeType>& maximum_step);
+    //! \brief Continue an externally conditioned equation, retaining the affine frame if available.
+    static ValidatedIntegrationRequest with_conditioning(
+        const ValidatedVectorMultivariateFunction& field,
+        const ValidatedIntegrationStep& previous,
+        const ValidatedScalarMultivariateFunctionPatch& clock,
+        const ValidatedVectorMultivariateFunctionPatch& parameters,
+        const Suggestion<StepSizeType>& maximum_step);
+    //! \brief Prescribed inclusion step with correlated external clock and parameter maps.
+    //! \details The field is borrowed and the bound is in physical state coordinates.
+    static ValidatedIntegrationRequest with_conditioning(
+        std::reference_wrapper<const ValidatedTimedBoxMultifunctionInterface> field,
+        const ValidatedVectorMultivariateFunctionPatch& initial,
+        const ValidatedScalarMultivariateFunctionPatch& clock,
+        const ValidatedVectorMultivariateFunctionPatch& parameters,
+        const StepSizeType& duration, const UpperBoxType& physical_bound);
+    //! \brief Continue an externally conditioned inclusion, retaining the affine frame if available.
+    static ValidatedIntegrationRequest with_conditioning(
+        std::reference_wrapper<const ValidatedTimedBoxMultifunctionInterface> field,
+        const ValidatedIntegrationStep& previous,
+        const ValidatedScalarMultivariateFunctionPatch& clock,
+        const ValidatedVectorMultivariateFunctionPatch& parameters,
+        const StepSizeType& duration, const UpperBoxType& physical_bound);
+
+    //! \brief Optional caller-certified bound in the current affine inclusion frame.
+    //! \details This is per-step numerical data, not a preconditioning strategy.
+    //! If absent, the integrator proposes and independently certifies a local box.
+    void set_affine_local_bound(const UpperBoxType& bound);
+    void clear_affine_local_bound() { _affine_local_bound.reset(); }
+    bool has_affine_local_bound() const { return _affine_local_bound.has_value(); }
+    bool has_external_conditioning() const { return _external_conditioning.has_value(); }
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock() const;
+    const ValidatedVectorMultivariateFunctionPatch& parameter_mapping() const;
+
     const Field& field() const;
     const ExactBoxType& initial() const;
     const StepSizeType& time_step() const;
@@ -178,6 +226,11 @@ class ValidatedIntegrationRequest {
     }
 
   private:
+    ValidatedIntegrationRequest(Field field, const ValidatedVectorMultivariateFunctionPatch& initial,
+                                const ValidatedScalarMultivariateFunctionPatch& clock,
+                                const ValidatedVectorMultivariateFunctionPatch& parameters,
+                                const StepSizeType& duration, std::optional<UpperBoxType> physical_bound,
+                                bool maximum_step);
     void validate() const;
 };
 

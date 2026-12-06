@@ -366,19 +366,25 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const auto& factory = common.function_factory();
         const auto original = factory.create_identity(initial);
         for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-            auto state = precondition_taylor_state(original, factory, mode);
+            selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
+            std::optional<ValidatedIntegrationStep> previous;
+            const UpperBoxType bound{{-3, 3}};
             StepSizeType time(0.5_x);
             for (SizeType k = 0u; k != 2u; ++k) {
-                const auto old_domain = state.parameter_domain();
-                const auto step = preconditioned_flow_step(common, field, state,
-                    h, local_bound, mode, time);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), time);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.final_time(), time+h);
-                ARIADNE_TESTING_EXPECT_EQUAL(*step.physical.reach_time_index(), old_domain.dimension());
-                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain(), step.physical.evolve_model().domain());
-                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain().dimension(), old_domain.dimension()+1u);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain()[range(0u, old_domain.dimension())], old_domain);
-                const auto sections = step.physical.reach_sections(time+h);
+                const auto old_domain = previous ? previous->evolve_model().domain() : original.domain();
+                auto request = previous
+                    ? ValidatedIntegrationRequest(field, *previous, h, bound)
+                    : ValidatedIntegrationRequest(field, initial, h, bound, time);
+                request.set_affine_local_bound(local_bound);
+                const auto step = common.step(request);
+                ARIADNE_TESTING_PROVE(step.has_affine_continuation());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), time);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), time+h);
+                ARIADNE_TESTING_EXPECT_EQUAL(*step.reach_time_index(), old_domain.dimension());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.parameter_domain(), step.evolve_model().domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.parameter_domain().dimension(), old_domain.dimension()+1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.parameter_domain()[range(0u, old_domain.dimension())], old_domain);
+                const auto sections = step.reach_sections(time+h);
                 for (const auto& section: sections) {
                     // Zero reach approximation introduces no fresh input.
                     ARIADNE_TESTING_EXPECT_EQUAL(section.domain(), old_domain);
@@ -386,9 +392,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 const FloatDPBounds elapsed(StepSizeType(k+1u)*h, dp);
                 const FloatDPBounds lo = FloatDPBounds(0.875_x, dp)-elapsed;
                 const FloatDPBounds hi = FloatDPBounds(1.125_x, dp)+elapsed;
-                ARIADNE_TESTING_PROVE(refines(lo, cast_singleton(step.physical.evolve()[0u])));
-                ARIADNE_TESTING_PROVE(refines(hi, cast_singleton(step.physical.evolve()[0u])));
-                state = step.next;
+                ARIADNE_TESTING_PROVE(refines(lo, cast_singleton(step.evolve()[0u])));
+                ARIADNE_TESTING_PROVE(refines(hi, cast_singleton(step.evolve()[0u])));
+                previous = step;
                 time += h;
             }
         }
@@ -438,30 +444,36 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         };
 
         for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-            auto state = precondition_taylor_state(original, factory, mode);
+            selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
+            std::optional<ValidatedIntegrationStep> previous;
+            const UpperBoxType bound{{-3, 3}};
             auto time = origin;
             for (const auto& h: {h1, h2}) {
-                const auto old_domain = state.parameter_domain();
-                const auto step = preconditioned_flow_step(common, field, state,
-                    time, h, parameters, local_bound, mode);
-                ARIADNE_TESTING_PROVE(step.physical.has_explicit_time());
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), time);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.final_time(), time+h);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.time_step(), h);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.reach_time_offset(), StepSizeType(0u));
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.constant_parameter_domain(), parameters);
-                ARIADNE_TESTING_EXPECT_EQUAL(*step.physical.reach_time_index(), old_domain.dimension());
-                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain(), step.physical.evolve_model().domain());
-                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain().dimension(), old_domain.dimension()+1u);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain()[range(0u, old_domain.dimension())], old_domain);
+                const auto old_domain = previous ? previous->evolve_model().domain() : original.domain();
+                auto request = previous
+                    ? ValidatedIntegrationRequest(field, *previous, h, bound)
+                    : ValidatedIntegrationRequest(field, initial, time, h, parameters, bound);
+                request.set_affine_local_bound(local_bound);
+                const auto step = common.step(request);
+                ARIADNE_TESTING_PROVE(step.has_affine_continuation());
+                ARIADNE_TESTING_PROVE(step.has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), time);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), time+h);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_offset(), StepSizeType(0u));
+                ARIADNE_TESTING_EXPECT_EQUAL(step.constant_parameter_domain(), parameters);
+                ARIADNE_TESTING_EXPECT_EQUAL(*step.reach_time_index(), old_domain.dimension());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.parameter_domain(), step.evolve_model().domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.parameter_domain().dimension(), old_domain.dimension()+1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.affine_continuation()->state.parameter_domain()[range(0u, old_domain.dimension())], old_domain);
 
-                for (const auto& patch: step.physical.reach_models()) {
+                for (const auto& patch: step.reach_models()) {
                     ARIADNE_TESTING_EXPECT_EQUAL(patch.domain()[range(0u, old_domain.dimension())], old_domain);
                     ARIADNE_TESTING_EXPECT_EQUAL(patch.domain()[old_domain.dimension()],
                         IntervalDomainType(time, time+h));
                 }
                 for (const StepSizeType& instant: {StepSizeType(time+hlf(h)), StepSizeType(time+h)}) {
-                    const auto sections = step.physical.reach_sections(instant);
+                    const auto sections = step.reach_sections(instant);
                     ARIADNE_TESTING_PROVE(not sections.empty());
                     for (const auto& section: sections) {
                         // Zero reach approximation introduces no fresh input.
@@ -469,10 +481,12 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                         check_section(section, instant-origin);
                     }
                 }
-                check_section(step.physical.evolve_model(), time+h-origin);
-                state = step.next;
+                check_section(step.evolve_model(), time+h-origin);
+                previous = step;
                 time += h;
             }
+            const auto& state = previous->affine_continuation()->state;
+            selected.clear_affine_preconditioning();
             // A fixed parameter cannot be replaced by a different interval.
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                 preconditioned_flow_step(common, field, state, time, h2,
@@ -618,26 +632,32 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         };
 
         for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-            auto state = precondition_taylor_state(original, factory, mode);
+            selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
+            std::optional<ValidatedIntegrationStep> previous;
+            const UpperBoxType bound{{-3, 3}};
             auto clock = origin;
             auto parameters = fixed;
             StepSizeType total(0u);
             for (SizeType k = 0u; k != 2u; ++k) {
-                const auto old_domain = state.parameter_domain();
-                const auto step = preconditioned_flow_step(common, field, state,
-                    clock, parameters, h, local_bound, mode);
-                ARIADNE_TESTING_PROVE(!step.physical.has_explicit_time());
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), StepSizeType(0u));
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.final_time(), h);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.reach_time_offset(), StepSizeType(0u));
-                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.constant_parameter_domain().dimension(), 0u);
-                ARIADNE_TESTING_EXPECT_EQUAL(*step.physical.reach_time_index(), old_domain.dimension());
-                const auto next_domain = step.next.parameter_domain();
-                ARIADNE_TESTING_EXPECT_EQUAL(next_domain, step.physical.evolve_model().domain());
+                const auto old_domain = previous ? previous->evolve_model().domain() : original.domain();
+                auto request = previous
+                    ? ValidatedIntegrationRequest::with_conditioning(field, *previous, clock, parameters, h, bound)
+                    : ValidatedIntegrationRequest::with_conditioning(field, original, clock, parameters, h, bound);
+                request.set_affine_local_bound(local_bound);
+                const auto step = common.step(request);
+                ARIADNE_TESTING_PROVE(step.has_affine_continuation());
+                ARIADNE_TESTING_PROVE(!step.has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_offset(), StepSizeType(0u));
+                ARIADNE_TESTING_EXPECT_EQUAL(step.constant_parameter_domain().dimension(), 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(*step.reach_time_index(), old_domain.dimension());
+                const auto next_domain = step.affine_continuation()->state.parameter_domain();
+                ARIADNE_TESTING_EXPECT_EQUAL(next_domain, step.evolve_model().domain());
                 ARIADNE_TESTING_EXPECT_EQUAL(next_domain.dimension(), old_domain.dimension()+1u);
                 ARIADNE_TESTING_EXPECT_EQUAL(next_domain[range(0u, old_domain.dimension())], old_domain);
                 for (const StepSizeType& instant: {StepSizeType(hlf(h)), h}) {
-                    const auto sections = step.physical.reach_sections(instant);
+                    const auto sections = step.reach_sections(instant);
                     ARIADNE_TESTING_PROVE(not sections.empty());
                     for (const auto& section: sections) {
                         ARIADNE_TESTING_EXPECT_EQUAL(section.domain(), old_domain);
@@ -645,7 +665,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                     }
                 }
                 total += h;
-                const auto& endpoint = step.physical.evolve_model();
+                const auto& endpoint = step.evolve_model();
                 check_section(endpoint, total);
                 const auto suffix = next_domain[range(domain.dimension(), next_domain.dimension())];
                 const X H(total, dp);
@@ -661,8 +681,10 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 const auto appended = next_domain[range(old_domain.dimension(), next_domain.dimension())];
                 clock = embed(clock, appended)+h;
                 parameters = embed(parameters, appended);
-                state = step.next;
+                previous = step;
             }
+            const auto& state = previous->affine_continuation()->state;
+            selected.clear_affine_preconditioning();
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                 preconditioned_flow_step(common, field, state, origin,
                     parameters, h, local_bound, mode));
@@ -691,39 +713,36 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType origin(0.5_x), h(0.03125_x);
         TaylorMultifunctionIntegrator backend;
         const IntegratorInterface& common = backend;
-        const auto& factory = common.function_factory();
 
         for (bool timed: {false, true}) {
             const auto domain = timed ? product(initial, parameters) : initial;
-            const auto original = factory.create_projection(domain, range(0u, 1u));
             for (bool conditioned: {false, true}) {
               for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-                auto state = precondition_taylor_state(original, factory, mode);
+                if (conditioned) {
+                    backend.set_affine_preconditioning(mode, ExactDouble(1e-6));
+                } else {
+                    backend.clear_affine_preconditioning();
+                }
                 auto time = timed || conditioned ? origin : StepSizeType(0u);
                 std::optional<ValidatedIntegrationStep> previous;
                 auto old_domain = domain;
                 for (SizeType k = 0u; k != 2u; ++k) {
                     const auto result = [&]() {
+                        auto request = previous
+                            ? (timed
+                                ? ValidatedIntegrationRequest(timed_field, *previous, h, bound)
+                                : ValidatedIntegrationRequest(autonomous, *previous, h, bound))
+                            : (timed
+                                ? ValidatedIntegrationRequest(timed_field, initial, time, h, parameters, bound)
+                                : ValidatedIntegrationRequest(autonomous, initial, h, bound, time));
                         if (conditioned) {
-                            const auto step = timed
-                                ? preconditioned_flow_step(common, timed_field, state,
-                                    time, h, parameters, local_bound, mode)
-                                : preconditioned_flow_step(common, autonomous, state,
-                                    h, local_bound, mode, time);
-                            state = step.next;
-                            return step.physical;
+                            request.set_affine_local_bound(local_bound);
                         }
-                        if (previous.has_value()) {
-                            return timed
-                                ? common.step(ValidatedIntegrationRequest(timed_field, *previous, h, bound))
-                                : common.step(ValidatedIntegrationRequest(autonomous, *previous, h, bound));
-                        }
-                        return timed
-                            ? common.step(ValidatedIntegrationRequest(timed_field, initial, time, h, parameters, bound))
-                            : common.step(ValidatedIntegrationRequest(autonomous, initial, h, bound));
+                        return common.step(request);
                     }();
                     ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), time);
                     ARIADNE_TESTING_EXPECT_EQUAL(result.final_time(), time+h);
+                    ARIADNE_TESTING_PROVE(result.has_affine_continuation() == conditioned);
                     ARIADNE_TESTING_PROVE(result.has_evolve_model());
                     ARIADNE_TESTING_PROVE(result.has_reach_models());
                     ARIADNE_TESTING_EXPECT_EQUAL(*result.reach_time_index(), old_domain.dimension());

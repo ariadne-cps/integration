@@ -186,6 +186,7 @@ class BoundedIntegratorBase : public SingleFlowIntegratorBase {
   protected:
     /** @brief Construct the integration object. */
     BoundedIntegratorBase(Sweeper<FloatDP> sweeper, LipschitzTolerance lipschitz_tolerance);
+    const BounderInterface& _default_affine_bounder() const override { return this->bounder(); }
 
   public:
     //! \brief The class that computes bounds.

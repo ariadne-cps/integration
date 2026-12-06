@@ -271,26 +271,27 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         using X = FloatDPBounds;
         TaylorPicardIntegrator integrator(step_maximum_error = 1e-8);
         const EulerBounder bounder;
-        const auto& factory = integrator.function_factory();
         const auto coordinates = EffectiveScalarMultivariateFunction::coordinates(3u);
         const ValidatedVectorMultivariateFunction field =
             EffectiveVectorMultivariateFunction({coordinates[1u]+coordinates[2u]});
         const ExactBoxType domain{{0, 1}, {2, 3}};
         const ExactBoxType parameters{{2, 3}};
-        const auto mapping = factory.create_projection(domain, range(0u, 1u));
-        auto state = precondition_taylor_state(mapping, factory, TaylorSeriesPreconditioning::QR);
+        integrator.set_affine_bounder(bounder);
+        integrator.set_affine_preconditioning(TaylorSeriesPreconditioning::QR, ExactDouble(1e-6));
         const StepSizeType start(1u), h(0.015625_x);
         const Vector<X> point({X(0.5_x, dp), X(2.5_x, dp)});
-        const auto step = preconditioned_flow_step(integrator, bounder, field, state,
-            start, h, parameters, TaylorSeriesPreconditioning::QR, ExactDouble(1e-6));
-        ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), start);
-        ARIADNE_TESTING_EXPECT_EQUAL(step.physical.time_step(), h);
-        ARIADNE_TESTING_PROVE(step.physical.has_explicit_time());
-        ARIADNE_TESTING_PROVE(step.physical.constant_parameter_domain() == parameters);
-        ARIADNE_TESTING_PROVE(step.next.parameter_domain() == domain);
+        const ExactBoxType initial{{0, 1}};
+        const UpperBoxType bound{{-1, 2}};
+        const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, start, h, parameters, bound));
+        ARIADNE_TESTING_PROVE(step.has_affine_continuation());
+        ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+        ARIADNE_TESTING_PROVE(step.has_explicit_time());
+        ARIADNE_TESTING_PROVE(step.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(step.affine_continuation()->state.parameter_domain() == domain);
         const X duration(h, dp);
         const X expected = point[0u] + (X(start, dp)+point[1u])*duration + hlf(sqr(duration));
-        ARIADNE_TESTING_PROVE(refines(expected, step.physical.evolve_model()(point)[0u]));
+        ARIADNE_TESTING_PROVE(refines(expected, step.evolve_model()(point)[0u]));
     }
 
     Void test_rank_deficient_geometry() {
@@ -518,18 +519,24 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             auto parameters = factory.create_zeros(2u, domain);
             parameters[0u] = 1 + id[1u] / 4;
             parameters[1u] = -1 + id[0u] / 8;
-            auto state = precondition_taylor_state(initial, factory, mode);
+            std::unique_ptr<IntegratorBase> configured(dynamic_cast<const IntegratorBase&>(*backend).clone());
+            configured->set_affine_preconditioning(mode, ExactDouble(1e-6));
+            configured->set_affine_bounder(bounder);
+            std::optional<ValidatedIntegrationStep> previous;
             StepSizeType total(0u);
             for (Nat tick = 0u; tick != 3u; ++tick) {
-                const auto result = preconditioned_flow_step(*backend, bounder, field, state,
-                    origin + total, parameters, suggest(maximum), mode, ExactDouble(1e-6));
-                ARIADNE_TESTING_PROVE(result.physical.time_step() > StepSizeType(0u));
-                ARIADNE_TESTING_PROVE(result.physical.time_step() <= maximum);
-                const auto next_time = total + result.physical.time_step();
+                const auto request = previous
+                    ? ValidatedIntegrationRequest::with_conditioning(field, *previous, origin + total, parameters, suggest(maximum))
+                    : ValidatedIntegrationRequest::with_conditioning(field, initial, origin + total, parameters, suggest(maximum));
+                const auto result = configured->step(request);
+                ARIADNE_TESTING_PROVE(result.has_affine_continuation());
+                ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(result.time_step() <= maximum);
+                const auto next_time = total + result.time_step();
                 const auto expected = initial[0u] + parameters[0u] * (origin * FloatDPBounds(next_time, dp) + FloatDPBounds(next_time * next_time / 2, dp)) + parameters[1u] * FloatDPBounds(next_time, dp);
-                const auto residual = result.physical.evolve_model()[0u] - expected;
+                const auto residual = result.evolve_model()[0u] - expected;
                 ARIADNE_TESTING_PROVE(subset(cast_exact_interval(residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
-                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.evolve_model().domain(), domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), domain);
                 for (int first: {-1, 1})
                     for (int second: {-1, 1}) {
                         const Vector<FloatDPBounds> point({first, second}, dp);
@@ -538,23 +545,23 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                         const FloatDPBounds p0 = FloatDPBounds(1, dp) + FloatDPBounds(second, dp) / 4;
                         const FloatDPBounds p1 = FloatDPBounds(-1, dp) + FloatDPBounds(first, dp) / 8;
                         const auto exact = FloatDPBounds(1 + first + 2 * second, dp) + p0 * (clock * duration + duration * duration / 2) + p1 * duration;
-                        ARIADNE_TESTING_PROVE(refines(exact, result.physical.evolve_model()(point)[0u]));
+                        ARIADNE_TESTING_PROVE(refines(exact, result.evolve_model()(point)[0u]));
                     }
-                ARIADNE_TESTING_EXPECT_EQUAL(result.next.centre().size(), 2u);
-                ARIADNE_TESTING_EXPECT_EQUAL(result.next.parameter_domain(), domain);
-                check_stationary_parameterised_component(result.physical.evolve_model(), initial);
-                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.reach_models().size(), 1u);
-                ARIADNE_TESTING_PROVE(!result.physical.has_explicit_time());
-                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.initial_time(), StepSizeType(0u));
-                ARIADNE_TESTING_EXPECT_EQUAL(result.physical.constant_parameter_domain().dimension(), 0u);
-                const auto& tube = result.physical.reach_models()[0u];
-                ARIADNE_TESTING_EXPECT_EQUAL(tube.domain(), product(domain, ExactIntervalType(0, result.physical.time_step())));
+                ARIADNE_TESTING_EXPECT_EQUAL(result.affine_continuation()->state.centre().size(), 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.affine_continuation()->state.parameter_domain(), domain);
+                check_stationary_parameterised_component(result.evolve_model(), initial);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), 1u);
+                ARIADNE_TESTING_PROVE(!result.has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_EXPECT_EQUAL(result.constant_parameter_domain().dimension(), 0u);
+                const auto& tube = result.reach_models()[0u];
+                ARIADNE_TESTING_EXPECT_EQUAL(tube.domain(), product(domain, ExactIntervalType(0, result.time_step())));
                 const auto elapsed = factory.create_coordinate(tube.domain(), domain.dimension()) + total;
-                const ExactIntervalType step_time(0, result.physical.time_step());
+                const ExactIntervalType step_time(0, result.time_step());
                 const auto expected_tube = embed(initial.get(0u), step_time) + embed(parameters.get(0u), step_time) * (embed(origin, step_time) * elapsed + elapsed * elapsed / 2) + embed(parameters.get(1u), step_time) * elapsed;
                 const auto tube_residual = tube[0u] - expected_tube;
                 ARIADNE_TESTING_PROVE(subset(cast_exact_interval(tube_residual.range()), ExactIntervalType(-0x1p-20_x, 0x1p-20_x)));
-                state = result.next;
+                previous = result;
                 total = next_time;
             }
             ARIADNE_TESTING_EXPECT_EQUAL(parameters.domain(), domain);

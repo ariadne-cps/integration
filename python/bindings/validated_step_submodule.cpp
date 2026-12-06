@@ -90,12 +90,48 @@ Void export_validated_steps(pybind11::module& module) {
         .def(py::init<const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>())
         .def(py::init<const ValidatedVectorMultivariateFunction&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>())
         // Keep the Python field alive as long as this borrowing request.
-        .def(py::init<const ValidatedBoxMultifunctionInterface&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
+        .def(py::init<const ValidatedBoxMultifunctionInterface&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&, const StepSizeType&>(),
+             py::arg("field"), py::arg("initial"), py::arg("time_step"), py::arg("bounding_box"),
+             py::arg("initial_time") = StepSizeType(0u), py::keep_alive<1, 2>())
         .def(py::init<const ValidatedBoxMultifunctionInterface&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def(py::init<const ValidatedTimedBoxMultifunctionInterface&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def(py::init<const ValidatedTimedBoxMultifunctionInterface&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial, const StepSizeType& maximum, const StepSizeType& origin) { return ValidatedIntegrationRequest(field, initial, suggest(maximum), origin); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time") = StepSizeType(0u))
         .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ValidatedIntegrationStep& previous, const StepSizeType& maximum) { return ValidatedIntegrationRequest(field, previous, suggest(maximum)); }, py::arg("field"), py::arg("previous"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field,
+                const ValidatedVectorMultivariateFunctionPatch& initial,
+                const ValidatedScalarMultivariateFunctionPatch& clock,
+                const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& maximum) {
+            return ValidatedIntegrationRequest::with_conditioning(field, initial, clock, parameters, suggest(maximum));
+        }, py::arg("field"), py::arg("initial"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field,
+                const ValidatedIntegrationStep& previous,
+                const ValidatedScalarMultivariateFunctionPatch& clock,
+                const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& maximum) {
+            return ValidatedIntegrationRequest::with_conditioning(field, previous, clock, parameters, suggest(maximum));
+        }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedTimedBoxMultifunctionInterface& field,
+                const ValidatedVectorMultivariateFunctionPatch& initial,
+                const ValidatedScalarMultivariateFunctionPatch& clock,
+                const ValidatedVectorMultivariateFunctionPatch& parameters,
+                const StepSizeType& duration, const UpperBoxType& bound) {
+            return ValidatedIntegrationRequest::with_conditioning(std::cref(field), initial, clock, parameters, duration, bound);
+        }, py::arg("field"), py::arg("initial"), py::arg("clock"), py::arg("parameters"),
+           py::arg("duration"), py::arg("physical_bound"), py::keep_alive<0, 1>())
+        .def_static("with_conditioning", [](const ValidatedTimedBoxMultifunctionInterface& field,
+                const ValidatedIntegrationStep& previous,
+                const ValidatedScalarMultivariateFunctionPatch& clock,
+                const ValidatedVectorMultivariateFunctionPatch& parameters,
+                const StepSizeType& duration, const UpperBoxType& bound) {
+            return ValidatedIntegrationRequest::with_conditioning(std::cref(field), previous, clock, parameters, duration, bound);
+        }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"),
+           py::arg("duration"), py::arg("physical_bound"), py::keep_alive<0, 1>())
+        .def("set_affine_local_bound", &ValidatedIntegrationRequest::set_affine_local_bound)
+        .def("clear_affine_local_bound", &ValidatedIntegrationRequest::clear_affine_local_bound)
+        .def("has_affine_local_bound", &ValidatedIntegrationRequest::has_affine_local_bound)
+        .def("has_external_conditioning", &ValidatedIntegrationRequest::has_external_conditioning)
+        .def("initial_clock", &ValidatedIntegrationRequest::initial_clock, py::return_value_policy::copy)
+        .def("parameter_mapping", &ValidatedIntegrationRequest::parameter_mapping, py::return_value_policy::copy)
         .def("step_size_is_maximum", &ValidatedIntegrationRequest::step_size_is_maximum)
         .def("has_bounding_box", &ValidatedIntegrationRequest::has_bounding_box)
         .def("initial", &ValidatedIntegrationRequest::initial, py::return_value_policy::copy)

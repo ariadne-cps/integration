@@ -160,6 +160,26 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertTrue(result.has_evolve_model())
         self.assert_encloses(result.evolve(), 0.03125, 0.15625)
 
+    def test_configured_timed_equation(self):
+        t = EffectiveScalarMultivariateFunction.coordinate(3, 1)
+        p = EffectiveScalarMultivariateFunction.coordinate(3, 2)
+        field = EffectiveVectorMultivariateFunction([t + p])
+        initial = exact_box([(0.0, 0.125)])
+        parameters = exact_box([(0.125, 0.25)])
+        bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
+        h = Dyadic("0.03125")
+        solver = TaylorPicardIntegrator(1e-6)
+        solver.set_affine_bounder(EulerBounder())
+        for mode in (TaylorSeriesPreconditioning.IDENTITY, TaylorSeriesPreconditioning.QR):
+            solver.set_affine_preconditioning(mode, 1e-5)
+            first = solver.step(ValidatedIntegrationRequest(field, initial, Dyadic("0.5"), h, parameters, bound))
+            second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
+            self.assertTrue(second.has_affine_continuation())
+            self.assertTrue(second.has_explicit_time())
+            self.assertEqual(second.constant_parameter_domain(), parameters)
+            self.assertEqual(second.final_time(), Dyadic("0.5625"))
+            self.assert_encloses(second.evolve(), 0.041015625, 0.173828125)
+
     def test_timed_inclusion_parameters_and_absolute_time(self):
         t = EffectiveScalarMultivariateFunction.coordinate(4, 1)
         p = EffectiveScalarMultivariateFunction.coordinate(4, 2)
@@ -178,18 +198,24 @@ class TestValidatedSteps(unittest.TestCase):
         structured_solver = SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()))
         for solver in (taylor_solver, structured_solver):
-            first = solver.step(ValidatedIntegrationRequest(
-                field, initial, Dyadic("0.5"), h, parameters, bound))
-            second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
-            self.assertEqual(second.initial_time(), Dyadic("0.53125"))
-            self.assertEqual(second.final_time(), Dyadic("0.5625"))
-            self.assertTrue(second.has_explicit_time())
-            self.assertEqual(second.constant_parameter_domain(), parameters)
-            # Exact integral of t+p+u(t) for t in [1/2,9/16].
-            self.assert_encloses(second.evolve(), 0.033203125, 0.056640625)
-            self.assertTrue(second.has_evolve_model())
-            self.assertTrue(second.has_reach_models())
-            self.assertGreater(second.evolve_model().argument_size(), first.evolve_model().argument_size())
+            for mode in (None, TaylorSeriesPreconditioning.IDENTITY, TaylorSeriesPreconditioning.QR):
+                if mode is None:
+                    solver.clear_affine_preconditioning()
+                else:
+                    solver.set_affine_preconditioning(mode, 1e-6)
+                first = solver.step(ValidatedIntegrationRequest(
+                    field, initial, Dyadic("0.5"), h, parameters, bound))
+                second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
+                self.assertEqual(second.initial_time(), Dyadic("0.53125"))
+                self.assertEqual(second.final_time(), Dyadic("0.5625"))
+                self.assertTrue(second.has_explicit_time())
+                self.assertEqual(second.constant_parameter_domain(), parameters)
+                # Exact integral of t+p+u(t) for t in [1/2,9/16].
+                self.assert_encloses(second.evolve(), 0.033203125, 0.056640625)
+                self.assertTrue(second.has_evolve_model())
+                self.assertTrue(second.has_reach_models())
+                self.assertGreater(second.evolve_model().argument_size(), first.evolve_model().argument_size())
+                self.assertEqual(second.has_affine_continuation(), mode is not None)
 
     def test_unsupported_capability_and_failed_certification_raise(self):
         u = EffectiveScalarMultivariateFunction.coordinate(2, 1)

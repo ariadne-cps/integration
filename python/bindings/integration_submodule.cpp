@@ -59,6 +59,13 @@ Void export_integrators(pybind11::module& module) {
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);
 
+    pybind11::class_<BounderInterface>(module, "BounderInterface");
+    pybind11::class_<EulerBounder, BounderInterface>(module, "EulerBounder")
+        .def(pybind11::init([](const ExactDouble& lipschitz, const ExactDouble& minimum_step) {
+            return EulerBounder(LipschitzTolerance(lipschitz), MinimumStepSize(minimum_step));
+        }), pybind11::arg("lipschitz") = DEFAULT_LIPSCHITZ_TOLERANCE.value(),
+            pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
+
     pybind11::enum_<TaylorSeriesPreconditioning>(module, "TaylorSeriesPreconditioning")
         .value("IDENTITY", TaylorSeriesPreconditioning::IDENTITY)
         .value("QR", TaylorSeriesPreconditioning::QR);
@@ -71,7 +78,10 @@ Void export_integrators(pybind11::module& module) {
         .def("clear_affine_preconditioning", &IntegratorBase::clear_affine_preconditioning)
         .def("affine_preconditioning", &IntegratorBase::affine_preconditioning)
         .def("affine_physical_maximum_error", &IntegratorBase::affine_physical_maximum_error)
-        .def("affine_minimum_step", &IntegratorBase::affine_minimum_step);
+        .def("affine_minimum_step", &IntegratorBase::affine_minimum_step)
+        .def("set_affine_bounder", &IntegratorBase::set_affine_bounder)
+        .def("clear_affine_bounder", &IntegratorBase::clear_affine_bounder)
+        .def("affine_bounder", &IntegratorBase::affine_bounder, pybind11::return_value_policy::reference_internal);
     pybind11::class_<SingleFlowIntegratorBase, IntegratorBase> single_flow_class(module, "SingleFlowIntegratorBase");
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&) const) & SingleFlowIntegratorBase::flow_step);
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & SingleFlowIntegratorBase::flow_step);
