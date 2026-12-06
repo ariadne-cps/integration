@@ -433,8 +433,10 @@ enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL, GRONWALL_WITH_SERIES
 //! \brief Construction of the polynomial proposed to the Gronwall certificate.
 //! \details TAYLOR_PATCH materializes the field on the certified flow bound
 //! only to generate candidate coefficients. The original field is always
-//! used for the residual and Jacobian proof.
-enum class GradedTaylorSeriesCandidate { DIRECT, TAYLOR_PATCH };
+//! used for the residual and Jacobian proof. PHYSICAL_AFFINE_PATCH
+//! materializes the physical field before transforming its outputs; it
+//! requires the autonomous original-Procedure affine hybrid path.
+enum class GradedTaylorSeriesCandidate { DIRECT, TAYLOR_PATCH, PHYSICAL_AFFINE_PATCH };
 
 //! \brief Evaluation of an autonomous affine SERIES recurrence.
 //! \details ORIGINAL_PROCEDURE retains the actual original field and

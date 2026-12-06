@@ -195,8 +195,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     const PreconditionedGradedTaylorSeriesIntegrator legacy(error);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
         series_physical(error), series_original(error), series_original_physical(error),
-        series_physical_endpoint(error), gronwall_series(error);
-    for (auto* solver: {&gronwall, &gronwall_patch, &series, &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series}) {
+        series_physical_endpoint(error), gronwall_series(error), gronwall_series_physical(error);
+    for (auto* solver: {&gronwall, &gronwall_patch, &series, &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series, &gronwall_series_physical}) {
         solver->set_minimum_spacial_order(5u);
         solver->set_maximum_spacial_order(5u);
         solver->set_minimum_temporal_order(5u);
@@ -218,14 +218,20 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     gronwall_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
     gronwall_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
     gronwall_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+    gronwall_series_physical.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+    gronwall_series_physical.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
+    gronwall_series_physical.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    gronwall_series_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    gronwall_series_physical.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
     const IntegratorInterface* solvers[] = {&legacy, &gronwall, &gronwall_patch, &series,
-        &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series};
+        &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
+        &gronwall_series_physical};
     const char* names[] = {"legacy-qr-auto", "configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
         "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical",
-        "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series"};
+        "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical"};
     const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-gronwall-patch", "affine-series",
-        "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series"};
-    for (unsigned method = 0u; method != 9u; ++method) {
+        "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical"};
+    for (unsigned method = 0u; method != 10u; ++method) {
         if (options.integrator != "affine-comparison" && options.integrator != selectors[method]) { continue; }
         const std::string label = problem + "/" + names[method];
         Result result(initial);

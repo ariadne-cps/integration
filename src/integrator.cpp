@@ -1299,6 +1299,9 @@ ValidatedVectorMultivariateFunction graded_gronwall_proposal_field(
     if (solver.candidate_construction() == GradedTaylorSeriesCandidate::DIRECT) {
         return field;
     }
+    if (solver.candidate_construction() != GradedTaylorSeriesCandidate::TAYLOR_PATCH) {
+        throw std::invalid_argument("Physical affine patch proposal requires the explicit affine hybrid kernel");
+    }
     const auto domain = cast_exact_box(bound);
     if (domain.is_empty() || !domain.is_bounded()) {
         throw FlowTimeStepException("Taylor candidate requires a finite nonempty flow bound");
@@ -1307,6 +1310,39 @@ ValidatedVectorMultivariateFunction graded_gronwall_proposal_field(
     const ValidatedVectorMultivariateFunctionPatch patch =
         compose(field, factory.create_identity(domain));
     return cast_unrestricted(patch);
+}
+
+// Reproduce the legacy proposal construction order without using the
+// resulting patch as the proof field. The independent certificate still
+// evaluates the actual unrestricted transformed function.
+ValidatedVectorMultivariateFunction graded_physical_affine_proposal_field(
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& physical_field,
+    const PreconditionedTaylorSeriesState& previous, const UpperBoxType& bound) {
+    const auto domain = cast_exact_box(bound);
+    if (domain.is_empty() || !domain.is_bounded()) {
+        throw FlowTimeStepException("Affine Taylor candidate requires a finite nonempty flow bound");
+    }
+    const auto& factory = solver.function_factory();
+    const auto n = previous.centre().size();
+    const auto& A = previous.linear_map();
+    const auto inverse_A = inverse(A);
+    const auto y = factory.create_identity(domain);
+    auto x_of_y = factory.create_zeros(n, domain);
+    for (SizeType i = 0u; i != n; ++i) {
+        x_of_y[i] = factory.create_constant(domain, previous.centre()[i]);
+        for (SizeType j = 0u; j != n; ++j) {
+            x_of_y[i] = x_of_y[i] + y[j]*FloatDPBounds(A[i][j]);
+        }
+    }
+    const ValidatedVectorMultivariateFunctionPatch physical_patch = compose(physical_field, x_of_y);
+    auto local_patch = factory.create_zeros(n, domain);
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            local_patch[i] = local_patch[i] + physical_patch[j]*inverse_A[i][j];
+        }
+    }
+    return cast_unrestricted(local_patch);
 }
 
 // Certify the EXACT retained polynomial, not a truncated differential
@@ -1403,11 +1439,20 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const ExactIntervalType& time, const UpperBoxType& bound,
     const PreconditionedTaylorSeriesState* previous = nullptr,
-    const ExactDouble* physical_error = nullptr) {
+    const ExactDouble* physical_error = nullptr,
+    const ValidatedVectorMultivariateFunction* physical_field = nullptr) {
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
     IntegrationDetail::AffineProfileTimer preparation(IntegrationDetail::AffineProfileStage::ProposalPreparation);
-    const auto proposal_field = graded_gronwall_proposal_field(solver, field, bound);
+    const auto proposal_field = [&] {
+        if (solver.candidate_construction() == GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH) {
+            if (previous == nullptr || physical_field == nullptr) {
+                throw std::invalid_argument("Physical affine patch proposal requires an affine frame and physical field");
+            }
+            return graded_physical_affine_proposal_field(solver, *physical_field, *previous, bound);
+        }
+        return graded_gronwall_proposal_field(solver, field, bound);
+    }();
     const Vector<ValidatedProcedure> procedure(proposal_field);
     preparation.stop();
     auto recurrence = graded_series_centre_polynomial_step(
@@ -2015,6 +2060,11 @@ FlowStepModelType
 
 Void GradedTaylorSeriesIntegrator::_validate_affine_request(const ValidatedIntegrationRequest& request) const {
     IntegratorBase::_validate_affine_request(request);
+    if (this->candidate_construction() == GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH &&
+        (this->correction() != GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK ||
+         this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE)) {
+        throw std::invalid_argument("Physical affine patch proposal requires original-Procedure affine Gronwall with SERIES fallback");
+    }
     if (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
         (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
          request.has_explicit_time() || request.has_external_conditioning() ||
@@ -2056,7 +2106,7 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
     const ExactIntervalType time(0u, duration);
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
         const auto candidate = try_graded_gronwall_step(*this, transformed,
-            previous.local_domain(), time, local_bound, &previous, &physical_error);
+            previous.local_domain(), time, local_bound, &previous, &physical_error, &field);
         if (candidate.has_value()) {
             return validated_integration_step(FlowStepModelType(*candidate),
                 Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,
@@ -2090,7 +2140,8 @@ OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
        << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::SERIES ? "SERIES" :
            this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "GRONWALL_WITH_SERIES_FALLBACK")
-       << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH" : "DIRECT")
+       << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::DIRECT ? "DIRECT" :
+           this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH" : "PHYSICAL_AFFINE_PATCH")
        << ", affine_evaluation = " << (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "ORIGINAL_PROCEDURE" : "TRANSFORMED_FUNCTION")
        << " )";
     return os;

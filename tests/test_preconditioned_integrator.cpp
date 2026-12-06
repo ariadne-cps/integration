@@ -289,16 +289,24 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         // The hybrid configuration uses the original Procedure only for
         // SERIES fallback, while certifying the proposal on the true field.
         configured.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
-        configured.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
-        std::unique_ptr<GradedTaylorSeriesIntegrator> hybrid(configured.clone());
-        ARIADNE_TESTING_PROVE(hybrid->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
-        const auto first = hybrid->step(ValidatedIntegrationRequest(field, initial, suggest(h)));
-        const auto second = hybrid->step(ValidatedIntegrationRequest(field, first, suggest(h)));
-        ARIADNE_TESTING_PROVE(second.has_affine_continuation());
-        const X elapsed(second.final_time(), dp);
-        const auto endpoint = second.evolve_model()(point);
-        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
-        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+        for (const auto construction: {GradedTaylorSeriesCandidate::TAYLOR_PATCH,
+                                        GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH}) {
+            configured.set_candidate_construction(construction);
+            std::unique_ptr<GradedTaylorSeriesIntegrator> hybrid(configured.clone());
+            ARIADNE_TESTING_PROVE(hybrid->candidate_construction() == construction);
+            ARIADNE_TESTING_PROVE(hybrid->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+            const auto first = hybrid->step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+            const auto second = hybrid->step(ValidatedIntegrationRequest(field, first, suggest(h)));
+            ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+            const X elapsed(second.final_time(), dp);
+            const auto endpoint = second.evolve_model()(point);
+            ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+        }
+        // The physical proposal must not silently become an ordinary patch.
+        configured.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
 
         // The new section option must not be silently applied to timed
         // requests or to backends certifying their endpoints independently.

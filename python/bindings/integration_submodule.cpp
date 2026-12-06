@@ -129,7 +129,8 @@ Void export_integrators(pybind11::module& module) {
         .value("GRONWALL_WITH_SERIES_FALLBACK", GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
     pybind11::enum_<GradedTaylorSeriesCandidate>(module, "GradedTaylorSeriesCandidate")
         .value("DIRECT", GradedTaylorSeriesCandidate::DIRECT)
-        .value("TAYLOR_PATCH", GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+        .value("TAYLOR_PATCH", GradedTaylorSeriesCandidate::TAYLOR_PATCH)
+        .value("PHYSICAL_AFFINE_PATCH", GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
     pybind11::enum_<GradedTaylorSeriesAffineEvaluation>(module, "GradedTaylorSeriesAffineEvaluation")
         .value("TRANSFORMED_FUNCTION", GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)
         .value("ORIGINAL_PROCEDURE", GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);

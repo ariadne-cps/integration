@@ -2617,3 +2617,48 @@ identity frame, disabled affine configuration, and distinct
 physical probe budgets; the same local fallback must result
 while the probe outcome changes. No local build or benchmark
 execution by assistant; repeat the previous benchmark after CI.
+
+#### Rejection attribution and legacy-order proposal materialization
+
+User-reported 5952b0b ROBE25-3, T=1/8: 13.021795659 s,
+1007 accepted steps, 1021 Gronwall attempts, all certified;
+340 local accepts and 681 local rejections. All 681 rejected
+candidates also fail the raw physical reach budget; no actual
+common physical reach or endpoint rejection was reported.
+The probe took 0.044891340 s. Endpoint remainder, mass width
+and accepted step count equal the previous hybrid result.
+Do not remove the local acceptance constraint on this evidence:
+raw physical failure does not rule out stationary-row restoration,
+but no physical acceptance opportunity was demonstrated.
+The current discrepancy is in candidate/certificate quality
+and the cost of the centre recurrence, not merely a local gate.
+
+First isolate proposal construction order. Add opt-in
+GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH for the
+explicit original-Procedure affine hybrid. Reproduce the legacy
+sequence: construct Taylor identity on the local flow box,
+compose the original physical field with c+A*y, transform the
+patch outputs using the validated inverse of A, then compile
+the resulting local patch for the centre recurrence. Preserve
+even zero terms in this construction to match the historical
+arithmetic. The certificate is still evaluated on the genuine
+unrestricted transformed dynamics, not on this proposal patch.
+This is a proposal-only change; the original-Procedure fallback,
+bounds, step selection and tolerances remain unchanged. Reject
+incompatible ordinary and affine configurations. No change to
+existing proposal modes, defaults or legacy. C++ and Python
+exercise the new mode on analytic carried rotation/constant flow.
+
+Benchmark affine-gronwall-series-physical differs from the
+existing affine-gronwall-series solely by proposal construction.
+Compare centre-proposal and proposal-preparation times, certificate
+time, rejection counts, final remainder, steps and mass. Results
+on separate trajectories do not prove equality on shared frames.
+If this does not explain the gap, investigate true residual
+enclosure and Jacobian/error propagation separately rather than
+using derivatives of an unknown patch remainder.
+
+```sh
+benchmarks/benchmark_robe25 --integrator affine-gronwall-series-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+```
+No local build or benchmark execution by assistant.
