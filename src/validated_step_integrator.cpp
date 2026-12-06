@@ -527,7 +527,7 @@ ValidatedVectorMultivariateFunctionPatch conditioned_flow_arguments(
     const SizeType n = previous.result_size(), m = previous.argument_size();
     const SizeType np = conditioning.result_size();
     auto arguments = time ? embed(previous, *time) : previous;
-    const auto properties = factory(arguments);
+    auto properties = factory(arguments);
     SizeType parameter = 0u;
     for (SizeType i = n; i != n + np + (time ? 1u : 0u); ++i) {
         if (time && i == local_time_index) {

@@ -1670,3 +1670,9 @@ common overload. Add the previous correlated-clock analytic
 regression to the generic pipeline for both Picard and Graded
 Taylor and both orientations; retain original tests. No changes to
 Function, Evolution or dependency pins. No assistant build/test.
+
+#### Correlated conditioning factory correction
+
+The 8808ecb macOS compilation failed because FunctionPatchCreator::create
+is non-const. Use a mutable local creator in conditioned_flow_arguments,
+matching ordinary_flow_arguments. No change to numerical semantics or tests.
