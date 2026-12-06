@@ -124,11 +124,11 @@ int main(int argc, const char* argv[]) {
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("lalo20",{
-            make_valued_argument_parser("","integrator","affine-reference-comparison (default), affine-comparison, affine-legacy, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
+            make_valued_argument_parser("","integrator","affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
                     if (selected != "affine-reference-comparison" && selected != "affine-comparison" &&
-                        selected != "affine-legacy" && selected != "affine-gronwall" &&
+                        selected != "affine-gronwall" &&
                         selected != "affine-gronwall-patch" && selected != "affine-series" &&
                         selected != "affine-series-physical" && selected != "affine-series-original" &&
                         selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" &&

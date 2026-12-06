@@ -637,12 +637,12 @@ int main(int argc, const char* argv[]) {
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("cvdp",{
-            make_valued_argument_parser("","integrator","graded-series, graded-gronwall, preconditioned-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all (existing methods)",
+            make_valued_argument_parser("","integrator","graded-series, graded-gronwall, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all (existing methods)",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "affine-comparison" && selected != "affine-legacy" &&
+                    if (selected != "all" && selected != "affine-comparison" &&
                         selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
-                        selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" && selected != "graded-gronwall" && selected != "preconditioned-series" &&
+                        selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" && selected != "graded-gronwall" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
                         throw std::invalid_argument("Unknown CVDP integrator");
@@ -759,7 +759,7 @@ int main(int argc, const char* argv[]) {
                 })
         }));
         if (!command_line.acquire(argc,argv)) { return 0; }
-        if (options.integrator == "affine-comparison" || options.integrator == "affine-legacy" ||
+        if (options.integrator == "affine-comparison" ||
             options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
@@ -793,8 +793,6 @@ int main(int argc, const char* argv[]) {
         gronwall.set_minimum_temporal_order(5u);
         gronwall.set_maximum_temporal_order(5u);
         gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
-        const PreconditionedGradedTaylorSeriesIntegrator preconditioned{StepMaximumError(tolerance_value)};
-        const IntegratorInterface& preconditioned_adapter = preconditioned;
         const GradedTaylorPicardIntegrator picard{StepMaximumError(tolerance_value),
             Order(static_cast<DegreeType>(options.picard_order))};
         const IntegratorInterface& picard_adapter = picard;
@@ -847,9 +845,6 @@ int main(int argc, const char* argv[]) {
         }
         if (options.integrator == "graded-gronwall") {
             compare(gronwall,field,"graded-gronwall-5-5",options,runner,timings,quality,profile_report,composition_report,shape_report);
-        }
-        if (options.integrator == "all" || options.integrator == "preconditioned-series") {
-            compare(preconditioned_adapter,field,"preconditioned-series",options,runner,timings,quality,profile_report,composition_report,shape_report);
         }
         if (options.integrator == "all" || options.integrator == "graded-picard") {
             compare(picard_adapter,field,"graded-picard-"+std::to_string(options.picard_order),

@@ -3321,3 +3321,40 @@ certification code. No production, dependency or Function changes.
 Evolution remains deferred. At inspection macOS, Ubuntu and Coverage
 passed on d1b6c47; Windows and Sanitizers were running.
 No local execution by assistant.
+
+#### Retire the specialized graded solver and comparative probes
+
+All five workflows passed at 8411ef8. Remove the specialized public
+solver and its result, legacy-specific diagnostics, same-polynomial
+certificate probes, rejected-candidate raw physical and residual probes,
+and their benchmark selectors. Historical comparisons remain reproducible
+at 8411ef8952cdec8bee64df12c9a6a8a57b955034 (including affine-legacy);
+no compatibility aliases. Retain the three measured generic selectors
+affine-gronwall, affine-series-physical-endpoint and
+affine-gronwall-series-degree15, and the other configured numerical
+variants. The LALO20 reference comparison now runs the three generic
+methods. The separate CVDP preconditioned-series selector exercised the
+legacy diagonal flow API, not carried QR; retire it rather than silently
+change its meaning. Use the carried affine selectors instead.
+
+The common geometry, invalid-frame, zero-order, adaptive rejection,
+prescribed physical, timed/parameter-only and correlated-clock regression
+counterparts replace the corresponding legacy tests. Retain the original
+two-step rotation and three-step stationary constant/parameter-dependent
+scenarios through configured requests, including exact stationary
+coefficients and the original durations and domains. The production
+procedure recurrence test replaces the legacy log-string tests. The
+outside-solution-box Gronwall regression retains its actual field,
+prescribed duration, bound, analytic checks and same-duration fallback
+checks; remove the comparison-only certificate assertions and probe-budget
+regression. Preserve ordinary profile stages and actual acceptance/rejection
+counts. Remove the diagnostic-only branches of the centre recurrence and
+original-Procedure iteration, not the shared production recurrence.
+The production Gronwall certificate always uses the genuine field and
+the hull of the true solution bound and retained polynomial range.
+
+No change to the three measured numerical configurations, production
+defaults or dependencies. The source removal is based on static inspection;
+no local compilation or new benchmark execution by assistant. CI and
+representative benchmark reruns are required before merge. Evolution and
+Function remain unchanged.

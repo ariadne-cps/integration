@@ -5,7 +5,7 @@
  ****************************************************************************/
 
 /** @file src/affine_step_profile.hpp
- *  @brief Temporary opt-in timing of carried affine equation steps.
+ *  @brief Opt-in timing of carried affine equation steps.
  */
 #ifndef ARIADNE_AFFINE_STEP_PROFILE_HPP
 #define ARIADNE_AFFINE_STEP_PROFILE_HPP
@@ -13,7 +13,6 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
-#include <vector>
 
 namespace Ariadne::IntegrationDetail {
 
@@ -21,14 +20,12 @@ namespace Ariadne::IntegrationDetail {
 enum class AffineProfileStage : std::size_t {
     Bounds, FieldPreparation, LocalAttempt, ProcedurePreparation,
     SeriesRecurrence, CentreProposal, GronwallCertificate, FlowAssembly,
-    Reconstruction, Composition, Transition, ProposalPreparation,
-    RejectedCandidatePhysicalProbe, RejectedCandidateResidualProbe, Count
+    Reconstruction, Composition, Transition, ProposalPreparation, Count
 };
 
 //! \brief Counts of numerical outcomes, independent of timing stages.
 enum class AffineProfileEvent : std::size_t {
     GronwallUncertified, GronwallLocalRejected, GronwallLocalAccepted,
-    RejectedCandidateRawPhysicalReachPass, RejectedCandidateRawPhysicalReachFail,
     PhysicalReachRejected, PhysicalEndpointRejected, Count
 };
 
@@ -42,24 +39,6 @@ struct AffineStepProfile {
     std::array<Measurement, stage_count> measurements{};
     static constexpr std::size_t event_count = static_cast<std::size_t>(AffineProfileEvent::Count);
     std::array<std::size_t, event_count> events{};
-    //! Diagnostic only: sample actual locally rejected Gronwall polynomials.
-    struct ResidualObservation {
-        const char* evaluation = "";
-        const char* status = "";
-        double local_error = 0.0;
-        double physical_error = 0.0;
-        double seconds = 0.0;
-        bool local_ok = false;
-        bool physical_ok = false;
-    };
-    struct ResidualSample {
-        std::size_t rejection = 0u;
-        double initial_time = 0.0;
-        double duration = 0.0;
-        std::array<ResidualObservation, 4u> observations{};
-    };
-    bool compare_rejected_residuals = false;
-    std::vector<ResidualSample> residual_samples;
 };
 
 //! \brief Install a collection on this thread, restoring any enclosing scope.
@@ -129,8 +108,6 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
         case AffineProfileStage::Composition: return "composition";
         case AffineProfileStage::Transition: return "transition";
         case AffineProfileStage::ProposalPreparation: return "proposal-preparation";
-        case AffineProfileStage::RejectedCandidatePhysicalProbe: return "rejected-candidate-physical-probe";
-        case AffineProfileStage::RejectedCandidateResidualProbe: return "rejected-candidate-residual-probe";
         case AffineProfileStage::Count: break;
         default: break;
     }
@@ -143,8 +120,6 @@ inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept 
         case AffineProfileEvent::GronwallUncertified: return "gronwall-uncertified";
         case AffineProfileEvent::GronwallLocalRejected: return "gronwall-local-rejected";
         case AffineProfileEvent::GronwallLocalAccepted: return "gronwall-local-accepted";
-        case AffineProfileEvent::RejectedCandidateRawPhysicalReachPass: return "rejected-candidate-raw-physical-reach-pass";
-        case AffineProfileEvent::RejectedCandidateRawPhysicalReachFail: return "rejected-candidate-raw-physical-reach-fail";
         case AffineProfileEvent::PhysicalReachRejected: return "physical-reach-rejected";
         case AffineProfileEvent::PhysicalEndpointRejected: return "physical-endpoint-rejected";
         case AffineProfileEvent::Count: break;

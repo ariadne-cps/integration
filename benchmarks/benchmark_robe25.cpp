@@ -783,10 +783,10 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.instance = selected; };
                 }),
-            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15, affine-probe, affine-certificate-probe, affine-residual-probe or all",
+            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "affine-probe" && selected != "affine-certificate-probe" && selected != "affine-residual-probe" && selected != "affine-comparison" && selected != "affine-legacy" &&
+                    if (selected != "all" && selected != "affine-comparison" &&
                         selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
                         selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
@@ -910,27 +910,11 @@ int main(int argc, const char* argv[]) {
                 })
         }));
         if (!command_line.acquire(argc,argv)) { return 0; }
-        if (options.integrator == "affine-probe" || options.integrator == "affine-certificate-probe") {
-            if (options.policy != "interval") {
-                throw std::invalid_argument("Affine probe requires --policy interval");
-            }
-            for (unsigned instance: {1u,2u,3u}) {
-                if (options.instance != 0u && options.instance != instance) { continue; }
-                if (options.integrator == "affine-certificate-probe") {
-                    AffineBenchmark::probe_certificates("ROBE25-"+std::to_string(instance), robertson(instance),
-                        initial_state(), options, tolerance_value);
-                } else {
-                    AffineBenchmark::probe("ROBE25-"+std::to_string(instance), robertson(instance),
-                        initial_state(), options, tolerance_value);
-                }
-            }
-            return 0;
-        }
-        if (options.integrator == "affine-comparison" || options.integrator == "affine-legacy" ||
+        if (options.integrator == "affine-comparison" ||
             options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
-            options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15" || options.integrator == "affine-residual-probe") {
+            options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15") {
             if (options.policy != "interval" || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {
                 throw std::invalid_argument("Affine comparison requires --policy interval and diagnostics disabled");
             }

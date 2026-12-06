@@ -268,3 +268,14 @@ then composes and factors the endpoint independently of the carried
 reach. No generic inference from a single slab or discarded native
 endpoint of other backends; unsupported requests are rejected.
 Both error budgets and the existing reach/endpoint semantics remain.
+
+### Retire the specialized graded solver
+
+The common configured step is the public affine continuation contract.
+Remove PreconditionedGradedTaylorSeriesIntegrator and
+PreconditionedTaylorSeriesStep without compatibility aliases. Preserve
+PreconditionedState, AffineContinuation, shared affine helpers, numerical
+configuration and the genuine-field certificate. The historical diagonal
+unit-box flow overload is not a second public affine step interface.
+Direct numerical flow_step remains the ordinary backend API. No change
+to the default configuration, Function dependency or Evolution.

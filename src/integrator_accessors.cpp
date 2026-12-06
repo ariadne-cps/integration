@@ -164,30 +164,6 @@ const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::normalised_
 
 const ExactBoxType PreconditionedState::parameter_domain() const { return _normalised_mapping.domain(); }
 
-const StepSizeType& PreconditionedTaylorSeriesStep::time_step() const { return _time_step; }
-
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesStep::flowpipe_mapping() const { return _flowpipe_mapping; }
-
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesStep::evolved_mapping() const { return _evolved_mapping; }
-
-const PreconditionedState& PreconditionedTaylorSeriesStep::final_state() const { return _final_state; }
-
-AffinePreconditioning PreconditionedGradedTaylorSeriesIntegrator::preconditioning() const { return _preconditioning; }
-
-Void PreconditionedGradedTaylorSeriesIntegrator::set_preconditioning(AffinePreconditioning value) { _preconditioning = value; }
-
-Bool PreconditionedGradedTaylorSeriesIntegrator::diagnostics() const { return _diagnostics; }
-
-Void PreconditionedGradedTaylorSeriesIntegrator::set_diagnostics(Bool value) { _diagnostics = value; }
-
-Bool PreconditionedGradedTaylorSeriesIntegrator::carried_expansion_diagnostics() const { return _carried_expansion_diagnostics; }
-
-Void PreconditionedGradedTaylorSeriesIntegrator::set_carried_expansion_diagnostics(Bool value) { _carried_expansion_diagnostics = value; }
-
-PreconditionedGradedTaylorSeriesIntegrator* PreconditionedGradedTaylorSeriesIntegrator::clone() const {
-    return new PreconditionedGradedTaylorSeriesIntegrator(*this);
-}
-
 DegreeType AffineIntegrator::spacial_order() const { return this->_spacial_order; }
 
 DegreeType AffineIntegrator::temporal_order() const { return this->_temporal_order; }
@@ -214,14 +190,5 @@ PreconditionedState::PreconditionedState(
                                                                  _normalised_mapping(std::move(normalised_mapping)),
                                                                  _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(
                                                                      std::move(physical_mapping))) {}
-
-PreconditionedTaylorSeriesStep::PreconditionedTaylorSeriesStep(
-    StepSizeType time_step,
-    ValidatedVectorMultivariateFunctionPatch flowpipe_mapping,
-    ValidatedVectorMultivariateFunctionPatch evolved_mapping,
-    PreconditionedState final_state) : _time_step(time_step),
-                                                   _flowpipe_mapping(std::move(flowpipe_mapping)),
-                                                   _evolved_mapping(std::move(evolved_mapping)),
-                                                   _final_state(std::move(final_state)) {}
 
 } // namespace Ariadne
