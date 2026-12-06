@@ -74,6 +74,39 @@ GradedGronwallProbe probe_graded_gronwall(
     const ExactBoxType& initial, const StepSizeType& duration,
     const UpperBoxType& bound, bool allow_jacobian_extension = false);
 
+//! \brief Decompose one certificate into initial defect, residual and amplification.
+//! \details All values are nonnegative outward-rounded component bounds except
+//! upper_diagonal, which retains the signed upper Jacobian diagonal.
+struct GradedGronwallCertificateTerms {
+    std::vector<FloatDP> initial_defect;
+    std::vector<FloatDP> residual;
+    std::vector<FloatDP> row_norm;
+    std::vector<FloatDP> upper_diagonal;
+    std::vector<FloatDP> radius;
+    std::vector<FloatDP> comparison_radius;
+};
+
+//! \brief Compare proof fields on exactly the same retained polynomial.
+//! \details The historical patch result is only a diagnostic; its derivatives
+//! are not an independent enclosure of the original physical dynamics.
+//! The optional componentwise candidate uses the genuine field and the
+//! existing validated Metzler comparison on the expanded Jacobian hull.
+struct GradedGronwallCertificatePair {
+    GradedGronwallProbe rigorous;
+    GradedGronwallProbe historical;
+    GradedGronwallCertificateTerms rigorous_terms;
+    GradedGronwallCertificateTerms historical_terms;
+    std::optional<ValidatedVectorMultivariateTaylorFunctionModelDP> componentwise_candidate;
+    double comparison_seconds = 0.0;
+};
+
+GradedGronwallCertificatePair probe_graded_gronwall_certificate_pair(
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& physical_field,
+    const ValidatedVectorMultivariateFunction& transformed,
+    const PreconditionedTaylorSeriesState& frame, const StepSizeType& duration,
+    const UpperBoxType& bound);
+
 } // namespace IntegrationDetail
 
 } // namespace Ariadne

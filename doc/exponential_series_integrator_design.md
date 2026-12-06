@@ -2662,3 +2662,50 @@ using derivatives of an unknown patch remainder.
 benchmarks/benchmark_robe25 --integrator affine-gronwall-series-physical --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
 ```
 No local build or benchmark execution by assistant.
+
+#### Materialization result and same-polynomial certificate attribution
+
+User-provided e0c375d ROBE25-3 T=1/8: 12.966586952 s, 1007
+steps, 1021 attempts, 681 local/physical-raw rejections and 340
+local accepts; remainder 5.8101322834e-8, mass width
+1.2130895743e-7 verified. The previous materialization gave
+13.021795659 s and 5.8112453601e-8. Preparation falls from
+0.307805765 to 0.222023518 s, while centre recurrence
+(5.398894141 s), certificate (0.605945256 s) and fallback
+(6.110186019 s) do not materially improve. Same rejection counts
+are not proof of identical polynomials, but materialization order
+is not sufficient to recover the observed legacy performance.
+
+Add a bounded diagnostic affine-certificate-probe for ROBE25.
+Use the same production legacy-order proposal helper and one
+retained polynomial for two independent evaluations: the actual
+transformed field with expanded Jacobian hull, and the historical
+patch representation with its strict domain check. Report initial
+defect, residual, h times absolute row norm and signed upper
+diagonal, final radius in each coordinate, and reconstructed
+raw physical reach/endpoint errors. Historical results are NOT
+a proof of the original dynamics and cannot be accepted by this
+diagnostic. Compare also the existing validated componentwise
+Metzler comparison (vector_posterior_correction.hpp) applied
+to the genuine Jacobian and componentwise residual/initial
+defect. The hull already contains the actual solution and P,
+so the differential inequality holds throughout the slab. Use
+a trial radius twice the scalar maximum, keep the smaller
+validated uniform tube radius coordinatewise, and keep the
+scalar certificate if the comparison is inconclusive. The
+comparison is diagnostic only; no change to production proof,
+tolerance, fallback, materialization, or accepted trajectory.
+
+Probe the legacy reference frames at 0, 32, 128 and 256
+accepted steps and the same descending duration grid in each
+frame. This separates candidate construction from residual
+enclosure and error amplification and samples beyond the early
+transient. No diagnostic candidate advances a reference frame.
+Test on the existing analytic scalar decay whose polynomial
+leaves the solution box; strict patch check must still reject,
+and rigorous comparison must enclose the analytic solution.
+No local compilation or benchmark execution by assistant.
+
+```sh
+benchmarks/benchmark_robe25 --integrator affine-certificate-probe --policy interval --instance 3
+```

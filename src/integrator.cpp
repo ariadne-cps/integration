@@ -30,6 +30,7 @@
 #include "integration/validated_step_integrator.hpp"
 #include "graded_flow_candidate.hpp"
 #include "affine_step_profile.hpp"
+#include "vector_posterior_correction.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -1363,7 +1364,9 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     const ExactBoxType& initial, const ExactIntervalType& time,
     const UpperBoxType& bound, const ValidatedFunctionPatchFactory& factory,
     FlowStepTaylorModelType candidate, const char** diagnostic_status = nullptr,
-    bool allow_jacobian_extension = false) {
+    bool allow_jacobian_extension = false,
+    IntegrationDetail::GradedGronwallCertificateTerms* terms = nullptr,
+    Matrix<FloatDPBounds>* comparison = nullptr) {
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::GronwallCertificate);
     const auto reject = [&](const char* reason) -> std::optional<FlowStepTaylorModelType> {
         if (diagnostic_status != nullptr) { *diagnostic_status = reason; }
@@ -1410,9 +1413,22 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     for (SizeType i = 0u; i != n; ++i) {
         const ValidatedTaylorModelDP residual =
             derivative(candidate.get(i), n).model()-field_models[i];
-        q[i] = add(up, mag(initial_ranges[i]).raw(), mul(up, H, mag(residual.range()).raw()));
+        const FloatDP initial_error = mag(initial_ranges[i]).raw();
+        const FloatDP residual_error = mag(residual.range()).raw();
+        q[i] = add(up, initial_error, mul(up, H, residual_error));
         for (SizeType j = 0u; j != n; ++j) {
-            rows[i] = add(up, rows[i], mag(jacobian[i].gradient()[j]).raw());
+            const auto entry = jacobian[i].gradient()[j];
+            rows[i] = add(up, rows[i], mag(entry).raw());
+            if (comparison != nullptr) {
+                (*comparison)[i][j] = FloatDPBounds(i == j
+                    ? FloatDPBounds(entry).upper_raw() : mag(entry).raw());
+            }
+        }
+        if (terms != nullptr) {
+            terms->initial_defect.push_back(initial_error);
+            terms->residual.push_back(residual_error);
+            terms->row_norm.push_back(rows[i]);
+            terms->upper_diagonal.push_back(FloatDPBounds(jacobian[i].gradient()[i]).upper_raw());
         }
         if (!is_finite(q[i]) || !is_finite(rows[i])) {
             return reject("nonfinite-defect-or-jacobian");
@@ -1427,6 +1443,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     for (SizeType i = 0u; i != n; ++i) {
         const FloatDP radius = min(U, add(up, q[i], mul(up, mul(up, H, rows[i]), U)));
         candidate.model(i).set_error(Error<FloatDP>(radius));
+        if (terms != nullptr) { terms->radius.push_back(radius); }
     }
     if (diagnostic_status != nullptr) { *diagnostic_status = contained ? "certified" : "certified-expanded-jacobian"; }
     return candidate;
@@ -1524,6 +1541,70 @@ IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
     result.materialization_seconds = std::chrono::duration<double>(materialized-start).count();
     result.recurrence_seconds = std::chrono::duration<double>(generated-materialized).count();
     result.certificate_seconds = std::chrono::duration<double>(certified-generated).count();
+    return result;
+}
+
+IntegrationDetail::GradedGronwallCertificatePair IntegrationDetail::probe_graded_gronwall_certificate_pair(
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& physical_field,
+    const ValidatedVectorMultivariateFunction& transformed,
+    const PreconditionedTaylorSeriesState& frame, const StepSizeType& duration,
+    const UpperBoxType& bound) {
+    using Clock = std::chrono::steady_clock;
+    GradedGronwallCertificatePair result;
+    const auto& initial = frame.local_domain();
+    const auto n = initial.dimension();
+    if (n == 0u || solver.minimum_spacial_order() != solver.maximum_spacial_order() ||
+        solver.minimum_temporal_order() != solver.maximum_temporal_order() ||
+        !(duration > StepSizeType(0u)) || bound.dimension() != n ||
+        physical_field.argument_size() != n || physical_field.result_size() != n ||
+        transformed.argument_size() != n || transformed.result_size() != n) {
+        result.rigorous.status = "unsupported-probe";
+        result.historical.status = "unsupported-probe";
+        return result;
+    }
+    const ExactIntervalType time(0u, duration);
+    const auto start = Clock::now();
+    const auto proposal = graded_physical_affine_proposal_field(solver, physical_field, frame, bound);
+    const Vector<ValidatedProcedure> procedure(proposal);
+    const auto materialized = Clock::now();
+    auto recurrence = graded_series_centre_polynomial_step(procedure, initial, time, solver.sweeper(),
+        solver.minimum_spacial_order(), solver.minimum_temporal_order(), false);
+    const auto generated = Clock::now();
+    const auto& factory = solver.function_factory();
+    Matrix<FloatDPBounds> comparison(n, n, FloatDPBounds(0u, dp));
+    // Both calls start with the identical polynomial, including the same
+    // retained coefficients and domain. Each independently clobbers errors.
+    result.rigorous.candidate = certify_graded_gronwall_candidate(transformed, initial, time, bound,
+        factory, recurrence.polynomial, &result.rigorous.status, true, &result.rigorous_terms, &comparison);
+    const auto certified = Clock::now();
+    result.historical.candidate = certify_graded_gronwall_candidate(proposal, initial, time, bound,
+        factory, std::move(recurrence.polynomial), &result.historical.status, false, &result.historical_terms);
+    const auto historical_end = Clock::now();
+    result.rigorous.materialization_seconds = std::chrono::duration<double>(materialized-start).count();
+    result.rigorous.recurrence_seconds = std::chrono::duration<double>(generated-materialized).count();
+    result.rigorous.certificate_seconds = std::chrono::duration<double>(certified-generated).count();
+    result.historical.certificate_seconds = std::chrono::duration<double>(historical_end-certified).count();
+
+    if (result.rigorous.candidate.has_value()) {
+        // The hull already contains the true solution and retained polynomial,
+        // so the comparison inequality is valid over the entire time slab.
+        // Use a trial box larger than the scalar certificate; if the existing
+        // comparison helper cannot validate a strict box, keep the scalar result.
+        const auto radius = result.rigorous.candidate->error().raw();
+        const auto trial_radius = mul(up, radius, FloatDP(2u, dp));
+        const auto radii = certify_comparison_slab(comparison, result.rigorous_terms.initial_defect,
+            result.rigorous_terms.residual, FloatDPBounds(duration, dp), trial_radius);
+        if (radii.has_value()) {
+            result.componentwise_candidate = result.rigorous.candidate;
+            for (SizeType i = 0u; i != n; ++i) {
+                const auto tighter = min(result.rigorous_terms.radius[i], radii->tube[i]);
+                result.rigorous_terms.comparison_radius.push_back(tighter);
+                result.componentwise_candidate->model(i).set_error(Error<FloatDP>(tighter));
+            }
+        }
+    }
+    result.comparison_seconds = std::chrono::duration<double>(Clock::now()-historical_end).count();
     return result;
 }
 

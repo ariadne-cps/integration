@@ -473,6 +473,99 @@ void probe(const std::string& label, const ValidatedVectorMultivariateFunction& 
     probe_frame(label + "/after-32", solver, field, frame, history.propose(options.maximum_step));
 }
 
+// Print terms on shared frames, not on independently evolving trajectories.
+inline void print_certificate_terms(const std::string& name,
+    const IntegrationDetail::GradedGronwallCertificateTerms& terms, const StepSizeType& h) {
+    for (std::size_t i = 0u; i != terms.radius.size(); ++i) {
+        std::cerr << name << " component=" << i
+                  << " initial=" << number(terms.initial_defect[i].get_d())
+                  << " residual=" << number(terms.residual[i].get_d())
+                  << " h-row-norm=" << number(h.get_d()*terms.row_norm[i].get_d())
+                  << " h-upper-diagonal=" << number(h.get_d()*terms.upper_diagonal[i].get_d())
+                  << " radius=" << number(terms.radius[i].get_d());
+        if (!terms.comparison_radius.empty()) {
+            std::cerr << " comparison-radius=" << number(terms.comparison_radius[i].get_d());
+        }
+        std::cerr << std::endl;
+    }
+}
+
+inline void probe_certificate_frame(const std::string& label, const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& field, const PreconditionedTaylorSeriesState& frame,
+    const StepSizeType& cap) {
+    const auto& factory = solver.function_factory();
+    const auto& initial = frame.local_domain();
+    const auto n = initial.dimension();
+    const auto transformed = precondition_vector_field(field, frame.centre(), frame.linear_map());
+    const auto physical_initial = cast_exact_box(widen(
+        physical_image(factory.create_identity(initial), frame, factory).range()));
+    const auto bounded = solver.flow_bounds(field, physical_initial, suggest(cap));
+    const auto bound = precondition_state_box(bounded.second, frame.centre(), frame.linear_map());
+    std::cerr << label << " cap=" << number(bounded.first.get_d())
+              << " initial=" << initial << " A=" << frame.linear_map()
+              << " local-bound=" << bound << std::endl;
+    const auto print_model = [&](const char* proof, const std::optional<NativePatch>& model,
+                                 const StepSizeType& h) {
+        if (!model.has_value()) { return; }
+        const Patch patch(*model);
+        const auto physical = physical_image(patch, frame, factory);
+        const auto endpoint = partial_evaluate(physical, n, h);
+        std::cerr << " " << proof << "-local=" << patch.error()
+                  << " " << proof << "-physical-reach=" << physical.error()
+                  << " " << proof << "-physical-end=" << endpoint.error();
+    };
+    auto h = bounded.first;
+    for (unsigned k = 0u; k != 6u; ++k, h = hlf(h)) {
+        for (const auto& unrounded: {h, StepSizeType(h*0.75_dy)}) {
+            const StepSizeType trial(FloatDP(unrounded, FloatDP::ROUND_DOWNWARD, dp));
+            if (!(trial > StepSizeType(0u)) || trial > bounded.first) { continue; }
+            const auto pair = IntegrationDetail::probe_graded_gronwall_certificate_pair(
+                solver, field, transformed, frame, trial, bound);
+            const auto name = label + " h=" + number(trial.get_d());
+            std::cerr << name << " rigorous=" << pair.rigorous.status
+                      << " historical-diagnostic=" << pair.historical.status
+                      << " centre-s=" << number(pair.rigorous.recurrence_seconds)
+                      << " rigorous-s=" << number(pair.rigorous.certificate_seconds)
+                      << " historical-s=" << number(pair.historical.certificate_seconds)
+                      << " comparison-s=" << number(pair.comparison_seconds);
+            print_model("rigorous", pair.rigorous.candidate, trial);
+            print_model("historical-diagnostic", pair.historical.candidate, trial);
+            print_model("comparison", pair.componentwise_candidate, trial);
+            std::cerr << std::endl;
+            print_certificate_terms(name + " rigorous", pair.rigorous_terms, trial);
+            print_certificate_terms(name + " historical-diagnostic", pair.historical_terms, trial);
+        }
+    }
+}
+
+//! \brief Same-candidate certificate comparison on fixed legacy frames.
+//! \details No diagnostic candidate is accepted into the reference trajectory.
+template<class Options>
+void probe_certificates(const std::string& label, const ValidatedVectorMultivariateFunction& field,
+    const Patch& initial, const Options& options, double tolerance) {
+    const PreconditionedGradedTaylorSeriesIntegrator legacy{StepMaximumError(tolerance)};
+    GradedTaylorSeriesIntegrator solver{StepMaximumError(tolerance)};
+    solver.set_minimum_spacial_order(5u);
+    solver.set_maximum_spacial_order(5u);
+    solver.set_minimum_temporal_order(5u);
+    solver.set_maximum_temporal_order(5u);
+    auto frame = legacy.precondition(initial);
+    AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
+    StepSizeType elapsed(0u);
+    for (SizeType i = 0u; i <= 256u; ++i) {
+        const auto cap = history.propose(options.maximum_step);
+        if (i == 0u || i == 32u || i == 128u || i == 256u) {
+            std::cerr << label << " shared-frame=" << i << " T=" << number(elapsed.get_d()) << std::endl;
+            probe_certificate_frame(label + "/certificate-" + std::to_string(i), solver, field, frame, cap);
+        }
+        if (i == 256u) { break; }
+        const auto step = legacy.preconditioned_step(field, frame, suggest(cap));
+        history.accept(cap, step.time_step());
+        elapsed += step.time_step();
+        frame = step.final_state();
+    }
+}
+
 inline Bench::Table quality_table() {
     return Bench::Table({{"Problem"},{"Method"},{"Status"},{"Reached T"},{"Steps"},{"Patches"},
         {"Min h"},{"Mean h"},{"Max h"},{"Max width"},{"Endpoint remainder"},{"Mass lower"},
