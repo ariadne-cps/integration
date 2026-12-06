@@ -3254,3 +3254,35 @@ could be considered separately, but changing bounder policy
 globally would affect adaptive step selection and is outside this
 migration fix. No local execution by assistant; CI must verify
 both the positive test and the rejection contract.
+
+#### Physical flow contract migration; limit representation scope
+
+All five CI workflows passed on 151a177, including the prescribed
+parameter-only and bounder-cap regressions. Function main remains
+70c4038 and Evolution main remains 71e75d6. User directs that
+Function and Integration requirements be finalized before migrating
+Evolution or propagating Function along every dependency path.
+Do not introduce a new virtual affine-geometry capability for
+hypothetical polynomial bases in this campaign. Keep representation-
+neutral preconditioning vocabulary but retain concrete Taylor DP
+operations where currently required. A Function change must address
+an actual Integration requirement, not speculative representation
+generality. No Function or dependency changes in this entry.
+
+Add three common counterparts to the legacy physical flow and timed
+adapter tests. Preserve equations, initial boxes including singleton
+states, durations, physical bounds, fixed orders, analytic enclosure
+checks, and the original whole-tube timed residual threshold 2^-24
+and flow error check. Configure the positive timed Euler bounder as
+in the already passing prescribed test (LipschitzTolerance(1)).
+Read the result's time index and offset instead of assuming legacy
+[state,time,parameter] ordering; the carried chart appends time
+after the original state/parameter domain. Use the common prescribed
+request contract, including explicit rejection of a reduced duration,
+malformed fields/bounds/conditioning and impossible local tolerance.
+Do not reproduce the legacy diagonal unit-box rescaling or overloads
+solely for source compatibility. Keep all original tests until the
+new regressions pass. No production changes or local execution.
+The remaining procedure diagnostic tests and benchmark legacy paths
+still need separate migration/retirement decisions; historical
+benchmark reproduction remains available at 151a177.
