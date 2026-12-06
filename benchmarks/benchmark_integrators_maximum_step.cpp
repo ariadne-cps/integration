@@ -34,7 +34,7 @@
 #include <utility>
 #include <vector>
 
-#include "integrator_benchmark.hpp"
+#include "common.hpp"
 
 #include "ariadne-benchmarking.hpp"
 

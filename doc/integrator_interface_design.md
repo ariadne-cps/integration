@@ -279,3 +279,14 @@ configuration and the genuine-field certificate. The historical diagonal
 unit-box flow overload is not a second public affine step interface.
 Direct numerical flow_step remains the ordinary backend API. No change
 to the default configuration, Function dependency or Evolution.
+
+### Post-retirement regression contracts
+
+Changing the configured affine orientation refactors the last physical
+endpoint while retaining its original parameter domain and absolute time;
+it must agree with a fresh request on that same endpoint. Clones retain
+their affine error/minimum-step configuration and bounder override when
+the source configuration is cleared. A prescribed physical bound is
+checked both against the initial map and against the actual validated
+reach/endpoint result. Regression tests exercise these contracts without
+reinstating the retired integrator or comparative probes.

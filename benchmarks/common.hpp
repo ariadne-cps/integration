@@ -1,5 +1,5 @@
 /***************************************************************************
- *            benchmarks/integrator_benchmark.hpp
+ *            benchmarks/common.hpp
  *
  *  Copyright  2026  Luca Geretti
  *
@@ -22,7 +22,7 @@
  *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/** @file benchmarks/integrator_benchmark.hpp
+/** @file benchmarks/common.hpp
  *  @brief Benchmark scenario selection, integrator configuration and performance cases.
  */
 

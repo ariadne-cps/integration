@@ -3372,3 +3372,33 @@ affine comparisons. A repository-wide static scan of source, tests,
 bindings, tutorials and build files found no further references to
 the retired solver, result, probe entry points or CLI selectors.
 Historical documentation is retained. CI verification is still required.
+
+#### Post-retirement production coverage
+
+All five workflows passed at a18809a. Codecov reports 84.56% project
+coverage and 78.65854% patch coverage (315 uncovered changed lines),
+versus 85.72% and 80.42745% before the removal. The absolute changed-line
+misses decreased from 348 to 315, while removal also reduced the covered
+denominator. Line-level coverage data are not available through the
+connector; these tests target semantic gaps identified from the current
+source and existing regressions, not a guessed line list.
+
+Check both IDENTITY-to-QR and QR-to-IDENTITY continuation on a correlated
+rotation map against a fresh factorization of the same physical endpoint,
+including the original parameter domain and exact reach/endpoint solutions.
+Check the cloned affine error/minimum-step configuration and that disabled
+configuration does not expose a stale budget. Extend the existing timed
+bounder-cap regression: the cloned solver retains a permissive bounder
+override after the source solver resets to its native bounder; the same
+field and requested duration distinguish the accepting and rejecting
+cases. Test a caller's physical bound excluding the initial map separately
+from a bound containing the initial map but excluding the true trajectory,
+under native and physical bounding. Retain the actual original-Procedure
+same-duration fallback scenario from the retired probe-budget test,
+checking only production outcome/stage counts and analytic reach/endpoint
+enclosures. No probe, alternate certificate or diagnostic log string is
+reintroduced. No production numerical parameter or implementation changes.
+
+Rename the shared single-step/maximum-step benchmark header to
+benchmarks/common.hpp; both include directives and the file documentation
+follow the rename. Its content and selectors are otherwise unchanged.
