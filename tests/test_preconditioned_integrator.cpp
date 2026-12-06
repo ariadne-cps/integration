@@ -1056,7 +1056,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!pair.historical.candidate.has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(std::string(pair.historical.status), std::string("polynomial-outside-bound"));
         ARIADNE_TESTING_PROVE(pair.componentwise_candidate.has_value());
-        ARIADNE_TESTING_PROVE(definitely(pair.componentwise_candidate->error() <= pair.rigorous.candidate->error()));
+        ARIADNE_TESTING_PROVE(pair.componentwise_candidate->error().raw() <= pair.rigorous.candidate->error().raw());
         const Vector<FloatDPBounds> check_point({FloatDPBounds(1.0625_x, dp), FloatDPBounds(0.25_x, dp)});
         ARIADNE_TESTING_PROVE(refines(check_point[0u]*exp(-check_point[1u]), (*pair.componentwise_candidate)(check_point)[0u]));
         ARIADNE_TESTING_PROVE(solver.candidate_construction() == GradedTaylorSeriesCandidate::DIRECT);
