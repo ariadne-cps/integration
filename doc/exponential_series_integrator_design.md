@@ -3358,3 +3358,17 @@ defaults or dependencies. The source removal is based on static inspection;
 no local compilation or new benchmark execution by assistant. CI and
 representative benchmark reruns are required before merge. Evolution and
 Function remain unchanged.
+
+#### Complete the benchmark consumer removal
+
+The Ubuntu build at 0a73c4d identified the shared integrator factory in
+benchmarks/integrator_benchmark.hpp as an overlooked consumer. Both
+single-step and maximum-step benchmarks use the native flow_step API.
+Remove the specialized factory entry and its selector rather than
+substituting a configured solver whose affine orchestration requires
+the common step API. All other benchmark integrators remain unchanged.
+The carried affine benchmark selectors remain the supported route for
+affine comparisons. A repository-wide static scan of source, tests,
+bindings, tutorials and build files found no further references to
+the retired solver, result, probe entry points or CLI selectors.
+Historical documentation is retained. CI verification is still required.

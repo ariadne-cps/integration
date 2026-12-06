@@ -578,10 +578,6 @@ inline std::vector<NamedIntegrator> make_all_integrators(double step_error) {
                            "GradedTaylorSeriesIntegrator",
                            std::make_unique<GradedTaylorSeriesIntegrator>(
                                StepMaximumError(step_error))});
-    integrators.push_back({"preconditioned-graded-taylor-series",
-                           "PreconditionedGradedTaylorSeriesIntegrator",
-                           std::make_unique<PreconditionedGradedTaylorSeriesIntegrator>(
-                               StepMaximumError(step_error))});
     return integrators;
 }
 
@@ -613,7 +609,7 @@ inline std::vector<NamedIntegrator> select_integrators(
 
 /** @brief Return the requested integration parameter or result. */
 inline bool is_integrator_selection(const std::string& value) {
-    return value == "all" || value == "taylor-picard" || value == "graded-taylor-picard" || value == "taylor-series" || value == "taylor-series-bounder" || value == "graded-taylor-series" || value == "preconditioned-graded-taylor-series";
+    return value == "all" || value == "taylor-picard" || value == "graded-taylor-picard" || value == "taylor-series" || value == "taylor-series-bounder" || value == "graded-taylor-series";
 }
 
 inline std::vector<std::string> split_selector_values(
