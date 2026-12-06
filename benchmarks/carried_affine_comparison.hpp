@@ -44,6 +44,12 @@ inline const NativePatch& native(const Patch& patch) {
     return *model;
 }
 
+//! \brief Optional strict upper bound on one physical reach coordinate.
+struct CoordinateUpperLimit {
+    SizeType coordinate;
+    FloatDP limit;
+};
+
 struct Result {
     explicit Result(const Patch& initial) : endpoint(initial) {}
     Patch endpoint;
@@ -54,11 +60,12 @@ struct Result {
     SizeType patches = 0u;
     double nanoseconds = 0.0;
     std::string status = "ok";
+    std::optional<FloatDP> reach_coordinate_upper;
 };
 
 //! \brief Validate the full carried result, never reinterpret accumulated error
 //! as a local truncation error or compose a second time.
-inline void check_map(const Patch& map, const ExactBoxType& domain, SizeType n) {
+inline ExactBoxType check_map(const Patch& map, const ExactBoxType& domain, SizeType n) {
     if (map.result_size() != n || !(map.domain() == domain)) {
         throw std::runtime_error("Carried affine benchmark lost original parameterization");
     }
@@ -68,6 +75,18 @@ inline void check_map(const Patch& map, const ExactBoxType& domain, SizeType n) 
     const auto bounds = cast_exact_box(UpperBoxType(map.range()));
     if (bounds.is_empty() || !bounds.is_bounded()) {
         throw FlowTimeStepException("Nonfinite carried map range");
+    }
+    return bounds;
+}
+
+//! \brief Accumulate a rigorous upper bound over the physical reach maps.
+//! \details Does not decide safety from the endpoint alone or from samples.
+inline void observe_coordinate(Result& result, const ExactBoxType& bounds,
+    const CoordinateUpperLimit* safety) {
+    if (safety == nullptr) { return; }
+    const auto upper = cast_singleton(bounds[safety->coordinate]).upper_raw();
+    if (!result.reach_coordinate_upper || upper > *result.reach_coordinate_upper) {
+        result.reach_coordinate_upper = upper;
     }
 }
 
@@ -79,10 +98,15 @@ template<class Options>
 Result trajectory(const ValidatedVectorMultivariateFunction& field,
     const Patch& initial, const Options& options,
     const PreconditionedGradedTaylorSeriesIntegrator* legacy,
-    const IntegratorInterface& configured, const std::string& label) {
+    const IntegratorInterface& configured, const std::string& label,
+    const CoordinateUpperLimit* safety = nullptr) {
     Result result(initial);
     const auto original = initial.domain();
     const SizeType n = initial.result_size();
+    if (safety != nullptr) {
+        if (safety->coordinate >= n) { throw std::invalid_argument("Invalid reach safety coordinate"); }
+        observe_coordinate(result, check_map(initial, original, n), safety);
+    }
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
     std::optional<PreconditionedTaylorSeriesState> legacy_state;
     std::optional<ValidatedIntegrationStep> previous;
@@ -147,7 +171,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             throw std::runtime_error("Invalid accepted carried affine step");
         }
         if (legacy != nullptr) {
-            check_map(old_step->flowpipe_mapping(), product(original, ExactIntervalType(0u, accepted)), n);
+            observe_coordinate(result, check_map(old_step->flowpipe_mapping(),
+                product(original, ExactIntervalType(0u, accepted)), n), safety);
             check_map(old_step->evolved_mapping(), original, n);
             if (!(legacy_state->parameter_domain() == original)) {
                 throw std::runtime_error("Legacy affine frame changed the carried domain");
@@ -165,7 +190,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             }
             for (const auto& map: new_step->reach_models()) {
                 const auto domain = map.domain();
-                check_map(map, product(original, domain[original.dimension()]), n);
+                observe_coordinate(result, check_map(map, product(original, domain[original.dimension()]), n), safety);
             }
             check_map(new_step->evolve_model(), original, n);
             result.endpoint = new_step->evolve_model();
@@ -189,7 +214,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
 template<class Options>
 void compare(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
     const Patch& initial, const Options& options, const Bench::Runner& runner,
-    double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality) {
+    double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
+    const CoordinateUpperLimit* safety = nullptr) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     const PreconditionedGradedTaylorSeriesIntegrator legacy(error);
@@ -238,7 +264,11 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         throw std::invalid_argument("Affine residual probe requires --profile 1");
     }
     for (unsigned method = 0u; method != 11u; ++method) {
-        if (options.integrator != "affine-comparison" && options.integrator != selectors[method] &&
+        const std::string selector(selectors[method]);
+        const bool reference_method = selector == "affine-legacy" || selector == "affine-gronwall" ||
+            selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
+        if (options.integrator != "affine-comparison" && options.integrator != selector &&
+            !(options.integrator == "affine-reference-comparison" && reference_method) &&
             !(residual_probe && method == 9u)) { continue; }
         const std::string label = problem + "/" + names[method] + (residual_probe ? "-residual-probe" : "");
         Result result(initial);
@@ -256,12 +286,16 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             },
             [&] {
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
-                result = trajectory(field, initial, options, method == 0u ? &legacy : nullptr, *solvers[method], label);
+                result = trajectory(field, initial, options, method == 0u ? &legacy : nullptr,
+                    *solvers[method], label, safety);
             },
             [&] {
                 if (expected) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||
+                        expected->reach_coordinate_upper.has_value() != result.reach_coordinate_upper.has_value() ||
+                        (result.reach_coordinate_upper.has_value() &&
+                         expected->reach_coordinate_upper->get_d() != result.reach_coordinate_upper->get_d()) ||
                         !(cast_exact_box(UpperBoxType(expected->endpoint.range())) ==
                           cast_exact_box(UpperBoxType(result.endpoint.range())))) {
                         throw std::runtime_error("Carried affine results changed across measured rounds");
@@ -328,6 +362,17 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             const FloatDP limit = (FloatDPBounds(1u, dp)/FloatDPBounds(100000u, dp)).lower_raw();
             verified = result.status == "ok" && definitely(refines(FloatDPBounds(1u, dp), mass)) &&
                 mw < limit ? "yes" : "no";
+        }
+        if (safety != nullptr) {
+            const auto coordinate_bounds = cast_singleton(bounds[safety->coordinate]);
+            const auto coordinate_width = sub(up, coordinate_bounds.upper_raw(), coordinate_bounds.lower_raw());
+            const bool safe = result.status == "ok" && result.elapsed == options.horizon &&
+                result.reach_coordinate_upper.has_value() && *result.reach_coordinate_upper < safety->limit;
+            std::cerr << label << " reach-safety coordinate=" << safety->coordinate+1u
+                      << " upper=" << number(result.reach_coordinate_upper->get_d())
+                      << " strict-limit=" << number(safety->limit.get_d())
+                      << " endpoint-coordinate-width=" << number(coordinate_width.get_d())
+                      << " verified=" << (safe ? "yes" : "not-proved") << std::endl;
         }
         const double mean = result.steps == 0u ? 0.0 : result.elapsed.get_d()/static_cast<double>(result.steps);
         quality.add_row({problem, names[method], result.status, number(result.elapsed.get_d()),

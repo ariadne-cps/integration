@@ -2972,3 +2972,49 @@ at line 1650 is thus addressed at both call sites. At
 inspection all five CI workflows for 0627418 failed; the
 preceding fac7d76 workflows passed. No local build or
 benchmark execution by assistant; CI must verify the fix.
+
+#### Third migration reference: ARCH LALO20
+
+Before retiring the legacy solver, include Laub-Loomis LALO20
+from ariadne-cps/arch suite/nln/LALO20.hpp at
+3efe6bbf976cfa7e9e6c466cb511223781a64ec9. Seven autonomous
+state variables, quadratic dynamics, exact decimal coefficients
+represented by rational expressions, independent initial boxes
+centred at (1.2, 1.05, 1.5, 2.4, 1, 0.1, 0.45).
+Use outward-rounded DP endpoints and all ARCH half-widths:
+W001 = 0.01, W005 = 0.05, W01 = 0.1. ARCH tolerance 1e-7,
+horizon 20 and maximum step cap 1/5 rounded downward.
+Keep the fixed 5/5 orders, QR, carried interval continuation
+and history proposal strategy of the existing comparison.
+The new benchmark_LALO20 reuses the common harness; no
+numerical integrator changes. The default reference comparison
+runs legacy, strict DIRECT Gronwall, original-Procedure SERIES
+with physical bound/endpoint, and physical-proposal hybrid with
+degree-15 residual. Individual selectors and the full comparison
+remain available. Start with a short horizon and W001; degree-15
+evaluation can be costly in eight state/time arguments. Progress
+and max-steps allow bounded exploratory runs.
+
+Also observe the upper bound of physical x4 over every carried
+reach patch and the initial set, outside the combined-step
+timer. Report strict safety x4 < 4.5 for W001/W005 or x4 < 5
+for W01, together with the final x4 width (ARCH quality metric).
+A full requested horizon and strict bound are required for
+"yes"; "not-proved" is inconclusive, not a concrete counterexample.
+For T<20 this verifies only the tested prefix, not the ARCH
+property over [0,20]. Existing mass diagnostics remain unchanged;
+the LALO20 reach-safety report is separate. This is a carried
+integrator benchmark, not a full reproduction of the ARCH
+evolver's splitting, enclosure radius, or spatial error policy;
+do not compare its timing directly with competition timings.
+
+Start from build-release:
+```sh
+benchmarks/benchmark_LALO20 --integrator affine-reference-comparison --policy interval --instance 1 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+```
+Then extend horizons and widths as justified; the full ARCH
+horizon is the default, with instance 1 default and instance
+0 or all selecting all three widths. Do not select or tune a
+universal policy on this one benchmark. Preserve the legacy
+comparison until coverage and representative results are available.
+No local compilation or benchmark execution by assistant.

@@ -6,6 +6,7 @@ set(INTEGRATION_BENCHMARKS
     benchmark_posterior_integrators
     benchmark_robe25
     benchmark_CVDP
+    benchmark_LALO20
 )
 
 # Benchmarking is an interface-only client dependency. The standalone
