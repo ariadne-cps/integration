@@ -40,6 +40,7 @@
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
+#include "../src/directional_flow_certificate.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -90,6 +91,7 @@ struct Options {
     unsigned progress = 0u;
     bool profile_enabled = false;
     unsigned mass_diagnostics = 0u;
+    unsigned directional_diagnostics = 0u;
     std::string step_strategy = "history";
     unsigned growth_interval = 4u;
 };
@@ -368,6 +370,9 @@ struct Result {
     double local_ns = 0.0;
     double compose_ns = 0.0;
     FloatDP cumulative_local_mass_width{0u, dp};
+    FloatDP cumulative_directional_box_width{0u, dp};
+    FloatDP cumulative_directional_certified_width{0u, dp};
+    SizeType directional_certified_steps = 0u;
     std::string status = "ok";
 };
 
@@ -384,6 +389,7 @@ Result run_trajectory(const IntegratorInterface& solver,
     AdaptiveStepProposal step_history(options.maximum_step,options.growth_interval);
     const auto original = current.domain();
     const StepSizeType retry_limit(DEFAULT_MINIMUM_STEP_SIZE.value());
+    std::optional<Matrix<X>> direction;
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
         const StepSizeType remaining = options.horizon-result.elapsed;
         StepSizeType proposal = options.step_strategy == "history" ? step_history.propose(remaining) :
@@ -454,6 +460,32 @@ Result run_trajectory(const IntegratorInterface& solver,
                 mass_diagnostic = inspect_mass_propagation(endpoint, current);
             }
         }
+        const bool direction_checkpoint = options.directional_diagnostics >= 2u ||
+            (options.directional_diagnostics == 1u &&
+             ((next_step & (next_step-1u)) == 0u ||
+              result.elapsed + duration == options.horizon));
+        std::optional<IntegrationDetail::DirectionalFlowCertificate> directional_certificate;
+        if (options.directional_diagnostics != 0u) {
+            if (result.steps == 0u) {
+                const auto linear = exponential_linear_part(field,
+                    cast_exact_box(local.value().reach()));
+                direction = IntegrationDetail::choose_near_null_direction(linear);
+                std::cerr << diagnostic << " directional-candidate=";
+                if (direction.has_value()) {
+                    for (SizeType j = 0u; j != direction->column_size(); ++j) {
+                        if (j != 0u) { std::cerr << ','; }
+                        std::cerr << scientific((*direction)[0u][j].lower_raw().get_d());
+                    }
+                } else {
+                    std::cerr << "none";
+                }
+                std::cerr << std::endl;
+            }
+            if (direction.has_value()) {
+                directional_certificate = IntegrationDetail::certify_directional_flow_error(
+                    field, local.value(), direction.value());
+            }
+        }
         std::string compose_status;
         result.compose_ns += Bench::measure_ns([&] {
             compose_status = numerical_status([&] {
@@ -482,6 +514,38 @@ Result run_trajectory(const IntegratorInterface& solver,
             result.maximum_step = duration;
         }
         verify_state(current,original);
+        if (directional_certificate.has_value()) {
+            const auto& certificate = directional_certificate.value();
+            const auto box_width = (X(2u, dp)*X(certificate.endpoint_box_radius)).upper_raw();
+            const auto certified_width = (X(2u, dp)*X(certificate.endpoint_radius)).upper_raw();
+            result.cumulative_directional_box_width =
+                (X(result.cumulative_directional_box_width)+X(box_width)).upper_raw();
+            result.cumulative_directional_certified_width =
+                (X(result.cumulative_directional_certified_width)+X(certified_width)).upper_raw();
+            ++result.directional_certified_steps;
+            if (direction_checkpoint) {
+                std::cerr << diagnostic << " directional-diagnostic"
+                          << " steps=" << result.steps
+                          << " T=" << scientific(result.elapsed.get_d())
+                          << " projected_derivative_bound="
+                          << scientific(certificate.maximum_derivative.get_d())
+                          << " local_box_width=" << scientific(box_width.get_d())
+                          << " local_directional_width=" << scientific(certified_width.get_d())
+                          << " cumulative_box_width="
+                          << scientific(result.cumulative_directional_box_width.get_d())
+                          << " cumulative_directional_width="
+                          << scientific(result.cumulative_directional_certified_width.get_d())
+                          << " certified_steps=" << result.directional_certified_steps
+                          << std::endl;
+            }
+        } else if (direction_checkpoint) {
+            std::cerr << diagnostic << " directional-diagnostic"
+                      << " steps=" << result.steps
+                      << " T=" << scientific(result.elapsed.get_d())
+                      << " status=unavailable"
+                      << " certified_steps=" << result.directional_certified_steps
+                      << std::endl;
+        }
         if (mass_diagnostic.has_value()) {
             const auto& observation = mass_diagnostic.value();
             const auto mass = mass_enclosure(current);
@@ -738,6 +802,12 @@ int main(int argc, const char* argv[]) {
                     if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
                     return [&options,selected] { options.profile_enabled = selected == 1u; };
                 }),
+            make_valued_argument_parser("","directional-diagnostics","Directional certificate diagnostics 0=off, 1=checkpoints, 2=every step",
+                [&options](const String& value) -> VoidFunction {
+                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                    if (selected > 2u) { throw std::invalid_argument("Directional diagnostics must be 0,1,2"); }
+                    return [&options,selected] { options.directional_diagnostics = selected; };
+                }),
             make_valued_argument_parser("","mass-diagnostics","Mass error diagnostics 0=off, 1=checkpoints, 2=every step",
                 [&options](const String& value) -> VoidFunction {
                     const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -782,6 +852,7 @@ int main(int argc, const char* argv[]) {
             " | samples="+std::to_string(options.samples)+
             " | profile="+std::string(options.profile_enabled ? "on" : "off")+
             " | mass diagnostics="+std::to_string(options.mass_diagnostics)+
+            " | directional diagnostics="+std::to_string(options.directional_diagnostics)+
             " | step strategy="+options.step_strategy+
             " | growth interval="+std::to_string(options.growth_interval)+
             " | picard order="+std::to_string(options.picard_order)+

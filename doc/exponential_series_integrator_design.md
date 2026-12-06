@@ -1031,3 +1031,73 @@ algorithm must demonstrate a net improvement, not just stronger bounds.
 Use unchanged ROBE25 3/5 settings and cap 0.5 in the full evolver
 research baseline, and unchanged short CVDP/ROBE25 settings first.
 No local compilation or test execution by the assistant.
+
+
+## Independent directional certificate prototype (2026-12-06)
+
+ROBE25 mass diagnostics show that the sum of newly injected
+independent local error-box widths is close to the observed
+global mass width. The point polynomial's local mass drift
+is much smaller in the initial transient. Symbolic continuation
+alone does not remove most of that local injection. See the
+benchmark journal for the measurements. Before changing the
+state representation or the acceptance controller, construct
+an independent directional certificate for a native validated
+autonomous flow map, with no invariant supplied by the user.
+
+Choose a fixed row l by approximate left-null elimination on the
+point Jacobian at the midpoint of the first accepted step's
+physical reach box. Column scaling, partial pivoting, a relative
+rank threshold and rounding the normalized row to 24 dyadic
+fractional bits are candidate-selection heuristics only. A
+candidate may not exist, or may not be an invariant anywhere.
+No claim relies on the approximate rank or nullspace computation.
+
+For each original contiguous reach slab, evaluate f on an affine
+Taylor coordinate map of the already certified physical reach
+box. Use validated graded Taylor arithmetic and project the
+vector field in coefficient space BEFORE taking its range.
+This is important: an interval linear combination of independently
+ranged components would lose cancellation. Independently swept
+tails, field-evaluation error, and projection roundoff are retained.
+The resulting interval F bounds l*f along every true trajectory.
+Accumulate the outward interval integral of F times slab duration;
+use [0,H]*F for a partial slab, H an upward duration bound.
+For the original native point polynomial P, compute the range
+of l*(P(x0,t)-x0), removing its old error box only in this
+diagnostic copy. Projection and polynomial subtraction errors
+remain included. Then
+
+    l*(x(t)-P(x0,t)) =
+        integral_0^t l*f(x(s)) ds - l*(P(x0,t)-x0).
+
+The absolute upper bound of the interval right hand side is
+a validated directional error radius. Take its minimum with the
+original independent error-box support sum_j |l_j| E_j. The
+endpoint polynomial is distinct from the last reach polynomial
+and gets its own certificate using the full accumulated integral.
+If l*f is nonzero, its integral is included, never assumed zero.
+The existing local step is the existence and reach certificate.
+No ODE or polynomial projection is performed, and no new step
+is accepted as a result of this additional bound.
+
+This is a first, deliberately limited directional certificate,
+not yet a complete rotated-coordinate correction scheme. It is
+particularly relevant to nearly conserved functionals; it need
+not improve directions whose projected derivative has a wide
+range. It does not construct an invertible full basis, modify
+the local patch representation, or propagate constraints between
+steps. Currently require autonomous native DP maps, no fixed
+parameters, time last, a shared original state domain and an
+ordered contiguous reach partition. A zero direction or invalid
+structure is rejected. Future work must preserve a certified
+directional bound jointly with the ordinary state errors, and
+validate the effect on downstream composition/reduction.
+
+Analytic tests include a singular and a nonsingular Jacobian and
+two deliberately coarse certified identity maps, one for constant
+conservative transfer and one for nonconservative translation.
+Both have zero Jacobian; the second must retain the nonzero
+directional error. This prevents a nullspace heuristic from
+silently becoming a conservation assumption. No local execution
+of tests by the assistant.

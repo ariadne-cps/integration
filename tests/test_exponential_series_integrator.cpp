@@ -31,6 +31,7 @@
 #include "../src/exponential_output_compression.hpp"
 #include "../src/exponential_temporal_polynomial.hpp"
 #include "../src/exponential_coefficient_matrix.hpp"
+#include "../src/directional_flow_certificate.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -64,6 +65,68 @@ X evaluate_parametric(const ValidatedVectorMultivariateFunctionPatch& patch, con
 class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
+
+    //! \brief A left null row is only a numerical candidate, not an invariant proof.
+    void test_directional_candidate() {
+        const X zero(0u, dp);
+        Matrix<X> jacobian(2u, 2u, zero);
+        jacobian[0u][0u] = X(-2, dp);
+        jacobian[0u][1u] = X(3u, dp);
+        jacobian[1u][0u] = X(2u, dp);
+        jacobian[1u][1u] = X(-3, dp);
+        const auto direction = IntegrationDetail::choose_near_null_direction(jacobian);
+        ARIADNE_TESTING_PROVE(direction.has_value());
+        if (direction.has_value()) {
+            ARIADNE_TESTING_PROVE((*direction)[0u][0u].lower_raw() == FloatDP(1u, dp));
+            ARIADNE_TESTING_PROVE((*direction)[0u][1u].lower_raw() == FloatDP(1u, dp));
+        }
+        jacobian[1u][1u] = X(-2, dp);
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::choose_near_null_direction(jacobian).has_value());
+    }
+
+    //! \brief Independently certify the error of deliberately coarse valid flow maps.
+    //! \details For x'=1,y'=-1 and x'=1,y'=0, the identity
+    //! polynomial plus an independent 1/8 error per coordinate is a valid
+    //! tube and endpoint certificate on [0,1/8]. The first field preserves
+    //! x+y, the second does not, although both have zero Jacobians.
+    void test_directional_flow_certificate() {
+        const ExactBoxType domain{{-1,1},{-1,1}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const StepSizeType duration(0.125_x);
+        const FloatDP radius(0.125_x, dp);
+        auto endpoint = P::identity(domain, sweeper);
+        for (SizeType i = 0u; i != 2u; ++i) {
+            endpoint.model(i).set_error(P::ErrorType(radius));
+        }
+        const auto reach = embed(endpoint, IntervalDomainType(StepSizeType(0u), duration));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
+        const ValidatedIntegrationStep local(duration, UpperBoxType(reach.range()),
+            UpperBoxType(endpoint.range()), {}, reaches, ValidatedVectorMultivariateFunctionPatch(endpoint));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction conservative = {1+0*x,-1+0*x};
+        const EffectiveVectorMultivariateFunction drifting = {1+0*x,0*x};
+        Matrix<X> direction(1u, 2u, X(1u, dp));
+        const auto preserved = IntegrationDetail::certify_directional_flow_error(conservative, local, direction);
+        ARIADNE_TESTING_PROVE(preserved.has_value());
+        if (preserved.has_value()) {
+            ARIADNE_TESTING_EXPECT_EQUAL(preserved->tube_radii.size(), std::size_t(1u));
+            ARIADNE_TESTING_PROVE(preserved->endpoint_box_radius == FloatDP(0.25_x, dp));
+            ARIADNE_TESTING_PROVE(preserved->maximum_derivative == FloatDP(0u, dp));
+            ARIADNE_TESTING_PROVE(preserved->endpoint_radius == FloatDP(0u, dp));
+            ARIADNE_TESTING_PROVE(preserved->tube_radii[0u] == FloatDP(0u, dp));
+        }
+        const auto nonconservative = IntegrationDetail::certify_directional_flow_error(drifting, local, direction);
+        ARIADNE_TESTING_PROVE(nonconservative.has_value());
+        if (nonconservative.has_value()) {
+            ARIADNE_TESTING_PROVE(nonconservative->maximum_derivative == FloatDP(1u, dp));
+            ARIADNE_TESTING_PROVE(nonconservative->endpoint_radius == radius);
+            ARIADNE_TESTING_PROVE(nonconservative->tube_radii[0u] == radius);
+        }
+        direction[0u][0u] = X(0u, dp);
+        direction[0u][1u] = X(0u, dp);
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_directional_flow_error(conservative, local, direction).has_value());
+    }
 
     //! \brief Check rectangular interval matrix action, cancellation and uniform errors.
     void test_reference_matrix_product() {
@@ -1140,6 +1203,8 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_candidate);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_flow_certificate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);

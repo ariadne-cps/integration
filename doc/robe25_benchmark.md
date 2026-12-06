@@ -1335,3 +1335,88 @@ local defect enclosure (fresh error injection) or cross-step
 remainder propagation. A generic method should not hard-code
 Robertson's invariant. No solver, Function, Geometry, Evolution or
 ARCH changes, no compilation or test execution by the assistant.
+
+
+### First directional-diagnostic results, vector certificate, ROBE25-3
+
+User-reported diagnostic run, T=1/8, cap 1/32, tolerance 1e-10,
+graded-only 3/5 with compression, history growth 4, one measured
+sample per policy, profile off, mass diagnostics 1. Both reached
+the horizon with 86 accepted steps, 190 patches, zero extra
+retries, verified yes.
+
+| Policy | Local (s) | Compose (s) | Combined (s) | Max width | Mass width | Cumulative local box width |
+|---|---:|---:|---:|---:|---:|---:|
+| Interval | .516123828 | .012295797 | .528419625 | 3.3153421397e-9 | 3.5554011957e-9 | 3.4480563601e-9 |
+| Symbolic/128 | .497747707 | .120407120 | .618154827 | 3.3067663191e-9 | 3.4460185816e-9 | 3.4480435693e-9 |
+
+Symbolic final generator count 128; mass width improves 3.08%,
+combined measured time increases 16.98%, composition cost is
+9.79x. Single timings are indicative, not a timing distribution.
+Checkpoint diagnostics for the interval trajectory:
+
+| Step | T | Local box width | Polynomial drift bound | Previous width | Propagated polynomial width | Actual width | Cumulative local box width |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.5258789062e-5 | 1.4124789382e-11 | 1.1871967383e-15 | 0 | 2.2204460493e-16 | 1.4125034475e-11 | 1.4124789382e-11 |
+| 2 | 3.0517578125e-5 | 1.4023930488e-11 | 1.1038243040e-14 | 1.4125034475e-11 | 1.4103940238e-11 | 2.8127944418e-11 | 2.8148719871e-11 |
+| 4 | 6.1035156250e-5 | 1.3405997195e-11 | 7.2481904777e-14 | 4.1840642062e-11 | 4.1696868180e-11 | 5.5102922225e-11 | 5.5337657072e-11 |
+| 8 | 1.2207031250e-4 | 1.0141572331e-11 | 1.2076437814e-14 | 9.0760510219e-11 | 9.0737306557e-11 | 1.0087897184e-10 | 1.0118588283e-10 |
+| 16 | 3.3569335938e-4 | 8.3557082459e-11 | 3.6503826223e-14 | 5.9470517400e-10 | 5.9463400870e-10 | 6.7819128091e-10 | 6.7887014270e-10 |
+| 32 | 8.2397460938e-4 | 2.9026346248e-11 | 1.6336191185e-15 | 2.1405975881e-9 | 2.1405953676e-9 | 2.1696219266e-9 | 2.1716807313e-9 |
+| 64 | 8.9111328125e-3 | 1.2948423013e-12 | 8.2580924395e-14 | 2.8535129815e-9 | 2.8536439878e-9 | 2.8549390629e-9 | 2.8569092155e-9 |
+| 86 | .125 | 7.9108459819e-13 | 1.3189654140e-13 | 3.5544908128e-9 | 3.5546101618e-9 | 3.5554011957e-9 | 3.4480563601e-9 |
+
+The symbolic checkpoint widths are almost identical through step
+64; at step 86 previous width 3.4451147490e-9, polynomial-only
+propagated width 3.4452288800e-9, local box width 7.8952068264e-13,
+polynomial drift bound 1.3164271760e-13. Cumulative local injection
+is nearly identical for both policies and has magnitude comparable
+to the final certified widths. This is diagnostic evidence, not an
+exact additive error decomposition or an upper bound on global
+error. The local point polynomial drift bound is much smaller than
+the fresh error-box width in the initial transient (first step
+width/drift ratio approximately 11900). The dominant opportunity
+appears to be certifying the newly injected error in correlated
+directions, rather than only propagating existing generators more
+accurately. Do not equate polynomial conservation with certified
+conservation of the complete map.
+
+Investigate directional local defect certificates with a fixed,
+rigorously invertible change of state/error coordinates, retaining
+a sound bound for the full state and a common representation that
+preserves the resulting correlations through composition. A
+candidate direction inferred numerically from the dynamics is
+not an exact invariant unless independently proved; otherwise
+its defect and coupling must be bounded by validated arithmetic.
+No hard-coded Robertson invariant, artificial mass projection,
+or relaxed tolerance. Compare on a shared local domain before
+making any global solver or representation changes. Horizon 1
+remains a possible confirmation experiment, not yet measured.
+No algorithm/default/dependency changes.
+
+
+### Independent directional-certificate experiment
+
+Add --directional-diagnostics 0/1/2 (off / checkpoint reporting /
+every-step reporting). For an autonomous run, choose a fixed row
+from the first accepted step's midpoint reach-box Jacobian; print
+the weights. On every subsequent accepted step independently
+certify its directional polynomial errors using the validated
+tube and projected field integration (see the exponential design
+journal). Report the maximum bound on |l*f| over its slabs,
+endpoint independent-box support width, improved directional
+width, upward sums of these two widths and number of successful
+diagnostic certificates. Sums are local injection indicators,
+not certified global widths. An unsupported certificate is
+reported unavailable; do not treat an omitted step as zero.
+No directional result is fed back to the solver, carried state
+or acceptance decision; all work is outside the measured stages.
+Use --instance 3 --integrator exponential-graded --policy interval
+--horizon 1/8 --max-step 1/32 --graded-candidates graded-only
+--graded-order 3 --defect-order 5 --compress-output 1
+--trajectory-samples 1 --mass-diagnostics 1 --directional-diagnostics 1
+--profile 0. Check the discovered direction, derivative bound,
+certificate coverage, and the ratio of summed local widths.
+Do not infer a better global mass enclosure until a representation
+preserving the new constraint is implemented. No algorithm,
+controller, default or downstream dependency change.
