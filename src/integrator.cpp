@@ -1588,8 +1588,12 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
     auto recurrence = graded_series_centre_polynomial_step(
         procedure, initial, time, solver.sweeper(), solver.minimum_spacial_order(),
         solver.minimum_temporal_order(), false);
+    const auto degree = solver.gronwall_residual_evaluation_degree();
+    std::optional<Sweeper<FloatDP>> residual_sweeper;
+    if (degree != 0u) { residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, degree)); }
     auto candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
-        solver.function_factory(), std::move(recurrence.polynomial), nullptr, true);
+        solver.function_factory(), std::move(recurrence.polynomial), nullptr, true, nullptr, nullptr,
+        residual_sweeper.has_value() ? &*residual_sweeper : nullptr);
     if (!candidate.has_value()) {
         record_affine_profile_event(AffineProfileEvent::GronwallUncertified);
         return std::nullopt;
@@ -1643,8 +1647,12 @@ IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
         Vector<ValidatedProcedure>(proposal_field), initial, time, solver.sweeper(),
         solver.minimum_spacial_order(), solver.minimum_temporal_order(), false);
     const auto generated = Clock::now();
+    const auto degree = solver.gronwall_residual_evaluation_degree();
+    std::optional<Sweeper<FloatDP>> residual_sweeper;
+    if (degree != 0u) { residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, degree)); }
     result.candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
-        solver.function_factory(), std::move(recurrence.polynomial), &result.status, allow_jacobian_extension);
+        solver.function_factory(), std::move(recurrence.polynomial), &result.status, allow_jacobian_extension,
+        nullptr, nullptr, residual_sweeper.has_value() ? &*residual_sweeper : nullptr);
     const auto certified = Clock::now();
     result.materialization_seconds = std::chrono::duration<double>(materialized-start).count();
     result.recurrence_seconds = std::chrono::duration<double>(generated-materialized).count();
@@ -2329,6 +2337,7 @@ OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
        << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::SERIES ? "SERIES" :
            this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "GRONWALL_WITH_SERIES_FALLBACK")
+       << ", gronwall_residual_evaluation_degree = " << this->gronwall_residual_evaluation_degree()
        << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::DIRECT ? "DIRECT" :
            this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH" : "PHYSICAL_AFFINE_PATCH")
        << ", affine_evaluation = " << (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "ORIGINAL_PROCEDURE" : "TRANSFORMED_FUNCTION")

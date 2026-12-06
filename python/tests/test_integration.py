@@ -198,6 +198,7 @@ class TestValidatedSteps(unittest.TestCase):
                 self.assert_encloses(second.evolve(), 0.0625, 0.1875)
 
         solver.set_correction(GradedTaylorSeriesCorrection.GRONWALL_WITH_SERIES_FALLBACK)
+        self.assertEqual(solver.gronwall_residual_evaluation_degree(), 0)
         for construction in (GradedTaylorSeriesCandidate.TAYLOR_PATCH, GradedTaylorSeriesCandidate.PHYSICAL_AFFINE_PATCH):
             solver.set_candidate_construction(construction)
             self.assertEqual(solver.candidate_construction(), construction)
@@ -207,6 +208,15 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertTrue(second.has_affine_continuation())
             self.assertEqual(second.final_time(), h + h)
             self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+        solver.set_gronwall_residual_evaluation_degree(15)
+        self.assertEqual(solver.gronwall_residual_evaluation_degree(), 15)
+        first = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, initial, h))
+        second = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, first, h))
+        self.assertTrue(second.has_affine_continuation())
+        self.assertEqual(second.final_time(), h + h)
+        self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+        solver.set_gronwall_residual_evaluation_degree(0)
+        self.assertEqual(solver.gronwall_residual_evaluation_degree(), 0)
 
     def test_configured_timed_equation(self):
         t = EffectiveScalarMultivariateFunction.coordinate(3, 1)

@@ -139,6 +139,8 @@ Void export_integrators(pybind11::module& module) {
     graded_taylor_series_integrator_class.def("set_correction", &GradedTaylorSeriesIntegrator::set_correction);
     graded_taylor_series_integrator_class.def("candidate_construction", &GradedTaylorSeriesIntegrator::candidate_construction);
     graded_taylor_series_integrator_class.def("set_candidate_construction", &GradedTaylorSeriesIntegrator::set_candidate_construction);
+    graded_taylor_series_integrator_class.def("gronwall_residual_evaluation_degree", &GradedTaylorSeriesIntegrator::gronwall_residual_evaluation_degree);
+    graded_taylor_series_integrator_class.def("set_gronwall_residual_evaluation_degree", &GradedTaylorSeriesIntegrator::set_gronwall_residual_evaluation_degree);
     graded_taylor_series_integrator_class.def("affine_evaluation", &GradedTaylorSeriesIntegrator::affine_evaluation);
     graded_taylor_series_integrator_class.def("set_affine_evaluation", &GradedTaylorSeriesIntegrator::set_affine_evaluation);
     graded_taylor_series_integrator_class.def("minimum_spacial_order", &GradedTaylorSeriesIntegrator::minimum_spacial_order);

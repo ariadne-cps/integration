@@ -303,6 +303,20 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
             ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
         }
+        // A separate residual degree must survive cloning in the explicit
+        // affine path, without changing the configured candidate orders.
+        configured.set_gronwall_residual_evaluation_degree(15u);
+        std::unique_ptr<GradedTaylorSeriesIntegrator> high_degree(configured.clone());
+        ARIADNE_TESTING_EXPECT_EQUAL(high_degree->gronwall_residual_evaluation_degree(), 15u);
+        const auto high_first = high_degree->step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+        const auto high_second = high_degree->step(ValidatedIntegrationRequest(field, high_first, suggest(h)));
+        ARIADNE_TESTING_PROVE(high_second.has_affine_continuation());
+        const X high_elapsed(high_second.final_time(), dp);
+        const auto high_endpoint = high_second.evolve_model()(point);
+        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(high_elapsed)-value[1u]*sin(high_elapsed), high_endpoint[0u]));
+        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(high_elapsed)+value[1u]*cos(high_elapsed), high_endpoint[1u]));
+        configured.set_gronwall_residual_evaluation_degree(0u);
+
         // The physical proposal must not silently become an ordinary patch.
         configured.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
@@ -1060,6 +1074,15 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const Vector<FloatDPBounds> check_point({FloatDPBounds(1.0625_x, dp), FloatDPBounds(0.25_x, dp)});
         ARIADNE_TESTING_PROVE(refines(check_point[0u]*exp(-check_point[1u]), (*pair.componentwise_candidate)(check_point)[0u]));
         ARIADNE_TESTING_PROVE(solver.candidate_construction() == GradedTaylorSeriesCandidate::DIRECT);
+        ARIADNE_TESTING_EXPECT_EQUAL(solver.gronwall_residual_evaluation_degree(), 0u);
+        solver.set_gronwall_residual_evaluation_degree(15u);
+        std::unique_ptr<GradedTaylorSeriesIntegrator> high_degree(solver.clone());
+        ARIADNE_TESTING_EXPECT_EQUAL(high_degree->gronwall_residual_evaluation_degree(), 15u);
+        const auto higher_flow = high_degree->flow_step(field, initial, h, bound);
+        ARIADNE_TESTING_PROVE(definitely(higher_flow.error() <= solver.step_maximum_error()));
+        ARIADNE_TESTING_PROVE(refines(check_point[0u]*exp(-check_point[1u]), higher_flow(check_point)[0u]));
+        solver.set_gronwall_residual_evaluation_degree(0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(solver.gronwall_residual_evaluation_degree(), 0u);
         for (const auto construction: {GradedTaylorSeriesCandidate::DIRECT, GradedTaylorSeriesCandidate::TAYLOR_PATCH}) {
             solver.set_candidate_construction(construction);
             std::unique_ptr<GradedTaylorSeriesIntegrator> owned(solver.clone());

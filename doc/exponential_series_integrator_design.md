@@ -2760,3 +2760,56 @@ No local build or benchmark execution by assistant.
 ```sh
 benchmarks/benchmark_robe25 --integrator affine-residual-probe --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
 ```
+
+#### Recovered residual precision with independent evaluation sweeper
+
+User-reported fac7d76 ROBE25-3 T=1/8: 12.924023837 s,
+1007 steps, 1021 attempts, 681 local/physical-raw rejections,
+340 local accepts; endpoint remainder 5.8101322834e-8 and
+verified mass width 1.2130895743e-7 unchanged from e0c375d.
+Eleven actual rejected candidates sampled (rejections 1,65,...,641).
+The diagnostic stage costs 0.0176015 s. On the ten samples
+after the initial rejection, independent degree-15 residual
+evaluation recovers both local and raw physical reach budgets
+in every case, for either direct physical or transformed
+field evaluation. Local radii improve by factors about 63–188,
+from 1.05e-10–2.24e-10 to 9.47e-13–1.67e-12. First trial
+h=3.7499997416e-4 remains at radius 2.7585527445e-5.
+Physical evaluation alone (ordinary sweeper) recovers none.
+This isolates the choice of residual sweeper, not necessarily
+degree alone: the ordinary sweeper is threshold-based, while
+the separate GradedSweeper uses a degree cutoff. Physical
+degree-15 evaluation is faster on these samples, but leave
+that additional optimization separate. The sample does not
+establish an eventual fallback rate or final endpoint accuracy
+on a changed trajectory, or distinguish threshold from degree.
+
+Add a configurable gronwall_residual_evaluation_degree to
+GradedTaylorSeriesIntegrator (C++ and Python). Zero preserves
+the existing sweeper; positive values use a GradedSweeper for
+the validated residual only, on an independent copy of the
+already retained point polynomial. Both ordinary and explicit
+affine Gronwall paths use the same setting. The existing
+single-certificate probe honors it; the same-polynomial pair
+remains the explicit baseline comparison. Do not sweep or
+replace the retained output polynomial; keep its original
+sweeper and the original validated Jacobian, initial defect,
+scalar propagation, SERIES fallback, acceptance budgets and
+common continuation. No default change. Exercise clone/reset,
+analytic scalar and carried rotation/constant-flow enclosures
+in C++ and Python. These tests cover the configuration and
+proof path, not a guaranteed quantitative speedup.
+
+Add affine-gronwall-series-degree15, a copy of the
+affine-gronwall-series-physical configuration differing only
+by the new degree setting, to both carried benchmarks.
+Measure full accepted trajectories and fallback counts,
+endpoint remainder, mass and inclusive numerical time.
+Only then consider physical residual evaluation, recurrence
+optimization and whether to change defaults. No local
+compilation or benchmark execution by assistant.
+
+```sh
+benchmarks/benchmark_robe25 --integrator affine-gronwall-series-degree15 --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+benchmarks/benchmark_CVDP --integrator affine-gronwall-series-degree15 --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+```

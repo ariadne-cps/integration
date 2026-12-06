@@ -637,12 +637,12 @@ int main(int argc, const char* argv[]) {
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("cvdp",{
-            make_valued_argument_parser("","integrator","graded-series, graded-gronwall, preconditioned-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical or all (existing methods)",
+            make_valued_argument_parser("","integrator","graded-series, graded-gronwall, preconditioned-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all (existing methods)",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
                     if (selected != "all" && selected != "affine-comparison" && selected != "affine-legacy" &&
                         selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
-                        selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "graded-series" && selected != "graded-gronwall" && selected != "preconditioned-series" &&
+                        selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" && selected != "graded-gronwall" && selected != "preconditioned-series" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
                         throw std::invalid_argument("Unknown CVDP integrator");
@@ -763,7 +763,7 @@ int main(int argc, const char* argv[]) {
             options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
-            options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical") {
+            options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15") {
             if (options.policy != "interval" || options.composition_profile_enabled) {
                 throw std::invalid_argument("Affine comparison requires --policy interval and diagnostics disabled");
             }

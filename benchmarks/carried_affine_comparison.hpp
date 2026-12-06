@@ -223,19 +223,21 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     gronwall_series_physical.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
     gronwall_series_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
     gronwall_series_physical.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+    auto gronwall_series_degree15 = gronwall_series_physical;
+    gronwall_series_degree15.set_gronwall_residual_evaluation_degree(15u);
     const IntegratorInterface* solvers[] = {&legacy, &gronwall, &gronwall_patch, &series,
         &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
-        &gronwall_series_physical};
+        &gronwall_series_physical, &gronwall_series_degree15};
     const char* names[] = {"legacy-qr-auto", "configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
         "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical",
-        "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical"};
+        "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical", "configured-qr-gronwall-series-degree15"};
     const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-gronwall-patch", "affine-series",
-        "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical"};
+        "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical", "affine-gronwall-series-degree15"};
     const bool residual_probe = options.integrator == "affine-residual-probe";
     if (residual_probe && !options.profile_enabled) {
         throw std::invalid_argument("Affine residual probe requires --profile 1");
     }
-    for (unsigned method = 0u; method != 10u; ++method) {
+    for (unsigned method = 0u; method != 11u; ++method) {
         if (options.integrator != "affine-comparison" && options.integrator != selectors[method] &&
             !(residual_probe && method == 9u)) { continue; }
         const std::string label = problem + "/" + names[method] + (residual_probe ? "-residual-probe" : "");

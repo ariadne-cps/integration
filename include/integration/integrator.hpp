@@ -454,6 +454,7 @@ class GradedTaylorSeriesIntegrator
     DegreeType _maximum_spacial_order;
     DegreeType _maximum_temporal_order;
     GradedTaylorSeriesCorrection _correction = GradedTaylorSeriesCorrection::SERIES;
+    DegreeType _gronwall_residual_evaluation_degree = 0u;
     GradedTaylorSeriesCandidate _candidate_construction = GradedTaylorSeriesCandidate::DIRECT;
     GradedTaylorSeriesAffineEvaluation _affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
 
@@ -499,6 +500,13 @@ class GradedTaylorSeriesIntegrator
     GradedTaylorSeriesCorrection correction() const { return _correction; }
     //! \brief Select the numerical certificate; unsupported requests are rejected.
     Void set_correction(GradedTaylorSeriesCorrection value) { _correction = value; }
+
+    //! \brief Set the graded sweeper degree for Gronwall residual evaluation only.
+    //! \details Zero retains the ordinary integrator sweeper. A positive
+    //! degree uses a separate GradedSweeper on the retained point polynomial.
+    //! Candidate generation, initial defect, Jacobian and SERIES are unchanged.
+    DegreeType gronwall_residual_evaluation_degree() const { return _gronwall_residual_evaluation_degree; }
+    Void set_gronwall_residual_evaluation_degree(DegreeType value) { _gronwall_residual_evaluation_degree = value; }
 
     //! \brief Select candidate construction, independently of affine geometry.
     //! \details DIRECT is the default. TAYLOR_PATCH requires a Gronwall mode.
