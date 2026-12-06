@@ -3088,3 +3088,62 @@ At inspection b338f59 passed Ubuntu, macOS, Coverage and
 Sanitizers; Windows still running. All five workflows for
 410679e were running. No local build or benchmark execution
 by assistant.
+
+#### LALO20 extended comparison at T=1 and migration gate
+
+User-reported 69c67b2, same fixed orders 5/5, DP, carried
+QR, tolerance 1e-7, interval policy, step cap 1/5 rounded
+downward, history growth interval 4, one measured trajectory
+per configuration. Profiling disabled. All six trajectories
+reach T=1 with status ok and one patch per accepted step.
+
+| Instance | Method | Combined seconds | Steps | Endpoint remainder | Final x4 width | Reach x4 upper |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| W001 | legacy | 44.240265085 | 31 | 6.9840814517e-6 | 3.8825232591e-2 | 2.4107671487 |
+| W001 | generic SERIES | 42.012490379 | 65 | 1.5019176787e-5 | 3.8841215295e-2 | 2.4107671611 |
+| W005 | legacy | 126.528341916 | 53 | 2.3054657679e-5 | 1.9719560247e-1 | 2.4538249213 |
+| W005 | generic SERIES | 101.302845953 | 109 | 3.5327069322e-5 | 1.9721947554e-1 | 2.4538249540 |
+| W01 | legacy | 331.689633171 | 78 | 5.1321226966e-5 | 4.0283483848e-1 | 2.5076240944 |
+| W01 | generic SERIES | 250.060819385 | 140 | 7.7225504201e-5 | 4.0288560985e-1 | 2.5057179009 |
+
+Generic SERIES is affine-series-physical-endpoint: original
+Procedure recurrence, physical bounding and physical flow
+section endpoint. Relative speedups are about 1.05x, 1.25x
+and 1.33x. Across the three independent measured cases the
+total combined time falls from 502.458 s to 393.376 s
+(1.28x speedup), despite 314 rather than 162 accepted steps.
+The generic mean accepted duration is shorter, unlike the
+T=1/8 W001 comparison. Lower average cost per accepted step
+(including retries) compensates for that difference. These
+unprofiled trajectories do not identify the precise cause
+of the shorter steps or quantify isolated kernel costs.
+The generic endpoint remainders are 2.15x, 1.53x and 1.50x
+the corresponding legacy values, but final x4 widths grow
+by only 0.0412%, 0.0121% and 0.0126%. All six runs prove
+the strict reach safety bound (4.5, 4.5, 5 respectively)
+throughout [0,1]. This does not establish safety over [0,20]
+or equivalence of complete ARCH evolvers.
+
+Reproduce from build-release:
+```sh
+benchmarks/benchmark_LALO20 --integrator affine-legacy --policy interval --instance all --horizon 1 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_LALO20 --integrator affine-series-physical-endpoint --policy interval --instance all --horizon 1 --trajectory-samples 1 --progress 1
+```
+
+All five CI workflows (Ubuntu, macOS, Windows, Coverage,
+Sanitizers) passed on b338f59, 410679e and 69c67b2 at
+inspection. The performance evidence supports ending
+comparative tuning: the generic architecture accommodates
+three different useful numerical configurations, and the
+LALO20 SERIES benefit persists across all three widths at
+the extended horizon. A further T=20 run is not required
+to begin consolidation; retain the explicit limitation of
+the measured horizons and do not claim full ARCH validation.
+Before removing the specialized public solver, inventory its
+C++/Python APIs, supported requests and result semantics,
+callers, defaults, regressions and migration path; secure
+the historical reference commit and reproducible commands.
+Preserve the three measured generic configurations and
+their tests. Do not equate passing CI and benchmark results
+with full API/semantic parity. No numerical or benchmark
+code change in this entry; no assistant build or benchmark.
