@@ -254,6 +254,37 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
 
+//! \brief Prescribed autonomous structured inclusion step in an affine frame.
+//! \details The supplied bound is in LOCAL coordinates and must certify
+//! the whole widened local initial box. The numerical field adapter checks
+//! its physical image against the original field domain. Reach and endpoint
+//! retain all old input coordinates and append their own fresh input axes.
+//! A box-only solver is rejected; it cannot fabricate a carried mapping.
+//! Input-approximation errors are part of the backend's inclusion certificate,
+//! not an ordinary equation local truncation tolerance.
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const ValidatedBoxMultifunctionInterface& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const StepSizeType& duration,
+    const UpperBoxType& local_bound,
+    TaylorSeriesPreconditioning strategy,
+    const StepSizeType& initial_time = StepSizeType(0u));
+
+//! \brief Prescribed structured timed inclusion with fixed parameter axes.
+//! \details Fixed parameters occupy the original state-domain suffix
+//! immediately following the state prefix. They are never resampled.
+//! Local bound and structured-map requirements match the autonomous overload.
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const ValidatedTimedBoxMultifunctionInterface& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    const ExactBoxType& constant_parameters,
+    const UpperBoxType& local_bound,
+    TaylorSeriesPreconditioning strategy);
+
 /** @brief Explicitly select a box-only inclusion capability, even on a structured backend. */
 class MultiflowStepIntegratorAdapter : public IntegratorBase {
     std::shared_ptr<const MultifunctionIntegratorInterface> _owned;

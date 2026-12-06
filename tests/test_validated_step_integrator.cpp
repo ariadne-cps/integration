@@ -308,6 +308,56 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Retain old and fresh input coordinates in affine continuation.
+    Void test_preconditioned_structured_inclusion() {
+        const auto u = EffectiveFormula::coordinate(1u);
+        const EffectiveVectorMultivariateFunction f =
+            EffectiveVectorMultivariateFormulaFunction(2u, Vector<EffectiveFormula>{u});
+        const ValidatedInputFieldBoxAdapterDP field(f, BoxDomainType{{-1, 1}}, BoxDomainType{{-4, 4}});
+        const ExactBoxType initial{{0.875_x, 1.125_x}};
+        const UpperBoxType local_bound{{-1, 1}};
+        const StepSizeType h(0.03125_x);
+        TaylorSeriesIntegrator base(ThresholdSweeper<FloatDP>(dp, 1e-10),
+            lipschitz_tolerance = 0.5_x, order = 8);
+        SelectedParametricMultifunctionIntegrator selected(base,
+            InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        const IntegratorInterface& common = selected;
+        const auto& factory = common.function_factory();
+        const auto original = factory.create_identity(initial);
+        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+            auto state = precondition_taylor_state(original, factory, mode);
+            StepSizeType time(0.5_x);
+            for (SizeType k = 0u; k != 2u; ++k) {
+                const auto old_domain = state.parameter_domain();
+                const auto step = preconditioned_flow_step(common, field, state,
+                    h, local_bound, mode, time);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.initial_time(), time);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.physical.final_time(), time+h);
+                ARIADNE_TESTING_EXPECT_EQUAL(*step.physical.reach_time_index(), old_domain.dimension());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain(), step.physical.evolve_model().domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain().dimension(), old_domain.dimension()+1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.next.parameter_domain()[range(0u, old_domain.dimension())], old_domain);
+                const auto sections = step.physical.reach_sections(time+h);
+                for (const auto& section: sections) {
+                    // Zero reach approximation introduces no fresh input.
+                    ARIADNE_TESTING_EXPECT_EQUAL(section.domain(), old_domain);
+                }
+                const FloatDPBounds elapsed(StepSizeType(k+1u)*h, dp);
+                const FloatDPBounds lo = FloatDPBounds(0.875_x, dp)-elapsed;
+                const FloatDPBounds hi = FloatDPBounds(1.125_x, dp)+elapsed;
+                ARIADNE_TESTING_PROVE(refines(lo, cast_singleton(step.physical.evolve()[0u])));
+                ARIADNE_TESTING_PROVE(refines(hi, cast_singleton(step.physical.evolve()[0u])));
+                state = step.next;
+                time += h;
+            }
+        }
+        // A box certificate is not a structured continuation map.
+        FirstOrderMultifunctionIntegrator box_only;
+        const auto state = precondition_taylor_state(original, factory, TaylorSeriesPreconditioning::IDENTITY);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            preconditioned_flow_step(box_only, field, state, h, local_bound, TaylorSeriesPreconditioning::IDENTITY));
+    }
+
     Void test_structured_inclusion_retains_native_maps() {
         const auto u = EffectiveFormula::coordinate(1u);
         const EffectiveVectorMultivariateFunction f =
@@ -1155,6 +1205,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_equation_solvers_and_clone);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_structured_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_structured_inclusion_retains_native_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_structured_two_step_continuation_uses_common_result);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_box_only_continuation_keeps_hull_and_time);

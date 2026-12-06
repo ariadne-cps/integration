@@ -1701,3 +1701,26 @@ Structured inclusion steps can introduce different numbers of new
 input coordinates in reach and endpoint, so the equation-only
 composition helper cannot be reused without adapting its domain
 contract. No Function or dependency change; no assistant build.
+
+#### Structured inclusion continuation in local coordinates
+
+e460522 passed Ubuntu and macOS at inspection; other workflows
+were running. Add common prescribed-step overloads for autonomous
+and explicitly timed structured inclusions, with a caller-provided
+local state bound. The affine adapter verifies the physical image
+of that bound. The numerical backend still certifies the step;
+no solver-specific dispatch or implicit box restart is introduced.
+Lift each local patch separately: preserve the entire original
+carried domain, append time for reach, then append exactly the
+fresh input axes of that patch. Reuse fixed parameters from the
+original prefix. Compose the independent endpoint and select its
+fresh QR frame before carrying the old mapping. Preserve numerical
+time metadata (autonomous local time is shifted to caller time).
+Do not treat input approximation error as equation truncation
+error. Regression checks two autonomous steps, both orientations,
+analytical extreme selections, old domain retention, differing
+reach/endpoint input counts, time sections and rejection of a
+box-only certificate. Timed overload still needs dedicated tests;
+stationary-map preservation, correlated external maps for timed
+inclusions, and explicit box-only affine continuation remain
+separate follow-ups. No assistant build or dependency changes.

@@ -606,6 +606,108 @@ PreconditionedTaylorSeriesState factor_conditioned_endpoint(
         cast_exact_box(widen(normalized.range())), normalized, endpoint);
 }
 
+// Append new numerical input coordinates without changing the domain
+// of any previous parameter. Each reach slab may have a different
+// number of fresh inputs from the independent endpoint.
+ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& local_domain,
+    const ExactBoxType& parameters,
+    const std::optional<SizeType>& time_index) {
+    const SizeType n = previous.result_size(), m = previous.argument_size();
+    const SizeType np = parameters.dimension(), nt = time_index ? 1u : 0u;
+    const SizeType prefix = n+np+nt;
+    if (m < n+np || local_domain.dimension() < prefix ||
+        (time_index && (*time_index < n || *time_index > n+np))) {
+        throw std::invalid_argument("Incompatible local inclusion arguments");
+    }
+    const auto old_domain = previous.domain();
+    for (SizeType j = 0u; j != np; ++j) {
+        const SizeType k = n+j;
+        const SizeType local = k + (time_index && *time_index <= k ? 1u : 0u);
+        if (!(old_domain[k] == parameters[j]) || !(local_domain[local] == parameters[j])) {
+            throw std::invalid_argument("Inclusion must retain fixed parameter coordinates");
+        }
+    }
+    ExactBoxType appended(local_domain.dimension()-n-np);
+    SizeType next = 0u;
+    if (time_index) {
+        appended[next++] = local_domain[*time_index];
+    }
+    for (SizeType i = prefix; i != local_domain.dimension(); ++i) {
+        appended[next++] = local_domain[i];
+    }
+    auto arguments = appended.dimension() ? embed(previous, appended) : previous;
+    auto creator = factory(arguments);
+    SizeType parameter = 0u, input = 0u;
+    for (SizeType i = n; i != local_domain.dimension(); ++i) {
+        const SizeType coordinate = time_index && i == *time_index ? m
+            : (i < prefix ? n+parameter++ : m+nt+input++);
+        arguments = join(arguments, creator.create(
+            ValidatedScalarMultivariateFunction::coordinate(m+appended.dimension(), coordinate)));
+    }
+    return arguments;
+}
+
+void check_inclusion_geometry(
+    const PreconditionedTaylorSeriesState& previous,
+    const ExactBoxType& parameters,
+    const UpperBoxType& local_bound,
+    const StepSizeType& duration) {
+    const SizeType n = previous.centre().size(), np = parameters.dimension();
+    const auto& mapping = previous.normalised_mapping();
+    if (!(duration > StepSizeType(0u)) || n == 0u ||
+        mapping.result_size() != n || mapping.argument_size() < n+np ||
+        local_bound.dimension() != n ||
+        !definitely(subset(previous.local_domain(), cast_exact_box(local_bound))) ||
+        !definitely(subset(cast_exact_box(UpperBoxType(mapping.range())), previous.local_domain()))) {
+        throw std::invalid_argument("Invalid preconditioned inclusion geometry or bound");
+    }
+    const auto domain = mapping.domain();
+    for (SizeType j = 0u; j != np; ++j) {
+        if (!(domain[n+j] == parameters[j])) {
+            throw std::invalid_argument("Inclusion fixed parameter domain changed");
+        }
+    }
+}
+
+PreconditionedFlowStep finish_preconditioned_inclusion(
+    const IntegratorInterface& integrator,
+    const ValidatedIntegrationStep& local,
+    const PreconditionedTaylorSeriesState& previous,
+    TaylorSeriesPreconditioning strategy,
+    const StepSizeType& initial_time) {
+    if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
+        throw std::invalid_argument("Carried preconditioning requires structured inclusion certificates");
+    }
+    const auto& factory = integrator.function_factory();
+    const auto& old = previous.normalised_mapping();
+    const auto parameters = local.constant_parameter_domain();
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube;
+    for (const auto& model: local.reach_models()) {
+        const auto physical_local = physical_flow_patch(model, previous, factory);
+        const auto arguments = inclusion_flow_arguments(old, model.domain(),
+            parameters, local.reach_time_index());
+        const ValidatedVectorMultivariateFunctionPatch reach(compose(physical_local, arguments));
+        const UpperBoxType box(reach.range());
+        tube = tube ? hull(*tube, box) : box;
+        reaches.append(reach);
+    }
+    const auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
+    const auto arguments = inclusion_flow_arguments(old, endpoint.domain(), parameters, std::nullopt);
+    const ValidatedVectorMultivariateFunctionPatch physical_endpoint(compose(endpoint, arguments));
+    const auto transition = factor_conditioned_endpoint(endpoint, factory, strategy);
+    ValidatedVectorMultivariateFunctionPatch next_mapping(compose(transition.normalised_mapping(), arguments));
+    PreconditionedTaylorSeriesState next(transition.centre(), transition.linear_map(),
+        cast_exact_box(widen(next_mapping.range())), next_mapping, physical_endpoint);
+    ValidatedIntegrationStep physical(local.time_step(), *tube,
+        UpperBoxType(physical_endpoint.range()), {}, std::move(reaches), physical_endpoint,
+        initial_time, old.argument_size(), local.has_explicit_time(), parameters,
+        local.reach_time_offset()+initial_time-local.initial_time());
+    return PreconditionedFlowStep{std::move(physical), std::move(next)};
+}
+
 PreconditionedFlowStep finish_preconditioned_flow(
     const IntegratorInterface& integrator,
     const ValidatedVectorMultivariateFunction& field,
@@ -817,6 +919,50 @@ PreconditionedFlowStep preconditioned_flow_step(
             }
         }
     }
+}
+
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const ValidatedBoxMultifunctionInterface& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const StepSizeType& duration,
+    const UpperBoxType& local_bound,
+    TaylorSeriesPreconditioning strategy,
+    const StepSizeType& initial_time) {
+    check_inclusion_geometry(previous, ExactBoxType(0u), local_bound, duration);
+    const PreconditionedBoxMultifunction transformed(field, previous.centre(),
+        previous.linear_map(), cast_exact_box(local_bound));
+    // The autonomous request starts its numerical clock at zero.
+    const auto local = integrator.step(ValidatedIntegrationRequest(
+        std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
+        previous.local_domain(), duration, local_bound));
+    if (local.time_step() != duration || local.has_explicit_time() ||
+        local.initial_time() != StepSizeType(0u) || local.constant_parameter_domain().dimension() != 0u) {
+        throw std::invalid_argument("Inconsistent autonomous inclusion certificate metadata");
+    }
+    return finish_preconditioned_inclusion(integrator, local, previous, strategy, initial_time);
+}
+
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const ValidatedTimedBoxMultifunctionInterface& field,
+    const PreconditionedTaylorSeriesState& previous,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    const ExactBoxType& constant_parameters,
+    const UpperBoxType& local_bound,
+    TaylorSeriesPreconditioning strategy) {
+    check_inclusion_geometry(previous, constant_parameters, local_bound, duration);
+    const PreconditionedTimedBoxMultifunction transformed(field, previous.centre(),
+        previous.linear_map(), cast_exact_box(local_bound));
+    const auto local = integrator.step(ValidatedIntegrationRequest(
+        std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
+        previous.local_domain(), initial_time, duration, constant_parameters, local_bound));
+    if (local.time_step() != duration || !local.has_explicit_time() ||
+        local.initial_time() != initial_time || !(local.constant_parameter_domain() == constant_parameters)) {
+        throw std::invalid_argument("Inconsistent timed inclusion certificate metadata");
+    }
+    return finish_preconditioned_inclusion(integrator, local, previous, strategy, initial_time);
 }
 
 MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator) : _integrator(integrator) {}
