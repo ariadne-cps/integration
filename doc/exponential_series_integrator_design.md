@@ -2841,3 +2841,134 @@ Stop performance work when remaining losses are justified by
 generality or validation and no significant structural
 inefficiency remains demonstrated. No numerical defaults or
 code changed by this journal entry.
+
+#### Problem-dependent numerical optimality and migration outcome
+
+User-reported 0627418, T=1/8, single profiled trajectory per
+configuration. Both problems use DP, carried QR, fixed 5/5
+spatial/temporal orders, history-based step proposals with growth
+interval 4 and interval policy. The two problems have different
+tolerances, maximum step caps, dimensions and dynamics; absolute
+times across problems are not direct complexity comparisons.
+
+| Reference configuration | ROBE25-3 | CVDP |
+| --- | --- | --- |
+| Benchmark selector | affine-gronwall-series-degree15 | affine-gronwall |
+| Correction | GRONWALL_WITH_SERIES_FALLBACK | GRONWALL |
+| Candidate construction | PHYSICAL_AFFINE_PATCH | DIRECT |
+| Residual evaluation degree | 15 (GradedSweeper) | 0 (ordinary ThresholdSweeper) |
+| Affine SERIES evaluation | ORIGINAL_PROCEDURE | TRANSFORMED_FUNCTION (unused by strict Gronwall) |
+| Bounding coordinates | PHYSICAL | NATIVE |
+| Endpoint evaluation | PHYSICAL_FLOW_SECTION | NATIVE_ENDPOINT |
+| Local and physical tolerance | 1e-10 | 1e-7 |
+| Maximum step cap | about 0.004 | about 0.02 |
+
+Measured short-horizon results (seconds):
+
+| Problem and configuration | Combined | Accepted steps | Numerical Gronwall calls | SERIES calls | Endpoint remainder |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ROBE25-3 legacy, profiled historical | 2.264 | 1013* | - | 48/1029 attempts | 3.9758999238e-9* |
+| ROBE25-3 generic SERIES, profiled historical | 5.938 | 1012 | - | 1027 attempts | about 7.246e-9* |
+| ROBE25-3 physical-proposal hybrid, e0c375d | 12.966586952 | 1007 | 1021 | 681 | 5.8101322834e-8 |
+| ROBE25-3 degree-15 hybrid, 0627418 | 2.660087964 | 1006 | 1019 | 14 | 4.0705915499e-9 |
+| CVDP legacy, historical | 7.301079 | 12 | - | - | - |
+| CVDP DIRECT, historical | about 1.855 | 13 | - | 0 | - |
+| CVDP TAYLOR_PATCH, historical | 2.517827 | 13 | - | 0 | - |
+| CVDP TAYLOR_PATCH hybrid, 710f9e9 | 3.755372707 | 14 | 19 | 4 | 2.9850140250e-6 |
+| CVDP degree-15 hybrid, 0627418 | 5.488131043 | 13 | 18 | 3 | 2.7419074077e-6 |
+| CVDP DIRECT, 0627418 | 1.871971877 | 13 | 14 | 0 | 2.5478510121e-6 |
+
+* The historical legacy quality/step figures and generic SERIES
+quality figure come from earlier runs (see preceding entries);
+do not assume they were measured in the exact profiled timing run.
+Timing scopes of local attempts are not identical between backends.
+No mass verification applies to CVDP.
+
+ROBE25-3: stiff quadratic kinetics in three state variables,
+with beta=1000 and gamma=10000000 in the benchmark field.
+The earlier strict DIRECT and TAYLOR_PATCH Gronwall runs took
+68.890149 s (3593 steps) and 30.957177 s (3509 steps).
+The ordinary-sweeper physical-proposal hybrid reduced step
+count but incurred 681/1021 (66.70%) SERIES fallbacks.
+Same-polynomial probes established that neither materialization
+order nor the scalar-vs-Metzler comparison alone resolved this
+failure. Changing residual evaluation to GradedSweeper degree
+15 recovered 10/11 sampled rejected candidates while preserving
+the proposal polynomial and genuine-field Jacobian. The full
+trajectory confirms the effect: only 14/1019 (1.37%) local
+rejections, all also failing the raw physical reach budget;
+1005 local accepts, no uncertified or actual common physical
+rejections reported. Accepted mass width 8.7129072845e-9
+(verified), maximum endpoint width 8.1411831027e-9.
+Centre proposal 1.397876941 s, certificate 0.500513403 s,
+SERIES recurrence 0.080277043 s, local attempts 2.212211817 s.
+Relative to the matched e0c375d hybrid, 4.87x faster and
+14.27x smaller accumulated endpoint remainder. Relative
+to historical SERIES timing, 2.23x faster; relative to
+the profiled legacy timing, about 17.5% slower but with
+comparable remainder. The evidence supports paying for
+richer residual arithmetic to avoid expensive fallbacks,
+not increasing the order of the retained flow polynomial.
+It establishes the sweeper policy effect, not a proof that
+degree 15 is minimal or that threshold alone is responsible.
+
+CVDP: four-dimensional coupled Van der Pol field, cubic
+terms -2*x_i^2*y_i and linear coupling. The ordinary DIRECT
+certificate already works well with tolerance 1e-7:
+13 of 14 candidates pass the local budget, one rejected
+attempt, no SERIES calls. Centre proposal 0.953683501 s,
+certificate 0.633626334 s; local-attempt scope includes
+native adaptive work. Endpoint maximum width 5.2544450092e-1.
+The degree-15 hybrid also takes 13 accepted steps but calls
+Gronwall 18 times (15 local accepts, 3 local rejections,
+2 actual physical reach rejections). Centre proposal
+2.131944251 s, certificate 2.957378168 s, SERIES recurrence
+0.102711541 s. Endpoint maximum width 5.2544488456e-1.
+The richer configuration is 2.93x slower than DIRECT and
+has a 7.6% larger accumulated endpoint remainder; DIRECT
+is 3.90x faster than the historical legacy reference and
+confirms the historical DIRECT timing to within about 1%.
+The difference in cost of the certificate is substantial,
+but the DIRECT-vs-degree15 comparison also changes candidate
+materialization, bounding, endpoint and fallback policy.
+It is not a controlled estimate of the isolated sweeper cost.
+A richer polynomial residual may cost more in the higher
+dimension and for cubic nonlinearities: a degree-15 total
+degree basis in four state plus one time variable has 15504
+possible monomials, versus 3876 in three state plus one time
+variable. This is only a combinatorial illustration, not
+a measured term count or a causal attribution; the actual
+calculus uses sparse models and sweeping. There is no
+demonstrated need for extra residual precision on CVDP.
+
+Interpretation: optimality here means the best demonstrated
+cost/accuracy trade-off among the tested configurations on
+these problems and horizons, not a global optimum. No single
+numerical policy dominates both. The more elaborate ROBE25
+configuration is useful when ordinary certification causes
+costly fallback; CVDP benefits from the simpler DIRECT path
+when ordinary certification already satisfies its tolerance.
+Both certify against genuine dynamics, preserve their error
+budgets and use the same generic affine continuation.
+This is a reason to retain independent numerical configuration
+knobs, not to dispatch on benchmark names, introduce a stiffness
+classifier, tune each degree, or set a universal degree-15 default.
+
+Performance stopping decision: retain these two measured
+reference configurations and accept ROBE25's residual overhead
+under the generality-first criterion. No further tuning on
+these short horizons is justified by current evidence.
+Proceed to CI/regression and architecture/API consolidation;
+preserve reproducible comparison references before deleting
+diagnostic alternatives or retiring the legacy solver.
+Longer horizons and other systems remain outside this
+performance claim. No new defaults, tolerance changes or
+numerical algorithms are introduced by this entry.
+
+Build fix: rename both local variables called degree in
+integrator.cpp to residual_degree, avoiding Ariadne::degree
+shadowing. The user-reported Clang -Werror,-Wshadow failure
+at line 1650 is thus addressed at both call sites. At
+inspection all five CI workflows for 0627418 failed; the
+preceding fac7d76 workflows passed. No local build or
+benchmark execution by assistant; CI must verify the fix.

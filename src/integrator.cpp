@@ -1588,9 +1588,9 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
     auto recurrence = graded_series_centre_polynomial_step(
         procedure, initial, time, solver.sweeper(), solver.minimum_spacial_order(),
         solver.minimum_temporal_order(), false);
-    const auto degree = solver.gronwall_residual_evaluation_degree();
+    const auto residual_degree = solver.gronwall_residual_evaluation_degree();
     std::optional<Sweeper<FloatDP>> residual_sweeper;
-    if (degree != 0u) { residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, degree)); }
+    if (residual_degree != 0u) { residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, residual_degree)); }
     auto candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
         solver.function_factory(), std::move(recurrence.polynomial), nullptr, true, nullptr, nullptr,
         residual_sweeper.has_value() ? &*residual_sweeper : nullptr);
@@ -1647,9 +1647,9 @@ IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
         Vector<ValidatedProcedure>(proposal_field), initial, time, solver.sweeper(),
         solver.minimum_spacial_order(), solver.minimum_temporal_order(), false);
     const auto generated = Clock::now();
-    const auto degree = solver.gronwall_residual_evaluation_degree();
+    const auto residual_degree = solver.gronwall_residual_evaluation_degree();
     std::optional<Sweeper<FloatDP>> residual_sweeper;
-    if (degree != 0u) { residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, degree)); }
+    if (residual_degree != 0u) { residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, residual_degree)); }
     result.candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
         solver.function_factory(), std::move(recurrence.polynomial), &result.status, allow_jacobian_extension,
         nullptr, nullptr, residual_sweeper.has_value() ? &*residual_sweeper : nullptr);
