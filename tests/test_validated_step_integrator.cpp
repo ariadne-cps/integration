@@ -448,6 +448,97 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Preserve stationary physical rows, including correlated maps.
+    Void test_preconditioned_stationary_inclusions() {
+        using X = FloatDPBounds;
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const auto zero = EffectiveScalarMultivariateFunction::constant(3u, 0);
+        const EffectiveVectorMultivariateFunction f = {u, zero};
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(5u, 2u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(5u, 3u);
+        const auto v = EffectiveScalarMultivariateFunction::coordinate(5u, 4u);
+        const EffectiveVectorMultivariateFunction g = {
+            t+p+v, EffectiveScalarMultivariateFunction::constant(5u, 0)};
+        const BoxDomainType states{{-32, 32}, {-32, 32}};
+        const BoxDomainType inputs{{-0.125_x, 0.125_x}};
+        const ValidatedInputFieldBoxAdapterDP autonomous(f, inputs, states);
+        const ValidatedTimedInputFieldBoxAdapterDP timed_field(g, states,
+            IntervalDomainType(0, 1), BoxDomainType{{0, 1}}, inputs);
+        const ExactBoxType initial_domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType parameters{{0.125_x, 0.25_x}};
+        const UpperBoxType local_bound{{-2, 2}, {-2, 2}};
+        const StepSizeType origin(0.5_x), h(0.03125_x);
+        TaylorSeriesIntegrator base(ThresholdSweeper<FloatDP>(dp, 1e-10),
+            lipschitz_tolerance = 0.5_x, order = 8);
+        SelectedParametricMultifunctionIntegrator selected(base,
+            InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        const IntegratorInterface& common = selected;
+        const auto& factory = common.function_factory();
+
+        for (bool timed: {false, true}) {
+            const ExactBoxType domain = timed ? product(initial_domain, parameters) : initial_domain;
+            const auto id = factory.create_identity(domain);
+            for (bool singleton: {false, true}) {
+                auto original = factory.create_zeros(2u, domain);
+                original[0u] = X(1, dp)+X(0.125_x, dp)*id[0u]+X(0.25_x, dp)*id[1u];
+                original[1u] = factory.create_constant(domain, 2);
+                if (!singleton) {
+                    original[1u] = original[1u]+X(0.25_x, dp)*id[0u]+X(0.125_x, dp)*id[1u];
+                }
+                const auto check_stationary = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+                    const auto suffix = patch.domain()[range(domain.dimension(), patch.argument_size())];
+                    const auto expected = suffix.dimension() ? embed(original, suffix) : original;
+                    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+                    const auto& actual_model = dynamic_cast<const Native&>(patch.reference()).model(1u);
+                    const auto& expected_model = dynamic_cast<const Native&>(expected.reference()).model(1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(actual_model.value().raw(), expected_model.value().raw());
+                    ARIADNE_TESTING_EXPECT_EQUAL(actual_model.error().raw(), expected_model.error().raw());
+                    ARIADNE_TESTING_EXPECT_EQUAL(actual_model.number_of_nonzeros(), expected_model.number_of_nonzeros());
+                    for (auto it = expected_model.expansion().begin(); it != expected_model.expansion().end(); ++it) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(actual_model[it->index()], it->coefficient());
+                    }
+                };
+                for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+                    auto state = precondition_taylor_state(original, factory, mode);
+                    auto time = origin;
+                    for (SizeType k = 0u; k != 2u; ++k) {
+                        const auto step = timed
+                            ? preconditioned_flow_step(common, timed_field, state,
+                                time, h, parameters, local_bound, mode)
+                            : preconditioned_flow_step(common, autonomous, state,
+                                h, local_bound, mode, time);
+                        check_stationary(step.physical.evolve_model());
+                        check_stationary(step.next.physical_mapping());
+                        for (const auto& reach: step.physical.reach_models()) {
+                            check_stationary(reach);
+                        }
+                        if (singleton) {
+                            ARIADNE_TESTING_EXPECT_EQUAL(step.next.centre()[1u], FloatDP(2, dp));
+                        }
+                        // The moving row must NOT be frozen merely because
+                        // the midpoint input of the autonomous field is zero.
+                        auto slice = partial_evaluate(partial_evaluate(
+                            step.physical.evolve_model(), 1u, 0.0_x), 0u, 0.0_x);
+                        if (timed) {
+                            slice = partial_evaluate(slice, 0u, 0.125_x);
+                        }
+                        const X H(StepSizeType(k+1u)*h, dp);
+                        X centre(1, dp);
+                        if (timed) {
+                            centre = centre + H*(X(origin, dp)+X(0.125_x, dp)+hlf(H));
+                        }
+                        const X radius = H*X(0.125_x, dp);
+                        const UpperBoxType box(slice.range());
+                        ARIADNE_TESTING_PROVE(refines(centre-radius, cast_singleton(box[0u])));
+                        ARIADNE_TESTING_PROVE(refines(centre+radius, cast_singleton(box[0u])));
+                        state = step.next;
+                        time += h;
+                    }
+                }
+            }
+        }
+    }
+
     Void test_structured_inclusion_retains_native_maps() {
         const auto u = EffectiveFormula::coordinate(1u);
         const EffectiveVectorMultivariateFunction f =
@@ -1297,6 +1388,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_equation_solvers_and_clone);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_structured_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_timed_structured_inclusion);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_stationary_inclusions);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_structured_inclusion_retains_native_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_structured_two_step_continuation_uses_common_result);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_box_only_continuation_keeps_hull_and_time);

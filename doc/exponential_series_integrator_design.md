@@ -1742,3 +1742,24 @@ No numerical implementation, dependency, or other tests changed.
 No assistant build or test run; CI must validate the new regression.
 Stationary inclusion maps, external correlated clocks and box-only
 continuation remain separate follow-ups.
+
+#### Stationary physical inclusion components
+
+At inspection e59d16e passed Ubuntu, macOS, Coverage and Sanitizers;
+Windows was still running. Generalize the existing stationary equation
+mechanism to structured autonomous and timed inclusions. Evaluate the
+original physical multifunction on the entire reconstructed local tube
+(and absolute time and fixed parameter domains for timed fields).
+Only a certified zero interval across ALL input selections permits
+restoring the initial affine row. If an outer box exceeds the field
+domain, skip that optional proof. Also check the composed physical tube
+for additional stationary rows. Lift the original physical scalar map
+onto each reach or endpoint's own appended time/input axes, rebuild
+outer boxes, and specialize private carried singletons only under the
+full local proof before selecting the next frame. Do not equate zero
+midpoint velocity with stationarity or discard any input coordinates.
+Tests cover two steps, both orientations, autonomous and timed fields,
+correlated and constant stationary maps, exact Taylor coefficients and
+remainders, and analytical extremes of the moving row. No dependency
+changes, no assistant build or test run. External correlated clocks
+and box-only continuation remain separate follow-ups.

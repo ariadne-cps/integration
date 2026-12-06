@@ -671,8 +671,79 @@ void check_inclusion_geometry(
     }
 }
 
+// An optional stationarity proof must use the ORIGINAL physical
+// multifunction, including all admissible input values. If an outer
+// tube overshoots the field domain, retain the original certificate.
+Vector<Bool> stationary_inclusion_components(
+    const ValidatedBoxMultifunctionInterface& field,
+    const UpperBoxType& tube,
+    const ValidatedIntegrationStep&) {
+    Vector<Bool> stationary(tube.dimension(), false);
+    const auto box = cast_exact_box(tube);
+    if (!definitely(subset(box, field.domain()))) {
+        return stationary;
+    }
+    const auto ranges = field.evaluate(UpperBoxType(box));
+    if (ranges.dimension() != tube.dimension()) {
+        throw std::invalid_argument("Invalid multifunction result dimension");
+    }
+    for (SizeType i = 0u; i != tube.dimension(); ++i) {
+        stationary[i] = definitely(subset(ranges[i], ExactIntervalType(0, 0)));
+    }
+    return stationary;
+}
+
+Vector<Bool> stationary_inclusion_components(
+    const ValidatedTimedBoxMultifunctionInterface& field,
+    const UpperBoxType& tube,
+    const ValidatedIntegrationStep& step) {
+    Vector<Bool> stationary(tube.dimension(), false);
+    const auto box = cast_exact_box(tube);
+    const ExactIntervalType time(step.initial_time(), step.final_time());
+    const auto parameters = step.constant_parameter_domain();
+    if (!definitely(subset(box, field.domain())) ||
+        !definitely(subset(time, field.time_domain())) ||
+        !definitely(subset(parameters, field.parameter_domain()))) {
+        return stationary;
+    }
+    const auto ranges = field.evaluate(UpperBoxType(box), UpperIntervalType(time),
+        UpperBoxType(parameters));
+    if (ranges.dimension() != tube.dimension()) {
+        throw std::invalid_argument("Invalid timed multifunction result dimension");
+    }
+    for (SizeType i = 0u; i != tube.dimension(); ++i) {
+        stationary[i] = definitely(subset(ranges[i], ExactIntervalType(0, 0)));
+    }
+    return stationary;
+}
+
+// Reach and endpoint can have different appended time/input axes.
+// Preserve the original scalar map on each patch's own domain.
+void restore_carried_inclusion_components(
+    ValidatedVectorMultivariateFunctionPatch& patch,
+    const Vector<Bool>& stationary,
+    const PreconditionedTaylorSeriesState& previous) {
+    if (!previous.has_physical_mapping()) {
+        return;
+    }
+    const auto& original = previous.physical_mapping();
+    const auto domain = patch.domain();
+    const SizeType m = original.argument_size();
+    if (domain.dimension() < m || !(domain[range(0u, m)] == original.domain())) {
+        throw std::invalid_argument("Original physical inclusion map has incompatible continuation domain");
+    }
+    const ExactBoxType suffix = domain[range(m, domain.dimension())];
+    for (SizeType i = 0u; i != original.result_size(); ++i) {
+        if (stationary[i]) {
+            patch[i] = suffix.dimension() ? embed(original[i], suffix) : original[i];
+        }
+    }
+}
+
+template<class Field>
 PreconditionedFlowStep finish_preconditioned_inclusion(
     const IntegratorInterface& integrator,
+    const Field& field,
     const ValidatedIntegrationStep& local,
     const PreconditionedTaylorSeriesState& previous,
     TaylorSeriesPreconditioning strategy,
@@ -683,26 +754,59 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     const auto& factory = integrator.function_factory();
     const auto& old = previous.normalised_mapping();
     const auto parameters = local.constant_parameter_domain();
+    List<ValidatedVectorMultivariateFunctionPatch> raw_reaches;
+    std::optional<UpperBoxType> raw_tube;
+    for (const auto& model: local.reach_models()) {
+        const auto raw = physical_flow_patch(model, previous, factory);
+        const UpperBoxType box(raw.range());
+        raw_tube = raw_tube ? hull(*raw_tube, box) : box;
+        raw_reaches.append(raw);
+    }
+    const auto stationary = stationary_inclusion_components(field, *raw_tube, local);
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
-    for (const auto& model: local.reach_models()) {
-        const auto physical_local = physical_flow_patch(model, previous, factory);
-        const auto arguments = inclusion_flow_arguments(old, model.domain(),
+    for (const auto& raw: raw_reaches) {
+        auto physical_local = raw;
+        restore_local_stationary_components(physical_local, stationary, previous, factory);
+        const auto arguments = inclusion_flow_arguments(old, raw.domain(),
             parameters, local.reach_time_index());
         const ValidatedVectorMultivariateFunctionPatch reach(compose(physical_local, arguments));
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
         reaches.append(reach);
     }
-    const auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
+    auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
+    restore_local_stationary_components(endpoint, stationary, previous, factory);
     const auto arguments = inclusion_flow_arguments(old, endpoint.domain(), parameters, std::nullopt);
-    const ValidatedVectorMultivariateFunctionPatch physical_endpoint(compose(endpoint, arguments));
-    const auto transition = factor_conditioned_endpoint(endpoint, factory, strategy);
+    ValidatedVectorMultivariateFunctionPatch physical_endpoint(compose(endpoint, arguments));
+
+    // The local proof also applies to the actual carried initial states.
+    // A narrower composed tube may certify additional stationary rows.
+    auto carried_stationary = stationary_inclusion_components(field, *tube, local);
+    for (SizeType i = 0u; i != stationary.size(); ++i) {
+        carried_stationary[i] = carried_stationary[i] || stationary[i];
+    }
+    restore_carried_inclusion_components(physical_endpoint, carried_stationary, previous);
+    List<ValidatedVectorMultivariateFunctionPatch> restored_reaches;
+    tube.reset();
+    for (const auto& model: reaches) {
+        auto reach = model;
+        restore_carried_inclusion_components(reach, carried_stationary, previous);
+        const UpperBoxType box(reach.range());
+        tube = tube ? hull(*tube, box) : box;
+        restored_reaches.append(reach);
+    }
+
+    // Only the full local proof may specialize the fresh transition.
+    // A structurally constant carried row must not become a free axis.
+    auto carried_endpoint = endpoint;
+    specialize_carried_constants(carried_endpoint, stationary, previous, factory);
+    const auto transition = factor_conditioned_endpoint(carried_endpoint, factory, strategy);
     ValidatedVectorMultivariateFunctionPatch next_mapping(compose(transition.normalised_mapping(), arguments));
     PreconditionedTaylorSeriesState next(transition.centre(), transition.linear_map(),
         cast_exact_box(widen(next_mapping.range())), next_mapping, physical_endpoint);
     ValidatedIntegrationStep physical(local.time_step(), *tube,
-        UpperBoxType(physical_endpoint.range()), {}, std::move(reaches), physical_endpoint,
+        UpperBoxType(physical_endpoint.range()), {}, std::move(restored_reaches), physical_endpoint,
         initial_time, old.argument_size(), local.has_explicit_time(), parameters,
         local.reach_time_offset()+initial_time-local.initial_time());
     return PreconditionedFlowStep{std::move(physical), std::move(next)};
@@ -940,7 +1044,7 @@ PreconditionedFlowStep preconditioned_flow_step(
         local.initial_time() != StepSizeType(0u) || local.constant_parameter_domain().dimension() != 0u) {
         throw std::invalid_argument("Inconsistent autonomous inclusion certificate metadata");
     }
-    return finish_preconditioned_inclusion(integrator, local, previous, strategy, initial_time);
+    return finish_preconditioned_inclusion(integrator, field, local, previous, strategy, initial_time);
 }
 
 PreconditionedFlowStep preconditioned_flow_step(
@@ -962,7 +1066,7 @@ PreconditionedFlowStep preconditioned_flow_step(
         local.initial_time() != initial_time || !(local.constant_parameter_domain() == constant_parameters)) {
         throw std::invalid_argument("Inconsistent timed inclusion certificate metadata");
     }
-    return finish_preconditioned_inclusion(integrator, local, previous, strategy, initial_time);
+    return finish_preconditioned_inclusion(integrator, field, local, previous, strategy, initial_time);
 }
 
 MultiflowStepIntegratorAdapter::MultiflowStepIntegratorAdapter(const MultifunctionIntegratorInterface& integrator) : _integrator(integrator) {}
