@@ -138,6 +138,10 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::ReferenceRecurrenceProduct: return "reference recurrence fused product";
         case ExponentialProfileStage::ComparisonSlabCertified: return "comparison slab certified";
         case ExponentialProfileStage::ComparisonSlabUncertified: return "comparison slab uncertified";
+        case ExponentialProfileStage::DirectionalSlabCertified: return "directional slab certified";
+        case ExponentialProfileStage::DirectionalSlabUncertified: return "directional slab uncertified";
+        case ExponentialProfileStage::DirectionalStepCertified: return "directional step certified";
+        case ExponentialProfileStage::DirectionalOutputImproved: return "directional output improved";
         case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
         case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
         case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";

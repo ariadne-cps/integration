@@ -68,6 +68,10 @@ enum class ExponentialProfileStage : std::size_t {
     ReferenceRecurrenceProduct,
     ComparisonSlabCertified,
     ComparisonSlabUncertified,
+    DirectionalSlabCertified,
+    DirectionalSlabUncertified,
+    DirectionalStepCertified,
+    DirectionalOutputImproved,
     Count
 };
 

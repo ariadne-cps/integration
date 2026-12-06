@@ -1101,3 +1101,64 @@ Both have zero Jacobian; the second must retain the nonzero
 directional error. This prevents a nullspace heuristic from
 silently becoming a conservation assumption. No local execution
 of tests by the assistant.
+
+
+## Experimental within-step directional correction (directional-slabs)
+
+Keep the exact forced reference z and its physical domain unchanged.
+Let e=x-z and v=T*e, with T a fixed exact point matrix for the
+whole candidate. Select a near-left-null row of the frozen L using
+the existing heuristic, and replace one identity row having unit
+pivot. Its inverse U is exact, with negated off-pivot weights.
+No conservation assumption is made. Initially v=0.
+
+For autonomous multi-slab candidates with a selected direction,
+compute a second Metzler comparison on the same expanded physical
+domain used by the original correction. Its majorant is formed
+from interval T*Df*U, taking upper diagonal and absolute
+off-diagonal entries only after the signed products. The transformed
+defect is bounded by the coefficient-space projection T of the
+already constructed defect polynomial, plus |T*(Df-L)|*E, where E
+bounds the native representation error of the exact reference.
+The mean-value segment is still inside the original expanded
+physical domain. Interval Jacobian multiplication may lose
+cancellations; it is not an exact invariant proof.
+
+Use the existing positive comparison transfer on each slab,
+carrying the chart endpoint radius into the next slab WITHOUT
+reboxing to physical coordinates. The chart trial cap is the
+maximum support of the physical trial box along the chart rows.
+Require in addition that |U| times the chart tube radius fits
+strictly in the original physical trial box. Indeed, the
+comparison inequality holds before a first physical exit and
+the strict physical tube bound precludes that exit. The chart
+trial cap alone is not sufficient. For a failed slab disable
+this alternative for the rest of the candidate. A complete
+alternative gives physical tube and endpoint correction radii,
+which can be minimized componentwise against the existing
+independently proven scalar and vector results. Native reference
+representation error is added once as before.
+
+Only autonomous multi-slab candidates are tried. Single slabs,
+timed/parameterized problems and nonsingular candidate Jacobians
+retain the original proof. No public constructor or output
+representation changes. No change to Evolution or guard/reset
+logic. The added matrix products, projected defect, and
+comparison exponential have a real cost; the physical inverse
+image may not improve the old vector bounds. Measure that rather
+than inferring it from the directional diagnostic. Profile counts
+directional slab certified/uncertified, complete directional
+candidate certificates and improved physical output maps
+(including the independent endpoint); these counts include
+rejected candidates, and the slab timer excludes defect
+projection, which is within the existing Defect timer.
+
+Analytic tests use two stiff conservative error transfers, a
+nonconservative directional defect, and rejection when the
+inverse image leaves the physical trial box. This is separate
+from the unmerged chart-continuation prototype, which would
+retain correlations across steps. Evaluate both ROBE25 and
+CVDP at unchanged controlled standalone settings, with profile
+off for timings and on for mechanism counts, then only after
+successful tests propagate the experimental branch through
+Evolution, Reasoning, Ariadne and ARCH. No main-branch change.

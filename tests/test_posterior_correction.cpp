@@ -27,7 +27,7 @@
  */
 
 #include "integration/posterior_correction.hpp"
-#include "../src/vector_posterior_correction.hpp"
+#include "../src/directional_posterior_correction.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -225,6 +225,65 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
             stationary, {zero, zero}, {trial, zero}, X(1u, dp), trial).has_value());
     }
+
+    //! \brief Retain cancellation in a fixed chart across two stiff slabs.
+    //! \details e'=J*e+(a,-a), J=[-128,0;128,0], e(0)=0.
+    //! Exact q=e1+e2=0 and |e1|=|e2|=a*(1-exp(-128*t))/128.
+    //! The physical comparison loses the cancellation in the second row.
+    void test_directional_comparison_transfer() {
+        const FloatDP zero(0u, dp);
+        const FloatDP forcing(0.015625_x, dp);
+        const FloatDP trial(0.0078125_x, dp);
+        const X length(1u, dp);
+        Matrix<X> row(1u, 2u, X(1u, dp));
+        const auto chart = IntegrationDetail::directional_correction_chart(row);
+        ARIADNE_TESTING_PROVE(chart.has_value());
+        if (!chart.has_value()) { return; }
+        Matrix<X> jacobian(2u, 2u, X(zero));
+        jacobian[0u][0u] = X(-128, dp);
+        jacobian[1u][0u] = X(128u, dp);
+        const auto matrix = IntegrationDetail::directional_comparison_matrix(chart.value(), jacobian);
+        ARIADNE_TESTING_PROVE(matrix.has_value());
+        if (!matrix.has_value()) { return; }
+        ARIADNE_TESTING_PROVE((*matrix)[0u][0u].upper_raw() == zero);
+        ARIADNE_TESTING_PROVE((*matrix)[0u][1u].upper_raw() == zero);
+        ARIADNE_TESTING_PROVE((*matrix)[1u][1u].upper_raw() == FloatDP(-128, dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
+            jacobian, {zero, zero}, {forcing, forcing}, length, trial).has_value());
+        IntegrationDetail::CorrectionVector incoming{zero, zero};
+        for (SizeType step = 0u; step != 2u; ++step) {
+            const auto radii = IntegrationDetail::certify_directional_comparison_slab(
+                chart.value(), matrix.value(), incoming, {zero, forcing}, length, trial);
+            ARIADNE_TESTING_PROVE(radii.has_value());
+            if (!radii.has_value()) { return; }
+            const X time(static_cast<unsigned>(step+1u), dp);
+            const X exact = X(forcing)*(X(1u, dp)-exp(X(-128, dp)*time))/X(128u, dp);
+            for (SizeType i = 0u; i != 2u; ++i) {
+                ARIADNE_TESTING_PROVE(radii->physical.endpoint[i] >= exact.upper_raw());
+                ARIADNE_TESTING_PROVE(radii->physical.tube[i] < FloatDP(0.00048828125_x, dp));
+            }
+            ARIADNE_TESTING_PROVE(radii->directional.endpoint[0u] < FloatDP(0.000000000001_x, dp));
+            incoming = radii->directional.endpoint;
+        }
+        // A nonconservative directional forcing must not be suppressed.
+        Matrix<X> stationary(2u, 2u, X(zero));
+        const FloatDP small(0.001953125_x, dp);
+        const auto drifting = IntegrationDetail::certify_directional_comparison_slab(
+            chart.value(), stationary, {zero, zero}, {small, zero}, length, trial);
+        ARIADNE_TESTING_PROVE(drifting.has_value());
+        if (drifting.has_value()) {
+            ARIADNE_TESTING_PROVE(drifting->directional.endpoint[0u] >= small);
+            ARIADNE_TESTING_PROVE(drifting->physical.endpoint[0u] >= small);
+        }
+        // Each chart coordinate fits its cap, but their inverse image
+        // does not fit the validated physical domain. Reject.
+        const FloatDP wide(0.005859375_x, dp);
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_directional_comparison_slab(
+            chart.value(), stationary, {zero, zero}, {wide, wide}, length, trial).has_value());
+        row[0u][0u] = X(0u, dp);
+        row[0u][1u] = X(0u, dp);
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::directional_correction_chart(row).has_value());
+    }
 };
 
 } // namespace
@@ -238,5 +297,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_endpoint_transfer);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_damping);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_incoming);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_directional_comparison_transfer);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
