@@ -2116,3 +2116,27 @@ Do not infer performance equivalence or remove the specialized class
 until measured results and functional validation are available.
 Existing benchmark modes remain unchanged. No dependency changes;
 no assistant build or benchmark execution.
+
+#### Make carried QR benchmark failures observable and bound numerical retries
+
+User reports neither short ROBE25 nor CVDP finishes or prints output.
+Source inspection identifies two unbounded reduction loops: the legacy
+autonomous carried step and the bounded native adaptive step called by
+the configured path. Neither guarantees an attainable tolerance as h
+shrinks (spatial and floating-point errors may have a floor). Limit
+both to 64 attempts and require positive strictly decreasing retry
+steps, preserving the existing reduction sequence and accepted proof.
+Do not impose a new absolute minimum on native integration, since very
+small steps may be legitimate. Match the existing timed legacy retry
+limit. Add a deterministic rejecting bounded-solver regression; no
+assertion or certificate weakened. This is a confirmed code defect,
+not yet a confirmed diagnosis of the reported runtime stall.
+
+The comparison now announces every method and round before calculation,
+prints the first attempted step even with progress disabled and prints
+termination status immediately. --progress 2 additionally prints every
+attempt and accepted step. Allow --integrator affine-legacy,
+affine-gronwall or affine-series to isolate each path without waiting
+for the other methods. Retain affine-comparison for the full comparison.
+No change to tolerances, fixed orders, mathematical certificates, or
+dependencies. No assistant build or benchmark execution.

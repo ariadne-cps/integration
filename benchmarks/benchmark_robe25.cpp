@@ -783,10 +783,11 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.instance = selected; };
                 }),
-            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison or all",
+            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-legacy, affine-gronwall, affine-series or all",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "affine-comparison" && selected != "graded-series" &&
+                    if (selected != "all" && selected != "affine-comparison" && selected != "affine-legacy" &&
+                        selected != "affine-gronwall" && selected != "affine-series" && selected != "graded-series" &&
                         selected != "graded-picard" && selected != "posterior-taylor" &&
                         selected != "exponential-graded" && selected != "exponential-interp") {
                         throw std::invalid_argument("Unknown ROBE25 integrator");
@@ -908,7 +909,8 @@ int main(int argc, const char* argv[]) {
                 })
         }));
         if (!command_line.acquire(argc,argv)) { return 0; }
-        if (options.integrator == "affine-comparison") {
+        if (options.integrator == "affine-comparison" || options.integrator == "affine-legacy" ||
+            options.integrator == "affine-gronwall" || options.integrator == "affine-series") {
             if (options.policy != "interval" || options.profile_enabled || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {
                 throw std::invalid_argument("Affine comparison requires --policy interval and diagnostics disabled");
             }

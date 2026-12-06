@@ -926,6 +926,28 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Unattainable fixed-step certificates must terminate rather than halve forever.
+    Void test_bounded_adaptive_rejection_terminates() {
+        class RejectingIntegrator final : public GradedTaylorSeriesIntegrator {
+          public:
+            using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
+            using GradedTaylorSeriesIntegrator::flow_step;
+            mutable SizeType attempts = 0u;
+            FlowStepModelType flow_step(const ValidatedVectorMultivariateFunction&,
+                const ExactBoxType&, const StepSizeType&, const UpperBoxType&) const override {
+                ++attempts;
+                throw FlowTimeStepException("Deliberately rejected certificate");
+            }
+        };
+        RejectingIntegrator solver(step_maximum_error = 1e-6);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
+        const ExactBoxType domain{{-1, 1}};
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            solver.flow_step(field, domain, suggest(StepSizeType(0.03125_x))));
+        ARIADNE_TESTING_EXPECT_EQUAL(solver.attempts, 64u);
+    }
+
     Void test_adaptive_orders_and_step_rejection() {
         auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
@@ -974,6 +996,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_zero_order_step);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_constant_component_in_coupled_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_stationary_parameterised_component);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_bounded_adaptive_rejection_terminates);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_adaptive_orders_and_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_physical_time_and_parameter_fields);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_correlated_external_clock_and_constant_parameters);

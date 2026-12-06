@@ -97,6 +97,10 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         SizeType patches = 0u;
         std::optional<PreconditionedTaylorSeriesStep> old_step;
         std::optional<ValidatedIntegrationStep> new_step;
+        if (options.progress >= 2u || result.steps == 0u) {
+            std::cerr << label << " attempting step=" << result.steps+1u
+                      << " T=" << result.elapsed << " cap=" << proposal << std::endl;
+        }
         // Catch expected numerical failures INSIDE the timer.
         result.nanoseconds += Bench::measure_ns([&] {
             try {
@@ -127,11 +131,16 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 result.status = "bounds";
             } catch (const BoundingNotFoundException&) {
                 result.status = "bounds";
-            } catch (const FlowTimeStepException&) {
+            } catch (const FlowTimeStepException& error) {
                 result.status = "uncertified";
+                std::cerr << label << ": " << error.what() << std::endl;
             }
         });
-        if (result.status != "ok") { break; }
+        if (result.status != "ok") {
+            std::cerr << label << " failed at T=" << result.elapsed << " cap=" << proposal
+                      << " status=" << result.status << std::endl;
+            break;
+        }
         if (!(accepted > StepSizeType(0u)) || accepted > proposal || patches == 0u) {
             throw std::runtime_error("Invalid accepted carried affine step");
         }
@@ -193,14 +202,20 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
     const IntegratorInterface* solvers[] = {&legacy, &gronwall, &series};
     const char* names[] = {"legacy-qr-auto", "configured-qr-gronwall", "configured-qr-series"};
+    const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-series"};
     for (unsigned method = 0u; method != 3u; ++method) {
+        if (options.integrator != "affine-comparison" && options.integrator != selectors[method]) { continue; }
         const std::string label = problem + "/" + names[method];
         Result result(initial);
         std::optional<Result> expected;
         Bench::Samples samples;
         unsigned round = 0u;
         (void)runner.run(label, options.samples,
-            [&] { result = Result(initial); },
+            [&] {
+                result = Result(initial);
+                std::cerr << label << " round=" << round+1u
+                          << " horizon=" << options.horizon << " starting" << std::endl;
+            },
             [&] { result = trajectory(field, initial, options, method == 0u ? &legacy : nullptr, *solvers[method], label); },
             [&] {
                 if (expected) {
@@ -211,6 +226,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                         throw std::runtime_error("Carried affine results changed across measured rounds");
                     }
                 } else { expected = result; }
+                std::cerr << label << " round=" << round+1u << " status=" << result.status
+                          << " T=" << result.elapsed << " steps=" << result.steps
+                          << " combined_s=" << result.nanoseconds/1e9 << std::endl;
                 if (round >= runner.warmups()) { samples.add(result.nanoseconds); }
                 ++round;
             });

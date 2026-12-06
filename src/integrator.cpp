@@ -235,13 +235,17 @@ FlowStepModelType
     UpperBoxType bx;
     make_lpair(h, bx) = this->flow_bounds(vf, dx, hsug);
     StepSizeType hprev = h * 1.5_dy;
+    Nat reductions = 0u;
     for (;;) {
         try {
             return this->flow_step(vf, dx, h, bx);
         } catch (const FlowTimeStepException&) {
-            StepSizeType hnew = hlf(hprev);
+            const StepSizeType smaller(hlf(hprev).get_d());
+            if (++reductions >= 64u || !(smaller > StepSizeType(0u)) || !(smaller < h)) {
+                throw;
+            }
             hprev = h;
-            h = StepSizeType(hnew.get_d());
+            h = smaller;
             LOGGING_PRINTLN_AT(1, "Reduced h to " << h);
         }
     }
@@ -2263,6 +2267,7 @@ PreconditionedTaylorSeriesStep
     ValidatedVectorMultivariateFunctionPatch gronwall_physical_local_flow;
     Bool have_gronwall_flow = false;
     ExactIntervalType domt;
+    Nat reductions = 0u;
     for (;;) {
         have_gronwall_flow = false;
         domt = ExactIntervalType(0, h);
@@ -2501,9 +2506,19 @@ PreconditionedTaylorSeriesStep
             break;
         }
 
-        const StepSizeType hnew = hlf(hprev);
+        const StepSizeType smaller(hlf(hprev).get_d());
+        // A rounding or spatial truncation floor need not decrease with h.
+        // Match the bounded retry discipline of the timed carried path.
+        if (++reductions >= 64u || !(smaller > StepSizeType(0u)) || !(smaller < h)) {
+            std::ostringstream message;
+            message << "Carried QR could not meet physical error tolerance after "
+                    << reductions << " attempts at h=" << h
+                    << "; physical error=" << physical_local_flow.error()
+                    << "; tolerance=" << this->step_maximum_error();
+            throw FlowTimeStepException(message.str());
+        }
         hprev = h;
-        h = StepSizeType(hnew.get_d());
+        h = smaller;
         LOGGING_PRINTLN_AT(1,
                            "PreconditionedGradedTaylorSeriesIntegrator reduced h to " << h);
     }
