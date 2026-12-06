@@ -34,6 +34,7 @@
 #include "integration/integrator.hpp"
 #include "integration/validated_step_integrator.hpp"
 #include "../src/graded_flow_candidate.hpp"
+#include "../src/affine_step_profile.hpp"
 #include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
 
@@ -1087,7 +1088,16 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         hybrid.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
         std::unique_ptr<GradedTaylorSeriesIntegrator> owned(hybrid.clone());
         ARIADNE_TESTING_PROVE(owned->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
-        const auto fallback = owned->flow_step(field, initial, h, bound);
+        IntegrationDetail::AffineStepProfile profile;
+        const auto fallback = [&] {
+            const IntegrationDetail::ScopedAffineStepProfile scope(&profile);
+            return owned->flow_step(field, initial, h, bound);
+        }();
+        using IntegrationDetail::AffineProfileEvent;
+        using IntegrationDetail::AffineProfileStage;
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.events[static_cast<std::size_t>(AffineProfileEvent::GronwallLocalRejected)], 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.events[static_cast<std::size_t>(AffineProfileEvent::GronwallUncertified)], 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.measurements[static_cast<std::size_t>(AffineProfileStage::SeriesRecurrence)].calls, 1u);
         ARIADNE_TESTING_PROVE(definitely(fallback.error() <= hybrid.step_maximum_error()));
         for (const auto& t: {0.0_x, 0.125_x, 0.25_x}) {
             const Vector<FloatDPBounds> point({FloatDPBounds(1.0625_x, dp), FloatDPBounds(t, dp)});

@@ -2550,3 +2550,52 @@ benchmarks/benchmark_CVDP --integrator affine-gronwall-series --policy interval 
 ```
 No local build or benchmark execution by assistant; the analytic
 fallback regression and CI must verify the selected budget.
+
+#### Measured hybrid regression and rejection attribution
+
+User-provided 710f9e9, T=1/8, single profiled trajectory per problem:
+ROBE25-3 13.111927779 s, 1007 accepted steps, 1021 numerical
+attempts, 681 SERIES fallback calls (66.70%), endpoint remainder
+5.8112453601e-8, max width 1.1622490721e-7, mass width
+1.2132459593e-7 (verified). CVDP 3.755372707 s, 14 steps,
+19 attempts, 4 fallback calls (21.05%), endpoint remainder
+2.9850140250e-6, max width 5.2544537150e-1. The hybrid completes
+both horizons but is not a successful migration on performance
+or ROBE25 precision. ROBE25 is 2.21x slower than the profiled
+SERIES control and 5.79x slower than legacy.
+
+ROBE25 inclusive centre-proposal 5.441685791 s (1021 calls),
+certificate 0.610825656 s, proposal preparation 0.312316429 s,
+SERIES recurrence 6.154741839 s (681 calls), original Procedure
+preparation 0.010749170 s, local attempts 12.592047126 s.
+Flow assembly 3.071926942 s is nested in the two recurrences.
+The centre proposal averages 5.33 ms and the certificate 0.60 ms
+per attempt. Even eliminating the certificate cost alone would
+not close the performance gap. Unlike legacy's 48/1029 fallback
+calls, the hybrid also falls back on a valid certificate whose
+local radius exceeds tolerance. The counts are not equivalent
+certificate success rates.
+
+Before altering any numerical tolerance, report disjoint counts
+of unavailable Gronwall certificates, valid locally rejected
+certificates and locally accepted certificates. For explicit
+original-Procedure affine trials with a locally rejected certificate,
+profile the raw physical reach reconstructed with the same affine
+arithmetic as the common continuation. Count whether it meets
+the configured physical error budget. This is diagnostic only:
+no stationary-row restoration or endpoint check, and no implication
+that the full physical acceptance would succeed. Separately count
+actual common physical reach/endpoint rejection events. Events
+have no duration, omitted zero-count events mean zero. The
+rejected-candidate-physical-probe timing is included in local
+attempts and combined time; do not compare this instrumented
+runtime directly with the earlier hybrid without accounting for it.
+No changes to certificate, recurrence, fallback or acceptance
+policy. The fixed-duration scalar regression also checks the
+rejection and SERIES counters.
+
+Rerun the same affine-gronwall-series ROBE25 and CVDP commands
+with --profile 1. Use the outcome counts to decide whether to
+investigate the local acceptance policy or tighten the certificate;
+also isolate the centre proposal representation/cost before
+claiming a speedup. No local compilation or benchmark by assistant.

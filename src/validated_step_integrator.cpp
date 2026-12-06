@@ -1034,6 +1034,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
         auto physical = raw;
         restore_local_stationary_components(physical, stationary, previous, factory);
         if (!definitely(physical.error() <= tolerance)) {
+            IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::PhysicalReachRejected);
             throw FlowTimeStepException("Preconditioned local reach exceeds physical error tolerance");
         }
         const UpperBoxType box(physical.range());
@@ -1070,6 +1071,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
         return reconstructed;
     }();
     if (!definitely(endpoint.error() <= tolerance)) {
+        IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::PhysicalEndpointRejected);
         throw FlowTimeStepException("Preconditioned local endpoint exceeds physical error tolerance");
     }
     const auto parameters = local.constant_parameter_domain();

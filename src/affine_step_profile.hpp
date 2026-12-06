@@ -20,10 +20,18 @@ namespace Ariadne::IntegrationDetail {
 enum class AffineProfileStage : std::size_t {
     Bounds, FieldPreparation, LocalAttempt, ProcedurePreparation,
     SeriesRecurrence, CentreProposal, GronwallCertificate, FlowAssembly,
-    Reconstruction, Composition, Transition, ProposalPreparation, Count
+    Reconstruction, Composition, Transition, ProposalPreparation,
+    RejectedCandidatePhysicalProbe, Count
 };
 
-//! \brief Caller-owned cumulative wall-clock measurements.
+//! \brief Counts of numerical outcomes, independent of timing stages.
+enum class AffineProfileEvent : std::size_t {
+    GronwallUncertified, GronwallLocalRejected, GronwallLocalAccepted,
+    RejectedCandidateRawPhysicalReachPass, RejectedCandidateRawPhysicalReachFail,
+    PhysicalReachRejected, PhysicalEndpointRejected, Count
+};
+
+//! \brief Caller-owned cumulative wall-clock measurements and outcome counts.
 struct AffineStepProfile {
     struct Measurement {
         std::size_t calls = 0u;
@@ -31,6 +39,8 @@ struct AffineStepProfile {
     };
     static constexpr std::size_t stage_count = static_cast<std::size_t>(AffineProfileStage::Count);
     std::array<Measurement, stage_count> measurements{};
+    static constexpr std::size_t event_count = static_cast<std::size_t>(AffineProfileEvent::Count);
+    std::array<std::size_t, event_count> events{};
 };
 
 //! \brief Install a collection on this thread, restoring any enclosing scope.
@@ -45,6 +55,13 @@ class ScopedAffineStepProfile {
     ScopedAffineStepProfile& operator=(const ScopedAffineStepProfile&) = delete;
     static AffineStepProfile* current() noexcept { return _active; }
 };
+
+//! \brief Record a numerical outcome only when profiling is active.
+inline void record_affine_profile_event(AffineProfileEvent event) noexcept {
+    if (auto* profile = ScopedAffineStepProfile::current()) {
+        ++profile->events[static_cast<std::size_t>(event)];
+    }
+}
 
 //! \brief Exception-safe timer; no clock reads with diagnostics disabled.
 class AffineProfileTimer {
@@ -93,7 +110,24 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
         case AffineProfileStage::Composition: return "composition";
         case AffineProfileStage::Transition: return "transition";
         case AffineProfileStage::ProposalPreparation: return "proposal-preparation";
+        case AffineProfileStage::RejectedCandidatePhysicalProbe: return "rejected-candidate-physical-probe";
         case AffineProfileStage::Count: break;
+        default: break;
+    }
+    return "unknown";
+}
+
+//! \brief Diagnostic outcome labels, with no associated duration.
+inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept {
+    switch (event) {
+        case AffineProfileEvent::GronwallUncertified: return "gronwall-uncertified";
+        case AffineProfileEvent::GronwallLocalRejected: return "gronwall-local-rejected";
+        case AffineProfileEvent::GronwallLocalAccepted: return "gronwall-local-accepted";
+        case AffineProfileEvent::RejectedCandidateRawPhysicalReachPass: return "rejected-candidate-raw-physical-reach-pass";
+        case AffineProfileEvent::RejectedCandidateRawPhysicalReachFail: return "rejected-candidate-raw-physical-reach-fail";
+        case AffineProfileEvent::PhysicalReachRejected: return "physical-reach-rejected";
+        case AffineProfileEvent::PhysicalEndpointRejected: return "physical-endpoint-rejected";
+        case AffineProfileEvent::Count: break;
         default: break;
     }
     return "unknown";

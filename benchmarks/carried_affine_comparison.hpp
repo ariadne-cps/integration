@@ -268,6 +268,13 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                 << " calls=" << measurement.calls
                                 << " seconds=" << number(measurement.seconds) << std::endl;
                         }
+                        for (std::size_t i = 0u; i != affine_profile.event_count; ++i) {
+                            if (affine_profile.events[i] == 0u) { continue; }
+                            std::cerr << label << " profile round=" << round-runner.warmups()+1u
+                                << " event=" << IntegrationDetail::affine_profile_event_name(
+                                    static_cast<IntegrationDetail::AffineProfileEvent>(i))
+                                << " calls=" << affine_profile.events[i] << std::endl;
+                        }
                     }
                 }
                 ++round;
