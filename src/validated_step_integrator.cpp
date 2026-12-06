@@ -1009,7 +1009,8 @@ PreconditionedFlowStep finish_preconditioned_flow(
     const PreconditionedTaylorSeriesState& previous,
     TaylorSeriesPreconditioning strategy,
     const ExactDouble& tolerance,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+    AffineEndpointEvaluation endpoint_evaluation = AffineEndpointEvaluation::NATIVE_ENDPOINT) {
     const auto& factory = integrator.function_factory();
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Preconditioned equation step requires structured local certificates");
@@ -1035,8 +1036,35 @@ PreconditionedFlowStep finish_preconditioned_flow(
         tube = tube.has_value() ? hull(*tube, box) : box;
         reaches.append(physical);
     }
-    auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
-    restore_local_stationary_components(endpoint, stationary, previous, factory);
+    auto endpoint = [&]() -> ValidatedVectorMultivariateFunctionPatch {
+        if (endpoint_evaluation == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
+            // This branch is explicitly enabled only for single-flow
+            // solvers whose endpoint is already defined by this section.
+            // Never replace an independently certified endpoint of another
+            // backend, or compose the space-time map before evaluating h.
+            if (conditioning != nullptr || local.has_explicit_time() ||
+                local.constant_parameter_domain().dimension() != 0u ||
+                reaches.size() != 1u) {
+                throw std::invalid_argument("Physical flow section requires an autonomous single-flow certificate");
+            }
+            const auto time_index = local.reach_time_index().value();
+            const auto time = local.final_time()-local.reach_time_offset();
+            const auto& reach = reaches[0u];
+            if (time_index >= reach.argument_size() ||
+                time < reach.domain()[time_index].lower_bound() ||
+                time > reach.domain()[time_index].upper_bound()) {
+                throw std::invalid_argument("Physical flow section excludes the final time");
+            }
+            ValidatedVectorMultivariateFunctionPatch section(partial_evaluate(reach, time_index, time));
+            if (section.domain() != local.evolve_model().domain()) {
+                throw std::invalid_argument("Physical flow section has incompatible endpoint domain");
+            }
+            return section;
+        }
+        auto reconstructed = physical_flow_patch(local.evolve_model(), previous, factory);
+        restore_local_stationary_components(reconstructed, stationary, previous, factory);
+        return reconstructed;
+    }();
     if (!definitely(endpoint.error() <= tolerance)) {
         throw FlowTimeStepException("Preconditioned local endpoint exceeds physical error tolerance");
     }
@@ -1377,11 +1405,29 @@ AffineBoundingCoordinates IntegratorBase::affine_bounding_coordinates() const {
     return _affine_bounding_coordinates;
 }
 
+Void IntegratorBase::set_affine_endpoint_evaluation(AffineEndpointEvaluation evaluation) {
+    if (evaluation != AffineEndpointEvaluation::NATIVE_ENDPOINT &&
+        evaluation != AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
+        throw std::invalid_argument("Unknown affine endpoint evaluation");
+    }
+    _affine_endpoint_evaluation = evaluation;
+}
+
+AffineEndpointEvaluation IntegratorBase::affine_endpoint_evaluation() const {
+    return _affine_endpoint_evaluation;
+}
+
 Void IntegratorBase::_validate_affine_request(const ValidatedIntegrationRequest& request) const {
     if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL &&
         (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
          request.has_explicit_time() || request.has_external_conditioning())) {
         throw std::invalid_argument("Physical affine bounding currently requires an autonomous equation");
+    }
+    if (this->affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION &&
+        (!this->_supports_affine_flow_section_endpoint() ||
+         request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+         request.has_explicit_time() || request.has_external_conditioning())) {
+        throw std::invalid_argument("Physical flow section requires an autonomous single-flow solver");
     }
 }
 
@@ -1391,7 +1437,8 @@ PreconditionedFlowStep IntegratorBase::_affine_autonomous_step(
     const Suggestion<StepSizeType>& maximum_step,
     TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
-    if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL) {
+    if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL ||
+        this->affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
         return this->_explicit_affine_autonomous_step(field, previous, maximum_step,
             strategy, physical_error, initial_time, minimum_step);
     }
@@ -1454,7 +1501,8 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
                 local.has_explicit_time() || local.constant_parameter_domain().dimension() != 0u) {
                 throw std::invalid_argument("Explicit affine kernel returned inconsistent time metadata");
             }
-            return finish_preconditioned_flow(*this, field, local, previous, strategy, physical_error);
+            return finish_preconditioned_flow(*this, field, local, previous, strategy, physical_error,
+                nullptr, this->affine_endpoint_evaluation());
         } catch (const FlowTimeStepException&) {
             const StepSizeType smaller(FloatDP(hlf(previous_h), FloatDP::ROUND_DOWNWARD, dp));
             if (attempt == 63u || !(smaller > StepSizeType(0u)) || !(smaller < h) || smaller < minimum) {

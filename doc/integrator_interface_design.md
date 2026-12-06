@@ -255,3 +255,16 @@ Unsupported affine requests are rejected. The existing generic
 autonomous, timed and inclusion defaults are unchanged. The
 legacy representation and certification cannot be assumed equivalent:
 complete the numerical-equivalence audit before retiring it.
+
+### Order of physical endpoint evaluation
+
+Preserve native independently certified endpoints by default.
+An autonomous single-flow backend explicitly advertises that its
+endpoint is the terminal section of its sole flow patch, enabling
+the opt-in PHYSICAL_FLOW_SECTION endpoint evaluation in the common
+affine configuration. This reconstructs the physical local flow,
+restores certified stationary components, evaluates time locally,
+then composes and factors the endpoint independently of the carried
+reach. No generic inference from a single slab or discarded native
+endpoint of other backends; unsupported requests are rejected.
+Both error budgets and the existing reach/endpoint semantics remain.

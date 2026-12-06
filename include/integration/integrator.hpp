@@ -148,6 +148,7 @@ class SingleFlowIntegratorBase
     //! \brief Construct with a sweeper for the function factory
     SingleFlowIntegratorBase(Sweeper<FloatDP> sweeper);
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+    bool _supports_affine_flow_section_endpoint() const override { return true; }
 
   public:
     SingleFlowIntegratorBase* clone() const override = 0;

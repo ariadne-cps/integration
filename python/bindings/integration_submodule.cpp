@@ -72,6 +72,9 @@ Void export_integrators(pybind11::module& module) {
     pybind11::enum_<AffineBoundingCoordinates>(module, "AffineBoundingCoordinates")
         .value("NATIVE", AffineBoundingCoordinates::NATIVE)
         .value("PHYSICAL", AffineBoundingCoordinates::PHYSICAL);
+    pybind11::enum_<AffineEndpointEvaluation>(module, "AffineEndpointEvaluation")
+        .value("NATIVE_ENDPOINT", AffineEndpointEvaluation::NATIVE_ENDPOINT)
+        .value("PHYSICAL_FLOW_SECTION", AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
         .def("set_affine_preconditioning", [](IntegratorBase& integrator,
             TaylorSeriesPreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) {
@@ -86,7 +89,9 @@ Void export_integrators(pybind11::module& module) {
         .def("clear_affine_bounder", &IntegratorBase::clear_affine_bounder)
         .def("affine_bounder", &IntegratorBase::affine_bounder, pybind11::return_value_policy::reference_internal)
         .def("set_affine_bounding_coordinates", &IntegratorBase::set_affine_bounding_coordinates)
-        .def("affine_bounding_coordinates", &IntegratorBase::affine_bounding_coordinates);
+        .def("affine_bounding_coordinates", &IntegratorBase::affine_bounding_coordinates)
+        .def("set_affine_endpoint_evaluation", &IntegratorBase::set_affine_endpoint_evaluation)
+        .def("affine_endpoint_evaluation", &IntegratorBase::affine_endpoint_evaluation);
     pybind11::class_<SingleFlowIntegratorBase, IntegratorBase> single_flow_class(module, "SingleFlowIntegratorBase");
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&) const) & SingleFlowIntegratorBase::flow_step);
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & SingleFlowIntegratorBase::flow_step);

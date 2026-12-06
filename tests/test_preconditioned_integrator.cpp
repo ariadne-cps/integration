@@ -251,30 +251,51 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                 configured.set_affine_bounding_coordinates(bounding);
                 for (const auto evaluation: {GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION,
                                               GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE}) {
-                    configured.set_affine_evaluation(evaluation);
-                    std::unique_ptr<GradedTaylorSeriesIntegrator> owned(configured.clone());
-                    ARIADNE_TESTING_PROVE(owned->affine_bounding_coordinates() == bounding);
-                    ARIADNE_TESTING_PROVE(owned->affine_evaluation() == evaluation);
-                    const IntegratorInterface& solver = *owned;
-                    const auto first = solver.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
-                    const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
-                    ARIADNE_TESTING_PROVE(first.has_affine_continuation());
-                    ARIADNE_TESTING_PROVE(second.has_affine_continuation());
-                    ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), domain);
-                    const X elapsed(second.final_time(), dp);
-                    const auto endpoint = second.evolve_model()(point);
-                    ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
-                    ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
-                    const auto reach = second.reach_models()[0u](Vector<X>({point[0u], point[1u], X(0, dp)}));
-                    const X start(second.initial_time(), dp);
-                    ARIADNE_TESTING_PROVE(refines(value[0u]*cos(start)-value[1u]*sin(start), reach[0u]));
-                    ARIADNE_TESTING_PROVE(refines(value[0u]*sin(start)+value[1u]*cos(start), reach[1u]));
+                    for (const auto endpoint_evaluation: {AffineEndpointEvaluation::NATIVE_ENDPOINT,
+                                                          AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION}) {
+                        configured.set_affine_endpoint_evaluation(endpoint_evaluation);
+                        configured.set_affine_evaluation(evaluation);
+                        std::unique_ptr<GradedTaylorSeriesIntegrator> owned(configured.clone());
+                        ARIADNE_TESTING_PROVE(owned->affine_bounding_coordinates() == bounding);
+                        ARIADNE_TESTING_PROVE(owned->affine_evaluation() == evaluation);
+                        ARIADNE_TESTING_PROVE(owned->affine_endpoint_evaluation() == endpoint_evaluation);
+                        const IntegratorInterface& solver = *owned;
+                        const auto first = solver.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+                        const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
+                        ARIADNE_TESTING_PROVE(first.has_affine_continuation());
+                        ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+                        ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), domain);
+                        const X elapsed(second.final_time(), dp);
+                        const auto endpoint = second.evolve_model()(point);
+                        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+                        const auto reach = second.reach_models()[0u](Vector<X>({point[0u], point[1u], X(0, dp)}));
+                        const X start(second.initial_time(), dp);
+                        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(start)-value[1u]*sin(start), reach[0u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(start)+value[1u]*cos(start), reach[1u]));
+                        const auto final_sections = second.reach_sections(second.final_time());
+                        ARIADNE_TESTING_PROVE(final_sections.size() == 1u);
+                        const auto final_section = final_sections[0u](point);
+                        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), final_section[0u]));
+                        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), final_section[1u]));
+                    }
                 }
             }
         }
         configured.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
             configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
+        // The new section option must not be silently applied to timed
+        // requests or to backends certifying their endpoints independently.
+        configured.set_correction(GradedTaylorSeriesCorrection::SERIES);
+        configured.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
+        configured.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+        const auto tx = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
+        const auto ty = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const ValidatedVectorMultivariateFunction timed = EffectiveVectorMultivariateFunction({-ty, tx});
+        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            configured.step(ValidatedIntegrationRequest(timed, domain, StepSizeType(0u), h, ExactBoxType(0u), bound)));
     }
 
     Void test_generic_preconditioned_flow() {

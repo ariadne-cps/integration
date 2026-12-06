@@ -174,6 +174,7 @@ class TestValidatedSteps(unittest.TestCase):
         solver = GradedTaylorSeriesIntegrator(1e-6)
         self.assertEqual(solver.affine_bounding_coordinates(), AffineBoundingCoordinates.NATIVE)
         self.assertEqual(solver.affine_evaluation(), GradedTaylorSeriesAffineEvaluation.TRANSFORMED_FUNCTION)
+        self.assertEqual(solver.affine_endpoint_evaluation(), AffineEndpointEvaluation.NATIVE_ENDPOINT)
         solver.set_minimum_spacial_order(3)
         solver.set_maximum_spacial_order(3)
         solver.set_minimum_temporal_order(3)
@@ -187,11 +188,14 @@ class TestValidatedSteps(unittest.TestCase):
         for coordinates in (AffineBoundingCoordinates.NATIVE, AffineBoundingCoordinates.PHYSICAL):
             solver.set_affine_bounding_coordinates(coordinates)
             self.assertEqual(solver.affine_bounding_coordinates(), coordinates)
-            first = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, initial, h))
-            second = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, first, h))
-            self.assertTrue(second.has_affine_continuation())
-            self.assertEqual(second.final_time(), h + h)
-            self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+            for endpoint in (AffineEndpointEvaluation.NATIVE_ENDPOINT, AffineEndpointEvaluation.PHYSICAL_FLOW_SECTION):
+                solver.set_affine_endpoint_evaluation(endpoint)
+                self.assertEqual(solver.affine_endpoint_evaluation(), endpoint)
+                first = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, initial, h))
+                second = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, first, h))
+                self.assertTrue(second.has_affine_continuation())
+                self.assertEqual(second.final_time(), h + h)
+                self.assert_encloses(second.evolve(), 0.0625, 0.1875)
 
     def test_configured_timed_equation(self):
         t = EffectiveScalarMultivariateFunction.coordinate(3, 1)

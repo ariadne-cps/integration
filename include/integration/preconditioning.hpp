@@ -48,6 +48,14 @@ enum class TaylorSeriesPreconditioning { IDENTITY, QR };
 //! initial box, then takes a conservative inverse affine image.
 enum class AffineBoundingCoordinates { NATIVE, PHYSICAL };
 
+//! \brief Order of physical reconstruction and endpoint section evaluation.
+//! \details NATIVE_ENDPOINT preserves the numerical backend's endpoint map.
+//! PHYSICAL_FLOW_SECTION first reconstructs the physical single-flow patch,
+//! then evaluates its final time before composing the carried initial map.
+//! The latter requires a backend explicitly supporting a single-flow endpoint;
+//! independently certified endpoint maps are never implicitly discarded.
+enum class AffineEndpointEvaluation { NATIVE_ENDPOINT, PHYSICAL_FLOW_SECTION };
+
 //! \brief A factorisation of a parameterised state as x(s)=c+A*y(s).
 //!
 //! The normalised mapping y(s) retains the Taylor-model dependence on the

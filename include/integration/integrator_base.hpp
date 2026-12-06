@@ -79,6 +79,11 @@ class IntegratorBase : public IntegratorInterface {
     //! The physical option is currently restricted to autonomous equations.
     Void set_affine_bounding_coordinates(AffineBoundingCoordinates coordinates);
     AffineBoundingCoordinates affine_bounding_coordinates() const;
+    //! \brief Select the order of endpoint evaluation in affine continuation.
+    //! \details NATIVE_ENDPOINT is default. PHYSICAL_FLOW_SECTION is
+    //! supported for autonomous single-flow solvers only.
+    Void set_affine_endpoint_evaluation(AffineEndpointEvaluation evaluation);
+    AffineEndpointEvaluation affine_endpoint_evaluation() const;
     const ValidatedFunctionPatchFactory& function_factory() const override;
     Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
 
@@ -89,6 +94,8 @@ class IntegratorBase : public IntegratorInterface {
 
     //! \brief Reject unsupported combinations before starting an affine request.
     virtual Void _validate_affine_request(const ValidatedIntegrationRequest& request) const;
+    //! \brief Whether the backend's endpoint is a section of its sole flow patch.
+    virtual bool _supports_affine_flow_section_endpoint() const { return false; }
     //! \brief Autonomous numerical capability, with common carried continuation.
     virtual PreconditionedFlowStep _affine_autonomous_step(
         const ValidatedVectorMultivariateFunction& field,
@@ -123,6 +130,7 @@ class IntegratorBase : public IntegratorInterface {
     std::optional<AffineConfiguration> _affine_configuration;
     std::shared_ptr<const BounderInterface> _affine_bounder_override;
     AffineBoundingCoordinates _affine_bounding_coordinates = AffineBoundingCoordinates::NATIVE;
+    AffineEndpointEvaluation _affine_endpoint_evaluation = AffineEndpointEvaluation::NATIVE_ENDPOINT;
 };
 
 } // namespace Ariadne

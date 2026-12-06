@@ -2371,3 +2371,46 @@ Remove the namespace-scope constant and construct the identical
 FloatDP(0, dp) at its sole use. No warning suppression, dependency
 update, numerical change or test expectation change. The user
 provided the compiler diagnostic; Windows CI must verify the fix.
+
+#### Isolate endpoint reconstruction order
+
+ROBE25-3 factorial SERIES controls at T=1/8 (all 1012 steps,
+remainder approximately 7.24558e-9, verified mass):
+transformed/local 13.309206034 s, transformed/physical 13.115794961 s,
+original/local 6.222012819 s, original/physical 5.949888736 s.
+The original Procedure gives 53-55% time reduction; physical
+bounding gives 1.5-4.4% on these single samples. The latter is not
+a strong timing conclusion without repeated measurements.
+
+The remaining difference under study is endpoint construction.
+The legacy evaluates the endpoint on the physical local flow
+before composing with the carried map; the common path normally
+uses the backend endpoint in local coordinates and reconstructs it
+separately. Introduce explicit AffineEndpointEvaluation::
+NATIVE_ENDPOINT (default) and PHYSICAL_FLOW_SECTION in C++/Python.
+Only autonomous single-flow backends explicitly advertise the
+capability: their endpoint is the terminal section of their sole
+certified flow patch. Do not infer this property from a generic
+result's slab count or provenance. For the new option, after
+physical reconstruction and proven stationary-row restoration,
+evaluate the final time on that physical local patch, check the
+domain, then factor and compose as before. Both local numerical
+and physical reach/endpoint tolerances remain unchanged. Reject
+incompatible timed, correlated or independently certified endpoints.
+No change to the default or to inclusion/Evolution semantics.
+
+Extend the analytic rotation continuation regression across the
+two endpoint orders, with clone, reach sections at both ends, and
+timed rejection. Extend the Python configured constant-flow test.
+Add benchmark affine-series-physical-endpoint: same ORIGINAL_PROCEDURE
+and PHYSICAL bounding as affine-series-original-physical, changing
+only endpoint evaluation. The explicit local path still builds
+the backend's original endpoint; removing unused intermediate
+work is a separate optimization, not claimed in this experiment.
+
+Run from build-release:
+```sh
+benchmarks/benchmark_robe25 --integrator affine-series-physical-endpoint --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_CVDP --integrator affine-series-physical-endpoint --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1
+```
+No dependency updates, no local compilation by assistant.
