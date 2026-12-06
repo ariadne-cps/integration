@@ -285,9 +285,24 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         configured.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
             configured.step(ValidatedIntegrationRequest(field, initial, suggest(h))));
+        // The hybrid configuration uses the original Procedure only for
+        // SERIES fallback, while certifying the proposal on the true field.
+        configured.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        configured.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+        std::unique_ptr<GradedTaylorSeriesIntegrator> hybrid(configured.clone());
+        ARIADNE_TESTING_PROVE(hybrid->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        const auto first = hybrid->step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+        const auto second = hybrid->step(ValidatedIntegrationRequest(field, first, suggest(h)));
+        ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+        const X elapsed(second.final_time(), dp);
+        const auto endpoint = second.evolve_model()(point);
+        ARIADNE_TESTING_PROVE(refines(value[0u]*cos(elapsed)-value[1u]*sin(elapsed), endpoint[0u]));
+        ARIADNE_TESTING_PROVE(refines(value[0u]*sin(elapsed)+value[1u]*cos(elapsed), endpoint[1u]));
+
         // The new section option must not be silently applied to timed
         // requests or to backends certifying their endpoints independently.
         configured.set_correction(GradedTaylorSeriesCorrection::SERIES);
+        configured.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
         configured.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
         configured.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
         const auto tx = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
@@ -1054,6 +1069,30 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
         solver.set_correction(GradedTaylorSeriesCorrection::SERIES);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.flow_step(field, initial, h, bound));
+
+        // The degree-one SERIES bound uses the supplied solution box;
+        // the Gronwall defect uses the retained polynomial. Choose a
+        // budget between their expected bounds to force a same-h fallback.
+        GradedTaylorSeriesIntegrator hybrid(step_maximum_error = 0.0625);
+        hybrid.set_sweeper(GradedSweeper<FloatDP>(dp, 6u));
+        hybrid.set_minimum_spacial_order(1u);
+        hybrid.set_maximum_spacial_order(1u);
+        hybrid.set_minimum_temporal_order(1u);
+        hybrid.set_maximum_temporal_order(1u);
+        const auto series = hybrid.flow_step(field, initial, h, bound);
+        ARIADNE_TESTING_PROVE(definitely(series.error() <= hybrid.step_maximum_error()));
+        hybrid.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+        hybrid.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, hybrid.flow_step(field, initial, h, bound));
+        hybrid.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        std::unique_ptr<GradedTaylorSeriesIntegrator> owned(hybrid.clone());
+        ARIADNE_TESTING_PROVE(owned->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        const auto fallback = owned->flow_step(field, initial, h, bound);
+        ARIADNE_TESTING_PROVE(definitely(fallback.error() <= hybrid.step_maximum_error()));
+        for (const auto& t: {0.0_x, 0.125_x, 0.25_x}) {
+            const Vector<FloatDPBounds> point({FloatDPBounds(1.0625_x, dp), FloatDPBounds(t, dp)});
+            ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-point[1u]), fallback(point)[0u]));
+        }
     }
 
     Void test_bounded_adaptive_rejection_terminates() {

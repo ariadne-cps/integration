@@ -1396,6 +1396,27 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     return candidate;
 }
 
+// A proposal patch is never the field used by the certificate. Keep
+// construction and local acceptance shared by strict and fallback modes.
+std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const ExactIntervalType& time, const UpperBoxType& bound) {
+    IntegrationDetail::AffineProfileTimer preparation(IntegrationDetail::AffineProfileStage::ProposalPreparation);
+    const auto proposal_field = graded_gronwall_proposal_field(solver, field, bound);
+    const Vector<ValidatedProcedure> procedure(proposal_field);
+    preparation.stop();
+    auto recurrence = graded_series_centre_polynomial_step(
+        procedure, initial, time, solver.sweeper(), solver.minimum_spacial_order(),
+        solver.minimum_temporal_order(), false);
+    auto candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
+        solver.function_factory(), std::move(recurrence.polynomial), nullptr, true);
+    if (!candidate.has_value() || !definitely(candidate->error() <= solver.step_maximum_error())) {
+        return std::nullopt;
+    }
+    return candidate;
+}
+
 } // namespace
 
 IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
@@ -1930,7 +1951,7 @@ FlowStepModelType
     DegreeType max_so = this->maximum_spacial_order();
     DegreeType max_to = this->maximum_temporal_order();
 
-    if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL) {
+    if (this->correction() != GradedTaylorSeriesCorrection::SERIES) {
         if (f.argument_size() != domx.dimension() || f.result_size() != domx.dimension() ||
             doma.dimension() != 0u || bndx.dimension() != domx.dimension() ||
             init_so != max_so || init_to != max_to) {
@@ -1939,19 +1960,14 @@ FlowStepModelType
         if (!(rngt.upper_bound() > rngt.lower_bound())) {
             throw std::invalid_argument("Graded Gronwall correction requires a positive duration");
         }
-        const auto proposal_field = graded_gronwall_proposal_field(*this, f, bndx);
-        auto recurrence = graded_series_centre_polynomial_step(
-            Vector<ValidatedProcedure>(proposal_field), domx, domt, this->sweeper(), init_so, init_to, false);
-        auto candidate = certify_graded_gronwall_candidate(
-            f, domx, domt, bndx, this->function_factory(), std::move(recurrence.polynomial),
-            nullptr, true);
-        if (!candidate.has_value() || !definitely(candidate->error() <= max_err)) {
+        const auto candidate = try_graded_gronwall_step(*this, f, domx, domt, bndx);
+        if (candidate.has_value()) { return FlowStepModelType(*candidate); }
+        if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL) {
             throw FlowTimeStepException("Graded Gronwall candidate did not meet the validated bound and error tolerance");
         }
-        return FlowStepModelType(*candidate);
-    }
-
-    if (this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) {
+        // Fall through at the same duration to the ordinary SERIES proof
+        // using the original function, not the materialized proposal.
+    } else if (this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) {
         throw std::invalid_argument("Taylor-patch candidate construction requires Gronwall correction");
     }
     FlowStepModelType tphi = Ariadne::graded_series_flow_step(f, domx, rngt, doma, bndx,
@@ -1970,11 +1986,13 @@ Void GradedTaylorSeriesIntegrator::_validate_affine_request(const ValidatedInteg
     if (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
         (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
          request.has_explicit_time() || request.has_external_conditioning() ||
-         this->correction() != GradedTaylorSeriesCorrection::SERIES ||
-         this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
+         (this->correction() != GradedTaylorSeriesCorrection::SERIES &&
+          this->correction() != GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) ||
+         (this->correction() == GradedTaylorSeriesCorrection::SERIES &&
+          this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) ||
          this->minimum_spacial_order() != this->maximum_spacial_order() ||
          this->minimum_temporal_order() != this->maximum_temporal_order())) {
-        throw std::invalid_argument("Original affine Procedure evaluation requires autonomous fixed-order SERIES");
+        throw std::invalid_argument("Original affine Procedure evaluation requires autonomous fixed-order SERIES or Gronwall with SERIES fallback");
     }
 }
 
@@ -2002,9 +2020,18 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
         return IntegratorBase::_affine_bounded_local_step(field, transformed, previous,
             duration, local_bound, physical_bound, initial_time);
     }
+    const ExactIntervalType time(0u, duration);
+    if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
+        const auto candidate = try_graded_gronwall_step(*this, transformed,
+            previous.local_domain(), time, local_bound);
+        if (candidate.has_value()) {
+            return validated_integration_step(FlowStepModelType(*candidate),
+                Interval<StepSizeType>(StepSizeType(0u), duration), initial_time,
+                std::nullopt, false, ExactBoxType(0u));
+        }
+    }
     IntegrationDetail::AffineProfileTimer preparation(IntegrationDetail::AffineProfileStage::ProcedurePreparation);
     const auto inverse_A = inverse(previous.linear_map());
-    const ExactIntervalType time(0u, duration);
     const Vector<ValidatedProcedure> physical_procedure(field);
     preparation.stop();
     const auto model = graded_series_flow_step_affine_procedure(
@@ -2028,7 +2055,8 @@ OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", minimum_temporal_order = " << this->minimum_temporal_order()
        << ", maximum_temporal_order = " << this->maximum_temporal_order()
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
-       << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "SERIES")
+       << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::SERIES ? "SERIES" :
+           this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "GRONWALL_WITH_SERIES_FALLBACK")
        << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH" : "DIRECT")
        << ", affine_evaluation = " << (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "ORIGINAL_PROCEDURE" : "TRANSFORMED_FUNCTION")
        << " )";

@@ -125,7 +125,8 @@ Void export_integrators(pybind11::module& module) {
 
     pybind11::enum_<GradedTaylorSeriesCorrection>(module, "GradedTaylorSeriesCorrection")
         .value("SERIES", GradedTaylorSeriesCorrection::SERIES)
-        .value("GRONWALL", GradedTaylorSeriesCorrection::GRONWALL);
+        .value("GRONWALL", GradedTaylorSeriesCorrection::GRONWALL)
+        .value("GRONWALL_WITH_SERIES_FALLBACK", GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
     pybind11::enum_<GradedTaylorSeriesCandidate>(module, "GradedTaylorSeriesCandidate")
         .value("DIRECT", GradedTaylorSeriesCandidate::DIRECT)
         .value("TAYLOR_PATCH", GradedTaylorSeriesCandidate::TAYLOR_PATCH);

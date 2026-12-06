@@ -425,8 +425,10 @@ class TaylorSeriesBounderIntegrator
 };
 
 //! \brief Numerical error certification for graded Taylor series.
-//! \details GRONWALL currently requires fixed orders and an autonomous equation.
-enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL };
+//! \details Both Gronwall modes require fixed orders and an autonomous equation.
+//! The fallback mode tries SERIES at the same duration if the Gronwall
+//! certificate is unavailable or does not meet the local error tolerance.
+enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL, GRONWALL_WITH_SERIES_FALLBACK };
 
 //! \brief Construction of the polynomial proposed to the Gronwall certificate.
 //! \details TAYLOR_PATCH materializes the field on the certified flow bound
@@ -497,12 +499,12 @@ class GradedTaylorSeriesIntegrator
     Void set_correction(GradedTaylorSeriesCorrection value) { _correction = value; }
 
     //! \brief Select candidate construction, independently of affine geometry.
-    //! \details DIRECT is the default. TAYLOR_PATCH currently requires GRONWALL.
+    //! \details DIRECT is the default. TAYLOR_PATCH requires a Gronwall mode.
     GradedTaylorSeriesCandidate candidate_construction() const { return _candidate_construction; }
     //! \brief Configure the candidate construction; invalid combinations fail at integration.
     Void set_candidate_construction(GradedTaylorSeriesCandidate value) { _candidate_construction = value; }
 
-    //! \brief Configure the evaluation of fixed-order affine SERIES recurrences.
+    //! \brief Configure the evaluation of fixed-order affine SERIES recurrences, including fallback.
     GradedTaylorSeriesAffineEvaluation affine_evaluation() const { return _affine_evaluation; }
     Void set_affine_evaluation(GradedTaylorSeriesAffineEvaluation value) { _affine_evaluation = value; }
 

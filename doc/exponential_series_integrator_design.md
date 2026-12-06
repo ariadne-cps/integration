@@ -2508,3 +2508,45 @@ Build-only follow-up 5285a14 adds the missing default label in
 `affine_profile_stage_name` without changing numerical behavior.
 Ubuntu, macOS, Coverage and Sanitizers passed; Windows was still
 running at the time of this record.
+
+#### Explicit Gronwall with validated SERIES fallback
+
+Introduce opt-in GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK
+in C++ and Python. Fixed-order autonomous only. The existing SERIES
+default and strict GRONWALL behavior are unchanged. Share the
+proposal/certificate helper: materialize a patch only for the
+centre recurrence and certify its exact retained polynomial against
+the original unrestricted transformed field, using the expanded
+Jacobian hull. If the certificate is unavailable or exceeds the
+local error budget, try SERIES at the same duration. Do not catch
+configuration errors or bypass the subsequent physical checks.
+
+For explicit affine ORIGINAL_PROCEDURE use the original physical
+Procedure SERIES recurrence as fallback; TRANSFORMED_FUNCTION
+uses ordinary SERIES. Keep both local and physical acceptance
+budgets unchanged. Unlike the legacy, a candidate rejected by the
+local tolerance can trigger SERIES, and a failure of the later
+physical acceptance still causes the common retry rather than
+another same-duration fallback. This is intentionally not claimed
+to reproduce legacy acceptance or runtime. Candidate materialization
+is per attempt; no caching. The proposal-preparation profile stage
+separately measures materialization and Procedure compilation, and
+SERIES recurrence calls identify fallback attempts in this mode.
+
+Regression: strict rejection and same-duration fallback for a
+scalar decay with a specified solution box and analytic enclosure
+checks, plus carried rotation and Python constant-flow checks with
+the configured original-Procedure hybrid. Add affine-gronwall-series
+to ROBE25 and CVDP, matching the physical-bound, original-Procedure,
+physical-endpoint SERIES control except for the new certificate
+policy and patch proposal. Compare accepted steps, fallback calls,
+time, endpoint remainder and verified mass. No change to legacy,
+dependency updates, acceptance tolerances or common continuation.
+
+Run from build-release:
+```sh
+benchmarks/benchmark_robe25 --integrator affine-gronwall-series --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+benchmarks/benchmark_CVDP --integrator affine-gronwall-series --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1 --profile 1
+```
+No local build or benchmark execution by assistant; the analytic
+fallback regression and CI must verify the selected budget.

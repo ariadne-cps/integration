@@ -197,6 +197,15 @@ class TestValidatedSteps(unittest.TestCase):
                 self.assertEqual(second.final_time(), h + h)
                 self.assert_encloses(second.evolve(), 0.0625, 0.1875)
 
+        solver.set_correction(GradedTaylorSeriesCorrection.GRONWALL_WITH_SERIES_FALLBACK)
+        solver.set_candidate_construction(GradedTaylorSeriesCandidate.TAYLOR_PATCH)
+        self.assertEqual(solver.correction(), GradedTaylorSeriesCorrection.GRONWALL_WITH_SERIES_FALLBACK)
+        first = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, initial, h))
+        second = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, first, h))
+        self.assertTrue(second.has_affine_continuation())
+        self.assertEqual(second.final_time(), h + h)
+        self.assert_encloses(second.evolve(), 0.0625, 0.1875)
+
     def test_configured_timed_equation(self):
         t = EffectiveScalarMultivariateFunction.coordinate(3, 1)
         p = EffectiveScalarMultivariateFunction.coordinate(3, 2)

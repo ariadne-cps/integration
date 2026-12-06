@@ -20,7 +20,7 @@ namespace Ariadne::IntegrationDetail {
 enum class AffineProfileStage : std::size_t {
     Bounds, FieldPreparation, LocalAttempt, ProcedurePreparation,
     SeriesRecurrence, CentreProposal, GronwallCertificate, FlowAssembly,
-    Reconstruction, Composition, Transition, Count
+    Reconstruction, Composition, Transition, ProposalPreparation, Count
 };
 
 //! \brief Caller-owned cumulative wall-clock measurements.
@@ -92,6 +92,7 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
         case AffineProfileStage::Reconstruction: return "reconstruction";
         case AffineProfileStage::Composition: return "composition";
         case AffineProfileStage::Transition: return "transition";
+        case AffineProfileStage::ProposalPreparation: return "proposal-preparation";
         case AffineProfileStage::Count: break;
         default: break;
     }
