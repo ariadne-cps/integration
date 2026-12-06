@@ -1199,3 +1199,187 @@ across a boundary, and physical trial rejection. A benefit on ROBE25
 is not guaranteed; interval Jacobian correlations and reference errors
 remain limiting factors. No propagation downstream until the measured
 benefit warrants it.
+
+
+### Conclusion of the intra-step investigation (2026-12-06)
+
+User-reported benchmarks of 962e6e8 and 5a26afb at identical
+controlled settings, profile off, three samples. ROBE25 instance 3:
+tolerance 1e-10, cap 1/32, graded-only 3/5, output compression,
+history growth 4, ordinary interval continuation.
+
+| T | Method | Steps | Patches | Combined s | Max physical width | Mass width |
+|---:|---|---:|---:|---:|---:|---:|
+| 1/8 | Square chart | 86 | 190 | .521010498 | 3.3153421397e-9 | 3.5554011957e-9 |
+| 1/8 | Redundant coordinates | 86 | 193 | .510905207 | 3.4922105624e-9 | 4.1826498931e-9 |
+| 1 | Square chart | 204 | 997 | 2.456675137 | 1.1855148419e-8 | 1.5456162905e-8 |
+| 1 | Redundant coordinates | 200 | 1024 | 2.542620466 | 1.2068126831e-8 | 2.0167441495e-8 |
+
+Both verified in all runs; zero extra retries. The redundant proof
+doubles the maximum accepted step from 1/128 to 1/64, but the
+mass width grows 17.64% and 30.48%. At T=1/8 its separate
+profile-on run reports 149 successful / 2 unsuccessful directional
+slab comparisons, 24 complete candidate proofs and 155 improved
+physical output maps (including candidates). The comparison itself
+costs 19.694 ms, excluding projected defect preparation, versus
+9.477 ms for the square chart. This demonstrates local physical
+improvement, not global improvement. Changes to accepted step
+sequence confound a direct attribution of global error growth.
+The original vector baseline is retained on main.
+
+CVDP at T=1/2,1,2: both experiments give respectively 95,135,195
+single-slab steps with endpoint remainder 1.8047855856e-6,
+1.8900129176e-6,2.0212453263e-5. Combined times for the square
+chart experiment: 2.771411333,3.899252416,5.747776351 s; redundant:
+2.774744317,3.927352208,5.751524917 s. No directional activation;
+this is a fallback regression control, not a directional efficacy
+test. The earlier vector result at a different revision must not
+be used to isolate the timing cost. Full unit test results unknown.
+
+Decision: stop the intra-step experiment. Restore the vector
+certificate, profiler and ordinary benchmarks from the main
+baseline and preserve both experimental algorithms in Git history
+(962e6e8,5a26afb). Continue inter-step investigation on the same
+experimental branch, without modifying main or downstream gitlinks.
+
+## Fixed directional chart continuation prototype (2026-12-06)
+
+The local directional diagnostic reduced cumulative injection
+indicators by 312.77x and 322.73x at T=1/8 and 1, respectively.
+All local steps were certified. Preserve the benefit by changing
+the carried coordinates, not by adding an error box in physical
+coordinates. For a selected finite point row l with l_p=1,
+replace row p of the identity by l. Its exact inverse replaces
+row p by unit diagonal and -l_j for j != p. Both are dyadic
+point matrices; no uncertain numerical inversion or orthogonal
+eigenbasis is required.
+
+The experimental chart state is a native DP vector Taylor map
+of these coordinates, on the original arguments. Encode the
+initial state by a validated linear coefficient action. Derive
+each local physical domain from a conservative inverse image;
+the existing solver and step accuracy check are unchanged.
+Compose all ordinary physical tube and endpoint maps from the
+same inverse image of the carried chart. Retain the nonpivot
+physical coordinates. Replace the pivot coordinate with the
+previous chart's pivot model plus the certified signed integral
+of l*f (partial integral for each tube, full integral for
+the independent endpoint). The ordinary maps and the integral
+are certificates of the same actual solution and original
+parameter; their componentwise conjunction in the chart is
+sound. This eliminates the drift of the rounded local point
+polynomial from the new directional coordinate. Include
+interval/roundoff errors of the update and any original
+directional uncertainty; never assume l*f is identically zero.
+Do not box the chart back into physical coordinates when
+carrying the endpoint or observing a linear functional.
+
+This prototype uses ordinary physical composition, so other
+coordinates can still incur wrapping. All reach patches are
+formed, not just the endpoint. The chart is fixed after the
+first successfully certified step. A missing candidate or
+certificate is an explicit unsuccessful benchmark status,
+not silently replaced by zero error or a restart. No
+public solver API, symbolic policy, default, Evolution, or
+ARCH changes. The implementation is standalone autonomous
+native DP only. The diagnostic certificate still computes
+the drift and alternative radii as well as the signed integral;
+the redundant work is included in timing. Future work can
+avoid it after the end-to-end benefit is established.
+
+Two-step analytic regression for a conservative constant
+translation and a nonconservative translation uses deliberately
+coarse valid ordinary maps. Verify the directional endpoint,
+mid-tube bound, physical component enclosures and original
+argument domain. The nonconservative endpoint must advance
+by the actual signed integral. This is not a projection
+onto a presumed invariant. No local execution claimed.
+
+
+### Evolution interoperability: representation contract and next gate
+
+The fixed-chart benchmark is a proof of concept, NOT a new
+physical FunctionPatch implementation. It cannot be passed as a
+physical patch to an evolver: its result coordinates differ.
+The relevant mathematical enclosure is x=U c(a), U=T^-1,
+with native chart polynomial plus independent error in c. Thus
+the physical remainder is U[-E,E], a shared-generator set. A
+linear observable h*x is evaluated as (h*U)c(a); the analytic
+translation test additionally demonstrates an affine guard whose
+classification is lost by independent physical boxing. A
+nonconservative translation crosses the threshold correctly.
+
+Inspect the existing FunctionPatch interface and Evolution's
+Enclosure and HybridEnclosure (evolution 71e75d6). Composition
+is dispatched on the inner function patch: compose(g, state)
+for guards, resets, auxiliary mappings and local flow. In
+particular, new_state_constraint composes the physical constraint
+with the state map, apply_map composes reset and updates dwell time,
+and apply_parameter_reach_step joins the state/clock/parameter
+maps and a new elapsed-time argument before composition and
+adds an elapsed-time constraint. Kuhn reconditioning explicitly
+downcasts to a native DP Taylor patch, with a uniform-error
+fallback for other representations. Merely providing a physical
+range() or materializing an independent error box at any of
+these points would defeat the directional purpose.
+
+Investigate a generic correlated remainder representation in
+Function, building on SymbolicTaylorFunction's existing generator
+policy rather than adding an exponential-specific branch to
+Evolution. The local physical flow result needs a correlated
+output certificate in the same argument coordinates and physical
+result labels, not a chart-valued patch masquerading as physical.
+Expose physical polynomial/linear image and shared remainder
+generators without dropping their identities. Both inner and
+outer correlated composition are necessary: the outer flow's
+directional certificate must survive composition with the
+incoming state. In particular evaluate linear functionals on the
+generators BEFORE taking absolute support; nonlinear compositions
+must use a validated residual bound. If a direction is absent,
+or the certificate fails, the ordinary validated result remains
+a sound fallback; do not silently claim correlation preservation.
+
+The required interoperability tests are: affine and nonlinear
+physical guards, domain restriction and projection/joins (time,
+dwell, fixed parameters), independent endpoint vs every reach
+slab, partial evaluation and parameter-dependent event time,
+reset including dimension change, correlation-preserving error reconditioning and recombination,
+and preservation of the existing hybrid event semantics.
+UPPER and LOWER both carry outer numerical enclosures: UPPER
+contains all relevant trajectories, LOWER contains a nonempty
+reached subset. For an unsplit enclosure, conservative
+reconditioning preserves both containment properties. It need
+not distinguish semantics. An error parameter may enlarge
+the enclosure without being a reachable state or a control.
+This is already the design in Evolution: the continuous and
+hybrid reconditioning triggers do not branch on semantics;
+uniform_error_recondition exposes scalar errors as shared
+parameter-domain extensions tagged ERROR (one per scalar
+component). A correlated implementation should instead expose
+each shared generator once, adding its full vector column
+to the state polynomial, embedding clocks, fixed parameter
+maps and constraints in the enlarged common domain. Do not
+discard generator identities by materializing componentwise
+radii before reconditioning. Kuhn reduction must retain the
+same conservative containment contract and account for
+discarded dependencies; it does not require separate UPPER
+and LOWER algorithms. The existing distinctions for subdivision,
+guard filtering, event ordering and horizon publication remain
+unchanged: a restriction of an outer LOWER enclosure does not
+by itself certify a nonempty reached subset of the restriction.
+The simple
+uniform partial integral in the chart prototype is a value
+bound, not a differentiable time model suitable for event root
+finding by itself. Retain the original certified event analysis
+or prove the additional differential/event properties before
+using a correlated tube there.
+
+First measure the chart experiment against the restored ordinary
+baseline; monitor all physical widths and runtime, not only
+mass. Chart inversion can widen the local physical domain, so a
+small directional width does not by itself establish utility.
+CVDP remains a controlled baseline until a generic correlated
+representation supports its nonconservative dynamics; do not
+force a conservation row into the solver. No Evolution or ARCH
+dependency update before standalone numerical evidence and a
+representation design that meets the above contract.

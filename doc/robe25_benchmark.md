@@ -1540,3 +1540,51 @@ the sum of local radii. Prototype remains autonomous DP.
 CI for 37262b6 was still running when inspected; user runs
 confirm successful local benchmark execution, not the
 complete test suite. No further algorithm changes here.
+
+
+### Fixed-chart end-to-end continuation experiment
+
+Add --policy directional and --policy interval-directional
+(the latter compares the ordinary baseline and chart).
+Existing --policy all retains its interval and symbolic meaning.
+The selected chart is fixed across all steps; the native
+chart endpoint, not its inverse physical box, is carried.
+Compute mass as a linear functional of the chart through its
+inverse matrix, while reporting state component widths in
+physical coordinates. Use the same solver, adaptive controller,
+tolerance and original-domain map. The production chart's
+candidate selection, integral certificate, physical composition,
+chart conversion and every reach/endpoint update are included
+in the compose timing; inverse materialization for the local
+domain is included in local timing. Diagnostic prints and
+optional additional mass inspection remain outside timing.
+Use --directional-diagnostics 1 to report the integral and
+actual carried mass width; do not enable --mass-diagnostics
+for the performance comparison (its polynomial-only
+comparison deliberately materializes the chart). The certificate
+is evaluated even with diagnostics off when using the chart.
+
+Run instance 3, exponential-graded, policy interval-directional,
+horizon 1/8 and then 1, cap 1/32, graded-only 3/5, compression
+on, three trajectory samples, profile off, directional diagnostics
+1. Compare actual certified widths and time, not just local
+injection indicators. Inspect all statuses and step counts.
+No full-horizon ARCH integration or test execution by assistant.
+
+
+### Intra-step investigation closed
+
+The two experimental commits 962e6e8 and 5a26afb have been
+evaluated on ROBE25 and CVDP. The redundant-coordinate
+certificate improves 155 physical output maps during the
+short profiled trajectory but increases the final mass width
+from 3.5554011957e-9 to 4.1826498931e-9 (T=1/8) and from
+1.5456162905e-8 to 2.0167441495e-8 (T=1). See the design
+journal for complete timing, slab and CVDP data. Both
+experiments are retained in the branch history only. Restore
+the ordinary vector correction before evaluating fixed-chart
+continuation. The experimental chart is not an Evolution-ready
+FunctionPatch and its explicit observable is used only in the
+standalone benchmark. The first verification must include
+physical state widths, steps, timing and actual mass width,
+not only the sum of local directional injection indicators.

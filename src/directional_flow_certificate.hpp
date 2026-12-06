@@ -139,6 +139,8 @@ struct DirectionalFlowCertificate {
     FloatDP endpoint_radius;
     FloatDP endpoint_box_radius;
     FloatDP maximum_derivative;
+    std::vector<FloatDPBounds> tube_increments;
+    FloatDPBounds endpoint_increment;
 };
 
 //! \brief Bound the support of a native independent error box in a fixed direction.
@@ -226,8 +228,9 @@ inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
         return std::nullopt;
     }
     const auto initial_domain = endpoint->domain();
-    DirectionalFlowCertificate result{{}, zero, zero, zero};
+    DirectionalFlowCertificate result{{}, zero, zero, zero, {}, X(zero)};
     result.tube_radii.reserve(step.reach_models().size());
+    result.tube_increments.reserve(step.reach_models().size());
     const Sweeper<FloatDP> field_sweeper = GradedSweeper<FloatDP>(dp, field_degree);
     X accumulated(zero);
     StepSizeType previous_end = step.initial_time() - step.reach_time_offset();
@@ -265,13 +268,15 @@ inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
             result.maximum_derivative = derivative_radius;
         }
         const X drift = directional_polynomial_drift(direction, *native);
-        const X error = accumulated + X(zero, length.upper_raw())*derivative - drift;
+        const X increment = accumulated + X(zero, length.upper_raw())*derivative;
+        const X error = increment - drift;
         const FloatDP box = directional_box_radius(direction, *native);
         if (!finite_interval(error) || !is_finite(box) || box < zero) {
             return std::nullopt;
         }
         const FloatDP radius = abs(error).upper_raw();
         result.tube_radii.push_back(radius < box ? radius : box);
+        result.tube_increments.push_back(increment);
         accumulated += length*derivative;
         if (!finite_interval(accumulated)) {
             return std::nullopt;
@@ -281,6 +286,7 @@ inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
     if (previous_end != step.final_time() - step.reach_time_offset()) {
         return std::nullopt;
     }
+    result.endpoint_increment = accumulated;
     const X endpoint_error = accumulated - directional_polynomial_drift(direction, *endpoint);
     result.endpoint_box_radius = directional_box_radius(direction, *endpoint);
     if (!finite_interval(endpoint_error) || !is_finite(result.endpoint_box_radius) ||

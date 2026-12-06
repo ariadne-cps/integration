@@ -39,7 +39,6 @@
 #include "integration/posterior_correction.hpp"
 #include "state_jacobian_bound.hpp"
 #include "vector_posterior_correction.hpp"
-#include "directional_posterior_correction.hpp"
 #include "graded_flow_candidate.hpp"
 #include "exponential_output_compression.hpp"
 #include "exponential_coefficient_matrix.hpp"
@@ -359,7 +358,6 @@ struct ExponentialCorrectionJacobian {
     FloatDP infinity_norm;
     Matrix<X> residual_abs;
     Matrix<X> comparison;
-    Matrix<X> state;
 };
 
 //! \brief Bound the two Jacobians without evaluating the field twice.
@@ -370,7 +368,7 @@ std::optional<ExponentialCorrectionJacobian> correction_jacobian(
     const SizeType n = linear.row_size();
     const X zero(0u, dp);
     ExponentialCorrectionJacobian result{
-        zero.upper_raw(), Matrix<X>(n, n, zero), Matrix<X>(n, n, zero), Matrix<X>(n, n, zero)};
+        zero.upper_raw(), Matrix<X>(n, n, zero), Matrix<X>(n, n, zero)};
     for (SizeType i = 0u; i != n; ++i) {
         X row_sum(zero);
         for (SizeType j = 0u; j != n; ++j) {
@@ -378,7 +376,6 @@ std::optional<ExponentialCorrectionJacobian> correction_jacobian(
             if (!finite_interval(entry)) {
                 return std::nullopt;
             }
-            result.state[i][j] = entry;
             const X delta = entry - linear[i][j];
             if (!finite_interval(delta)) {
                 return std::nullopt;
@@ -425,19 +422,6 @@ std::optional<CertifiedCandidate> certify_reference(
     std::vector<ComparisonSlabRadii> comparison_radii;
     comparison_radii.reserve(reference.reach_models().size());
     CorrectionVector incoming(linear.row_size(), zero);
-    // Keep the physical correction and one redundant directional
-    // coordinate throughout all slabs of this exact forced reference.
-    // The branch experiment applies only to multi-slab autonomous flows.
-    std::optional<Matrix<X>> direction;
-    if (!coordinates.timed && linear.row_size() > 1u && reference.reach_models().size() > 1u) {
-        direction = IntegrationDetail::choose_near_null_direction(linear);
-    }
-    bool directional_available = direction.has_value();
-    CorrectionVector directional_incoming(linear.row_size()+1u, zero);
-    std::vector<ComparisonSlabRadii> directional_radii;
-    if (directional_available) {
-        directional_radii.reserve(reference.reach_models().size());
-    }
     const Sweeper<FloatDP> evaluation_sweeper = GradedSweeper<FloatDP>(dp, evaluation_degree);
     const auto duration = reference.time_step();
     const SizeType time_index = forcing.front().argument_size();
@@ -464,8 +448,7 @@ std::optional<CertifiedCandidate> certify_reference(
             return std::nullopt;
         }
         CorrectionVector component_defect;
-        FloatDP directional_defect(zero);
-        if (comparison_available || directional_available) {
+        if (comparison_available) {
             component_defect.reserve(native.result_size());
         }
         const X local_defect = [&]() {
@@ -500,22 +483,6 @@ std::optional<CertifiedCandidate> certify_reference(
             ExponentialProfileTimer range_timing(ExponentialProfileStage::DefectRange);
             const auto defect_patch = (field_patch - linear_patch) - forcing_patch;
             const auto values = defect_patch.range();
-            if (directional_available) {
-                // Project the signed defect in coefficient space BEFORE
-                // taking its range. Charge the native reference error
-                // using l*(Df-L), not |l|*|Df-L|.
-                const auto projected = IntegrationDetail::coefficient_matrix_product(direction.value(), defect_patch);
-                const Matrix<X> signed_residual = direction.value()*(jacobian->state-linear);
-                X bound = abs(cast_singleton(projected.range()[0u]));
-                for (SizeType j = 0u; j != native.result_size(); ++j) {
-                    bound += abs(signed_residual[0u][j])*X(native.model(j).error().raw());
-                }
-                if (!finite_interval(bound)) {
-                    directional_available = false;
-                } else {
-                    directional_defect = bound.upper_raw();
-                }
-            }
             FloatDP polynomial_defect(zero);
             for (SizeType i = 0u; i != native.result_size(); ++i) {
                 const X value = cast_singleton(values[i]);
@@ -526,14 +493,13 @@ std::optional<CertifiedCandidate> certify_reference(
                 if (magnitude > polynomial_defect) {
                     polynomial_defect = magnitude;
                 }
-                if (comparison_available || directional_available) {
+                if (comparison_available) {
                     X bound(magnitude);
                     for (SizeType j = 0u; j != native.result_size(); ++j) {
                         bound += jacobian->residual_abs[i][j] * X(native.model(j).error().raw());
                     }
                     if (!finite_interval(bound)) {
                         comparison_available = false;
-                        directional_available = false;
                     } else {
                         component_defect.push_back(bound.upper_raw());
                     }
@@ -581,21 +547,7 @@ std::optional<CertifiedCandidate> certify_reference(
                 comparison_available = false;
             }
         }
-        if (directional_available) {
-            ExponentialProfileTimer timing(ExponentialProfileStage::DirectionalSlabUncertified);
-            const auto* predictor = comparison_available ? &comparison_radii.back().tube : nullptr;
-            const auto radii = IntegrationDetail::certify_redundant_comparison_slab(
-                direction.value(), jacobian->state, directional_incoming, component_defect,
-                directional_defect, length, trial_radius, predictor);
-            if (radii.has_value()) {
-                directional_incoming = radii->directional.endpoint;
-                directional_radii.push_back(radii->physical);
-                timing.classify(ExponentialProfileStage::DirectionalSlabCertified);
-            } else {
-                directional_available = false;
-            }
-        }
-        if (!scalar_available && !comparison_available && !directional_available) {
+        if (!scalar_available && !comparison_available) {
             return std::nullopt;
         }
         previous_end = right;
@@ -610,12 +562,8 @@ std::optional<CertifiedCandidate> certify_reference(
     // On multiple slabs, certify each incoming endpoint independently.
     const auto sequential = scalar_available && bounds.size() > 1u
         ? certify_sequential_correction(transfers, trial_radius) : std::nullopt;
-    if (!certified_radius.has_value() && !sequential.has_value() &&
-        !comparison_available && !directional_available) {
+    if (!certified_radius.has_value() && !sequential.has_value() && !comparison_available) {
         return std::nullopt;
-    }
-    if (directional_available) {
-        ExponentialProfileTimer timing(ExponentialProfileStage::DirectionalStepCertified);
     }
     const auto local_radii = [&](SizeType slab_index, bool at_endpoint) -> CorrectionVector {
         std::optional<FloatDP> radius;
@@ -632,43 +580,22 @@ std::optional<CertifiedCandidate> certify_reference(
                 radius = alternative;
             }
         }
-        std::optional<CorrectionVector> result;
-        if (radius.has_value()) {
-            result = CorrectionVector(linear.row_size(), radius.value());
-        }
-        const auto merge = [&](const ComparisonSlabRadii& slab) {
-            const auto& alternative = at_endpoint ? slab.endpoint : slab.tube;
-            if (!result.has_value()) {
-                result = alternative;
-                return;
-            }
-            for (SizeType i = 0u; i != alternative.size(); ++i) {
-                if (alternative[i] < result.value()[i]) {
-                    result.value()[i] = alternative[i];
-                }
-            }
-        };
         if (comparison_available) {
-            merge(comparison_radii[slab_index]);
-        }
-        if (directional_available) {
-            const auto& slab = directional_radii[slab_index];
-            const auto& alternative = at_endpoint ? slab.endpoint : slab.tube;
-            bool improved = !result.has_value();
-            if (result.has_value()) {
-                for (SizeType i = 0u; i != alternative.size(); ++i) {
-                    if (alternative[i] < result.value()[i]) { improved = true; }
+            const auto& slab = comparison_radii[slab_index];
+            auto result = at_endpoint ? slab.endpoint : slab.tube;
+            if (radius.has_value()) {
+                for (auto& entry: result) {
+                    if (radius.value() < entry) {
+                        entry = radius.value();
+                    }
                 }
             }
-            if (improved) {
-                ExponentialProfileTimer timing(ExponentialProfileStage::DirectionalOutputImproved);
-            }
-            merge(slab);
+            return result;
         }
-        if (!result.has_value()) {
+        if (!radius.has_value()) {
             throw FlowTimeStepException("Nonfinite exponential correction image");
         }
-        return result.value();
+        return CorrectionVector(linear.row_size(), radius.value());
     };
 
     List<ValidatedVectorMultivariateFunctionPatch> reaches;

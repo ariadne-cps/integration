@@ -40,7 +40,7 @@
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
-#include "../src/directional_flow_certificate.hpp"
+#include "../src/directional_flow_chart.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -142,10 +142,6 @@ const char* profile_stage_name(ExponentialProfileStage stage) {
         case ExponentialProfileStage::ReferenceRecurrenceProduct: return "reference recurrence fused product";
         case ExponentialProfileStage::ComparisonSlabCertified: return "comparison slab certified";
         case ExponentialProfileStage::ComparisonSlabUncertified: return "comparison slab uncertified";
-        case ExponentialProfileStage::DirectionalSlabCertified: return "directional slab certified";
-        case ExponentialProfileStage::DirectionalSlabUncertified: return "directional slab uncertified";
-        case ExponentialProfileStage::DirectionalStepCertified: return "directional step certified";
-        case ExponentialProfileStage::DirectionalOutputImproved: return "directional output improved";
         case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
         case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
         case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";
@@ -211,10 +207,33 @@ std::string numerical_status(Operation operation) {
     }
 }
 
+//! \brief Experimental carried map in a fixed chart, selected on the first step.
+//! \details Before the first successful certificate the map is physical.
+//! Once encoded, never replace the carried map by its physical box.
+struct DirectionalState {
+    P coordinates;
+    std::optional<IntegrationDetail::DirectionalFlowChart> chart;
+
+    explicit DirectionalState(P initial) : coordinates(std::move(initial)), chart() {}
+    auto domain() const { return coordinates.domain(); }
+    SizeType result_size() const { return coordinates.result_size(); }
+    P physical() const { return chart.has_value() ? chart->physical(coordinates) : coordinates; }
+    auto operator()(const Vector<X>& arguments) const { return physical()(arguments); }
+
+    //! \brief Observe a physical linear functional before materialization.
+    X observable(const Matrix<X>& row, const Vector<X>& arguments) const {
+        const auto projected = chart.has_value() ? chart->observable(row, coordinates)
+            : IntegrationDetail::coefficient_matrix_product(row, coordinates);
+        return projected(arguments)[0u];
+    }
+};
+
 template<class State>
 ExactBoxType carried_domain(const State& state) {
     if constexpr (std::is_same_v<State,P>) {
         return cast_exact_box(UpperBoxType(state.range()));
+    } else if constexpr (std::is_same_v<State,DirectionalState>) {
+        return cast_exact_box(UpperBoxType(state.physical().range()));
     } else {
         return symbolic_flow_domain(state);
     }
@@ -272,6 +291,8 @@ X mass_enclosure(const State& state) {
     if constexpr (std::is_same_v<State,P>) {
         const auto values = state(probe());
         return values[0u]+values[1u]+values[2u];
+    } else if constexpr (std::is_same_v<State,DirectionalState>) {
+        return state.observable(Matrix<X>(1u, 3u, X(1u, dp)), probe());
     } else {
         const auto values = state.polynomial_part()(probe());
         const auto radius = state.symbolic_remainder().support(
@@ -317,7 +338,15 @@ MassDiagnostics inspect_mass_propagation(const P& endpoint, const State& previou
     const auto change = polynomial - identity;
     const auto drift_model = change.model(0u) + change.model(1u) + change.model(2u);
     const X drift = cast_singleton(drift_model.range());
-    const auto propagated = compose(polynomial, previous);
+    // For the chart, this diagnostic intentionally materializes a physical
+    // copy: the result is not the chart update and is never carried.
+    const auto propagated = [&]() {
+        if constexpr (std::is_same_v<State,DirectionalState>) {
+            return compose(polynomial, previous.physical());
+        } else {
+            return compose(polynomial, previous);
+        }
+    }();
     return {mass_width(mass_enclosure(previous)), abs(drift).upper_raw(),
             mass_width(mass_enclosure(propagated))};
 }
@@ -339,7 +368,7 @@ void verify_state(const State& state, const ExactBoxType& original) {
         mass.lower_raw() > unit_mass || mass.upper_raw() < unit_mass) {
         throw std::runtime_error("ROBE25 certified endpoint misses the exact mass invariant");
     }
-    if constexpr (!std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State,SymbolicTaylorState>) {
         if (state.symbolic_remainder().number_of_generators() >
             state.remainder_policy().max_generators) {
             throw std::runtime_error("ROBE25 symbolic generator budget exceeded");
@@ -469,7 +498,7 @@ Result run_trajectory(const IntegratorInterface& solver,
              ((next_step & (next_step-1u)) == 0u ||
               result.elapsed + duration == options.horizon));
         std::optional<IntegrationDetail::DirectionalFlowCertificate> directional_certificate;
-        if (options.directional_diagnostics != 0u) {
+        if (options.directional_diagnostics != 0u && !std::is_same_v<State,DirectionalState>) {
             if (result.steps == 0u) {
                 const auto linear = exponential_linear_part(field,
                     cast_exact_box(local.value().reach()));
@@ -493,7 +522,39 @@ Result run_trajectory(const IntegratorInterface& solver,
         std::string compose_status;
         result.compose_ns += Bench::measure_ns([&] {
             compose_status = numerical_status([&] {
-                trajectory_compose(current,local.value());
+                if constexpr (std::is_same_v<State,DirectionalState>) {
+                    // Selection, projection, integral certification, chart
+                    // initialization and every reach/endpoint update are
+                    // part of the measured composition cost.
+                    if (!current.chart.has_value()) {
+                        const auto linear = exponential_linear_part(field,
+                            cast_exact_box(local.value().reach()));
+                        direction = IntegrationDetail::choose_near_null_direction(linear);
+                        if (!direction.has_value()) {
+                            throw FlowTimeStepException("No directional chart candidate");
+                        }
+                    }
+                    const auto& row = current.chart.has_value()
+                        ? current.chart->direction() : direction.value();
+                    directional_certificate = IntegrationDetail::certify_directional_flow_error(
+                        field, local.value(), row);
+                    if (!directional_certificate.has_value()) {
+                        throw FlowTimeStepException("Directional chart certificate unavailable");
+                    }
+                    // Construct the next map off to the side. Commit the
+                    // chart and endpoint only once the whole step succeeds.
+                    const auto chart = current.chart.has_value()
+                        ? current.chart.value() : IntegrationDetail::DirectionalFlowChart(row);
+                    const auto previous = current.chart.has_value()
+                        ? current.coordinates : chart.encode(current.coordinates);
+                    const auto composed = IntegrationDetail::compose_directional_chart_step(
+                        chart, previous, local.value(), directional_certificate.value());
+                    Bench::keep_alive(composed.reaches);
+                    current.coordinates = composed.endpoint;
+                    current.chart = chart;
+                } else {
+                    trajectory_compose(current,local.value());
+                }
                 Bench::keep_alive(current);
             });
         });
@@ -518,6 +579,17 @@ Result run_trajectory(const IntegratorInterface& solver,
             result.maximum_step = duration;
         }
         verify_state(current,original);
+        if constexpr (std::is_same_v<State,DirectionalState>) {
+            if (result.steps == 1u && options.directional_diagnostics != 0u) {
+                std::cerr << diagnostic << " directional-candidate=";
+                const auto& row = current.chart->direction();
+                for (SizeType j = 0u; j != row.column_size(); ++j) {
+                    if (j != 0u) { std::cerr << ','; }
+                    std::cerr << scientific(row[0u][j].lower_raw().get_d());
+                }
+                std::cerr << std::endl;
+            }
+        }
         if (directional_certificate.has_value()) {
             const auto& certificate = directional_certificate.value();
             const auto box_width = (X(2u, dp)*X(certificate.endpoint_box_radius)).upper_raw();
@@ -540,6 +612,9 @@ Result run_trajectory(const IntegratorInterface& solver,
                           << " cumulative_directional_width="
                           << scientific(result.cumulative_directional_certified_width.get_d())
                           << " certified_steps=" << result.directional_certified_steps
+                          << " endpoint_increment_bound="
+                          << scientific(abs(certificate.endpoint_increment).upper_raw().get_d())
+                          << " actual_width=" << scientific(mass_width(mass_enclosure(current)).get_d())
                           << std::endl;
             }
         } else if (direction_checkpoint) {
@@ -655,7 +730,7 @@ void measure(const IntegratorInterface& solver,
     const bool verified = measured.status == "ok" && definitely(mass_width < mass_limit);
     const auto values = current(probe());
     std::string generators = "-";
-    if constexpr (!std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State,SymbolicTaylorState>) {
         generators = std::to_string(current.symbolic_remainder().number_of_generators());
     }
     const auto mean_step = measured.steps == 0u ? 0.0 :
@@ -676,14 +751,19 @@ void compare(const IntegratorInterface& solver,
         const std::string& method, const Options& options, const Bench::Runner& runner,
         Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
     const auto initial = initial_state();
-    if (options.policy != "symbolic") {
+    if (options.policy == "interval" || options.policy == "all" ||
+        options.policy == "interval-directional") {
         measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality,profile_report);
     }
-    if (options.policy != "interval") {
+    if (options.policy == "symbolic" || options.policy == "all") {
         const auto symbolic = make_taylor_function_with_remainder(initial,
             SymbolicRemainderPolicy(options.generator_budget));
         measure(solver,field,instance,method,"symbolic/"+std::to_string(options.generator_budget),
             symbolic,options,runner,timings,quality,profile_report);
+    }
+    if (options.policy == "directional" || options.policy == "interval-directional") {
+        measure(solver,field,instance,method,"directional",DirectionalState(initial),
+            options,runner,timings,quality,profile_report);
     }
 }
 
@@ -712,10 +792,11 @@ int main(int argc, const char* argv[]) {
                     }
                     return [&options,selected] { options.integrator = selected; };
                 }),
-            make_valued_argument_parser("","policy","interval, symbolic or all",
+            make_valued_argument_parser("","policy","interval, symbolic, all, directional or interval-directional",
                 [&options](const String& value) -> VoidFunction {
                     const std::string selected(value);
-                    if (selected != "all" && selected != "interval" && selected != "symbolic") {
+                    if (selected != "all" && selected != "interval" && selected != "symbolic" &&
+                        selected != "directional" && selected != "interval-directional") {
                         throw std::invalid_argument("Unknown ROBE25 remainder policy");
                     }
                     return [&options,selected] { options.policy = selected; };

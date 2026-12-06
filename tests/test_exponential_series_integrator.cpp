@@ -31,7 +31,7 @@
 #include "../src/exponential_output_compression.hpp"
 #include "../src/exponential_temporal_polynomial.hpp"
 #include "../src/exponential_coefficient_matrix.hpp"
-#include "../src/directional_flow_certificate.hpp"
+#include "../src/directional_flow_chart.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -126,6 +126,82 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         direction[0u][0u] = X(0u, dp);
         direction[0u][1u] = X(0u, dp);
         ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_directional_flow_error(conservative, local, direction).has_value());
+    }
+
+    //! \brief Continue two certified coarse translation steps in a fixed chart.
+    //! \details Retain original point arguments, full tube and independent
+    //! endpoint. A nonconservative constant field must advance the
+    //! directional coordinate rather than erroneously pinning it.
+    void test_directional_chart_continuation() {
+        const ExactBoxType domain{{-1,1},{-1,1}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const StepSizeType duration(0.125_x);
+        const FloatDP radius(0.125_x, dp);
+        auto local_endpoint = P::identity(domain, sweeper);
+        for (SizeType i = 0u; i != 2u; ++i) {
+            local_endpoint.model(i).set_error(P::ErrorType(radius));
+        }
+        const auto local_reach = embed(local_endpoint, IntervalDomainType(StepSizeType(0u), duration));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(local_reach));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const Matrix<X> row(1u, 2u, X(1u, dp));
+        const IntegrationDetail::DirectionalFlowChart chart(row);
+        const Vector<X> probe(2u, X(0u, dp));
+        const P initial = P::constant(domain, probe, sweeper);
+        for (const bool conservative: {true, false}) {
+            const EffectiveVectorMultivariateFunction field = {1+0*x,
+                (conservative ? -1 : 0)+0*x};
+            auto current = chart.encode(initial);
+            for (SizeType step = 0u; step != 2u; ++step) {
+                const auto start = step == 0u ? StepSizeType(0u) : duration;
+                const ValidatedIntegrationStep local(duration, UpperBoxType(local_reach.range()),
+                    UpperBoxType(local_endpoint.range()), {}, reaches,
+                    ValidatedVectorMultivariateFunctionPatch(local_endpoint),
+                    start, 2u, false, ExactBoxType(0u), start);
+                const auto cert = IntegrationDetail::certify_directional_flow_error(field, local, row);
+                ARIADNE_TESTING_PROVE(cert.has_value());
+                if (!cert.has_value()) { return; }
+                const auto composed = IntegrationDetail::compose_directional_chart_step(
+                    chart, current, local, cert.value());
+                ARIADNE_TESTING_EXPECT_EQUAL(composed.reaches.size(), std::size_t(1u));
+                ARIADNE_TESTING_PROVE(composed.endpoint.domain() == domain);
+                const auto q = chart.observable(row, composed.endpoint)(probe)[0u];
+                const FloatDP expected = conservative ? FloatDP(0u, dp)
+                    : (step == 0u ? radius : FloatDP(0.25_x, dp));
+                ARIADNE_TESTING_PROVE(q.lower_raw() == expected);
+                ARIADNE_TESTING_PROVE(q.upper_raw() == expected);
+                const auto physical = chart.physical(composed.endpoint)(probe);
+                const FloatDP position = step == 0u ? radius : FloatDP(0.25_x, dp);
+                const FloatDP second = conservative ? -position : FloatDP(0u, dp);
+                ARIADNE_TESTING_PROVE(physical[0u].lower_raw() <= position);
+                ARIADNE_TESTING_PROVE(physical[0u].upper_raw() >= position);
+                ARIADNE_TESTING_PROVE(physical[1u].lower_raw() <= second);
+                ARIADNE_TESTING_PROVE(physical[1u].upper_raw() >= second);
+                // A physical affine guard can be evaluated directly through
+                // its transformed row. Boxing each physical component
+                // first loses the cancellation in the conservative case.
+                const FloatDP threshold(0.0625_x, dp);
+                if (conservative) {
+                    ARIADNE_TESTING_PROVE(q.upper_raw() < threshold);
+                    const X boxed_guard = physical[0u]+physical[1u];
+                    ARIADNE_TESTING_PROVE(boxed_guard.upper_raw() >= threshold);
+                } else {
+                    ARIADNE_TESTING_PROVE(q.lower_raw() > threshold);
+                }
+                const Vector<X> tube_probe({X(0u, dp), X(0u, dp), X(0.0625_x, dp)});
+                const auto tube_q = chart.observable(row, composed.reaches.front())(tube_probe)[0u];
+                const FloatDP expected_mid = conservative ? FloatDP(0u, dp)
+                    : (step == 0u ? FloatDP(0.0625_x, dp) : FloatDP(0.1875_x, dp));
+                ARIADNE_TESTING_PROVE(tube_q.lower_raw() <= expected_mid);
+                ARIADNE_TESTING_PROVE(tube_q.upper_raw() >= expected_mid);
+                if (conservative) {
+                    ARIADNE_TESTING_PROVE(tube_q.lower_raw() == FloatDP(0u, dp));
+                    ARIADNE_TESTING_PROVE(tube_q.upper_raw() == FloatDP(0u, dp));
+                }
+                current = composed.endpoint;
+            }
+        }
     }
 
     //! \brief Check rectangular interval matrix action, cancellation and uniform errors.
@@ -1205,6 +1281,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_candidate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_flow_certificate);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);
