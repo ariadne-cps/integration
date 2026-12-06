@@ -21,6 +21,29 @@
 
 namespace Ariadne {
 
+namespace {
+
+// The prescribed numerical chart always contains absolute time. A
+// parameter-only equation needs only a projection, not a new uncertain
+// input or a change to the original trajectory-constant parameter domain.
+ValidatedVectorMultivariateFunction prescribed_equation_field(
+    const ValidatedVectorMultivariateFunction& field, SizeType n, SizeType np) {
+    if (np == 0u || field.result_size() != n || field.argument_size() != n+np) {
+        return field;
+    }
+    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n+1u+np);
+    List<ValidatedScalarMultivariateFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        arguments.append(coordinates[i]);
+    }
+    for (SizeType i = 0u; i != np; ++i) {
+        arguments.append(coordinates[n+1u+i]);
+    }
+    return compose(field, ValidatedVectorMultivariateFunction(arguments));
+}
+
+} // namespace
+
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                                          const ExactBoxType& initial,
                                                          const Suggestion<StepSizeType>& maximum_step,
@@ -76,7 +99,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                          const StepSizeType& initial_time,
                                                          const StepSizeType& time_step,
                                                          const ExactBoxType& constant_parameters,
-                                                         const UpperBoxType& bounding_box) : _field(field), _initial(initial), _time_step(time_step),
+                                                         const UpperBoxType& bounding_box) : _field(prescribed_equation_field(field, initial.dimension(), constant_parameters.dimension())), _initial(initial), _time_step(time_step),
                                                                                              _initial_time(initial_time), _bounding_box(bounding_box),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(constant_parameters) {
@@ -98,7 +121,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                                          const ValidatedIntegrationStep& previous,
                                                          const StepSizeType& time_step,
-                                                         const UpperBoxType& bounding_box) : _field(field), _initial(continuation_domain(previous)),
+                                                         const UpperBoxType& bounding_box) : _field(previous.has_explicit_time() ? prescribed_equation_field(field, previous.evolve().dimension(),
+                                                                                                                                                       previous.constant_parameter_domain().dimension()) : field), _initial(continuation_domain(previous)),
                                                                                              _time_step(time_step), _initial_time(previous.final_time()),
                                                                                              _bounding_box(bounding_box),
                                                                                              _initial_mapping(previous.has_evolve_model()
@@ -1164,11 +1188,12 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ExactBoxType& constant_parameters,
     AffinePreconditioning strategy,
     const ExactDouble& physical_maximum_error) {
-    check_preconditioned_arguments(field, previous, constant_parameters, true, physical_maximum_error);
+    const auto equation = prescribed_equation_field(field, previous.centre().size(), constant_parameters.dimension());
+    check_preconditioned_arguments(equation, previous, constant_parameters, true, physical_maximum_error);
     if (!(duration > StepSizeType(0u))) {
         throw std::invalid_argument("Preconditioned prescribed duration must be positive");
     }
-    const auto transformed = precondition_vector_field(field, previous.centre(), previous.linear_map());
+    const auto transformed = precondition_vector_field(equation, previous.centre(), previous.linear_map());
     const auto bounded = bounder.compute(transformed, previous.local_domain(),
         initial_time, constant_parameters, suggest(duration));
     if (bounded.first < duration) {
@@ -1180,7 +1205,7 @@ PreconditionedFlowStep preconditioned_flow_step(
         !local.has_explicit_time() || !(local.constant_parameter_domain() == constant_parameters)) {
         throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
     }
-    return finish_preconditioned_flow(integrator, field, local, previous, strategy, physical_maximum_error);
+    return finish_preconditioned_flow(integrator, equation, local, previous, strategy, physical_maximum_error);
 }
 
 PreconditionedFlowStep preconditioned_flow_step(

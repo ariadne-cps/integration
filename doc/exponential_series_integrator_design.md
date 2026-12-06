@@ -3190,3 +3190,33 @@ At inspection 2283d9e had passed Ubuntu and macOS; Windows,
 Coverage and Sanitizers were still running. No local build or
 test execution by assistant; failures must be classified before
 changing either implementation or assertions.
+
+#### Prescribed parameter-only equations on the common chart
+
+A remaining legacy capability is f(x,p) with independent
+trajectory-constant parameters and a prescribed absolute-time
+interval. Normalize such single-valued fields at the common
+request boundary by projection from [x,t,p] to [x,p] when
+the fixed parameter domain is nonempty and arities match.
+Keep the existing absolute-time numerical chart metadata
+(has_explicit_time describes the chart, not dependence on time),
+physical bound and original parameter domain. Apply the same
+normalization to continuation requests and the public prescribed
+affine free function. Already timed fields remain unchanged;
+malformed arities still fail the existing checks. No change
+to adaptive autonomous or external correlated conditioning,
+multifunction contracts, numerical kernels, tolerances or defaults.
+
+Add common C++ prescribed time-only, parameter-only and timed
+parameter tests with both geometries and singleton/non-singleton
+states, ordinary and affine paths, two prescribed steps,
+absolute-time reach sections, analytic endpoint and reach
+enclosures. Preserve the legacy correlated time-only sin(t)
+and parameter-only cases over two adaptive steps, plus a Python
+parameter-only prescribed continuation regression. Keep existing
+legacy tests until new regressions pass. The complex correlated
+clock-and-two-parameter case was already covered by the common
+GradedTaylorSeries and TaylorPicard regressions.
+
+CI for d03e659: macOS passed, other workflows in progress
+at inspection. No local build or execution by assistant.

@@ -120,8 +120,11 @@ class ValidatedIntegrationRequest {
                                 const StepSizeType& initial_time = StepSizeType(0u));
 
     /** @brief Fresh nonautonomous equation step with fixed parameters.
-     *  The field arguments are [state, absolute time, constant parameters].
-     *  A zero-dimensional parameter domain is permitted.
+     *  The numerical chart is [state, absolute time, constant parameters].
+     *  A parameter-only field [state, constant parameters] with a nonempty
+     *  parameter domain is lifted by ignoring the time coordinate. The
+     *  request and result retain absolute-time chart metadata. A
+     *  zero-dimensional parameter domain is permitted for timed fields.
      */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ExactBoxType& initial,
@@ -149,6 +152,7 @@ class ValidatedIntegrationRequest {
     /** @brief Continue from a validated step without inspecting its solver type.
      *  When previous has an endpoint map, retain it and its original domain.
      *  For a box-only result, the exact hull of the certified endpoint is used.
+     *  Prescribed parameter-only equations may reuse the same unlifted field.
      */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ValidatedIntegrationStep& previous,
@@ -281,8 +285,10 @@ PreconditionedFlowStep preconditioned_flow_step(
     const StepSizeType& initial_time = StepSizeType(0u),
     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
 
-//! \brief Prescribed explicit-time equation step with fixed parameters.
-//! \details Certify a fresh local bound using the supplied bounder. An
+//! \brief Prescribed equation step with fixed parameters on an absolute-time chart.
+//! \details A parameter-only field with nonempty parameter domain is lifted
+//! to the timed signature without changing the parameter coordinates.
+//! Certify a fresh local bound using the supplied bounder. An
 //! inverse image of the old physical bound alone need not certify the
 //! entire widened local initial box. No shortening of a prescribed
 //! step is permitted; failure is explicit. Constant parameters retain

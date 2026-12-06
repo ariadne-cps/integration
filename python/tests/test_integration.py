@@ -238,6 +238,27 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertEqual(second.final_time(), Dyadic("0.5625"))
             self.assert_encloses(second.evolve(), 0.041015625, 0.173828125)
 
+    def test_prescribed_parameter_only_equation(self):
+        p = EffectiveScalarMultivariateFunction.coordinate(2, 1)
+        field = EffectiveVectorMultivariateFunction([p])
+        initial = exact_box([(0.0, 0.125)])
+        parameters = exact_box([(0.125, 0.25)])
+        bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
+        h = Dyadic("0.03125")
+        solver = TaylorPicardIntegrator(1e-7)
+        for mode in (None, AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
+            if mode is None:
+                solver.clear_affine_preconditioning()
+            else:
+                solver.set_affine_preconditioning(mode, 1e-6)
+            first = solver.step(ValidatedIntegrationRequest(field, initial, Dyadic("0.5"), h, parameters, bound))
+            second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
+            self.assertTrue(second.has_explicit_time())
+            self.assertEqual(second.constant_parameter_domain(), parameters)
+            self.assertEqual(second.final_time(), Dyadic("0.5625"))
+            self.assertEqual(second.has_affine_continuation(), mode is not None)
+            self.assert_encloses(second.evolve(), 0.0078125, 0.140625)
+
     def test_timed_inclusion_parameters_and_absolute_time(self):
         t = EffectiveScalarMultivariateFunction.coordinate(4, 1)
         p = EffectiveScalarMultivariateFunction.coordinate(4, 2)
