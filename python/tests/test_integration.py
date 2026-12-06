@@ -79,7 +79,7 @@ class TestValidatedSteps(unittest.TestCase):
         h = Dyadic("0.03125")
         solver = GradedTaylorSeriesIntegrator(1e-6)
         self.assertIsNone(solver.affine_preconditioning())
-        for mode in (TaylorSeriesPreconditioning.IDENTITY, TaylorSeriesPreconditioning.QR):
+        for mode in (AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
             solver.set_affine_preconditioning(mode, 1e-5)
             self.assertEqual(solver.affine_preconditioning(), mode)
             first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound))
@@ -180,7 +180,7 @@ class TestValidatedSteps(unittest.TestCase):
         solver.set_minimum_temporal_order(3)
         solver.set_maximum_temporal_order(3)
         solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation.ORIGINAL_PROCEDURE)
-        solver.set_affine_preconditioning(TaylorSeriesPreconditioning.QR, 1e-6)
+        solver.set_affine_preconditioning(AffinePreconditioning.QR, 1e-6)
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])
         initial = exact_box([(0.0, 0.125)])
@@ -228,7 +228,7 @@ class TestValidatedSteps(unittest.TestCase):
         h = Dyadic("0.03125")
         solver = TaylorPicardIntegrator(1e-6)
         solver.set_affine_bounder(EulerBounder())
-        for mode in (TaylorSeriesPreconditioning.IDENTITY, TaylorSeriesPreconditioning.QR):
+        for mode in (AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
             solver.set_affine_preconditioning(mode, 1e-5)
             first = solver.step(ValidatedIntegrationRequest(field, initial, Dyadic("0.5"), h, parameters, bound))
             second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
@@ -256,7 +256,7 @@ class TestValidatedSteps(unittest.TestCase):
         structured_solver = SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()))
         for solver in (taylor_solver, structured_solver):
-            for mode in (None, TaylorSeriesPreconditioning.IDENTITY, TaylorSeriesPreconditioning.QR):
+            for mode in (None, AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
                 if mode is None:
                     solver.clear_affine_preconditioning()
                 else:

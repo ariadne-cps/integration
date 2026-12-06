@@ -66,9 +66,9 @@ Void export_integrators(pybind11::module& module) {
         }), pybind11::arg("lipschitz") = DEFAULT_LIPSCHITZ_TOLERANCE.value(),
             pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
 
-    pybind11::enum_<TaylorSeriesPreconditioning>(module, "TaylorSeriesPreconditioning")
-        .value("IDENTITY", TaylorSeriesPreconditioning::IDENTITY)
-        .value("QR", TaylorSeriesPreconditioning::QR);
+    pybind11::enum_<AffinePreconditioning>(module, "AffinePreconditioning")
+        .value("IDENTITY", AffinePreconditioning::IDENTITY)
+        .value("QR", AffinePreconditioning::QR);
     pybind11::enum_<AffineBoundingCoordinates>(module, "AffineBoundingCoordinates")
         .value("NATIVE", AffineBoundingCoordinates::NATIVE)
         .value("PHYSICAL", AffineBoundingCoordinates::PHYSICAL);
@@ -77,7 +77,7 @@ Void export_integrators(pybind11::module& module) {
         .value("PHYSICAL_FLOW_SECTION", AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
         .def("set_affine_preconditioning", [](IntegratorBase& integrator,
-            TaylorSeriesPreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) {
+            AffinePreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) {
                 integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step));
             }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"),
             pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())

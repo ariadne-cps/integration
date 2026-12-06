@@ -365,7 +365,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const IntegratorInterface& common = selected;
         const auto& factory = common.function_factory();
         const auto original = factory.create_identity(initial);
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
             std::optional<ValidatedIntegrationStep> previous;
             const UpperBoxType bound{{-3, 3}};
@@ -443,7 +443,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             }
         };
 
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
             std::optional<ValidatedIntegrationStep> previous;
             const UpperBoxType bound{{-3, 3}};
@@ -548,8 +548,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_EXPECT_EQUAL(actual_model[it->index()], it->coefficient());
                     }
                 };
-                for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-                    auto state = precondition_taylor_state(original, factory, mode);
+                for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+                    auto state = precondition_state(original, factory, mode);
                     auto time = origin;
                     for (SizeType k = 0u; k != 2u; ++k) {
                         const auto step = timed
@@ -631,7 +631,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             }
         };
 
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
             std::optional<ValidatedIntegrationStep> previous;
             const UpperBoxType bound{{-3, 3}};
@@ -717,7 +717,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         for (bool timed: {false, true}) {
             const auto domain = timed ? product(initial, parameters) : initial;
             for (bool conditioned: {false, true}) {
-              for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+              for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
                 if (conditioned) {
                     backend.set_affine_preconditioning(mode, ExactDouble(1e-6));
                 } else {

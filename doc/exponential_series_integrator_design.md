@@ -1486,7 +1486,7 @@ and conservative reconditioning common to UPPER/LOWER.
 
 First extract the existing state factorization into
 preconditioning.hpp and solver-independent
-precondition_taylor_state(state,factory,strategy).
+precondition_state(state,factory,strategy).
 Preserve the exact existing QR orientation selection,
 rank-deficient/rectangular identity fallback and carried
 map contract. Extract precondition_state_box and
@@ -1530,7 +1530,7 @@ an owning raw interface pointer, not a FunctionPatchFactory wrapper.
 Construct the ValidatedFunctionPatchFactory explicitly using its
 existing pointer-taking constructor, as in IntegratorBase. The
 wrapper owns the factory and provides create_identity/create_zeros
-and the argument type required by precondition_taylor_state.
+and the argument type required by precondition_state.
 No numerical or coverage changes. Compilation not yet reverified.
 
 #### Compare the actual outer box in the shear regression
@@ -3147,3 +3147,19 @@ Preserve the three measured generic configurations and
 their tests. Do not equate passing CI and benchmark results
 with full API/semantic parity. No numerical or benchmark
 code change in this entry; no assistant build or benchmark.
+
+#### Representation-neutral preconditioning vocabulary
+
+Rename the common public enum, state and factoring operation to
+AffinePreconditioning, PreconditionedState and precondition_state.
+Apply the same names to C++ callers, Python enum, tests and active
+API documentation; no compatibility aliases during this branch
+refactoring. AffineContinuation and the bounding/endpoint policies
+already use neutral names. The state stores validated patch interfaces;
+the current factorization implementation still requires native DP
+Taylor patches and obtains orientation from their linear coefficients.
+The rename does not claim support for other polynomial bases yet.
+Future representation abstraction belongs at the patch/factorization
+boundary, not in each numerical integrator. Keep the specialized
+legacy class and its result type until the separate migration is
+complete. No algorithm, tolerance or default changes.

@@ -47,7 +47,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
 
-    Void check_factorisation(const PreconditionedTaylorSeriesState& state,
+    Void check_factorisation(const PreconditionedState& state,
                              const ValidatedVectorMultivariateFunctionPatch& original,
                              const Vector<FloatDPBounds>& point) {
         auto expected = original(point);
@@ -74,7 +74,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         auto mapping = factory.create_zeros(2u, domain);
         mapping[0u] = FloatDPBounds(1, dp) + id[0u] + FloatDPBounds(3, dp) * id[1u];
         mapping[1u] = FloatDPBounds(2, dp) + FloatDPBounds(2, dp) * id[0u] + hlf(id[1u]);
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             integrator.set_preconditioning(mode);
             auto state = integrator.precondition(mapping);
             check_factorisation(state, mapping, Vector<FloatDPBounds>({1, -1}, dp));
@@ -90,7 +90,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             }
             std::ostringstream text;
             text << static_cast<const IntegratorInterface&>(integrator);
-            ARIADNE_TESTING_PROVE(text.str().find(mode == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY") != std::string::npos);
+            ARIADNE_TESTING_PROVE(text.str().find(mode == AffinePreconditioning::QR ? "QR" : "IDENTITY") != std::string::npos);
             std::unique_ptr<PreconditionedGradedTaylorSeriesIntegrator> copy(integrator.clone());
             ARIADNE_TESTING_PROVE(copy->preconditioning() == mode);
         }
@@ -112,8 +112,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         auto state = factory.create_zeros(2u, domain);
         state[0u] = id[0u] + FloatDPBounds(3, dp)*id[1u];
         state[1u] = FloatDPBounds(2, dp)*id[0u] + hlf(id[1u]);
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-            const auto factored = precondition_taylor_state(state, factory, mode);
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            const auto factored = precondition_state(state, factory, mode);
             check_factorisation(factored, state, Vector<FloatDPBounds>({0, 0}, dp));
             check_factorisation(factored, state, Vector<FloatDPBounds>({1, -1}, dp));
         }
@@ -166,7 +166,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const UpperBoxType bound{{-2, 2}, {-2, 2}};
         const ExactDouble tolerance(1e-6);
         const GradedTaylorSeriesIntegrator plain(step_maximum_error = 1e-8);
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             GradedTaylorSeriesIntegrator configured(plain);
             ARIADNE_TESTING_PROVE(!configured.affine_preconditioning().has_value());
             configured.set_affine_preconditioning(mode, tolerance);
@@ -174,7 +174,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(owned->affine_preconditioning().value() == mode);
             ARIADNE_TESTING_EXPECT_EQUAL(owned->affine_physical_maximum_error(), tolerance);
             const IntegratorInterface& solver = *owned;
-            auto state = precondition_taylor_state(plain.function_factory().create_identity(domain),
+            auto state = precondition_state(plain.function_factory().create_identity(domain),
                                                   plain.function_factory(), mode);
             const auto reference1 = preconditioned_flow_step(plain, field, state, suggest(h),
                                                              mode, tolerance, origin);
@@ -246,7 +246,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         initial[1u] = X(1, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
         const Vector<X> point({X(1, dp), X(-1, dp)});
         const auto value = initial(point);
-        for (const auto orientation: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (const auto orientation: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             configured.set_affine_preconditioning(orientation, ExactDouble(1e-7));
             for (const auto bounding: {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
                 configured.set_affine_bounding_coordinates(bounding);
@@ -363,8 +363,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             mapping[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
             mapping[1u] = X(1, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
             const auto initial = mapping(point);
-            for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-                auto state = precondition_taylor_state(mapping, factory, mode);
+            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+                auto state = precondition_state(mapping, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 2u; ++k) {
                     const auto step = preconditioned_flow_step(*backend, field, state,
@@ -400,7 +400,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const ExactBoxType domain{{0, 1}, {2, 3}};
         const ExactBoxType parameters{{2, 3}};
         integrator.set_affine_bounder(bounder);
-        integrator.set_affine_preconditioning(TaylorSeriesPreconditioning::QR, ExactDouble(1e-6));
+        integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
         const StepSizeType start(1u), h(0.015625_x);
         const Vector<X> point({X(0.5_x, dp), X(2.5_x, dp)});
         const ExactBoxType initial{{0, 1}};
@@ -459,9 +459,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
         ExactBoxType domain(2u, ExactIntervalType(0.875_x, 1.125_x));
         StepSizeType h(0.03125_x);
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             for (Bool diagnostics: {false, true}) {
-                ARIADNE_TESTING_NOTE("Two rotation steps, mode " << (mode == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY") << ", diagnostics " << diagnostics);
+                ARIADNE_TESTING_NOTE("Two rotation steps, mode " << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY") << ", diagnostics " << diagnostics);
                 PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
                 integrator.set_preconditioning(mode);
                 integrator.set_diagnostics(diagnostics);
@@ -515,7 +515,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     Void test_physical_time_and_parameter_fields() {
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
             integrator.set_preconditioning(mode);
             const SingleFlowIntegratorBase& erased = integrator;
@@ -571,7 +571,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[3u] * c[2u] + c[4u], 0 * c[0u]});
         const ExactBoxType domain(2u, ExactIntervalType(-1, 1));
         const StepSizeType maximum(0.03125_x);
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
             integrator.set_preconditioning(mode);
             const auto& factory = integrator.function_factory();
@@ -632,7 +632,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         for (const IntegratorInterface* backend: {
             static_cast<const IntegratorInterface*>(&graded),
             static_cast<const IntegratorInterface*>(&picard)}) {
-          for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+          for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
             const auto& factory = backend->function_factory();
             const auto id = factory.create_identity(domain);
             auto initial = factory.create_zeros(2u, domain);
@@ -693,7 +693,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     Void test_carried_time_only_and_parameter_only_fields() {
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR})
+        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR})
             for (bool timed: {false, true}) {
                 PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
                 integrator.set_preconditioning(mode);
@@ -790,14 +790,14 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(wrong_result, state, h));
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(wrong_arguments, state, h));
         Vector<FloatDP> centre({FloatDP(0, dp)});
-        PreconditionedTaylorSeriesState wrong_rows(centre, Matrix<FloatDP>(0u, 1u, dp), domain, mapping);
+        PreconditionedState wrong_rows(centre, Matrix<FloatDP>(0u, 1u, dp), domain, mapping);
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_rows, h));
-        PreconditionedTaylorSeriesState wrong_columns(centre, Matrix<FloatDP>(1u, 0u, dp), domain, mapping);
+        PreconditionedState wrong_columns(centre, Matrix<FloatDP>(1u, 0u, dp), domain, mapping);
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_columns, h));
-        PreconditionedTaylorSeriesState wrong_domain(centre, Matrix<FloatDP>::identity(1u, dp), ExactBoxType(), mapping);
+        PreconditionedState wrong_domain(centre, Matrix<FloatDP>::identity(1u, dp), ExactBoxType(), mapping);
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_domain, h));
         auto wrong_mapping = integrator.function_factory().create_zeros(2u, domain);
-        PreconditionedTaylorSeriesState wrong_image(centre, Matrix<FloatDP>::identity(1u, dp), domain, wrong_mapping);
+        PreconditionedState wrong_image(centre, Matrix<FloatDP>::identity(1u, dp), domain, wrong_mapping);
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator.preconditioned_step(field, wrong_image, h));
     }
 
@@ -849,11 +849,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const FloatDP constant_value(1.25_x, dp);
         const StepSizeType h(0.03125_x);
 
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY,
-                         TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY,
+                         AffinePreconditioning::QR}) {
             ARIADNE_TESTING_NOTE(
                 "Constant component with preconditioning="
-                << (mode == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY"));
+                << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY"));
             PreconditionedGradedTaylorSeriesIntegrator integrator(
                 step_maximum_error = 1e-6);
             integrator.set_preconditioning(mode);
@@ -930,11 +930,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         };
         const StepSizeType h(0.03125_x);
 
-        for (auto mode: {TaylorSeriesPreconditioning::IDENTITY,
-                         TaylorSeriesPreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioning::IDENTITY,
+                         AffinePreconditioning::QR}) {
             ARIADNE_TESTING_NOTE(
                 "Stationary parameterised component, mode="
-                << (mode == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY"));
+                << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY"));
             PreconditionedGradedTaylorSeriesIntegrator integrator(
                 step_maximum_error = 1e-6);
             integrator.set_preconditioning(mode);
@@ -976,8 +976,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             initial[0u] = X(1, dp) + X(0.125_x, dp)*id[0u] + X(0.25_x, dp)*id[1u];
             initial[1u] = X(2, dp) + X(0.25_x, dp)*id[0u] + X(0.125_x, dp)*id[1u];
             const auto values = initial(point);
-            for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-                auto state = precondition_taylor_state(initial, factory, mode);
+            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+                auto state = precondition_state(initial, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 3u; ++k) {
                     const auto step = preconditioned_flow_step(*backend, field, state,
@@ -1017,8 +1017,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             auto initial = factory.create_zeros(2u, domain);
             initial[0u] = factory.create_constant(domain, constant);
             initial[1u] = factory.create_coordinate(domain, 1u);
-            for (auto mode: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
-                auto state = precondition_taylor_state(initial, factory, mode);
+            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+                auto state = precondition_state(initial, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 3u; ++k) {
                     const auto step = preconditioned_flow_step(*backend, field, state,
@@ -1064,7 +1064,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(std::string(extended.status), std::string("certified-expanded-jacobian"));
         const auto identity = solver.function_factory().create_identity(initial);
         const Vector<FloatDP> centre({FloatDP(0u, dp)});
-        const PreconditionedTaylorSeriesState frame(centre, Matrix<FloatDP>::identity(1u, dp), initial, identity);
+        const PreconditionedState frame(centre, Matrix<FloatDP>::identity(1u, dp), initial, identity);
         const auto pair = IntegrationDetail::probe_graded_gronwall_certificate_pair(solver, field, field, frame, h, bound);
         ARIADNE_TESTING_PROVE(pair.rigorous.candidate.has_value());
         ARIADNE_TESTING_PROVE(!pair.historical.candidate.has_value());
@@ -1097,7 +1097,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             }
             // Exercise the configured public continuation, not a separate
             // preconditioned solver or a direct call to the proposal helper.
-            for (const auto geometry: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+            for (const auto geometry: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
                 owned->set_affine_preconditioning(geometry, ExactDouble(0.125));
                 const IntegratorInterface& configured = *owned;
                 const auto first = configured.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
@@ -1175,7 +1175,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.25_x);
         const auto mapping = solver.function_factory().create_identity(initial);
         const Vector<FloatDP> centre({FloatDP(0u, dp)});
-        const PreconditionedTaylorSeriesState state(centre, Matrix<FloatDP>::identity(1u, dp), initial, mapping);
+        const PreconditionedState state(centre, Matrix<FloatDP>::identity(1u, dp), initial, mapping);
         using IntegrationDetail::AffineProfileEvent;
         for (const auto& budget: {ExactDouble(1.0), ExactDouble(1e-12)}) {
             IntegrationDetail::AffineStepProfile profile;

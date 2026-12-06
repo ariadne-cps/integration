@@ -60,12 +60,12 @@ class IntegratorBase : public IntegratorInterface {
     //! Supported for common autonomous, timed and externally conditioned
     //! equations and structured inclusion requests. Unsupported numerical
     //! solver/field combinations are rejected, not silently replaced.
-    Void set_affine_preconditioning(TaylorSeriesPreconditioning strategy,
+    Void set_affine_preconditioning(AffinePreconditioning strategy,
                                     const ExactDouble& physical_maximum_error,
                                     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
     //! \brief Disable affine continuation (ordinary numerical step).
     Void clear_affine_preconditioning();
-    std::optional<TaylorSeriesPreconditioning> affine_preconditioning() const;
+    std::optional<AffinePreconditioning> affine_preconditioning() const;
     ExactDouble affine_physical_maximum_error() const;
     ExactDouble affine_minimum_step() const;
     //! \brief Override the bounder for prescribed timed and correlated equations.
@@ -99,9 +99,9 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Autonomous numerical capability, with common carried continuation.
     virtual PreconditionedFlowStep _affine_autonomous_step(
         const ValidatedVectorMultivariateFunction& field,
-        const PreconditionedTaylorSeriesState& previous,
+        const PreconditionedState& previous,
         const Suggestion<StepSizeType>& maximum_step,
-        TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+        AffinePreconditioning strategy, const ExactDouble& physical_error,
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
     //! \brief Compute one certified local step with explicit validated bounds.
     //! \details physical_bound encloses the same trajectories as local_bound.
@@ -111,21 +111,21 @@ class IntegratorBase : public IntegratorInterface {
     virtual ValidatedIntegrationStep _affine_bounded_local_step(
         const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunction& transformed,
-        const PreconditionedTaylorSeriesState& previous,
+        const PreconditionedState& previous,
         const StepSizeType& duration, const UpperBoxType& local_bound,
         const UpperBoxType& physical_bound, const ExactDouble& physical_error,
         const StepSizeType& initial_time) const;
     //! \brief Shared bounding, adaptive retry and composition for explicit-bound kernels.
     PreconditionedFlowStep _explicit_affine_autonomous_step(
         const ValidatedVectorMultivariateFunction& field,
-        const PreconditionedTaylorSeriesState& previous,
+        const PreconditionedState& previous,
         const Suggestion<StepSizeType>& maximum_step,
-        TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+        AffinePreconditioning strategy, const ExactDouble& physical_error,
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
 
   private:
     struct AffineConfiguration {
-        TaylorSeriesPreconditioning strategy;
+        AffinePreconditioning strategy;
         ExactDouble physical_maximum_error;
         MinimumStepSize minimum_step;
     };

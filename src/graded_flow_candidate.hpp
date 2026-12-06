@@ -104,7 +104,7 @@ GradedGronwallCertificatePair probe_graded_gronwall_certificate_pair(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& physical_field,
     const ValidatedVectorMultivariateFunction& transformed,
-    const PreconditionedTaylorSeriesState& frame, const StepSizeType& duration,
+    const PreconditionedState& frame, const StepSizeType& duration,
     const UpperBoxType& bound);
 
 } // namespace IntegrationDetail

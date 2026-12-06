@@ -72,7 +72,7 @@ auto integrate_with_diagnostics(
     const ValidatedVectorMultivariateFunction& field,
     const ExactBoxType& domain, unsigned verbosity = 100u) {
     PreconditionedGradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
-    integrator.set_preconditioning(TaylorSeriesPreconditioning::QR);
+    integrator.set_preconditioning(AffinePreconditioning::QR);
     integrator.set_minimum_spacial_order(2u);
     integrator.set_maximum_spacial_order(2u);
     integrator.set_minimum_temporal_order(2u);

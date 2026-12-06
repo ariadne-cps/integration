@@ -108,7 +108,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         observe_coordinate(result, check_map(initial, original, n), safety);
     }
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
-    std::optional<PreconditionedTaylorSeriesState> legacy_state;
+    std::optional<PreconditionedState> legacy_state;
     std::optional<ValidatedIntegrationStep> previous;
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
         const StepSizeType remaining = options.horizon-result.elapsed;
@@ -184,7 +184,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 throw std::runtime_error("Configured affine result did not carry its frame/time");
             }
             const auto& frame = *new_step->affine_continuation();
-            if (frame.strategy != TaylorSeriesPreconditioning::QR ||
+            if (frame.strategy != AffinePreconditioning::QR ||
                 !(frame.state.parameter_domain() == original)) {
                 throw std::runtime_error("Configured affine frame changed the carried domain");
             }
@@ -227,7 +227,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         solver->set_maximum_spacial_order(5u);
         solver->set_minimum_temporal_order(5u);
         solver->set_maximum_temporal_order(5u);
-        solver->set_affine_preconditioning(TaylorSeriesPreconditioning::QR, physical_error);
+        solver->set_affine_preconditioning(AffinePreconditioning::QR, physical_error);
     }
     gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
     gronwall_patch.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
@@ -386,7 +386,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
 //! \brief Reproduce the two production field representations on a shared box.
 //! \details The patch branch is a diagnostic reproduction of the legacy
 //! representation, not a new proof of differentiability of an arbitrary patch.
-inline Patch physical_image(const Patch& local, const PreconditionedTaylorSeriesState& frame,
+inline Patch physical_image(const Patch& local, const PreconditionedState& frame,
     const ValidatedFunctionPatchFactory& factory) {
     const SizeType n = frame.centre().size();
     auto physical = factory.create_zeros(n, local.domain());
@@ -402,7 +402,7 @@ inline Patch physical_image(const Patch& local, const PreconditionedTaylorSeries
 }
 
 inline void probe_frame(const std::string& label, const GradedTaylorSeriesIntegrator& solver,
-    const ValidatedVectorMultivariateFunction& field, const PreconditionedTaylorSeriesState& frame,
+    const ValidatedVectorMultivariateFunction& field, const PreconditionedState& frame,
     const StepSizeType& cap) {
     const auto& factory = solver.function_factory();
     const auto& initial = frame.local_domain();
@@ -558,7 +558,7 @@ inline void print_certificate_terms(const std::string& name,
 }
 
 inline void probe_certificate_frame(const std::string& label, const GradedTaylorSeriesIntegrator& solver,
-    const ValidatedVectorMultivariateFunction& field, const PreconditionedTaylorSeriesState& frame,
+    const ValidatedVectorMultivariateFunction& field, const PreconditionedState& frame,
     const StepSizeType& cap) {
     const auto& factory = solver.function_factory();
     const auto& initial = frame.local_domain();

@@ -40,7 +40,7 @@ namespace Ariadne {
 //! \brief Orientation selection for affine state preconditioning.
 //! \details IDENTITY retains centring without rotating the coordinates.
 //! No preconditioning is a separate choice: bypass this operation.
-enum class TaylorSeriesPreconditioning { IDENTITY, QR };
+enum class AffinePreconditioning { IDENTITY, QR };
 
 //! \brief Coordinates used for an autonomous affine flow bound.
 //! \details NATIVE preserves the ordinary solver's adaptive bounder.
@@ -58,11 +58,11 @@ enum class AffineEndpointEvaluation { NATIVE_ENDPOINT, PHYSICAL_FLOW_SECTION };
 
 //! \brief A factorisation of a parameterised state as x(s)=c+A*y(s).
 //!
-//! The normalised mapping y(s) retains the Taylor-model dependence on the
-//! original enclosure parameters.  Keeping this object separate from the local
-//! flow is the first step towards propagating Flow*-style local initial sets
-//! without storing mutable state in the integrator itself.
-class PreconditionedTaylorSeriesState {
+//! The normalised mapping y(s) retains validated dependence on the original
+//! enclosure parameters. The factorisation is independent of the numerical
+//! integrator and does not prescribe a polynomial basis or expansion.
+//! Keeping it separate from the local flow avoids mutable integrator state.
+class PreconditionedState {
   private:
     Vector<FloatDP> _centre;
     Matrix<FloatDP> _linear_map;
@@ -74,13 +74,13 @@ class PreconditionedTaylorSeriesState {
     std::shared_ptr<const ValidatedVectorMultivariateFunctionPatch> _physical_mapping;
 
   public:
-    PreconditionedTaylorSeriesState(
+    PreconditionedState(
         Vector<FloatDP> centre,
         Matrix<FloatDP> linear_map,
         ExactBoxType local_domain,
         ValidatedVectorMultivariateFunctionPatch normalised_mapping);
 
-    PreconditionedTaylorSeriesState(
+    PreconditionedState(
         Vector<FloatDP> centre,
         Matrix<FloatDP> linear_map,
         ExactBoxType local_domain,
@@ -100,19 +100,20 @@ class PreconditionedTaylorSeriesState {
 //! \details Its orientation records the configuration used to create the frame.
 //! Changing the orientation requires factoring the physical endpoint anew.
 struct AffineContinuation {
-    TaylorSeriesPreconditioning strategy;
-    PreconditionedTaylorSeriesState state;
+    AffinePreconditioning strategy;
+    PreconditionedState state;
 };
 
-//! \brief Factor a native DP Taylor state as x(s)=c+A*y(s).
-//! \details The QR orientation is selected from the linear coefficients,
-//! not from the numerical solver. Preserve the existing rank-deficient
-//! and rectangular identity fallbacks. The factory supplies the native
-//! patch arithmetic; it does not select or invoke an integrator.
-PreconditionedTaylorSeriesState precondition_taylor_state(
+//! \brief Factor a parameterised state as x(s)=c+A*y(s).
+//! \details The current implementation requires native DP Taylor patches
+//! and extracts their linear coefficients to choose the QR orientation.
+//! This is an implementation restriction, not part of the mathematical
+//! factorisation. Rank-deficient and rectangular cases retain the identity
+//! fallback. The factory supplies patch arithmetic, not a numerical solver.
+PreconditionedState precondition_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
-    TaylorSeriesPreconditioning strategy);
+    AffinePreconditioning strategy);
 
 //! \brief Bound the physical image of a full local state box.
 //! \details Use the same patch arithmetic and outward widening as the

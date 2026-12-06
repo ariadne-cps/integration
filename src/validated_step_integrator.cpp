@@ -450,7 +450,7 @@ namespace {
 // Map only the output. Local time and fixed parameter arguments are unchanged.
 ValidatedVectorMultivariateFunctionPatch physical_flow_patch(
     const ValidatedVectorMultivariateFunctionPatch& local,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ValidatedFunctionPatchFactory& factory) {
     const SizeType n = previous.centre().size();
     if (local.result_size() != n) {
@@ -469,7 +469,7 @@ ValidatedVectorMultivariateFunctionPatch physical_flow_patch(
 }
 
 void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& field,
-                                    const PreconditionedTaylorSeriesState& previous,
+                                    const PreconditionedState& previous,
                                     const ExactBoxType& parameters,
                                     bool timed,
                                     const ExactDouble& tolerance) {
@@ -518,7 +518,7 @@ Vector<Bool> stationary_physical_components(
 void restore_local_stationary_components(
     ValidatedVectorMultivariateFunctionPatch& physical,
     const Vector<Bool>& stationary,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ValidatedFunctionPatchFactory& factory) {
     const auto domain = physical.domain();
     const SizeType n = previous.centre().size();
@@ -543,7 +543,7 @@ void restore_local_stationary_components(
 void specialize_carried_constants(
     ValidatedVectorMultivariateFunctionPatch& endpoint,
     const Vector<Bool>& stationary,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ValidatedFunctionPatchFactory& factory) {
     if (!previous.has_physical_mapping()) {
         return;
@@ -580,7 +580,7 @@ void specialize_carried_constants(
 ValidatedIntegrationStep preserve_stationary_components(
     const Vector<Bool>& stationary,
     const ValidatedIntegrationStep& physical,
-    const PreconditionedTaylorSeriesState& previous) {
+    const PreconditionedState& previous) {
     if (!previous.has_physical_mapping()) {
         return physical;
     }
@@ -679,20 +679,20 @@ ValidatedIntegrationStep compose_conditioned_flow(
 
 // Select an orientation from a fixed-parameter slice, but transform the
 // ENTIRE endpoint. Slicing is only an orientation heuristic, not a proof.
-PreconditionedTaylorSeriesState factor_conditioned_endpoint(
+PreconditionedState factor_conditioned_endpoint(
     const ValidatedVectorMultivariateFunctionPatch& endpoint,
     const ValidatedFunctionPatchFactory& factory,
-    TaylorSeriesPreconditioning strategy) {
+    AffinePreconditioning strategy) {
     const SizeType n = endpoint.result_size();
     if (endpoint.argument_size() == n) {
-        return precondition_taylor_state(endpoint, factory, strategy);
+        return precondition_state(endpoint, factory, strategy);
     }
     auto seed = endpoint;
     while (seed.argument_size() > n) {
         const SizeType j = seed.argument_size()-1u;
         seed = partial_evaluate(seed, j, FloatDPBounds(seed.domain()[j].midpoint()));
     }
-    const auto frame = precondition_taylor_state(seed, factory, strategy);
+    const auto frame = precondition_state(seed, factory, strategy);
     const auto inverse_map = inverse(frame.linear_map());
     auto normalized = factory.create_zeros(n, endpoint.domain());
     for (SizeType i = 0u; i != n; ++i) {
@@ -706,7 +706,7 @@ PreconditionedTaylorSeriesState factor_conditioned_endpoint(
                 (endpoint[j] - FloatDPBounds(frame.centre()[j])) * inverse_map[i][j];
         }
     }
-    return PreconditionedTaylorSeriesState(frame.centre(), frame.linear_map(),
+    return PreconditionedState(frame.centre(), frame.linear_map(),
         cast_exact_box(widen(normalized.range())), normalized, endpoint);
 }
 
@@ -773,7 +773,7 @@ ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
 }
 
 void check_inclusion_geometry(
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ExactBoxType& parameters,
     const UpperBoxType& local_bound,
     const StepSizeType& duration,
@@ -911,7 +911,7 @@ Vector<Bool> stationary_inclusion_components(
 void restore_carried_inclusion_components(
     ValidatedVectorMultivariateFunctionPatch& patch,
     const Vector<Bool>& stationary,
-    const PreconditionedTaylorSeriesState& previous) {
+    const PreconditionedState& previous) {
     if (!previous.has_physical_mapping()) {
         return;
     }
@@ -934,8 +934,8 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     const IntegratorInterface& integrator,
     const Field& field,
     const ValidatedIntegrationStep& local,
-    const PreconditionedTaylorSeriesState& previous,
-    TaylorSeriesPreconditioning strategy,
+    const PreconditionedState& previous,
+    AffinePreconditioning strategy,
     const StepSizeType& initial_time,
     const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
@@ -993,7 +993,7 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     specialize_carried_constants(carried_endpoint, stationary, previous, factory);
     const auto transition = factor_conditioned_endpoint(carried_endpoint, factory, strategy);
     ValidatedVectorMultivariateFunctionPatch next_mapping(compose(transition.normalised_mapping(), arguments));
-    PreconditionedTaylorSeriesState next(transition.centre(), transition.linear_map(),
+    PreconditionedState next(transition.centre(), transition.linear_map(),
         cast_exact_box(widen(next_mapping.range())), next_mapping, physical_endpoint);
     ValidatedIntegrationStep physical(local.time_step(), *tube,
         UpperBoxType(physical_endpoint.range()), {}, std::move(restored_reaches), physical_endpoint,
@@ -1007,8 +1007,8 @@ PreconditionedFlowStep finish_preconditioned_flow(
     const IntegratorInterface& integrator,
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& local,
-    const PreconditionedTaylorSeriesState& previous,
-    TaylorSeriesPreconditioning strategy,
+    const PreconditionedState& previous,
+    AffinePreconditioning strategy,
     const ExactDouble& tolerance,
     const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
     AffineEndpointEvaluation endpoint_evaluation = AffineEndpointEvaluation::NATIVE_ENDPOINT) {
@@ -1104,7 +1104,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
     auto next_mapping = ValidatedVectorMultivariateFunctionPatch(
         compose(transition.normalised_mapping(), arguments));
     auto next_domain = cast_exact_box(widen(next_mapping.range()));
-    PreconditionedTaylorSeriesState next(transition.centre(), transition.linear_map(),
+    PreconditionedState next(transition.centre(), transition.linear_map(),
         std::move(next_domain), std::move(next_mapping), physical.evolve_model());
     return PreconditionedFlowStep{std::move(physical), std::move(next)};
 }
@@ -1114,9 +1114,9 @@ PreconditionedFlowStep finish_preconditioned_flow(
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const ExactDouble& physical_maximum_error,
     const StepSizeType& initial_time,
     const MinimumStepSize& minimum_step) {
@@ -1158,11 +1158,11 @@ PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const BounderInterface& bounder,
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& initial_time,
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const ExactDouble& physical_maximum_error) {
     check_preconditioned_arguments(field, previous, constant_parameters, true, physical_maximum_error);
     if (!(duration > StepSizeType(0u))) {
@@ -1187,11 +1187,11 @@ PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const BounderInterface& bounder,
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ValidatedScalarMultivariateFunctionPatch& initial_clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const Suggestion<StepSizeType>& maximum_step,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step) {
     const SizeType n = previous.centre().size(), np = parameters.result_size();
@@ -1261,10 +1261,10 @@ PreconditionedFlowStep preconditioned_flow_step(
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedBoxMultifunctionInterface& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const StepSizeType& initial_time) {
     check_inclusion_geometry(previous, ExactBoxType(0u), local_bound, duration);
     const PreconditionedBoxMultifunction transformed(field, previous.centre(),
@@ -1283,12 +1283,12 @@ PreconditionedFlowStep preconditioned_flow_step(
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedTimedBoxMultifunctionInterface& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& initial_time,
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
     const UpperBoxType& local_bound,
-    TaylorSeriesPreconditioning strategy) {
+    AffinePreconditioning strategy) {
     check_inclusion_geometry(previous, constant_parameters, local_bound, duration);
     const PreconditionedTimedBoxMultifunction transformed(field, previous.centre(),
         previous.linear_map(), cast_exact_box(local_bound));
@@ -1305,12 +1305,12 @@ PreconditionedFlowStep preconditioned_flow_step(
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedTimedBoxMultifunctionInterface& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ValidatedScalarMultivariateFunctionPatch& initial_clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    TaylorSeriesPreconditioning strategy) {
+    AffinePreconditioning strategy) {
     if (!(initial_clock.domain() == previous.parameter_domain()) ||
         !(parameters.domain() == previous.parameter_domain()) ||
         parameters.result_size() != field.parameter_domain().dimension()) {
@@ -1358,10 +1358,10 @@ OutputStream& SelectedParametricMultifunctionIntegrator::_write(OutputStream& os
 
 
 Void IntegratorBase::set_affine_preconditioning(
-    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_maximum_error,
+    AffinePreconditioning strategy, const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step) {
-    if ((strategy != TaylorSeriesPreconditioning::IDENTITY &&
-         strategy != TaylorSeriesPreconditioning::QR) ||
+    if ((strategy != AffinePreconditioning::IDENTITY &&
+         strategy != AffinePreconditioning::QR) ||
         !std::isfinite(physical_maximum_error.get_d()) ||
         !(physical_maximum_error > 0.0_x) ||
         !std::isfinite(minimum_step.value().get_d()) ||
@@ -1373,7 +1373,7 @@ Void IntegratorBase::set_affine_preconditioning(
 
 Void IntegratorBase::clear_affine_preconditioning() { _affine_configuration.reset(); }
 
-std::optional<TaylorSeriesPreconditioning> IntegratorBase::affine_preconditioning() const {
+std::optional<AffinePreconditioning> IntegratorBase::affine_preconditioning() const {
     if (!_affine_configuration) {
         return std::nullopt;
     }
@@ -1448,9 +1448,9 @@ Void IntegratorBase::_validate_affine_request(const ValidatedIntegrationRequest&
 
 PreconditionedFlowStep IntegratorBase::_affine_autonomous_step(
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+    AffinePreconditioning strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
     if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL ||
         this->affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
@@ -1464,7 +1464,7 @@ PreconditionedFlowStep IntegratorBase::_affine_autonomous_step(
 ValidatedIntegrationStep IntegratorBase::_affine_bounded_local_step(
     const ValidatedVectorMultivariateFunction&,
     const ValidatedVectorMultivariateFunction& transformed,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& duration, const UpperBoxType& local_bound,
     const UpperBoxType&, const ExactDouble&, const StepSizeType& initial_time) const {
     return this->_unconditioned_step(ValidatedIntegrationRequest(
@@ -1473,9 +1473,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_bounded_local_step(
 
 PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+    AffinePreconditioning strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
     using IntegrationDetail::AffineProfileTimer;
     using IntegrationDetail::AffineProfileStage;
@@ -1545,7 +1545,7 @@ namespace {
 // enlarged affine initial set. Independently prove a strict enclosure
 // of all trajectories from that local box of initial values. Use the
 // same box extension that the inclusion solver will receive.
-void certify_affine_inclusion_bound(const PreconditionedTaylorSeriesState& state,
+void certify_affine_inclusion_bound(const PreconditionedState& state,
     const StepSizeType& duration, const UpperBoxType& bound, const UpperBoxType& velocities) {
     const SizeType n = state.local_domain().dimension();
     const auto exact_bound = cast_exact_box(bound);
@@ -1593,7 +1593,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     const auto state = request._affine_continuation &&
         request._affine_continuation->strategy == configuration.strategy
         ? request._affine_continuation->state
-        : precondition_taylor_state(mapping, patch_factory, configuration.strategy);
+        : precondition_state(mapping, patch_factory, configuration.strategy);
 
     std::unique_ptr<IntegratorBase> local(this->clone());
     local->clear_affine_preconditioning();

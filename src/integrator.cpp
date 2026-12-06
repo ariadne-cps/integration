@@ -1319,7 +1319,7 @@ ValidatedVectorMultivariateFunction graded_gronwall_proposal_field(
 ValidatedVectorMultivariateFunction graded_physical_affine_proposal_field(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& physical_field,
-    const PreconditionedTaylorSeriesState& previous, const UpperBoxType& bound) {
+    const PreconditionedState& previous, const UpperBoxType& bound) {
     const auto domain = cast_exact_box(bound);
     if (domain.is_empty() || !domain.is_bounded()) {
         throw FlowTimeStepException("Affine Taylor candidate requires a finite nonempty flow bound");
@@ -1369,7 +1369,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     Matrix<FloatDPBounds>* comparison = nullptr,
     const Sweeper<FloatDP>* residual_sweeper = nullptr,
     const ValidatedVectorMultivariateFunction* residual_physical_field = nullptr,
-    const PreconditionedTaylorSeriesState* residual_frame = nullptr) {
+    const PreconditionedState* residual_frame = nullptr) {
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::GronwallCertificate);
     const auto reject = [&](const char* reason) -> std::optional<FlowStepTaylorModelType> {
         if (diagnostic_status != nullptr) { *diagnostic_status = reason; }
@@ -1495,7 +1495,7 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
 // construction and local acceptance shared by strict and fallback modes.
 // Use the same raw reconstruction as the common affine acceptance path.
 ValidatedVectorMultivariateFunctionPatch raw_gronwall_physical_image(
-    const FlowStepTaylorModelType& local, const PreconditionedTaylorSeriesState& previous,
+    const FlowStepTaylorModelType& local, const PreconditionedState& previous,
     const ValidatedFunctionPatchFactory& factory) {
     const auto n = previous.centre().size();
     auto physical = factory.create_zeros(n, local.domain());
@@ -1516,7 +1516,7 @@ void sample_rejected_gronwall_residual(
     const ValidatedVectorMultivariateFunction& transformed,
     const ValidatedVectorMultivariateFunction& physical_field,
     const ExactBoxType& initial, const ExactIntervalType& time,
-    const UpperBoxType& bound, const PreconditionedTaylorSeriesState& previous,
+    const UpperBoxType& bound, const PreconditionedState& previous,
     const ExactDouble& physical_error, const FlowStepTaylorModelType& candidate,
     const StepSizeType& initial_time) {
     using Clock = std::chrono::steady_clock;
@@ -1567,7 +1567,7 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
     const ExactIntervalType& time, const UpperBoxType& bound,
-    const PreconditionedTaylorSeriesState* previous = nullptr,
+    const PreconditionedState* previous = nullptr,
     const ExactDouble* physical_error = nullptr,
     const ValidatedVectorMultivariateFunction* physical_field = nullptr,
     const StepSizeType& initial_time = StepSizeType(0u)) {
@@ -1664,7 +1664,7 @@ IntegrationDetail::GradedGronwallCertificatePair IntegrationDetail::probe_graded
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& physical_field,
     const ValidatedVectorMultivariateFunction& transformed,
-    const PreconditionedTaylorSeriesState& frame, const StepSizeType& duration,
+    const PreconditionedState& frame, const StepSizeType& duration,
     const UpperBoxType& bound) {
     using Clock = std::chrono::steady_clock;
     GradedGronwallCertificatePair result;
@@ -2277,9 +2277,9 @@ Void GradedTaylorSeriesIntegrator::_validate_affine_request(const ValidatedInteg
 
 PreconditionedFlowStep GradedTaylorSeriesIntegrator::_affine_autonomous_step(
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+    AffinePreconditioning strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
     if (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
         return this->_explicit_affine_autonomous_step(field, previous, maximum_step,
@@ -2292,7 +2292,7 @@ PreconditionedFlowStep GradedTaylorSeriesIntegrator::_affine_autonomous_step(
 ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_step(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunction& transformed,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& duration, const UpperBoxType& local_bound,
     const UpperBoxType& physical_bound, const ExactDouble& physical_error,
     const StepSizeType& initial_time) const {
@@ -2364,7 +2364,7 @@ OutputStream& PreconditionedGradedTaylorSeriesIntegrator::_write(OutputStream& o
        << ", maximum_temporal_order = " << this->maximum_temporal_order()
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
        << ", preconditioning = "
-       << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
+       << (this->preconditioning() == AffinePreconditioning::QR ? "QR" : "IDENTITY")
        << " )";
     return os;
 }
@@ -2391,10 +2391,10 @@ Bool exact_constant_taylor_model_component(
 
 } // namespace
 
-PreconditionedTaylorSeriesState precondition_taylor_state(
+PreconditionedState precondition_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
-    TaylorSeriesPreconditioning strategy) {
+    AffinePreconditioning strategy) {
     const auto& state_taylor =
         dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP&>(
             state.reference());
@@ -2423,7 +2423,7 @@ PreconditionedTaylorSeriesState precondition_taylor_state(
     // coefficients; the same idea is used here.  If the parameter dimension
     // does not match the state dimension, retain the identity orientation.
     Matrix<FloatDP> rotation = Matrix<FloatDP>::identity(n, dp);
-    if (strategy == TaylorSeriesPreconditioning::QR && state_taylor.argument_size() == n) {
+    if (strategy == AffinePreconditioning::QR && state_taylor.argument_size() == n) {
         // Extract the first-order coefficients directly.  Calling the
         // jacobian_value template here would require a FloatDP instantiation
         // that is not exported by the algebra library.
@@ -2518,15 +2518,15 @@ PreconditionedTaylorSeriesState precondition_taylor_state(
     ExactBoxType local_domain =
         cast_exact_box(widen(rotated.range()));
 
-    return PreconditionedTaylorSeriesState(
+    return PreconditionedState(
         std::move(centre), std::move(linear_map), std::move(local_domain),
         std::move(rotated), state);
 }
 
-PreconditionedTaylorSeriesState
+PreconditionedState
     PreconditionedGradedTaylorSeriesIntegrator::precondition(
         const ValidatedVectorMultivariateFunctionPatch& state) const {
-    return precondition_taylor_state(state, this->function_factory(), this->preconditioning());
+    return precondition_state(state, this->function_factory(), this->preconditioning());
 }
 
 ExactBoxType affine_physical_state_box(
@@ -2602,7 +2602,7 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
 PreconditionedTaylorSeriesStep
     PreconditionedGradedTaylorSeriesIntegrator::preconditioned_step(
         const ValidatedVectorMultivariateFunction& f,
-        const PreconditionedTaylorSeriesState& state,
+        const PreconditionedState& state,
         const Suggestion<StepSizeType>& hsug) const {
     using IntegrationDetail::AffineProfileTimer;
     using IntegrationDetail::AffineProfileStage;
@@ -2696,7 +2696,7 @@ PreconditionedTaylorSeriesStep
     if (this->diagnostics()) {
         LOGGING_PRINTLN_AT(1, "[PreconditionedSecondStepGeometry]"
                                   << " mode="
-                                  << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
+                                  << (this->preconditioning() == AffinePreconditioning::QR ? "QR" : "IDENTITY")
                                   << " domy=" << domy
                                   << " A=" << A
                                   << " physical_initial_domain=" << physical_initial_domain
@@ -2728,7 +2728,7 @@ PreconditionedTaylorSeriesStep
         have_gronwall_flow = false;
         domt = ExactIntervalType(0, h);
         const Bool use_gronwall_path =
-            this->preconditioning() == TaylorSeriesPreconditioning::QR && this->minimum_spacial_order() == this->maximum_spacial_order() && this->minimum_temporal_order() == this->maximum_temporal_order();
+            this->preconditioning() == AffinePreconditioning::QR && this->minimum_spacial_order() == this->maximum_spacial_order() && this->minimum_temporal_order() == this->maximum_temporal_order();
 
         if (this->diagnostics() || !use_gronwall_path) {
             // Diagnostics compare against the ordinary graded flow.  The same
@@ -2875,7 +2875,7 @@ PreconditionedTaylorSeriesStep
         // model is diagnostic only; acceptance below still uses the existing
         // dense transformed Procedure so this experiment does not alter the
         // integration semantics.
-        if (this->diagnostics() && this->preconditioning() == TaylorSeriesPreconditioning::QR && this->minimum_spacial_order() == this->maximum_spacial_order() && this->minimum_temporal_order() == this->maximum_temporal_order()) {
+        if (this->diagnostics() && this->preconditioning() == AffinePreconditioning::QR && this->minimum_spacial_order() == this->maximum_spacial_order() && this->minimum_temporal_order() == this->maximum_temporal_order()) {
             Vector<ValidatedProcedure> physical_p(f);
             FlowStepTaylorModelType affine_procedure_flow =
                 graded_series_flow_step_affine_procedure(
@@ -2916,7 +2916,7 @@ PreconditionedTaylorSeriesStep
             if (this->diagnostics()) {
                 LOGGING_PRINTLN_AT(1, "[PreconditionedSecondStepCandidate]"
                                           << " mode="
-                                          << (this->preconditioning() == TaylorSeriesPreconditioning::QR ? "QR" : "IDENTITY")
+                                          << (this->preconditioning() == AffinePreconditioning::QR ? "QR" : "IDENTITY")
                                           << " h=" << h
                                           << " local_errors=" << local_flow.errors()
                                           << " local_error=" << local_flow.error()
@@ -3058,7 +3058,7 @@ PreconditionedTaylorSeriesStep
     // already-composed physical map rotates its axis-aligned accumulated
     // remainder at every step and causes an artificial wrapping explosion.
     affine_phase.switch_to(AffineProfileStage::Transition);
-    PreconditionedTaylorSeriesState local_transition =
+    PreconditionedState local_transition =
         this->precondition(local_endpoint);
 
     ValidatedVectorMultivariateFunctionPatch next_normalised_mapping =
@@ -3069,7 +3069,7 @@ PreconditionedTaylorSeriesStep
     ExactBoxType next_local_domain =
         cast_exact_box(widen(next_normalised_mapping.range()));
 
-    PreconditionedTaylorSeriesState final_state(
+    PreconditionedState final_state(
         local_transition.centre(),
         local_transition.linear_map(),
         std::move(next_local_domain),
@@ -3087,7 +3087,7 @@ namespace {
 FlowStepModelType parameter_preconditioned_flow(
     const PreconditionedGradedTaylorSeriesIntegrator& integrator,
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& state,
+    const PreconditionedState& state,
     const Interval<StepSizeType>& time, const ExactBoxType& parameters,
     const UpperBoxType& physical_bound) {
     const SizeType n = state.centre().size(), np = parameters.dimension();
@@ -3122,7 +3122,7 @@ FlowStepModelType parameter_preconditioned_flow(
 
 PreconditionedTaylorSeriesStep PreconditionedGradedTaylorSeriesIntegrator::preconditioned_step(
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& state,
+    const PreconditionedState& state,
     const ValidatedScalarMultivariateFunctionPatch& initial_time,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const Suggestion<StepSizeType>& maximum_step) const {
@@ -3214,7 +3214,7 @@ PreconditionedTaylorSeriesStep PreconditionedGradedTaylorSeriesIntegrator::preco
             local_coordinates[i] = local_coordinates[i] +
                                    (local_endpoint[j] - FloatDPBounds(frame.centre()[j])) * inverse_map[i][j];
     auto normalised = compose(local_coordinates, endpoint_arguments);
-    PreconditionedTaylorSeriesState final(frame.centre(), frame.linear_map(),
+    PreconditionedState final(frame.centre(), frame.linear_map(),
                                           cast_exact_box(widen(normalised.range())), normalised, endpoint);
     return PreconditionedTaylorSeriesStep(h, flow, endpoint, final);
 }

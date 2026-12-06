@@ -260,7 +260,7 @@ ValidatedIntegrationStep compose_validated_flow_step(
 //! \brief Common physical step and its carried affine state factorization.
 struct PreconditionedFlowStep {
     ValidatedIntegrationStep physical; //!< Certified physical reach slabs and independent endpoint.
-    PreconditionedTaylorSeriesState next; //!< Factorized continuation on the original parameter domain.
+    PreconditionedState next; //!< Factorized continuation on the original parameter domain.
 };
 
 //! \brief Adaptive preconditioned equation step using any compatible common solver.
@@ -274,9 +274,9 @@ struct PreconditionedFlowStep {
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const ExactDouble& physical_maximum_error,
     const StepSizeType& initial_time = StepSizeType(0u),
     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
@@ -291,11 +291,11 @@ PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const BounderInterface& bounder,
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& initial_time,
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const ExactDouble& physical_maximum_error);
 
 //! \brief Adaptive equation step with an external correlated clock and parameters.
@@ -310,11 +310,11 @@ PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const BounderInterface& bounder,
     const ValidatedVectorMultivariateFunction& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ValidatedScalarMultivariateFunctionPatch& initial_clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const Suggestion<StepSizeType>& maximum_step,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
 
@@ -329,10 +329,10 @@ PreconditionedFlowStep preconditioned_flow_step(
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedBoxMultifunctionInterface& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    TaylorSeriesPreconditioning strategy,
+    AffinePreconditioning strategy,
     const StepSizeType& initial_time = StepSizeType(0u));
 
 //! \brief Prescribed structured timed inclusion with fixed parameter axes.
@@ -342,12 +342,12 @@ PreconditionedFlowStep preconditioned_flow_step(
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedTimedBoxMultifunctionInterface& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const StepSizeType& initial_time,
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
     const UpperBoxType& local_bound,
-    TaylorSeriesPreconditioning strategy);
+    AffinePreconditioning strategy);
 
 //! \brief Prescribed timed inclusion with externally correlated clock and parameters.
 //! \details The maps share the previous parameter domain. Solve in elapsed
@@ -361,12 +361,12 @@ PreconditionedFlowStep preconditioned_flow_step(
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const ValidatedTimedBoxMultifunctionInterface& field,
-    const PreconditionedTaylorSeriesState& previous,
+    const PreconditionedState& previous,
     const ValidatedScalarMultivariateFunctionPatch& initial_clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    TaylorSeriesPreconditioning strategy);
+    AffinePreconditioning strategy);
 
 } // namespace Ariadne
 

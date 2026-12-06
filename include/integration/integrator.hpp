@@ -541,14 +541,14 @@ class GradedTaylorSeriesIntegrator
     Void _validate_affine_request(const ValidatedIntegrationRequest& request) const override;
     PreconditionedFlowStep _affine_autonomous_step(
         const ValidatedVectorMultivariateFunction& field,
-        const PreconditionedTaylorSeriesState& previous,
+        const PreconditionedState& previous,
         const Suggestion<StepSizeType>& maximum_step,
-        TaylorSeriesPreconditioning strategy, const ExactDouble& physical_error,
+        AffinePreconditioning strategy, const ExactDouble& physical_error,
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const override;
     ValidatedIntegrationStep _affine_bounded_local_step(
         const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunction& transformed,
-        const PreconditionedTaylorSeriesState& previous,
+        const PreconditionedState& previous,
         const StepSizeType& duration, const UpperBoxType& local_bound,
         const UpperBoxType& physical_bound, const ExactDouble& physical_error,
         const StepSizeType& initial_time) const override;
@@ -560,26 +560,26 @@ class PreconditionedTaylorSeriesStep {
     StepSizeType _time_step;
     ValidatedVectorMultivariateFunctionPatch _flowpipe_mapping;
     ValidatedVectorMultivariateFunctionPatch _evolved_mapping;
-    PreconditionedTaylorSeriesState _final_state;
+    PreconditionedState _final_state;
 
   public:
     PreconditionedTaylorSeriesStep(
         StepSizeType time_step,
         ValidatedVectorMultivariateFunctionPatch flowpipe_mapping,
         ValidatedVectorMultivariateFunctionPatch evolved_mapping,
-        PreconditionedTaylorSeriesState final_state);
+        PreconditionedState final_state);
 
     const StepSizeType& time_step() const;
     const ValidatedVectorMultivariateFunctionPatch& flowpipe_mapping() const;
     const ValidatedVectorMultivariateFunctionPatch& evolved_mapping() const;
-    const PreconditionedTaylorSeriesState& final_state() const;
+    const PreconditionedState& final_state() const;
 };
 
 //! \brief A graded Taylor-series integrator with explicit preconditioning support.
 class PreconditionedGradedTaylorSeriesIntegrator
     : public GradedTaylorSeriesIntegrator {
   private:
-    TaylorSeriesPreconditioning _preconditioning = TaylorSeriesPreconditioning::QR;
+    AffinePreconditioning _preconditioning = AffinePreconditioning::QR;
     Bool _diagnostics = false;
     Bool _carried_expansion_diagnostics = false;
 
@@ -590,8 +590,8 @@ class PreconditionedGradedTaylorSeriesIntegrator
     using GradedTaylorSeriesIntegrator::flow_step;
     using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
 
-    TaylorSeriesPreconditioning preconditioning() const;
-    Void set_preconditioning(TaylorSeriesPreconditioning value);
+    AffinePreconditioning preconditioning() const;
+    Void set_preconditioning(AffinePreconditioning value);
     Bool diagnostics() const;
     Void set_diagnostics(Bool value);
     Bool carried_expansion_diagnostics() const;
@@ -604,7 +604,7 @@ class PreconditionedGradedTaylorSeriesIntegrator
 
     //! \brief Factor a parameterised state as x(s)=c+A*y(s), retaining the
     //! complete Taylor-model dependence in y(s).
-    PreconditionedTaylorSeriesState
+    PreconditionedState
         /** @brief Perform the integration operation. */
         precondition(const ValidatedVectorMultivariateFunctionPatch& state) const;
 
@@ -612,7 +612,7 @@ class PreconditionedGradedTaylorSeriesIntegrator
     //! time step, retaining its parameter dependence.
     PreconditionedTaylorSeriesStep
         preconditioned_step(const ValidatedVectorMultivariateFunction& vector_field,
-                            const PreconditionedTaylorSeriesState& state,
+                            const PreconditionedState& state,
                             const Suggestion<StepSizeType>& suggested_time_step) const;
 
     //! \brief Propagate x'=f(x,t,p) or x'=f(x,p) with correlated external
@@ -624,7 +624,7 @@ class PreconditionedGradedTaylorSeriesIntegrator
     //! continuing with final_state().
     PreconditionedTaylorSeriesStep
         preconditioned_step(const ValidatedVectorMultivariateFunction& vector_field,
-                            const PreconditionedTaylorSeriesState& state,
+                            const PreconditionedState& state,
                             const ValidatedScalarMultivariateFunctionPatch& initial_time,
                             const ValidatedVectorMultivariateFunctionPatch& constant_parameters,
                             const Suggestion<StepSizeType>& suggested_time_step) const;

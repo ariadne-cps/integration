@@ -150,19 +150,19 @@ Void GradedTaylorSeriesIntegrator::set_step_maximum_error(ApproximateDouble e) {
 
 GradedTaylorSeriesIntegrator* GradedTaylorSeriesIntegrator::clone() const { return new GradedTaylorSeriesIntegrator(*this); }
 
-Bool PreconditionedTaylorSeriesState::has_physical_mapping() const { return static_cast<Bool>(_physical_mapping != nullptr); }
+Bool PreconditionedState::has_physical_mapping() const { return static_cast<Bool>(_physical_mapping != nullptr); }
 
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesState::physical_mapping() const { return *_physical_mapping; }
+const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::physical_mapping() const { return *_physical_mapping; }
 
-const Vector<FloatDP>& PreconditionedTaylorSeriesState::centre() const { return _centre; }
+const Vector<FloatDP>& PreconditionedState::centre() const { return _centre; }
 
-const Matrix<FloatDP>& PreconditionedTaylorSeriesState::linear_map() const { return _linear_map; }
+const Matrix<FloatDP>& PreconditionedState::linear_map() const { return _linear_map; }
 
-const ExactBoxType& PreconditionedTaylorSeriesState::local_domain() const { return _local_domain; }
+const ExactBoxType& PreconditionedState::local_domain() const { return _local_domain; }
 
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesState::normalised_mapping() const { return _normalised_mapping; }
+const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::normalised_mapping() const { return _normalised_mapping; }
 
-const ExactBoxType PreconditionedTaylorSeriesState::parameter_domain() const { return _normalised_mapping.domain(); }
+const ExactBoxType PreconditionedState::parameter_domain() const { return _normalised_mapping.domain(); }
 
 const StepSizeType& PreconditionedTaylorSeriesStep::time_step() const { return _time_step; }
 
@@ -170,11 +170,11 @@ const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesStep::
 
 const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesStep::evolved_mapping() const { return _evolved_mapping; }
 
-const PreconditionedTaylorSeriesState& PreconditionedTaylorSeriesStep::final_state() const { return _final_state; }
+const PreconditionedState& PreconditionedTaylorSeriesStep::final_state() const { return _final_state; }
 
-TaylorSeriesPreconditioning PreconditionedGradedTaylorSeriesIntegrator::preconditioning() const { return _preconditioning; }
+AffinePreconditioning PreconditionedGradedTaylorSeriesIntegrator::preconditioning() const { return _preconditioning; }
 
-Void PreconditionedGradedTaylorSeriesIntegrator::set_preconditioning(TaylorSeriesPreconditioning value) { _preconditioning = value; }
+Void PreconditionedGradedTaylorSeriesIntegrator::set_preconditioning(AffinePreconditioning value) { _preconditioning = value; }
 
 Bool PreconditionedGradedTaylorSeriesIntegrator::diagnostics() const { return _diagnostics; }
 
@@ -194,7 +194,7 @@ DegreeType AffineIntegrator::temporal_order() const { return this->_temporal_ord
 
 AffineIntegrator* AffineIntegrator::clone() const { return new AffineIntegrator(*this); }
 
-PreconditionedTaylorSeriesState::PreconditionedTaylorSeriesState(
+PreconditionedState::PreconditionedState(
     Vector<FloatDP> centre,
     Matrix<FloatDP> linear_map,
     ExactBoxType local_domain,
@@ -203,7 +203,7 @@ PreconditionedTaylorSeriesState::PreconditionedTaylorSeriesState(
                                                                    _local_domain(std::move(local_domain)),
                                                                    _normalised_mapping(std::move(normalised_mapping)) {}
 
-PreconditionedTaylorSeriesState::PreconditionedTaylorSeriesState(
+PreconditionedState::PreconditionedState(
     Vector<FloatDP> centre,
     Matrix<FloatDP> linear_map,
     ExactBoxType local_domain,
@@ -219,7 +219,7 @@ PreconditionedTaylorSeriesStep::PreconditionedTaylorSeriesStep(
     StepSizeType time_step,
     ValidatedVectorMultivariateFunctionPatch flowpipe_mapping,
     ValidatedVectorMultivariateFunctionPatch evolved_mapping,
-    PreconditionedTaylorSeriesState final_state) : _time_step(time_step),
+    PreconditionedState final_state) : _time_step(time_step),
                                                    _flowpipe_mapping(std::move(flowpipe_mapping)),
                                                    _evolved_mapping(std::move(evolved_mapping)),
                                                    _final_state(std::move(final_state)) {}
