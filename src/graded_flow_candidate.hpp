@@ -62,11 +62,12 @@ namespace IntegrationDetail {
 struct GradedGronwallProbe {
     std::optional<ValidatedVectorMultivariateTaylorFunctionModelDP> candidate;
     const char* status = "not-run";
+    double materialization_seconds = 0.0;
     double recurrence_seconds = 0.0;
     double certificate_seconds = 0.0;
 };
 
-//! \brief Inspect the unchanged recurrence and certificate at a prescribed h.
+//! \brief Inspect the configured candidate construction and certificate at a prescribed h.
 GradedGronwallProbe probe_graded_gronwall(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& field,

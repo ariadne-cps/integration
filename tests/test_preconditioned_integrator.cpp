@@ -951,14 +951,36 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto extended = IntegrationDetail::probe_graded_gronwall(solver, field, initial, h, bound, true);
         ARIADNE_TESTING_PROVE(extended.candidate.has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(std::string(extended.status), std::string("certified-expanded-jacobian"));
-        const auto flow = solver.flow_step(field, initial, h, bound);
-        ARIADNE_TESTING_PROVE(definitely(flow.error() <= solver.step_maximum_error()));
-        for (const auto& t: {0.0_x, 0.125_x, 0.25_x}) {
-            for (const auto& u: {1.0_x, 1.0625_x, 1.125_x}) {
-                const Vector<FloatDPBounds> point({FloatDPBounds(u, dp), FloatDPBounds(t, dp)});
-                ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-point[1u]), flow(point)[0u]));
+        ARIADNE_TESTING_PROVE(solver.candidate_construction() == GradedTaylorSeriesCandidate::DIRECT);
+        for (const auto construction: {GradedTaylorSeriesCandidate::DIRECT, GradedTaylorSeriesCandidate::TAYLOR_PATCH}) {
+            solver.set_candidate_construction(construction);
+            std::unique_ptr<GradedTaylorSeriesIntegrator> owned(solver.clone());
+            ARIADNE_TESTING_PROVE(owned->candidate_construction() == construction);
+            const auto flow = owned->flow_step(field, initial, h, bound);
+            ARIADNE_TESTING_PROVE(definitely(flow.error() <= solver.step_maximum_error()));
+            for (const auto& t: {0.0_x, 0.125_x, 0.25_x}) {
+                for (const auto& u: {1.0_x, 1.0625_x, 1.125_x}) {
+                    const Vector<FloatDPBounds> point({FloatDPBounds(u, dp), FloatDPBounds(t, dp)});
+                    ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-point[1u]), flow(point)[0u]));
+                }
+            }
+            // Exercise the configured public continuation, not a separate
+            // preconditioned solver or a direct call to the proposal helper.
+            for (const auto geometry: {TaylorSeriesPreconditioning::IDENTITY, TaylorSeriesPreconditioning::QR}) {
+                owned->set_affine_preconditioning(geometry, ExactDouble(0.125));
+                const IntegratorInterface& configured = *owned;
+                const auto first = configured.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+                const auto second = configured.step(ValidatedIntegrationRequest(field, first, suggest(h)));
+                ARIADNE_TESTING_PROVE(first.has_affine_continuation());
+                ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+                ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), initial);
+                const Vector<FloatDPBounds> point({FloatDPBounds(1.0625_x, dp)});
+                const FloatDPBounds elapsed(second.final_time(), dp);
+                ARIADNE_TESTING_PROVE(refines(point[0u]*exp(-elapsed), second.evolve_model()(point)[0u]));
             }
         }
+        solver.set_correction(GradedTaylorSeriesCorrection::SERIES);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.flow_step(field, initial, h, bound));
     }
 
     Void test_bounded_adaptive_rejection_terminates() {

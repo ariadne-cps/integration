@@ -192,8 +192,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     const PreconditionedGradedTaylorSeriesIntegrator legacy(error);
-    GradedTaylorSeriesIntegrator gronwall(error), series(error);
-    for (auto* solver: {&gronwall, &series}) {
+    GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error);
+    for (auto* solver: {&gronwall, &gronwall_patch, &series}) {
         solver->set_minimum_spacial_order(5u);
         solver->set_maximum_spacial_order(5u);
         solver->set_minimum_temporal_order(5u);
@@ -201,10 +201,12 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         solver->set_affine_preconditioning(TaylorSeriesPreconditioning::QR, physical_error);
     }
     gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
-    const IntegratorInterface* solvers[] = {&legacy, &gronwall, &series};
-    const char* names[] = {"legacy-qr-auto", "configured-qr-gronwall", "configured-qr-series"};
-    const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-series"};
-    for (unsigned method = 0u; method != 3u; ++method) {
+    gronwall_patch.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+    gronwall_patch.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+    const IntegratorInterface* solvers[] = {&legacy, &gronwall, &gronwall_patch, &series};
+    const char* names[] = {"legacy-qr-auto", "configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series"};
+    const char* selectors[] = {"affine-legacy", "affine-gronwall", "affine-gronwall-patch", "affine-series"};
+    for (unsigned method = 0u; method != 4u; ++method) {
         if (options.integrator != "affine-comparison" && options.integrator != selectors[method]) { continue; }
         const std::string label = problem + "/" + names[method];
         Result result(initial);
@@ -347,9 +349,15 @@ inline void probe_frame(const std::string& label, const GradedTaylorSeriesIntegr
         });
         const std::string prefix = label + " bound=" + (physical_bound ? "physical" : "local");
         std::cerr << prefix << " patch-transform-s=" << number(patch_ns/1e9) << std::endl;
-        for (bool patch: {false, true}) {
+        // The hybrid experiment uses the production materialization from the
+        // actual transformed field, then proves against that original field.
+        for (unsigned mode: {0u, 1u, 2u}) {
+            const bool patch = mode == 1u;
             const auto& g = patch ? *patch_field : *symbolic;
-            const auto name = prefix + " field=" + (patch ? "patch" : "symbolic");
+            auto configured = solver;
+            configured.set_candidate_construction(mode == 2u ?
+                GradedTaylorSeriesCandidate::TAYLOR_PATCH : GradedTaylorSeriesCandidate::DIRECT);
+            const auto name = prefix + " field=" + (patch ? "patch" : (mode == 2u ? "hybrid" : "symbolic"));
             // Match the historical alternating h, 3h/4, h/2 reduction
             // sequence, using the SAME durations for all four combinations.
             auto h = base;
@@ -360,9 +368,10 @@ inline void probe_frame(const std::string& label, const GradedTaylorSeriesIntegr
                     const StepSizeType trial(FloatDP(unrounded, FloatDP::ROUND_DOWNWARD, dp));
                     if (trial > bounded->first || !(trial > StepSizeType(0u))) { continue; }
                     const auto observation = IntegrationDetail::probe_graded_gronwall(
-                        solver, g, initial, trial, bound, !patch);
+                        configured, g, initial, trial, bound, !patch);
                     std::cerr << name << " h=" << number(trial.get_d())
                               << " proof=" << observation.status
+                              << " materialization-s=" << number(observation.materialization_seconds)
                               << " recurrence-s=" << number(observation.recurrence_seconds)
                               << " certificate-s=" << number(observation.certificate_seconds);
                     if (observation.candidate) {

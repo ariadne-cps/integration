@@ -2209,3 +2209,58 @@ certify, and the ordinary fixed-step solver must enclose analytic
 values. This tests the missing mathematical case, not just
 performance. No changes to the earlier coupled-error test.
 No dependency changes; no local build or benchmark execution.
+
+#### Materialized candidate construction, independent of the Gronwall proof
+
+After the expanded Jacobian correction, ROBE25-3 completes T=1/8
+in 68.890149 s (3593 steps), vs legacy 2.234184 s (1013 steps).
+Maximum endpoint width is 4.9932481774e-7 vs 7.9517998575e-9,
+remainder 2.4966240887e-7 vs 3.9758999238e-9, mass width
+5.1930256006e-7 vs 8.5068667666e-9. Both contain the known mass.
+This is a 30.83x time regression and roughly 63x width regression.
+Do not retire the specialized class.
+
+The corrected probe first accepts h=4.6874996769e-5, 64x the
+previous strict symbolic step, twice the actual legacy initial step.
+At the shared frame after 32 legacy steps, h=9.4574339530e-5,
+symbolic recurrence+certificate takes 7.642 ms and gives 1.745e-10
+error; the historical patch takes 1.570 ms and gives 3.489e-11.
+Only the latter meets 1e-10 at that h. Physical and local bound
+strategies have essentially identical caps and errors there.
+The patch proof is not an independent certificate for the original
+field, so those errors cannot be compared as interchangeable proofs.
+
+Introduce GradedTaylorSeriesCandidate::{DIRECT,TAYLOR_PATCH}
+as a public C++/Python configuration of the ordinary graded solver.
+DIRECT remains default. The patch option materializes the actual
+(possibly affine-transformed) field on the certified flow box with
+the solver's factory, using it only in the centre recurrence.
+Clobber the resulting candidate error as before; evaluate the true
+residual and Jacobian against the original functional field, with
+the expanded hull proof. No derivative of the proposal patch's
+unknown remainder is used for certification. No extrapolation of
+that patch is required to validate a polynomial outside its domain.
+The configuration is orthogonal to QR/IDENTITY/none but currently
+requires fixed-order autonomous GRONWALL; SERIES plus TAYLOR_PATCH
+is explicitly rejected. Preserve the existing numerical tolerances,
+fallback semantics, and defaults. Clone retains the configuration.
+
+Extend the analytic expanded-domain regression to both candidate
+constructions and public two-step affine continuation, and exercise
+both in Python. Add affine-gronwall-patch to CVDP/ROBE25 and the full
+comparison. Extend the ROBE25 probe with field=hybrid, using the
+actual production materialization and original functional proof,
+reporting materialization separately. It is not necessarily the
+same representation as the legacy patch, which separately composed
+the physical field with a Taylor identity and transformed the outputs.
+No claim of a speedup or improved error before measurement.
+The new patch is materialized per candidate attempt; caching or
+compiling the transformed field is a separate optimization, only
+if supported by the measurements.
+
+Run:
+```sh
+benchmark_robe25 --integrator affine-gronwall-patch --policy interval --instance 3 --horizon 1/8 --trajectory-samples 1 --progress 1
+benchmark_CVDP --integrator affine-gronwall-patch --policy interval --horizon 1/8 --trajectory-samples 1 --progress 1
+```
+No dependency changes; no local build or benchmark execution by assistant.

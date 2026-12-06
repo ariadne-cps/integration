@@ -427,6 +427,12 @@ class TaylorSeriesBounderIntegrator
 //! \details GRONWALL currently requires fixed orders and an autonomous equation.
 enum class GradedTaylorSeriesCorrection { SERIES, GRONWALL };
 
+//! \brief Construction of the polynomial proposed to the Gronwall certificate.
+//! \details TAYLOR_PATCH materializes the field on the certified flow bound
+//! only to generate candidate coefficients. The original field is always
+//! used for the residual and Jacobian proof.
+enum class GradedTaylorSeriesCandidate { DIRECT, TAYLOR_PATCH };
+
 //! \brief An integrator which computes the Taylor series of the flow function with remainder term.
 class GradedTaylorSeriesIntegrator
     : public BoundedIntegratorBase {
@@ -437,6 +443,7 @@ class GradedTaylorSeriesIntegrator
     DegreeType _maximum_spacial_order;
     DegreeType _maximum_temporal_order;
     GradedTaylorSeriesCorrection _correction = GradedTaylorSeriesCorrection::SERIES;
+    GradedTaylorSeriesCandidate _candidate_construction = GradedTaylorSeriesCandidate::DIRECT;
 
   public:
     //! \brief Constructor.
@@ -480,6 +487,12 @@ class GradedTaylorSeriesIntegrator
     GradedTaylorSeriesCorrection correction() const { return _correction; }
     //! \brief Select the numerical certificate; unsupported requests are rejected.
     Void set_correction(GradedTaylorSeriesCorrection value) { _correction = value; }
+
+    //! \brief Select candidate construction, independently of affine geometry.
+    //! \details DIRECT is the default. TAYLOR_PATCH currently requires GRONWALL.
+    GradedTaylorSeriesCandidate candidate_construction() const { return _candidate_construction; }
+    //! \brief Configure the candidate construction; invalid combinations fail at integration.
+    Void set_candidate_construction(GradedTaylorSeriesCandidate value) { _candidate_construction = value; }
 
     virtual GradedTaylorSeriesIntegrator* clone() const;
     /** @brief Perform the integration operation. */

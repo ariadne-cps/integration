@@ -116,9 +116,14 @@ Void export_integrators(pybind11::module& module) {
     pybind11::enum_<GradedTaylorSeriesCorrection>(module, "GradedTaylorSeriesCorrection")
         .value("SERIES", GradedTaylorSeriesCorrection::SERIES)
         .value("GRONWALL", GradedTaylorSeriesCorrection::GRONWALL);
+    pybind11::enum_<GradedTaylorSeriesCandidate>(module, "GradedTaylorSeriesCandidate")
+        .value("DIRECT", GradedTaylorSeriesCandidate::DIRECT)
+        .value("TAYLOR_PATCH", GradedTaylorSeriesCandidate::TAYLOR_PATCH);
     pybind11::class_<GradedTaylorSeriesIntegrator, SingleFlowIntegratorBase> graded_taylor_series_integrator_class(module, "GradedTaylorSeriesIntegrator");
     graded_taylor_series_integrator_class.def("correction", &GradedTaylorSeriesIntegrator::correction);
     graded_taylor_series_integrator_class.def("set_correction", &GradedTaylorSeriesIntegrator::set_correction);
+    graded_taylor_series_integrator_class.def("candidate_construction", &GradedTaylorSeriesIntegrator::candidate_construction);
+    graded_taylor_series_integrator_class.def("set_candidate_construction", &GradedTaylorSeriesIntegrator::set_candidate_construction);
     graded_taylor_series_integrator_class.def("minimum_spacial_order", &GradedTaylorSeriesIntegrator::minimum_spacial_order);
     graded_taylor_series_integrator_class.def("minimum_temporal_order", &GradedTaylorSeriesIntegrator::minimum_temporal_order);
     graded_taylor_series_integrator_class.def("set_minimum_spacial_order", &GradedTaylorSeriesIntegrator::set_minimum_spacial_order);

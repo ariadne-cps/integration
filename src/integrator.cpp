@@ -1284,6 +1284,27 @@ CentrePolynomialRecurrenceResult
         std::move(exact_polynomial_defect_range)};
 }
 
+// Materialization is a proposal optimization, never a proof of derivatives
+// of an unknown patch remainder. A patch is constructed on the known flow
+// bound; its coefficients may propose any polynomial, but the certificate
+// below always receives the original field.
+ValidatedVectorMultivariateFunction graded_gronwall_proposal_field(
+    const GradedTaylorSeriesIntegrator& solver,
+    const ValidatedVectorMultivariateFunction& field,
+    const UpperBoxType& bound) {
+    if (solver.candidate_construction() == GradedTaylorSeriesCandidate::DIRECT) {
+        return field;
+    }
+    const auto domain = cast_exact_box(bound);
+    if (domain.is_empty() || !domain.is_bounded()) {
+        throw FlowTimeStepException("Taylor candidate requires a finite nonempty flow bound");
+    }
+    const auto& factory = solver.function_factory();
+    const ValidatedVectorMultivariateFunctionPatch patch =
+        compose(field, factory.create_identity(domain));
+    return cast_unrestricted(patch);
+}
+
 // Certify the EXACT retained polynomial, not a truncated differential
 // composition and not the derivative of an unknown Taylor remainder.
 // The true solution is covered by the caller's validated flow bound B.
@@ -1388,14 +1409,17 @@ IntegrationDetail::GradedGronwallProbe IntegrationDetail::probe_graded_gronwall(
     }
     const ExactIntervalType time(0u, duration);
     const auto start = Clock::now();
+    const auto proposal_field = graded_gronwall_proposal_field(solver, field, bound);
+    const auto materialized = Clock::now();
     auto recurrence = graded_series_centre_polynomial_step(
-        Vector<ValidatedProcedure>(field), initial, time, solver.sweeper(),
+        Vector<ValidatedProcedure>(proposal_field), initial, time, solver.sweeper(),
         solver.minimum_spacial_order(), solver.minimum_temporal_order(), false);
     const auto generated = Clock::now();
     result.candidate = certify_graded_gronwall_candidate(field, initial, time, bound,
         solver.function_factory(), std::move(recurrence.polynomial), &result.status, allow_jacobian_extension);
     const auto certified = Clock::now();
-    result.recurrence_seconds = std::chrono::duration<double>(generated-start).count();
+    result.materialization_seconds = std::chrono::duration<double>(materialized-start).count();
+    result.recurrence_seconds = std::chrono::duration<double>(generated-materialized).count();
     result.certificate_seconds = std::chrono::duration<double>(certified-generated).count();
     return result;
 }
@@ -1904,8 +1928,9 @@ FlowStepModelType
         if (!(rngt.upper_bound() > rngt.lower_bound())) {
             throw std::invalid_argument("Graded Gronwall correction requires a positive duration");
         }
+        const auto proposal_field = graded_gronwall_proposal_field(*this, f, bndx);
         auto recurrence = graded_series_centre_polynomial_step(
-            Vector<ValidatedProcedure>(f), domx, domt, this->sweeper(), init_so, init_to, false);
+            Vector<ValidatedProcedure>(proposal_field), domx, domt, this->sweeper(), init_so, init_to, false);
         auto candidate = certify_graded_gronwall_candidate(
             f, domx, domt, bndx, this->function_factory(), std::move(recurrence.polynomial),
             nullptr, true);
@@ -1915,6 +1940,9 @@ FlowStepModelType
         return FlowStepModelType(*candidate);
     }
 
+    if (this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) {
+        throw std::invalid_argument("Taylor-patch candidate construction requires Gronwall correction");
+    }
     FlowStepModelType tphi = Ariadne::graded_series_flow_step(f, domx, rngt, doma, bndx,
                                                               max_err, this->sweeper(), init_so, init_to, max_so, max_to);
 
@@ -1936,6 +1964,7 @@ OutputStream& GradedTaylorSeriesIntegrator::_write(OutputStream& os) const {
        << ", maximum_temporal_order = " << this->maximum_temporal_order()
        << ", maximum_spacial_order = " << this->maximum_spacial_order()
        << ", correction = " << (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? "GRONWALL" : "SERIES")
+       << ", candidate_construction = " << (this->candidate_construction() == GradedTaylorSeriesCandidate::TAYLOR_PATCH ? "TAYLOR_PATCH" : "DIRECT")
        << " )";
     return os;
 }
