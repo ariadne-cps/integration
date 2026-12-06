@@ -1227,3 +1227,50 @@ the saved forcing and reference work on this case. All GitHub
 workflows (Ubuntu, macOS, Windows, Coverage, Sanitizers) on b91149a
 were observed completed successfully. Full-horizon ARCH performance
 and the user validation/propagation gate remain outstanding.
+
+
+## 2026-12-06 — Full-horizon ARCH comparison after vector correction
+
+After the authorized propagation through Evolution 71e75d6,
+Reasoning 3e3f854, Ariadne 680f936 and ARCH 7b8fed3,
+the user reported the following full-horizon ROBE25 measurements.
+The comparison assumes the previously agreed unchanged local
+configuration: graded-only residual order 3, defect order 5,
+compression on, tolerance 1e-10, T=40, maximum step 0.5.
+The exact local build revision and remaining settings were not
+independently inspected. Each timing is one reported observation.
+
+| Instance | Certificate | Steps | Reach | Elapsed (s) | Final mass width |
+|---|---|---:|---:|---:|---:|
+| 1 | Scalar/sequential | 1551 | 2454 | 7.477 | 1.42552e-6 |
+| 1 | Scalar plus vector | 955 | 1896 | 5.322 | 6.61096e-7 |
+| 2 | Scalar/sequential | 7954 | 16102 | 50.047 | 2.92161e-6 |
+| 2 | Scalar plus vector | 1573 | 8456 | 19.563 | 2.84912e-7 |
+| 3 | Scalar/sequential | 18982 | 26628 | 86.032 | 1.87252e-6 |
+| 3 | Scalar plus vector | 2226 | 15397 | 35.471 | 2.03637e-7 |
+
+| Instance | Step reduction | Reach reduction | Time reduction | Mass width reduction | Speedup |
+|---|---:|---:|---:|---:|---:|
+| 1 | 38.43% | 22.74% | 28.82% | 53.62% | 1.405x |
+| 2 | 80.22% | 47.48% | 60.91% | 90.25% | 2.558x |
+| 3 | 88.27% | 42.18% | 58.77% | 89.12% | 2.425x |
+| Total | 83.31% | 43.01% | 57.96% | n/a | 2.379x |
+
+Totals: steps 28487 -> 4754, reach 45184 -> 25749, elapsed
+143.556 -> 60.356 s. All three final mass widths meet 1e-5.
+The time reduction exceeds the 30% aggregate research target.
+Reach per accepted step increases from 1.58/2.02/1.40 to
+1.99/5.38/6.92, respectively. Elapsed time per accepted step
+increases from 4.82/6.29/4.53 ms to 5.57/12.44/15.93 ms.
+Thus longer adaptive steps entail more internal reference slabs;
+reach count falls less dramatically than accepted-step count.
+These are aggregate observations, not a local cost ablation.
+For the next diagnostic, examine the reference slab construction,
+defect and evolution composition costs under longer accepted steps
+without re-tuning the maximum step. No full-horizon profile was
+provided. The smaller terminal mass widths do not establish that
+mass enclosure width decreases monotonically over time or that
+correlations are preserved. Compare time-resolved mass widths
+and investigate conservation-aware or correlated error geometry
+separately. No algorithm or default change; do not propagate
+this journal-only commit solely to repeat the measurement.
