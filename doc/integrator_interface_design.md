@@ -369,6 +369,52 @@ Unsupported capabilities or inconsistent domains raise `std::invalid_argument`
 structured output, configured affine continuation, timed equations with fixed
 parameters, and explicit failure handling.
 
+### Continuation coverage and remaining work
+
+At `5ef1396`, the common step supports all eight combinations of directional
+certification, QR and interval or symbolic remainder for autonomous equations
+with native DP Taylor maps. The same result exposes the physical maps and the
+available affine, symbolic and directional continuations. All native solvers
+return structured reach and endpoint maps. In particular,
+`TaylorMultifunctionIntegrator` retains the incoming map and adds coordinates
+for its mean-velocity enclosure.
+
+| Request or representation | Coverage at `5ef1396` | Remaining work |
+| --- | --- | --- |
+| Autonomous equation with native DP Taylor maps | All eight combinations | Keep the configuration and two-step correlation regressions. |
+| Prescribed equation with explicit time or fixed parameters | Interval and symbolic propagation with affine preconditioning available | Extend directional certification to the absolute slab time and fixed parameter domain. |
+| Equation with caller-supplied clock and parameter maps | Interval affine continuation | Share the conditioned argument lift across ordinary and affine steps. Carry the original clock and parameter maps through symbolic composition and directional certification. |
+| Autonomous and timed structured inclusion, including correlated conditioning where available | Structured interval steps, with affine continuation on the supported paths | Certify projected admissible velocities and carry the old symbolic remainder jointly with the fresh input coordinates in reach and endpoint maps. |
+| General certified slab coverage and chart changes | Directional proof accepts consecutive slabs and reuses the previous scalar endpoint on its domain | Integrate on a covering partition for overlapping or unordered slabs. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
+| Rectangular or rank-deficient state map | Affine centring with identity orientation as the QR fallback | Select an orientation from the span of the validated linear part, complete it to a state-space frame and certify its inverse. |
+| Compatible function factories and patch types beyond native DP Taylor maps | Common step carries the structured results supported by the solver | Identify the projection, linearisation, error and composition capabilities used by each continuation. Reuse existing validated operations and add tests for each supported patch family. |
+
+Start with native prescribed equations. Use the state block of the Jacobian to
+suggest the physical row. Bound its action on the field over each certified
+state slab, its absolute time and the fixed parameter domain. Obtain absolute
+time by adding the reported offset to the slab coordinate. Insert that
+coordinate at the reported index when lifting the carried scalar endpoint.
+Test time-dependent drift and parameter-only fields over two steps, with time
+both before and after the fixed parameters.
+
+Then extend the slab proof to general coverage and adapt it to externally
+conditioned equations. Bound clock and parameter values using the caller's
+maps and retain their dependence wherever it enters the continuation.
+Extend the same directional increment proof to inclusions using certified
+support in the chosen physical direction. A coordinate interval extension
+can supply a conservative support bound when the field exposes no tighter
+projection. For symbolic inclusion composition, distinguish old parameters
+from fresh input axes and reduce the generator budget after reconstruction in
+physical coordinates.
+
+Close each row against the requests actually accepted by the common solvers.
+Check both native inclusion integrators, adaptive and prescribed equations
+where supported, continuation across two steps, and the argument domains and
+time metadata of both reach and endpoint. Cover QR and remainder selection
+independently, and verify that an unavailable directional certificate leaves
+the valid numerical result accessible. Evolution migration follows this
+coverage work in Integration.
+
 ### Configured remainder representation
 
 The common `IntegratorBase` configuration uses `IntervalRemainderPolicy()`
