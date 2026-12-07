@@ -379,13 +379,13 @@ return structured reach and endpoint maps. In particular,
 `TaylorMultifunctionIntegrator` retains the incoming map and adds coordinates
 for its mean-velocity enclosure.
 
-| Request or representation | Coverage at `5ef1396` | Remaining work |
+| Request or representation | Current coverage | Remaining work |
 | --- | --- | --- |
 | Autonomous equation with native DP Taylor maps | All eight combinations | Keep the configuration and two-step correlation regressions. |
-| Prescribed equation with explicit time or fixed parameters | Interval and symbolic propagation with affine preconditioning available | Extend directional certification to the absolute slab time and fixed parameter domain. |
+| Native equation with explicit time or fixed parameters | Prescribed and adaptive steps, with directional, QR and both remainder representations | Keep the absolute-time and fixed-parameter regressions across accepted durations. |
 | Equation with caller-supplied clock and parameter maps | Interval affine continuation | Share the conditioned argument lift across ordinary and affine steps. Carry the original clock and parameter maps through symbolic composition and directional certification. |
 | Autonomous and timed structured inclusion, including correlated conditioning where available | Structured interval steps, with affine continuation on the supported paths | Certify projected admissible velocities and carry the old symbolic remainder jointly with the fresh input coordinates in reach and endpoint maps. |
-| General certified slab coverage and chart changes | Directional proof accepts consecutive slabs and reuses the previous scalar endpoint on its domain | Integrate on a covering partition for overlapping or unordered slabs. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
+| General certified slab coverage and chart changes | Directional proof accepts overlapping, unordered and point slabs on a shared chart and reuses the scalar endpoint there | Generalize to distinct certified charts. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
 | Caller-selected directional observable | A state Jacobian proposes a near-null row. A failed proposal leaves the physical certificate available. | Accept an explicit physical row for cases where the heuristic supplies none and run the same validated proof. |
 | Rectangular or rank-deficient state map | Affine centring with identity orientation as the QR fallback | Select an orientation from the span of the validated linear part, complete it to a state-space frame and certify its inverse. |
 | Compatible function factories and patch types beyond native DP Taylor maps | Common step carries the structured results supported by the solver | Identify the projection, linearisation, error and composition capabilities used by each continuation. Reuse existing validated operations and add tests for each supported patch family. |
@@ -401,8 +401,13 @@ parameter-only fields over two steps, with time both before and after the
 fixed parameters. They check that the directional proof and continuation
 use the shorter certified duration when the solver reduces a suggestion.
 
-Next, extend the slab proof to general coverage and adapt it to externally
-conditioned equations. Bound clock and parameter values using the caller's
+The slab proof now integrates a disjoint temporal partition even when the
+physical reach patches overlap or arrive out of order. It retains the
+original order of the scalar reach maps and supports point sections. The
+directional proof still requires a shared parameter domain.
+
+Next, adapt the proof to externally conditioned equations. Bound clock and
+parameter values using the caller's
 maps and retain their dependence wherever it enters the continuation.
 Extend the same directional increment proof to inclusions using certified
 support in the chosen physical direction. A coordinate interval extension
@@ -493,8 +498,11 @@ On the first certified step, a point Jacobian suggests a physical row
 `l`. Over the already certified physical tube, apply `l` to the field
 before taking interval ranges. Integrating `l*f` on each slab provides
 signed partial increments for the tube and a separate full increment for
-the endpoint. The evaluation uses the reported slab time plus its offset
-and the fixed parameter domain for timed fields. Each scalar map shares the
+the endpoint. A partition formed from all slab endpoints counts each time
+interval once. Overlapping certificates on the shared chart tighten the
+derivative bound by intersection, and the partial increments are returned
+in physical slab order. The evaluation uses the reported slab time plus
+its offset and the fixed parameter domain for timed fields. Each scalar map shares the
 original arguments of its physical counterpart, including the reported
 position of time. When the integral estimate has a larger uniform remainder,
 the direct scalar projection provides the certified map instead.

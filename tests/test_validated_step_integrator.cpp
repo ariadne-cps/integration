@@ -97,6 +97,36 @@ class ControlledStepIntegrator : public TaylorPicardIntegrator {
     }
 };
 
+// Return alternative time slabs of one certified flow through the normal step entry point.
+class OverlappingFlowIntegrator : public TaylorPicardIntegrator {
+  public:
+    OverlappingFlowIntegrator() : TaylorPicardIntegrator(StepMaximumError(1e-6)) {}
+    OverlappingFlowIntegrator* clone() const override { return new OverlappingFlowIntegrator(*this); }
+
+  protected:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
+        const auto full = TaylorPicardIntegrator::_unconditioned_step(request);
+        const auto time_index = full.reach_time_index().value();
+        const auto& reach = full.reach_models().front();
+        const auto duration = full.time_step();
+        const auto origin = full.initial_time() - full.reach_time_offset();
+        const auto quarter = hlf(hlf(duration));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        auto tube = full.reach();
+        for (const auto& interval: {IntervalDomainType(origin + quarter, origin + duration),
+                                    IntervalDomainType(origin, origin + duration - quarter)}) {
+            auto domain = reach.domain();
+            domain[time_index] = interval;
+            auto slab = restriction(reach, domain);
+            tube = hull(tube, UpperBoxType(slab.range()));
+            reaches.append(std::move(slab));
+        }
+        return ValidatedIntegrationStep(duration, tube, full.evolve(), {}, std::move(reaches),
+                                        full.evolve_model(), full.initial_time(), time_index,
+                                        full.has_explicit_time(), full.constant_parameter_domain(), full.reach_time_offset());
+    }
+};
+
 class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
@@ -483,6 +513,87 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(increment->endpoint.lower_raw() == FloatDP(0.28125_x, dp));
             ARIADNE_TESTING_PROVE(increment->endpoint.upper_raw() == FloatDP(0.328125_x, dp));
         }
+    }
+
+    Void test_directional_overlapping_increments() {
+        using X = FloatDPBounds;
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const StepSizeType duration(1u), start(2u);
+        const auto chart = product(initial, IntervalDomainType(0u, 1u));
+        const auto coordinates = P::identity(chart, TrivialSweeper<FloatDP>(dp));
+        const auto elapsed = coordinates.get(1u);
+        const P full({coordinates.get(0u) + (X(start, dp) + X(0.5_x, dp) * elapsed) * elapsed});
+        const auto endpoint = partial_evaluate(full, 1u, X(duration, dp));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        UpperBoxType tube(full.range());
+        for (const auto& interval: {IntervalDomainType(0.25_x, 1u), IntervalDomainType(0u, 0.75_x),
+                                    IntervalDomainType(0.25_x, 1u), IntervalDomainType(0.5_x, 0.5_x)}) {
+            auto domain = chart;
+            domain[1u] = interval;
+            auto slab = restriction(full, domain);
+            tube = hull(tube, UpperBoxType(slab.range()));
+            reaches.append(ValidatedVectorMultivariateFunctionPatch(std::move(slab)));
+        }
+        const ValidatedIntegrationStep step(
+            duration, tube, UpperBoxType(endpoint.range()), {},
+            std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint),
+            start, 1u, true, ExactBoxType(0u), start);
+        const EffectiveVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::coordinate(2u, 1u)};
+        const auto increments = IntegrationDetail::integrate_directional_observable(field, step, Matrix<X>(1u, 1u, X(1u, dp)));
+        ARIADNE_TESTING_PROVE(increments.has_value());
+        if (!increments) {
+            return;
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(increments->tube.size(), 4u);
+        ARIADNE_TESTING_PROVE(increments->endpoint.lower_raw() == FloatDP(2.1875_x, dp));
+        ARIADNE_TESTING_PROVE(increments->endpoint.upper_raw() == FloatDP(2.8125_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[0u].lower_raw() == FloatDP(0.5_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[0u].upper_raw() == FloatDP(2.8125_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[1u].lower_raw() == FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[1u].upper_raw() == FloatDP(2.0625_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[2u].lower_raw() == increments->tube[0u].lower_raw());
+        ARIADNE_TESTING_PROVE(increments->tube[2u].upper_raw() == increments->tube[0u].upper_raw());
+        ARIADNE_TESTING_PROVE(increments->tube[3u].lower_raw() == FloatDP(1.0625_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[3u].upper_raw() == FloatDP(1.375_x, dp));
+    }
+
+    Void test_directional_overlapping_slabs_in_common_step() {
+        using X = FloatDPBounds;
+        const EffectiveVectorMultivariateFunction field = {
+            EffectiveScalarMultivariateFunction::constant(1u, 1)};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1, 1}
+        };
+        const StepSizeType h(0.125_x), start(2u);
+        OverlappingFlowIntegrator solver;
+        solver.set_directional_continuation(true);
+        const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
+        const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+        const auto* directional = second.directional_continuation();
+        ARIADNE_TESTING_PROVE(first.directional_continuation() != nullptr);
+        ARIADNE_TESTING_PROVE(directional != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        if (directional == nullptr) {
+            return;
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(directional->reach_models.size(), 2u);
+        ARIADNE_TESTING_PROVE(directional->reach_models[0u].domain() == second.reach_models()[0u].domain());
+        ARIADNE_TESTING_PROVE(directional->reach_models[1u].domain() == second.reach_models()[1u].domain());
+        const auto first_slab = directional->reach_models[0u].domain();
+        const auto second_slab = directional->reach_models[1u].domain();
+        ARIADNE_TESTING_PROVE(first_slab[1u].lower_bound() > second_slab[1u].lower_bound());
+        ARIADNE_TESTING_PROVE(first_slab[1u].lower_bound() < second_slab[1u].upper_bound());
+        const Vector<X> middle({X(0u, dp), X(hlf(h), dp)});
+        for (const auto& observable: directional->reach_models) {
+            ARIADNE_TESTING_PROVE(refines(X(0.1875_x, dp), observable(middle)));
+        }
+        ARIADNE_TESTING_PROVE(refines(X(0.25_x, dp), directional->evolve_model(Vector<X>({X(0u, dp)}))));
     }
 
     Void test_directional_multiple_reach_slabs() {
@@ -2107,6 +2218,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_timed_equation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_timed_equation_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_time_offset);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_increments);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);

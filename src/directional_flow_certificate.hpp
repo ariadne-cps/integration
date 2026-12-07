@@ -182,6 +182,89 @@ struct DirectionalFlowIncrements {
     FloatDP maximum_derivative;
 };
 
+struct DirectionalDerivativeSlab {
+    StepSizeType left;
+    StepSizeType right;
+    FloatDPBounds derivative;
+};
+
+// Integrate on disjoint time segments while recording a bound over each
+// original slab, including point sections. The active slabs certify the same
+// trajectories on the same parameter domain, so their derivative bounds can
+// be intersected wherever their time domains overlap.
+inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
+    const std::vector<DirectionalDerivativeSlab>& slabs, const StepSizeType& start,
+    const StepSizeType& finish) {
+    using X = FloatDPBounds;
+    const FloatDP zero(0u, dp);
+    DirectionalFlowIncrements result{std::vector<X>(slabs.size(), X(zero)), X(zero), zero};
+    std::vector<StepSizeType> boundaries{start, finish};
+    std::vector<SizeType> by_start;
+    by_start.reserve(slabs.size());
+    for (SizeType i = 0u; i != slabs.size(); ++i) {
+        const auto& slab = slabs[i];
+        if (slab.left < start || slab.right > finish || slab.right < slab.left) {
+            return std::nullopt;
+        }
+        boundaries.push_back(slab.left);
+        boundaries.push_back(slab.right);
+        by_start.push_back(i);
+    }
+    std::sort(boundaries.begin(), boundaries.end());
+    boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
+    std::sort(by_start.begin(), by_start.end(), [&](SizeType a, SizeType b) { return slabs[a].left < slabs[b].left; });
+
+    std::vector<SizeType> active;
+    SizeType next_slab = 0u;
+    for (SizeType i = 0u; i != boundaries.size(); ++i) {
+        const auto& time = boundaries[i];
+        std::erase_if(active, [&](SizeType slab) { return slabs[slab].right <= time; });
+        while (next_slab != by_start.size()) {
+            const SizeType slab = by_start[next_slab];
+            if (slabs[slab].left != time) {
+                break;
+            }
+            ++next_slab;
+            result.tube[slab] = result.endpoint;
+            if (slabs[slab].right > time) {
+                active.push_back(slab);
+            }
+        }
+        if (i + 1u == boundaries.size()) {
+            break;
+        }
+        if (active.empty()) {
+            return std::nullopt;
+        }
+        FloatDP lower = slabs[active.front()].derivative.lower_raw();
+        FloatDP upper = slabs[active.front()].derivative.upper_raw();
+        for (const SizeType slab: active) {
+            lower = max(lower, slabs[slab].derivative.lower_raw());
+            upper = min(upper, slabs[slab].derivative.upper_raw());
+        }
+        if (upper < lower) {
+            return std::nullopt;
+        }
+        const X derivative(lower, upper);
+        const X length(boundaries[i + 1u] - time, dp);
+        if (!finite_interval(length) || !(length.lower_raw() > zero)) {
+            return std::nullopt;
+        }
+        result.maximum_derivative = max(result.maximum_derivative, abs(derivative).upper_raw());
+        const X partial = result.endpoint + X(zero, length.upper_raw()) * derivative;
+        result.endpoint += length * derivative;
+        if (!finite_interval(partial) || !finite_interval(result.endpoint)) {
+            return std::nullopt;
+        }
+        for (const SizeType slab: active) {
+            const X& previous = result.tube[slab];
+            result.tube[slab] = X(min(previous.lower_raw(), partial.lower_raw()),
+                                  max(previous.upper_raw(), partial.upper_raw()));
+        }
+    }
+    return result;
+}
+
 //! \brief Original argument domain after removing the reach time coordinate.
 inline BoxDomainType directional_parameter_domain(const BoxDomainType& reach_domain, SizeType time_index) {
     return product(reach_domain[range(0u, time_index)], reach_domain[range(time_index + 1u, reach_domain.size())]);
@@ -197,11 +280,11 @@ inline BoxDomainType directional_field_domain(const ValidatedIntegrationStep& st
     return product(product(physical, outward_time_domain(start, end)), step.constant_parameter_domain());
 }
 
-//! \details Integrate l*f separately on each physical slab. Apply the row
-//! before taking a range to retain cancellations between field components.
-//! The proof also accepts already-composed maps on an original parameter domain.
-//! Consecutive slabs must cover the whole step. The reported time index
-//! identifies the slab coordinate and its offset gives the absolute time.
+//! \details Evaluate l*f on each physical slab before integrating over
+//! a disjoint temporal partition. Apply the row before taking a range to
+//! retain cancellations between field components. The slabs share the
+//! original parameter domain. Their reported time index and offset give
+//! the absolute time interval for each field evaluation.
 inline std::optional<DirectionalFlowIncrements> integrate_directional_observable(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& step,
@@ -239,10 +322,10 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
         return std::nullopt;
     }
     const auto initial_domain = endpoint->domain();
-    DirectionalFlowIncrements result{{}, X(zero), zero};
-    result.tube.reserve(step.reach_models().size());
+    std::vector<DirectionalDerivativeSlab> slabs;
+    slabs.reserve(step.reach_models().size());
     const Sweeper<FloatDP> field_sweeper = GradedSweeper<FloatDP>(dp, field_degree);
-    StepSizeType previous_end = step.initial_time() - step.reach_time_offset();
+    const auto offset = step.reach_time_offset();
     for (const auto& model: step.reach_models()) {
         const auto* native = dynamic_cast<const P*>(model.raw_pointer());
         if (native == nullptr || native->argument_size() != endpoint->argument_size() + 1u ||
@@ -255,39 +338,21 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
         }
         const StepSizeType left(domain[time_index].lower_bound());
         const StepSizeType right(domain[time_index].upper_bound());
-        if (left != previous_end || !(right > left)) {
-            return std::nullopt;
+        X derivative(zero);
+        if (right > left) {
+            const auto physical_box = cast_exact_box(UpperBoxType(native->range()));
+            const auto arguments = directional_field_domain(step, physical_box, left + offset, right + offset);
+            const auto coordinates = P::identity(arguments, field_sweeper);
+            const auto evaluated = compose(field, coordinates);
+            const auto projected = coefficient_matrix_product(direction, evaluated);
+            derivative = cast_singleton(projected.range()[0u]);
+            if (!finite_interval(derivative)) {
+                return std::nullopt;
+            }
         }
-        const X length(right - left, dp);
-        if (!finite_interval(length) || !(length.lower_raw() > zero)) {
-            return std::nullopt;
-        }
-        const auto physical_box = cast_exact_box(UpperBoxType(native->range()));
-        const auto arguments = directional_field_domain(step, physical_box,
-                                                        left + step.reach_time_offset(), right + step.reach_time_offset());
-        const auto coordinates = P::identity(arguments, field_sweeper);
-        const auto evaluated = compose(field, coordinates);
-        const auto projected = coefficient_matrix_product(direction, evaluated);
-        const X derivative = cast_singleton(projected.range()[0u]);
-        if (!finite_interval(derivative)) {
-            return std::nullopt;
-        }
-        const FloatDP derivative_radius = abs(derivative).upper_raw();
-        if (derivative_radius > result.maximum_derivative) {
-            result.maximum_derivative = derivative_radius;
-        }
-        const X partial = result.endpoint + X(zero, length.upper_raw()) * derivative;
-        result.endpoint += length * derivative;
-        if (!finite_interval(partial) || !finite_interval(result.endpoint)) {
-            return std::nullopt;
-        }
-        result.tube.push_back(partial);
-        previous_end = right;
+        slabs.push_back({left, right, derivative});
     }
-    if (previous_end != step.final_time() - step.reach_time_offset()) {
-        return std::nullopt;
-    }
-    return result;
+    return integrate_directional_slabs(slabs, step.initial_time() - offset, step.final_time() - offset);
 }
 
 //! \brief Independently bound directional error on an already certified local flow.
