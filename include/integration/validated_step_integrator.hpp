@@ -35,9 +35,13 @@
 #include <type_traits>
 #include <variant>
 
+#include "function/taylor_remainder_policy.hpp"
 #include "integration/integration_step_adapters.hpp"
 
 namespace Ariadne {
+
+//! \brief Native DP Taylor state with a correlated remainder.
+using SymbolicTaylorState = ValidatedVectorTaylorFunction<FloatDP, SymbolicRemainderPolicy>;
 
 /** @brief Validated step request, independent of the algorithm.
  *
@@ -70,7 +74,7 @@ class ValidatedIntegrationRequest {
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const DirectionalContinuation> _directional_continuation;
-    std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
+    std::shared_ptr<const SymbolicTaylorState> _symbolic_initial_mapping;
     struct ExternalConditioning {
         ValidatedScalarMultivariateFunctionPatch clock;
         ValidatedVectorMultivariateFunctionPatch parameters;
@@ -101,6 +105,14 @@ class ValidatedIntegrationRequest {
                                 const Suggestion<StepSizeType>& maximum_step,
                                 const StepSizeType& initial_time = StepSizeType(0u));
 
+    //! \brief Adaptive autonomous step from a caller-supplied symbolic map.
+    //! \details Preserve its parameter domain and remaining correlated error.
+    //! Requires the integrator's symbolic remainder policy.
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const SymbolicTaylorState& initial,
+                                const Suggestion<StepSizeType>& maximum_step,
+                                const StepSizeType& initial_time = StepSizeType(0u));
+
     /** @brief Adaptive autonomous continuation retaining the previous map. */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ValidatedIntegrationStep& previous,
@@ -111,6 +123,13 @@ class ValidatedIntegrationRequest {
      */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ExactBoxType& initial,
+                                const StepSizeType& time_step,
+                                const UpperBoxType& bounding_box,
+                                const StepSizeType& initial_time = StepSizeType(0u));
+
+    //! \brief Prescribed autonomous step from a caller-supplied symbolic map.
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const SymbolicTaylorState& initial,
                                 const StepSizeType& time_step,
                                 const UpperBoxType& bounding_box,
                                 const StepSizeType& initial_time = StepSizeType(0u));
@@ -130,6 +149,16 @@ class ValidatedIntegrationRequest {
      */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ExactBoxType& initial,
+                                const StepSizeType& initial_time,
+                                const StepSizeType& time_step,
+                                const ExactBoxType& constant_parameters,
+                                const UpperBoxType& bounding_box);
+
+    //! \brief Prescribed timed step from a caller-supplied symbolic map.
+    //! \details Fixed parameter coordinates immediately follow the original
+    //! state coordinates, as in ordinary timed continuation.
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const SymbolicTaylorState& initial,
                                 const StepSizeType& initial_time,
                                 const StepSizeType& time_step,
                                 const ExactBoxType& constant_parameters,

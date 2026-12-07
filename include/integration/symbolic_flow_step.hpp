@@ -30,15 +30,9 @@
 
 #include <vector>
 
-#include "function/taylor_remainder_policy.hpp"
 #include "integration/validated_step_integrator.hpp"
 
 namespace Ariadne {
-
-//! \brief The native DP symbolic Taylor state used for ordinary flow continuation.
-//! \details The local integrators retain their original numerical algorithm and
-//! DP Taylor patch factory. The state representation is independent of that algorithm.
-using SymbolicTaylorState = ValidatedVectorTaylorFunction<FloatDP, SymbolicRemainderPolicy>;
 
 //! \brief A complete symbolic reach tube and an independently composed endpoint.
 //! \details The endpoint keeps the original parameter domain and the correlated

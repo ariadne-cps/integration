@@ -400,11 +400,16 @@ operation in `Enclosure::recondition`, with Kuhn reduction followed by the
 exposure of remaining uniform errors. The solver's clone retains the
 selection, which enclosure clients can read through `IntegratorInterface`.
 
-The reconditioning operation removes selected Taylor expansion terms and
-conservatively accounts for their contribution in the uniform error. It
-can expose that error as new parameters, subject to an optional limit
-supplied by the caller. Any contribution left outside the budget remains
-in a validated remainder. The budget applies to the complete enclosure.
+Function provides the same term removal and remainder exposure operations
+for interval and affine Taylor remainders. Each exposed direction adds
+one argument. The new-argument limit applies to the complete enclosure
+and unexposed contributions remain in the validated remainder.
+
+A caller can supply a reparameterized symbolic map in a
+`ValidatedIntegrationRequest` with the symbolic remainder policy.
+The solver continues on the supplied parameter domain with the
+remaining correlations. Adaptive autonomous and prescribed equation
+steps support this entry point.
 
 Integration's `step` certifies the numerical step. Evolution owns the
 trigger and the operation on the complete enclosure. Its common-step

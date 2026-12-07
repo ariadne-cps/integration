@@ -275,8 +275,8 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     }
 
     const auto previous = [&]() {
-        if (request._symbolic_continuation) {
-            auto carried = request._symbolic_continuation->evolve_model();
+        if (request._symbolic_initial_mapping) {
+            auto carried = *request._symbolic_initial_mapping;
             if (carried.remainder_policy().max_generators != policy.max_generators) {
                 carried.reduce_remainder(policy.max_generators);
             }
@@ -299,7 +299,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     numerical._initial_mapping.reset();
     numerical._affine_continuation.reset();
     numerical._directional_continuation.reset();
-    numerical._symbolic_continuation.reset();
+    numerical._symbolic_initial_mapping.reset();
     numerical.validate();
 
     const auto local = this->_unconditioned_step(numerical);

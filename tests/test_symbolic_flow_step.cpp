@@ -248,6 +248,46 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(fixed_end[1u].lower_raw() <= FloatDP(-0.0625_x, dp));
         ARIADNE_TESTING_PROVE(fixed_end[1u].upper_raw() >= FloatDP(0u, dp));
     }
+    void test_reparameterized_symbolic_request() {
+        const BoxDomainType domain{
+            {-1, 1}
+        };
+        const P identity = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        const auto coordinate = identity.get(0u);
+        const SymbolicRemainderPolicy policy(8u);
+        const auto state = SymbolicTaylorState::from_taylor_function(join(coordinate, -coordinate), policy);
+        const auto reconditioned = expose_remainder(discard_terms(state, {MultiIndex{1u}}), 0u);
+
+        const auto zero = EffectiveScalarMultivariateFunction::constant(2u, 0);
+        const EffectiveVectorMultivariateFunction field{zero, zero};
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
+        const StepSizeType h(0.125_x), start(2u);
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        const IntegratorInterface& common = solver;
+        const ValidatedIntegrationRequest request(field, reconditioned, suggest(h), start);
+        ARIADNE_TESTING_EXPECT_EXCEPTION(common.step(request));
+
+        solver.set_remainder_policy(policy);
+        const auto first = common.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
+        ARIADNE_TESTING_PROVE(first.evolve_model().domain() == domain);
+        const auto next = common.step(ValidatedIntegrationRequest(field, first, h, bound));
+        ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), first.final_time());
+        ARIADNE_TESTING_PROVE(next.evolve_model().domain() == domain);
+        const auto* symbolic = next.symbolic_continuation();
+        ARIADNE_TESTING_PROVE(symbolic != nullptr);
+        if (symbolic != nullptr) {
+            const auto& remainder = symbolic->evolve_model().symbolic_remainder();
+            const Vector<FloatDP> sum(2u, FloatDP(1u, dp));
+            const Vector<FloatDP> x_row({FloatDP(1u, dp), FloatDP(0u, dp)});
+            ARIADNE_TESTING_PROVE(remainder.support(sum).raw() < FloatDP(0.0009765625_x, dp));
+            ARIADNE_TESTING_PROVE(remainder.support(x_row).raw() >= FloatDP(1u, dp));
+        }
+    }
+
     //! \brief Transport the same uncertain x through two shears via the common result.
     void test_configured_symbolic_remainder() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
@@ -412,6 +452,14 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ValidatedIntegrationRequest(field, states, start, h, parameters, bound));
         const auto second_configured = configured.step(
             ValidatedIntegrationRequest(field, first_configured, h, bound));
+        const auto embedded = embed(first.evolve_model(), BoxDomainType{
+                                                              {-1, 1}
+        });
+        const auto restarted = configured.step(
+            ValidatedIntegrationRequest(field, embedded, first.final_time(), h, parameters, bound));
+        ARIADNE_TESTING_PROVE(restarted.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(restarted.evolve_model().domain() == embedded.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(restarted.final_time(), second_configured.final_time());
         ARIADNE_TESTING_PROVE(second_configured.has_explicit_time());
         ARIADNE_TESTING_PROVE(second_configured.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(second_configured.final_time(), StepSizeType(0.75_x));
@@ -494,6 +542,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);

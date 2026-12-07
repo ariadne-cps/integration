@@ -124,6 +124,14 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertEqual(symbolic.evolve_model().remainder_policy().max_generators, 8)
         self.assert_encloses(second.evolve(), 0.0625, 0.1875)
 
+        reduced = discard_terms(symbolic.evolve_model(), [MultiIndex([1])])
+        adjusted = expose_remainder(reduced, 1)
+        restarted = solver.step(ValidatedIntegrationRequest(
+            field, adjusted, h, bound, initial_time=second.final_time()))
+        self.assertEqual(restarted.initial_time(), second.final_time())
+        self.assertEqual(restarted.symbolic_continuation().evolve_model().domain(), adjusted.domain())
+        self.assert_encloses(restarted.evolve(), 0.09375, 0.21875)
+
     def test_configured_affine_continuation(self):
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])

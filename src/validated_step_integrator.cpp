@@ -19,6 +19,7 @@
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/flow_composition_profile.hpp"
+#include "integration/symbolic_flow_step.hpp"
 
 namespace Ariadne {
 
@@ -66,6 +67,35 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     }
     _initial = ExactBoxType(initial.domain()[range(0u, n)]);
     this->validate();
+}
+
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial,
+    const Suggestion<StepSizeType>& maximum_step, const StepSizeType& initial_time)
+    : ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), maximum_step, initial_time) {
+    _symbolic_initial_mapping = std::make_shared<const SymbolicTaylorState>(initial);
+}
+
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial,
+    const StepSizeType& time_step, const UpperBoxType& bounding_box, const StepSizeType& initial_time)
+    : ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), time_step, bounding_box, initial_time) {
+    _symbolic_initial_mapping = std::make_shared<const SymbolicTaylorState>(initial);
+}
+
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial,
+    const StepSizeType& initial_time, const StepSizeType& time_step,
+    const ExactBoxType& constant_parameters, const UpperBoxType& bounding_box)
+    : ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), initial_time, time_step,
+                                  constant_parameters, bounding_box) {
+    const SizeType n = initial.result_size();
+    const SizeType p = constant_parameters.dimension();
+    if (p != 0u && (initial.argument_size() < n + p ||
+                    !(initial.domain()[range(n, n + p)] == constant_parameters))) {
+        throw std::invalid_argument("Symbolic continuation must reuse the original trajectory-constant parameter domain");
+    }
+    _symbolic_initial_mapping = std::make_shared<const SymbolicTaylorState>(initial);
 }
 
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
@@ -128,14 +158,17 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                              _initial(continuation_domain(previous)),
                                                                                              _time_step(time_step), _initial_time(previous.final_time()),
                                                                                              _bounding_box(bounding_box),
-                                                                                             _initial_mapping(previous.has_evolve_model()
+                                                                                             _initial_mapping(previous.has_evolve_model() && previous.evolve_model().argument_size() >= _initial.dimension()
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuation(previous._directional_continuation),
-                                                                                             _symbolic_continuation(previous._symbolic_continuation),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
+    if (previous._symbolic_continuation) {
+        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
+            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
+    }
     this->validate();
 }
 
@@ -256,6 +289,9 @@ ExactBoxType ValidatedIntegrationRequest::continuation_domain(const ValidatedInt
     if (previous.has_evolve_model()) {
         const SizeType n = previous.evolve().dimension();
         if (previous.evolve_model().argument_size() < n) {
+            if (previous.symbolic_continuation() != nullptr) {
+                return cast_exact_box(previous.evolve());
+            }
             throw std::invalid_argument("Previous endpoint mapping has too few state coordinates");
         }
         return ExactBoxType(previous.evolve_model().domain()[range(0u, n)]);
@@ -1599,6 +1635,9 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
             throw std::invalid_argument("Symbolic continuation currently requires affine and directional continuation to be disabled");
         }
         return this->_symbolic_step(request, *symbolic);
+    }
+    if (request._symbolic_initial_mapping && !request.has_initial_mapping()) {
+        throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
     }
     if (!_affine_configuration) {
         if (request.has_external_conditioning() || request.has_affine_local_bound()) {
