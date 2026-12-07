@@ -32,6 +32,7 @@
 #include <memory>
 
 #include "integration/integrator_base.hpp"
+#include "affine_step_profile.hpp"
 
 namespace Ariadne {
 namespace {
@@ -404,8 +405,12 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     numerical.validate();
 
     const auto local = this->_unconditioned_step(numerical);
-    auto result = retain_symbolic_continuation(
-        std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous)));
+    auto result = [&] {
+        IntegrationDetail::AffineProfileTimer composition_timer(IntegrationDetail::AffineProfileStage::Composition);
+        auto symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous));
+        composition_timer.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);
+        return retain_symbolic_continuation(std::move(symbolic_flow));
+    }();
     if (this->directional_continuation_enabled()) {
         this->_attach_directional_continuation(request, result, &previous);
     }

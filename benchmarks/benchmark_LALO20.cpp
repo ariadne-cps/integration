@@ -156,10 +156,10 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.integrator = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "policy", "interval or all (continuation matrix)",
+                                                            make_valued_argument_parser("", "policy", "interval (default), symbolic (ordinary selectors), or all (continuation matrix)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
-                                                                                            if (selected != "interval" && selected != "all") {
+                                                                                            if (selected != "interval" && selected != "symbolic" && selected != "all") {
                                                                                                 throw std::invalid_argument("Unknown LALO20 remainder policy");
                                                                                             }
                                                                                             return [&options, selected] { options.policy = selected; };
@@ -254,14 +254,16 @@ int main(int argc, const char* argv[]) {
             return 0;
         }
         const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
-        if (options.policy != (matrix ? "all" : "interval")) {
-            throw std::invalid_argument("Continuation matrix requires --policy all; other comparisons require --policy interval");
-        }
         const bool ordinary = options.integrator == "ordinary-comparison" ||
                               options.integrator == "taylor-picard" ||
                               options.integrator == "graded-taylor-picard" ||
                               options.integrator == "graded-taylor-series" ||
                               options.integrator == "exponential-series";
+        if ((matrix && options.policy != "all") ||
+            (ordinary && options.policy != "interval" && options.policy != "symbolic") ||
+            (!matrix && !ordinary && options.policy != "interval")) {
+            throw std::invalid_argument("Continuation matrix requires --policy all; ordinary selectors accept interval or symbolic; other comparisons require interval");
+        }
         if (!ordinary && options.carried_sweeper != "graded6") {
             throw std::invalid_argument("Alternative carried sweepers require an ordinary integrator selector");
         }

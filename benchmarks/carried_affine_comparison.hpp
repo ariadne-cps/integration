@@ -216,6 +216,18 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                       << " total-terms=" << terms << " max-total-degree=" << maximum_total_degree
                       << " remainder=" << endpoint.error().raw()
                       << " sweeper=" << endpoint.properties() << std::endl;
+            if (const auto* symbolic_step = new_step->symbolic_continuation()) {
+                const auto& carried = symbolic_step->evolve_model();
+                const auto& polynomial = carried.polynomial_part();
+                SizeType polynomial_terms = 0u;
+                for (SizeType i = 0u; i != polynomial.result_size(); ++i) {
+                    polynomial_terms += static_cast<SizeType>(polynomial.model(i).number_of_terms());
+                }
+                std::cerr << label << " symbolic endpoint step=" << result.steps + 1u
+                          << " polynomial-terms=" << polynomial_terms
+                          << " generators=" << carried.symbolic_remainder().number_of_generators()
+                          << " sweeper=" << polynomial.properties() << std::endl;
+            }
         }
         result.last = std::move(new_step);
         if (options.step_strategy == "history") {
@@ -311,11 +323,17 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             }
             std::unique_ptr<IntegratorBase> local(solver.clone());
             local->clear_affine_preconditioning();
-            local->set_remainder_policy(IntervalRemainderPolicy{});
+            const bool symbolic_enabled = options.policy == "symbolic";
+            if (symbolic_enabled) {
+                local->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
+            } else {
+                local->set_remainder_policy(IntervalRemainderPolicy{});
+            }
             local->set_dynamic_directional_continuation(false);
             local->clear_directional_directions();
-            configurations.push_back(Configuration{std::move(local), std::string(selector) + "/none/interval/ordinary",
-                                                   false, false, false});
+            const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
+            configurations.push_back(Configuration{std::move(local), std::string(selector) + "/none/" + remainder_name + "/ordinary",
+                                                   false, symbolic_enabled, false});
         };
         const TaylorPicardIntegrator picard(error);
         const GradedTaylorPicardIntegrator graded_picard(error, order = 8);

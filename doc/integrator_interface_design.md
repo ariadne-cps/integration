@@ -857,6 +857,90 @@ and acceptable rigorous enclosure quality. This experiment
 does not reproduce Evolution's reconditioning or its separate
 reach/endpoint application path.
 
+#### Threshold sweeping: measured ordinary LALO baseline
+
+User-reported Release runs on 4dcc38d, W001, 1e-7 local
+tolerance, maximum proposal .2, history strategy (growth interval
+4), no affine frame, interval remainder, no directional
+certificates and no reconditioning. One sample per configuration.
+All rows completed their requested horizon and verified x4 < 4.5
+throughout that horizon.
+
+| T | Solver | Carried sweeper | Steps | Combined s | Local-attempt s | Composition s | Final terms | Max degree | Endpoint remainder | Final x4 width | Reach x4 upper |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| .125 | TaylorPicard | threshold-picard | 6 | .189878 | .182803 | .003708 | 89 | 2 | 2.270945153e-6 | .022773974127 | 2.4107672581 |
+| .125 | TaylorPicard | graded-threshold-picard | 6 | .175709 | .168724 | .003668 | 89 | 2 | 2.270945153e-6 | .022773974127 | 2.4107672581 |
+| .125 | GradedTaylorSeries | threshold-picard | 6 | .149689 | .140322 | .006190 | 88 | 2 | 1.773022962e-6 | .022773197948 | 2.4107671611 |
+| .125 | GradedTaylorSeries | graded-threshold-picard | 6 | .149839 | .140220 | .006335 | 88 | 2 | 1.773022962e-6 | .022773197948 | 2.4107671611 |
+| 1 | TaylorPicard | graded-threshold-picard | 35 | .619169 | .554466 | .036594 | 203 | 2 | 7.169650801e-5 | .038945021454 | 2.4107672581 |
+| 1 | GradedTaylorSeries | graded-threshold-picard | 31 | .656646 | .574181 | .057661 | 208 | 2 | 5.759794701e-5 | .038916560759 | 2.4107671611 |
+| 4 | TaylorPicard | graded-threshold-picard | 122 | 1.80840 | 1.545281 | .146296 | 233 | 2 | .008351493768 | .075529424197 | 3.9606185801 |
+| 4 | GradedTaylorSeries | graded-threshold-picard | 102 | 2.15866 | 1.831838 | .228316 | 240 | 2 | .006741182298 | .072343821336 | 3.9590273236 |
+
+At the same fourth accepted TaylorPicard step (T=.098116169545),
+the original degree-only run takes 19.013572 s and stores 11116
+terms; degree-plus-threshold takes .165238 s and stores 80
+terms, with remainder 1.521485753e-6 instead of 7.790609165e-7.
+This is about 115x faster with a 1.95x increase in the
+materialized endpoint remainder. The threshold-only and
+degree-plus-threshold results coincide numerically at T=.125.
+The latter is retained as a controlled reference, not a new
+global production default. Through T=4 the effective degree
+stays at 2; composition is no longer dominant. The integrated
+remainder grows by about 116-117x from T=1 to T=4. Its scalar
+reported magnitude is not necessarily the exact Evolution
+reconditioning criterion; the latter uses component errors.
+Neither solver has yet been evaluated at T=20 with this policy.
+Small differences in one-sample runtime do not establish a
+general ranking.
+
+#### Ordinary symbolic remainder comparison
+
+The next experiment isolates remainder representation, retaining
+the identical local solver, original domain, carried sweeper,
+step proposal policy, horizon and safety check. LALO ordinary
+selectors now accept --policy interval or --policy symbolic.
+The latter uses --generator-budget (default 32), without QR
+or directional certificates. The historical continuation matrix
+still requires --policy all and other affine selectors remain
+interval-only. The ordinary symbolic path already exists:
+it computes a local step without carried history, composes
+each reach and the endpoint separately, and retains the native
+symbolic result for the next request. Function 5ba50b3 uses
+unchecked scaled composition on the inner polynomial after
+validating the full perturbation segment, and transfers scalar
+composition/sweeping errors into the symbolic remainder.
+No numerical algorithm or reduction policy is changed here.
+The budget bounds explicit generators, not the total enclosure
+error; residual axes can still carry uncertainty.
+
+With profiling, composition now includes symbolic reach and
+endpoint propagation; flow-assembly includes materializing
+the symbolic step. Local flow-assembly measurements may be
+nested in local-attempt and other numerical stages, so stage
+totals are not all additive. At progress 2, the materialized
+endpoint diagnostic is accompanied by native polynomial term
+count, actual native sweeper and generator count. The reported
+endpoint remainder is still the materialized scalar error and
+must not be mistaken for an individual symbolic generator or
+a complete description of its correlations.
+
+Run this four-case comparison in Release before changing QR,
+reconditioning or generator budget:
+
+    for integrator in taylor-picard graded-taylor-series; do
+      for policy in interval symbolic; do
+        benchmarks/benchmark_LALO20 --integrator "$integrator" --policy "$policy" --carried-sweeper graded-threshold-picard --generator-budget 32 --instance 1 --horizon 4 --time-budget 30 --trajectory-samples 1 --profile 1 --progress 2
+      done
+    done
+
+Check the native sweeper, bounded generator count, completed
+horizon, elapsed time, materialized remainder, x4 endpoint
+width and reach upper bound. Do not equate smaller remainder
+with better physical enclosure without checking the width.
+No symbolic measurements have been recorded for this new
+configuration yet.
+
 #### Interpretation of corrected screening
 
 ROBE: Graded symbolic without QR reduces the remainder by about
