@@ -32,7 +32,7 @@
 #include "integration/integrator.hpp"
 #include "integration/integrator_interface.hpp"
 #include "integration/runge_kutta_integrator.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "pybind11.hpp"
 
 #include "function-utilities.hpp"

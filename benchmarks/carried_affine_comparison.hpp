@@ -20,7 +20,7 @@
 #include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 
 #include "ariadne-benchmarking.hpp"
 

@@ -1,5 +1,5 @@
 /***************************************************************************
- *            integration/validated_step_integrator.hpp
+ *            integration/validated_integration_request.hpp
  *
  *  Copyright  2026  Luca Geretti
  ****************************************************************************/
@@ -21,12 +21,12 @@
  *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/** @file integration/validated_step_integrator.hpp
+/** @file integration/validated_integration_request.hpp
  *  @brief Common numerical step interface for different validated field types.
  */
 
-#ifndef ARIADNE_VALIDATED_STEP_INTEGRATOR_HPP
-#define ARIADNE_VALIDATED_STEP_INTEGRATOR_HPP
+#ifndef ARIADNE_VALIDATED_INTEGRATION_REQUEST_HPP
+#define ARIADNE_VALIDATED_INTEGRATION_REQUEST_HPP
 
 #include <functional>
 #include <memory>
@@ -431,4 +431,4 @@ PreconditionedFlowStep preconditioned_flow_step(
 
 } // namespace Ariadne
 
-#endif /* ARIADNE_VALIDATED_STEP_INTEGRATOR_HPP */
+#endif /* ARIADNE_VALIDATED_INTEGRATION_REQUEST_HPP */

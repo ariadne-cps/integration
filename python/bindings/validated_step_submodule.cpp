@@ -29,7 +29,7 @@
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/posterior_taylor_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "pybind11.hpp"
 
 using namespace Ariadne;

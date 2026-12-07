@@ -49,7 +49,7 @@
 #include "function/taylor_model.hpp"
 #include "graded_flow_candidate.hpp"
 #include "integration/bounder.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
 #include "logging/logging.hpp"
 #include "numeric/numeric.hpp"

@@ -11,7 +11,7 @@
 #include "directional_flow_certificate.hpp"
 #include "integration/exponential_bounder.hpp"
 #include "integration/symbolic_flow_step.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 
 namespace Ariadne {
 namespace {

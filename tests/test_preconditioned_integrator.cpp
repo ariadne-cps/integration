@@ -33,7 +33,7 @@
 #include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
 

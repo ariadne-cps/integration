@@ -29,7 +29,7 @@
 
 #include "function/symbolic_function.hpp"
 #include "integration/integration_step_adapters.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"

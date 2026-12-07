@@ -29,7 +29,7 @@
 #define ARIADNE_POSTERIOR_TAYLOR_INTEGRATOR_HPP
 
 #include "integration/integrator.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 
 namespace Ariadne {
 

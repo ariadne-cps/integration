@@ -30,7 +30,7 @@
 
 #include <vector>
 
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 
 namespace Ariadne {
 

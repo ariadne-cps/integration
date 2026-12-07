@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "integration/preconditioning.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "numeric/rational.hpp"
 
 namespace Ariadne {

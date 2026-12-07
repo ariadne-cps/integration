@@ -8,8 +8,6 @@
  *  @brief Validated numerical integration requests and solver bridges.
  */
 
-#include "integration/validated_step_integrator.hpp"
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,6 +18,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/flow_composition_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
+#include "integration/validated_integration_request.hpp"
 
 namespace Ariadne {
 

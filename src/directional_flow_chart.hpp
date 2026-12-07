@@ -34,7 +34,7 @@
 #include <vector>
 
 #include "directional_flow_certificate.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 
 namespace Ariadne::IntegrationDetail {
 

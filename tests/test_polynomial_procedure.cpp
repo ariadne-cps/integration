@@ -29,7 +29,7 @@
 #include "function/function.hpp"
 #include "function/taylor_model.hpp"
 #include "integration/integrator.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
 
