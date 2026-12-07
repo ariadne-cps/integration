@@ -40,9 +40,6 @@
 
 namespace Ariadne {
 
-//! \brief Native DP Taylor state with a correlated remainder.
-using SymbolicTaylorState = ValidatedVectorTaylorFunction<FloatDP, SymbolicRemainderPolicy>;
-
 /** @brief Validated step request, independent of the algorithm.
  *
  *  This is a numerical request, not a system model. Single-valued function

@@ -83,6 +83,8 @@ class ValidatedIntegrationStep {
     std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
     friend class IntegratorBase;
     friend class ValidatedIntegrationRequest;
+    friend ValidatedIntegrationStep retain_symbolic_continuation(
+        std::shared_ptr<const SymbolicTaylorFlowStep>);
 
   public:
     ValidatedIntegrationStep(const StepSizeType& time_step,

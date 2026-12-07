@@ -132,6 +132,28 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertEqual(restarted.symbolic_continuation().evolve_model().domain(), adjusted.domain())
         self.assert_encloses(restarted.evolve(), 0.09375, 0.21875)
 
+        for qr in (False, True):
+            if qr:
+                solver.set_affine_preconditioning(AffinePreconditioningStrategy.QR, 1e-5)
+            for symbolic_enabled in (False, True):
+                solver.set_remainder_policy(
+                    SymbolicRemainderPolicy(8) if symbolic_enabled else IntervalRemainderPolicy())
+                for directional in (False, True):
+                    with self.subTest(qr=qr, symbolic=symbolic_enabled, directional=directional):
+                        solver.set_directional_continuation(directional)
+                        result = solver.step(ValidatedIntegrationRequest(field, restarted, h, bound))
+                        self.assertEqual(result.has_affine_continuation(), qr)
+                        self.assertEqual(result.symbolic_continuation() is not None, symbolic_enabled)
+                        self.assertEqual(result.directional_continuation() is not None, directional)
+                        self.assert_encloses(result.evolve(), 0.125, 0.25)
+
+        solver.set_remainder_policy(IntervalRemainderPolicy())
+        interval = solver.step(ValidatedIntegrationRequest(field, result, h, bound))
+        self.assertTrue(interval.has_affine_continuation())
+        self.assertIsNone(interval.symbolic_continuation())
+        self.assertIsNotNone(interval.directional_continuation())
+        self.assert_encloses(interval.evolve(), 0.15625, 0.28125)
+
     def test_configured_affine_continuation(self):
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])

@@ -544,7 +544,8 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
     const auto& mapping = previous.normalised_mapping();
     if (n == 0u || field.result_size() != n ||
         field.argument_size() != n + (timed ? 1u + np : 0u) ||
-        mapping.result_size() != n || mapping.argument_size() < n + np ||
+        mapping.result_size() != n ||
+        ((previous.symbolic_mapping() == nullptr || np != 0u) && mapping.argument_size() < n + np) ||
         previous.local_domain().dimension() != n ||
         previous.linear_map().row_size() != n || previous.linear_map().column_size() != n ||
         !(tolerance > 0.0_x)) {
@@ -1081,6 +1082,9 @@ PreconditionedFlowStep finish_preconditioned_flow(
     using IntegrationDetail::AffineProfileStage;
     using IntegrationDetail::AffineProfileTimer;
     AffineProfileTimer affine_phase(AffineProfileStage::Reconstruction);
+    if (previous.symbolic_mapping() != nullptr && conditioning != nullptr) {
+        throw std::invalid_argument("Affine symbolic continuation requires native equation conditioning");
+    }
     const auto& factory = integrator.function_factory();
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Preconditioned equation step requires structured local certificates");
@@ -1140,6 +1144,22 @@ PreconditionedFlowStep finish_preconditioned_flow(
         IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::PhysicalEndpointRejected);
         throw FlowTimeStepException("Preconditioned local endpoint exceeds physical error tolerance");
     }
+    const auto factor_transition = [&]() {
+        auto carried_endpoint = endpoint;
+        specialize_carried_constants(carried_endpoint, stationary, previous, factory);
+        return factor_conditioned_endpoint(carried_endpoint, factory, strategy);
+    };
+    if (previous.symbolic_mapping() != nullptr) {
+        affine_phase.switch_to(AffineProfileStage::Composition);
+        auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
+            compose_affine_symbolic_flow_step(local, previous, endpoint_evaluation));
+        auto physical = retain_symbolic_continuation(symbolic);
+        affine_phase.switch_to(AffineProfileStage::Transition);
+        const auto transition = factor_transition();
+        PreconditionedState next(transition.centre(), transition.linear_map(), symbolic->evolve_model());
+        return PreconditionedFlowStep{std::move(physical), std::move(next)};
+    }
+
     const auto parameters = local.constant_parameter_domain();
     const ValidatedIntegrationStep physical_local(
         local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
@@ -1159,9 +1179,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
     // Factor the fresh local transition before carrying the old map.
     // The local endpoint's argument domain is [old local state, parameters].
     affine_phase.switch_to(AffineProfileStage::Transition);
-    auto carried_endpoint = endpoint;
-    specialize_carried_constants(carried_endpoint, stationary, previous, factory);
-    const auto transition = factor_conditioned_endpoint(carried_endpoint, factory, strategy);
+    const auto transition = factor_transition();
     const auto arguments = conditioning
                              ? conditioned_flow_arguments(previous.normalised_mapping(), *conditioning,
                                                           std::nullopt, previous.centre().size())
@@ -1630,13 +1648,11 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 } // namespace
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
-    if (const auto* symbolic = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy)) {
-        if (_affine_configuration) {
-            throw std::invalid_argument("Symbolic continuation currently requires affine preconditioning to be disabled");
-        }
-        return this->_symbolic_step(request, *symbolic);
+    const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+    if (symbolic_policy != nullptr && !_affine_configuration) {
+        return this->_symbolic_step(request, *symbolic_policy);
     }
-    if (request._symbolic_initial_mapping && !request.has_initial_mapping()) {
+    if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
         throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
     }
     if (!_affine_configuration) {
@@ -1656,9 +1672,17 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
     const auto& patch_factory = this->function_factory();
     const auto parameters = request.constant_parameter_domain();
-    const auto mapping = request.has_initial_mapping() ? request.initial_mapping()
-                                                       : patch_factory.create_projection(product(request.initial(), parameters),
-                                                                                         range(0u, request.initial().dimension()));
+    const auto symbolic_initial = symbolic_policy != nullptr
+                                    ? std::optional(this->_symbolic_initial_state(request, *symbolic_policy))
+                                    : std::nullopt;
+    const auto mapping = [&]() -> ValidatedVectorMultivariateFunctionPatch {
+        if (symbolic_initial) {
+            return ValidatedVectorMultivariateFunctionPatch(symbolic_initial->materialize());
+        }
+        return request.has_initial_mapping() ? request.initial_mapping()
+                                             : patch_factory.create_projection(product(request.initial(), parameters),
+                                                                               range(0u, request.initial().dimension()));
+    }();
     if (request.has_bounding_box()) {
         if (!definitely(subset(cast_exact_box(UpperBoxType(mapping.range())),
                                cast_exact_box(request.bounding_box())))) {
@@ -1666,13 +1690,31 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
         }
     }
     // Carry the frame in the numerical result, not in mutable solver state.
-    const auto state = request._affine_continuation &&
-                               request._affine_continuation->strategy == configuration.strategy
-                         ? request._affine_continuation->state
-                         : precondition_state(mapping, patch_factory, configuration.strategy);
+    const auto* frame = request._affine_continuation &&
+                                request._affine_continuation->strategy == configuration.strategy
+                          ? &request._affine_continuation->state
+                          : nullptr;
+    const auto state = [&]() {
+        const auto* carried = frame != nullptr ? frame->symbolic_mapping() : nullptr;
+        if (symbolic_initial) {
+            if (carried != nullptr &&
+                carried->physical_policy.max_generators == symbolic_policy->max_generators) {
+                return *frame;
+            }
+            if (frame != nullptr) {
+                return PreconditionedState(frame->centre(), frame->linear_map(), *symbolic_initial);
+            }
+            const auto chosen = precondition_state(symbolic_initial->polynomial_part(), patch_factory, configuration.strategy);
+            return PreconditionedState(chosen.centre(), chosen.linear_map(), *symbolic_initial);
+        }
+        return frame != nullptr && carried == nullptr
+                 ? *frame
+                 : precondition_state(mapping, patch_factory, configuration.strategy);
+    }();
 
     std::unique_ptr<IntegratorBase> local(this->clone());
     local->clear_affine_preconditioning();
+    local->set_remainder_policy(IntervalRemainderPolicy{});
     local->set_directional_continuation(false);
     const auto strategy = configuration.strategy;
     const auto duration = request.time_step();
@@ -1750,7 +1792,8 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     result.physical._affine_continuation = std::make_shared<const AffineContinuation>(
         AffineContinuation{strategy, std::move(result.next)});
     if (_directional_continuation_enabled) {
-        this->_attach_directional_continuation(request, result.physical);
+        this->_attach_directional_continuation(request, result.physical,
+                                               symbolic_initial ? &*symbolic_initial : nullptr);
     }
     return std::move(result.physical);
 }

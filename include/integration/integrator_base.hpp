@@ -58,7 +58,8 @@ class IntegratorBase : public IntegratorInterface {
 
     //! \brief Select how the remainder is carried by common equation steps.
     //! \details Interval is the default. Symbolic continuation currently
-    //! requires native DP Taylor maps and affine preconditioning disabled.
+    //! requires native DP Taylor maps. It can be combined with affine
+    //! preconditioning for native equation conditioning.
     using RemainderPolicy = std::variant<IntervalRemainderPolicy, SymbolicRemainderPolicy>;
     Void set_remainder_policy(RemainderPolicy policy) { _remainder_policy = policy; }
     RemainderPolicy remainder_policy() const { return _remainder_policy; }
@@ -147,12 +148,15 @@ class IntegratorBase : public IntegratorInterface {
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
 
   private:
+    SymbolicTaylorState _symbolic_initial_state(
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
+
     ValidatedIntegrationStep _symbolic_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
 
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
-        const ValidatedVectorTaylorFunction<FloatDP, SymbolicRemainderPolicy>* symbolic_initial = nullptr) const;
+        const SymbolicTaylorState* symbolic_initial = nullptr) const;
 
     bool _directional_continuation_enabled = false;
     struct AffineConfiguration {

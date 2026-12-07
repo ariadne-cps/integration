@@ -34,6 +34,12 @@
 
 namespace Ariadne {
 
+//! \brief Native symbolic state in local coordinates and its physical generator policy.
+struct SymbolicPreconditionedMapping {
+    SymbolicTaylorState local;
+    SymbolicRemainderPolicy physical_policy;
+};
+
 //! \brief A complete symbolic reach tube and an independently composed endpoint.
 //! \details The endpoint keeps the original parameter domain and the correlated
 //! error, and can be passed directly to the next step. The tube has one extra
@@ -53,6 +59,8 @@ class SymbolicTaylorFlowStep {
 
     friend SymbolicTaylorFlowStep compose_symbolic_flow_step(
         const ValidatedIntegrationStep&, const SymbolicTaylorState&);
+    friend SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(
+        const ValidatedIntegrationStep&, const PreconditionedState&, AffineEndpointEvaluation);
 
   public:
     //! \brief All validated reach patches on the original arguments and their time slabs.
@@ -92,6 +100,9 @@ class SymbolicTaylorFlowStep {
     ValidatedIntegrationStep materialize() const;
 };
 
+//! \brief Materialize the physical patches while retaining the native symbolic continuation.
+ValidatedIntegrationStep retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep> symbolic);
+
 //! \brief Construct a sufficient physical domain for symbolic composition.
 //! \details Includes p(D) and p(D)+R, not merely the range after
 //! materialization. The convex hull certifies the segments required by
@@ -124,6 +135,11 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state);
 //! integration method; it does not implement Section IV's decomposition.
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                   const SymbolicTaylorState& previous);
+
+//! \brief Compose the local Taylor maps and transform their remainders to physical space.
+SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrationStep& local,
+                                                         const PreconditionedState& previous,
+                                                         AffineEndpointEvaluation endpoint_evaluation);
 
 //! \brief Compute and propagate an autonomous step of a prescribed duration.
 //! \details The supplied state bound must satisfy the local solver's

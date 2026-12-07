@@ -37,6 +37,14 @@
 
 namespace Ariadne {
 
+namespace TaylorRemainderDetail {
+template<class F>
+class SymbolicTaylorFunction;
+}
+
+using SymbolicTaylorState = TaylorRemainderDetail::SymbolicTaylorFunction<FloatDP>;
+struct SymbolicPreconditionedMapping;
+
 //! \brief Orientation selection for affine state preconditioning.
 //! \details IDENTITY retains centring without rotating the coordinates.
 //! No preconditioning is a separate choice: bypass this operation.
@@ -71,6 +79,7 @@ class PreconditionedState {
   private:
     Vector<FloatDP> _centre;
     Matrix<FloatDP> _linear_map;
+    std::shared_ptr<const SymbolicPreconditionedMapping> _symbolic_mapping;
     ExactBoxType _local_domain;
     ValidatedVectorMultivariateFunctionPatch _normalised_mapping;
     // The original physical parameterisation is retained separately from the
@@ -91,6 +100,13 @@ class PreconditionedState {
         ExactBoxType local_domain,
         ValidatedVectorMultivariateFunctionPatch normalised_mapping,
         ValidatedVectorMultivariateFunctionPatch physical_mapping);
+
+    //! \brief Transform a native symbolic state into this affine frame.
+    PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP> linear_map,
+                        const SymbolicTaylorState& physical_mapping);
+
+    //! \brief Native local map when the frame carries a symbolic remainder.
+    const SymbolicPreconditionedMapping* symbolic_mapping() const { return _symbolic_mapping.get(); }
 
     Bool has_physical_mapping() const;
     const ValidatedVectorMultivariateFunctionPatch& physical_mapping() const;

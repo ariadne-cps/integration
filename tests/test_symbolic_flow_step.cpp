@@ -321,6 +321,79 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    void test_qr_symbolic_continuation() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction conservative = {-x, x};
+        const EffectiveVectorMultivariateFunction drifting = {-x, x + 1};
+        const BoxDomainType domain{
+            {1.0_x, 1.125_x},
+            {0.0_x, 0.125_x}
+        };
+        const StepSizeType h(0.125_x), start(2u);
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        Matrix<FloatDP> generators(2u, 1u, radius);
+        generators[1u][0u] = -radius;
+        const SymbolicRemainderPolicy policy(16u);
+        const auto identity = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        const auto polynomial = join(identity.get(0u),
+                                     identity.get(1u) + X(0.5_x, dp) * (identity.get(0u) - X(1u, dp)));
+        const SymbolicTaylorState state(
+            polynomial, SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), generators, Vector<FloatDP>(2u, zero)),
+            policy);
+        const Vector<X> point({X(1u, dp), X(0u, dp)});
+        const Matrix<X> sum(1u, 2u, X(1u, dp));
+        const FloatDP maximum_width(Dyadic(1, 17u), dp);
+
+        for (const bool directional_enabled: {false, true}) {
+            TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+            solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+            solver.set_remainder_policy(policy);
+            solver.set_directional_continuation(directional_enabled);
+
+            const auto first = solver.step(ValidatedIntegrationRequest(conservative, state, h, bound, start));
+            const auto* frame = first.affine_continuation();
+            ARIADNE_TESTING_PROVE(frame != nullptr);
+            ARIADNE_TESTING_PROVE((first.directional_continuation() != nullptr) == directional_enabled);
+            if (frame == nullptr) {
+                continue;
+            }
+            ARIADNE_TESTING_PROVE(frame->strategy == AffinePreconditioningStrategy::QR);
+            ARIADNE_TESTING_PROVE(frame->state.linear_map()[1u][0u] != zero);
+            ARIADNE_TESTING_PROVE(frame->state.parameter_domain() == domain);
+
+            const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
+            const auto* symbolic = second.symbolic_continuation();
+            const auto* directional = second.directional_continuation();
+            ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+            ARIADNE_TESTING_PROVE(symbolic != nullptr);
+            ARIADNE_TESTING_PROVE((directional != nullptr) == directional_enabled);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+            ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
+            if (symbolic != nullptr) {
+                const auto& endpoint = symbolic->evolve_model();
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint.remainder_policy().max_generators, policy.max_generators);
+                const auto projected = endpoint.linear_image(sum)(point)[0u];
+                ARIADNE_TESTING_PROVE(refines(X(1.125_x, dp), projected));
+                ARIADNE_TESTING_PROVE((projected.upper_raw() - projected.lower_raw()) < maximum_width);
+                const Vector<FloatDP> x_row({FloatDP(1u, dp), zero});
+                ARIADNE_TESTING_PROVE(endpoint.symbolic_remainder().support(x_row).raw() > FloatDP(0.015625_x, dp));
+            }
+            if (directional != nullptr) {
+                const auto observable = directional->evolve_model(point);
+                ARIADNE_TESTING_PROVE(refines(X(1.125_x, dp), observable));
+                ARIADNE_TESTING_PROVE((observable.upper_raw() - observable.lower_raw()) < maximum_width);
+                ARIADNE_TESTING_PROVE(directional->evolve_model.domain() == domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(directional->reach_models.size(), second.reach_models().size());
+                ARIADNE_TESTING_PROVE(directional->reach_models.front().domain() == second.reach_models().front().domain());
+            }
+        }
+    }
+
     void test_reparameterized_symbolic_request() {
         const BoxDomainType domain{
             {-1, 1}
@@ -359,6 +432,12 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(remainder.support(sum).raw() < FloatDP(0.0009765625_x, dp));
             ARIADNE_TESTING_PROVE(remainder.support(x_row).raw() >= FloatDP(1u, dp));
         }
+
+        solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+        const auto rotated = common.step(ValidatedIntegrationRequest(field, next, h, bound));
+        ARIADNE_TESTING_PROVE(rotated.has_affine_continuation());
+        ARIADNE_TESTING_PROVE(rotated.symbolic_continuation() != nullptr);
+        ARIADNE_TESTING_PROVE(rotated.evolve_model().domain() == domain);
     }
 
     //! \brief Transport the same uncertain x through two shears via the common result.
@@ -533,6 +612,16 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(restarted.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_PROVE(restarted.evolve_model().domain() == embedded.domain());
         ARIADNE_TESTING_EXPECT_EQUAL(restarted.final_time(), second_configured.final_time());
+
+        configured.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+        const auto rotated = configured.step(
+            ValidatedIntegrationRequest(field, first.evolve_model(), first.final_time(), h, parameters, bound));
+        ARIADNE_TESTING_PROVE(rotated.has_affine_continuation());
+        ARIADNE_TESTING_PROVE(rotated.symbolic_continuation() != nullptr);
+        ARIADNE_TESTING_PROVE(rotated.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_PROVE(rotated.evolve_model().domain() == domain);
+        ARIADNE_TESTING_PROVE(refines(X(0.21875_x, dp), rotated.evolve_model()(low)[0u]));
+
         ARIADNE_TESTING_PROVE(second_configured.has_explicit_time());
         ARIADNE_TESTING_PROVE(second_configured.constant_parameter_domain() == parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(second_configured.final_time(), StepSizeType(0.75_x));
@@ -616,6 +705,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_symbolic_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_qr_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);

@@ -377,8 +377,16 @@ by default. Select `SymbolicRemainderPolicy(max_generators)` via
 steps. Use the same `ValidatedIntegrationRequest` and
 `ValidatedIntegrationStep` types. The symbolic path requires structured native
 DP Taylor patches and supports autonomous and prescribed explicit-time
-equations, including fixed parameters. It can also produce a directional
-certificate on autonomous steps. Affine preconditioning must be disabled.
+equations, including fixed parameters. It can produce a directional
+certificate on autonomous steps whether affine preconditioning is enabled
+or disabled.
+
+With affine preconditioning, the full symbolic state is mapped through a
+validated inverse into the local frame. Both the polynomial and remainder
+are mapped back to physical coordinates before the generator budget is
+applied. The native symbolic endpoint and the next affine frame are
+retained for continuation. This combination uses the native equation
+conditioning contract.
 
 `symbolic_continuation()` exposes the symbolic reach patches and independent
 endpoint. The existing physical accessors give interval materializations for
