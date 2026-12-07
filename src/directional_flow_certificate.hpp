@@ -190,10 +190,13 @@ inline BoxDomainType directional_parameter_domain(const BoxDomainType& reach_dom
 //! \brief Arguments of the physical equation over a certified reach slab.
 inline BoxDomainType directional_field_domain(const ValidatedIntegrationStep& step,
                                               const ExactBoxType& physical,
-                                              const IntervalDomainType& absolute_time) {
-    return step.has_explicit_time()
-             ? product(product(physical, absolute_time), step.constant_parameter_domain())
-             : physical;
+                                              const StepSizeType& start, const StepSizeType& end) {
+    if (!step.has_explicit_time()) {
+        return physical;
+    }
+    const IntervalDomainType absolute_time(FloatDP(start, FloatDP::ROUND_DOWNWARD, dp),
+                                           FloatDP(end, FloatDP::ROUND_UPWARD, dp));
+    return product(product(physical, absolute_time), step.constant_parameter_domain());
 }
 
 //! \details Integrate l*f separately on each physical slab. Apply the row
@@ -262,8 +265,9 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
             return std::nullopt;
         }
         const auto physical_box = cast_exact_box(UpperBoxType(native->range()));
-        const IntervalDomainType absolute_time(left + step.reach_time_offset(), right + step.reach_time_offset());
-        const auto coordinates = P::identity(directional_field_domain(step, physical_box, absolute_time), field_sweeper);
+        const auto arguments = directional_field_domain(step, physical_box,
+                                                        left + step.reach_time_offset(), right + step.reach_time_offset());
+        const auto coordinates = P::identity(arguments, field_sweeper);
         const auto evaluated = compose(field, coordinates);
         const auto projected = coefficient_matrix_product(direction, evaluated);
         const X derivative = cast_singleton(projected.range()[0u]);

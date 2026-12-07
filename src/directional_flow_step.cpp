@@ -78,7 +78,7 @@ Void IntegratorBase::_attach_directional_continuation(
                 return std::optional(previous->direction);
             }
             const auto arguments = IntegrationDetail::directional_field_domain(
-                result, cast_exact_box(result.reach()), IntervalDomainType(result.initial_time(), result.final_time()));
+                result, cast_exact_box(result.reach()), result.initial_time(), result.final_time());
             return IntegrationDetail::choose_near_null_direction(exponential_linear_part(*field, arguments));
         }();
         if (!direction) {
