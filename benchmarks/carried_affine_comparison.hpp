@@ -187,7 +187,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 throw std::runtime_error("Configured affine frame changed the carried domain");
             }
         }
-        if (new_step->directional_continuation() != nullptr) {
+        if (!new_step->directional_continuations().empty()) {
             if (!directional) {
                 throw std::runtime_error("Unexpected directional continuation");
             }
@@ -311,7 +311,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                             solver->clear_affine_preconditioning();
                         }
                         if (symbolic) { solver->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget)); }
-                        solver->set_directional_continuation(directional);
+                        solver->set_dynamic_directional_continuation(directional);
                         const std::string name = (exponential_family ? "exponential-graded" : "graded-" + method_name) +
                             (reference_matrix ? "/reference" : "/native") +
                             (affine ? "/qr" : "/none") +
@@ -418,7 +418,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         std::string generators = "-", direction_text = "-", direction_width = "-", direct_width = "-";
         std::string projected_mass_width = "-", certified_mass_width = "-", certified_mass_verified = "-";
         const auto* symbolic_result = result.last ? result.last->symbolic_continuation() : nullptr;
-        const auto* directional_result = result.last ? result.last->directional_continuation() : nullptr;
+        const List<DirectionalContinuation> empty_certificates;
+        const auto& directional_results = result.last ? result.last->directional_continuations() : empty_certificates;
         if (symbolic_result != nullptr) {
             generators = std::to_string(symbolic_result->evolve_model().symbolic_remainder().number_of_generators());
         }
@@ -428,27 +429,34 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             }
             return cast_singleton((row * native(result.endpoint)).range()[0u]);
         };
-        if (directional_result != nullptr) {
+        for (const auto& certificate: directional_results) {
             std::ostringstream stream;
-            stream << directional_result->direction;
-            direction_text = stream.str();
-            const auto enclosure = cast_singleton(directional_result->evolve_model.range());
-            direction_width = interval_width(enclosure);
-            direct_width = interval_width(project(directional_result->direction));
+            stream << certificate.direction;
+            const auto enclosure = cast_singleton(certificate.evolve_model.range());
+            const auto append = [](std::string& column, const std::string& value) {
+                if (column == "-") {
+                    column = value;
+                } else {
+                    column += "; " + value;
+                }
+            };
+            append(direction_text, stream.str());
+            append(direction_width, interval_width(enclosure));
+            append(direct_width, interval_width(project(certificate.direction)));
         }
         if (check_mass) {
             Matrix<X> mass_row(1u, 3u, X(1u, dp));
             const X projected = project(mass_row);
             projected_mass_width = interval_width(projected);
             X certified = projected;
-            if (directional_result != nullptr) {
-                const auto& row = directional_result->direction;
+            for (const auto& certificate: directional_results) {
+                const auto& row = certificate.direction;
                 const X scale = row[0u][0u];
                 if (scale.lower_raw() == scale.upper_raw() &&
                     scale.lower_raw() != FloatDP(0u, dp) &&
                     row[0u][1u].lower_raw() == scale.lower_raw() && row[0u][1u].upper_raw() == scale.upper_raw() &&
                     row[0u][2u].lower_raw() == scale.lower_raw() && row[0u][2u].upper_raw() == scale.upper_raw()) {
-                    const X candidate = cast_singleton(directional_result->evolve_model.range()) / scale;
+                    const X candidate = cast_singleton(certificate.evolve_model.range()) / scale;
                     if (sub(up, candidate.upper_raw(), candidate.lower_raw()) <
                         sub(up, certified.upper_raw(), certified.lower_raw())) {
                         certified = candidate;

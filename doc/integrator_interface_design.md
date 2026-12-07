@@ -494,7 +494,7 @@ directional data.
 
 ### Configured directional continuation
 
-Enable `set_directional_continuation(true)` on a native solver and submit
+Enable `set_dynamic_directional_continuation(true)` on a native solver and submit
 an autonomous or timed equation via `step(ValidatedIntegrationRequest(...))`.
 Both accept an exact duration or a maximum duration. Timed steps also support fixed
 parameters and parameter-only fields lifted to the timed signature.
@@ -519,8 +519,8 @@ original arguments of its physical counterpart, including the reported
 position of time. When the integral estimate has a larger uniform remainder,
 the direct scalar projection provides the certified map instead.
 
-`directional_continuation()` gives the physical row, the corresponding
-scalar reach maps in slab order, and the independent scalar endpoint.
+`directional_continuations()` gives the collection of certified physical rows.
+Each certificate contains scalar reach maps in slab order and its independent scalar endpoint.
 The scalar reach maps use the step's existing time index and offset.
 Continue with the previous step to reuse both the physical endpoint and
 the separately certified scalar endpoint. A request supplied with a
@@ -731,6 +731,31 @@ The other six certify the full horizon. For complete ROBE pairs
 measured DIR overhead is 0.19--2.78%; one sample is insufficient
 to separate very small overhead from timing variability.
 
+#### Existing ARCH reference for LALO20
+
+The user reported the existing ARCH benchmark with TaylorPicardIntegrator
+on the entire horizon T=20, including orbit computation and property
+checking:
+
+| W | Total elapsed seconds | Final x4 width |
+| --- | ---: | ---: |
+| 0.01 | 6.154 | 0.0037915051 |
+| 0.05 | 43.016 | 0.021137666 |
+| 0.1 | 246.845 | 0.087407899 |
+
+These are user-reported end-to-end ARCH measurements, not controlled
+measurements of the isolated Integration solver. The exact ARCH revision,
+build flags, numerical settings and reconditioning schedule have not yet
+been checked. In contrast the native Graded QR interval screening takes
+9.817 s for W001 at T=1/8, only 0.625% of the ARCH horizon. Do not treat
+that configuration as the established LALO performance baseline.
+TaylorPicardIntegrator is the relevant existing solver reference;
+preserve the distinction between local integration, carried composition
+and Evolution's enclosure/reconditioning policy. Before attributing the
+gap to any one component, inspect the ARCH configuration and compare
+matching numerical and enclosure settings. Do not rerun the full
+factorial screening or extrapolate the short trajectory to T=20.
+
 #### Interpretation of corrected screening
 
 ROBE: Graded symbolic without QR reduces the remainder by about
@@ -842,15 +867,15 @@ remain independently configurable.
 
 Explicit multiple-row selection is implemented through
 `IntegratorBase::set_directional_directions(A)` and
-`clear_directional_directions()`. The existing
-`set_directional_continuation(bool)` toggles the dynamic heuristic only;
+`clear_directional_directions()`.
+`set_dynamic_directional_continuation(bool)` toggles the dynamic heuristic only;
 `directional_continuation_enabled()` reports either active mode.
 `dynamic_directional_continuation_enabled()` reports just the heuristic.
 Exact nonzero finite rows are validated on configuration, and their
 physical dimension is checked at common step dispatch. Results expose
 `directional_continuations()` (successful certificates in selection
-order), retaining `directional_continuation()` as the first-certificate
-compatibility accessor. The dynamic candidate is first, if certified;
+order), including the empty and single-row cases. There is no singular
+accessor. The dynamic candidate is first, if certified;
 explicit rows follow in caller order, skipping identical already
 certified rows. No rescaling of requested observables is performed.
 Each certificate records whether it was dynamically selected; the next

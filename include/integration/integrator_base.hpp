@@ -71,7 +71,7 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Enable the automatic dynamic selection of a physical observable.
     //! \details Disabled by default. Independent of explicitly requested rows.
     //! A failed directional proof leaves the validated step intact.
-    Void set_directional_continuation(bool enabled) { _directional_continuation_enabled = enabled; }
+    Void set_dynamic_directional_continuation(bool enabled) { _directional_continuation_enabled = enabled; }
     bool dynamic_directional_continuation_enabled() const { return _directional_continuation_enabled; }
     //! \brief Supply exact nonzero physical rows for independent certification.
     //! \details Reject nonfinite, nonsingleton or zero rows; check their

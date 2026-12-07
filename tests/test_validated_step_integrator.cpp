@@ -210,10 +210,12 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const ValidatedIntegrationRequest request(conservative, initial, h, bound, start);
 
         const auto ordinary = solver.step(request);
-        ARIADNE_TESTING_PROVE(ordinary.directional_continuation() == nullptr);
-        native.set_directional_continuation(true);
+        ARIADNE_TESTING_PROVE(ordinary.directional_continuations().empty());
+        native.set_dynamic_directional_continuation(true);
         const auto first = solver.step(request);
-        const auto* first_directional = first.directional_continuation();
+        const auto& first_directional_rows = first.directional_continuations();
+        ARIADNE_TESTING_PROVE(first_directional_rows.size() <= 1u);
+        const auto* first_directional = first_directional_rows.empty() ? nullptr : &first_directional_rows.front();
         ARIADNE_TESTING_PROVE(first_directional != nullptr);
         if (first_directional == nullptr) {
             return;
@@ -239,7 +241,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         std::unique_ptr<IntegratorBase> continued(native.clone());
         ARIADNE_TESTING_PROVE(continued->directional_continuation_enabled());
         const auto second = continued->step(ValidatedIntegrationRequest(drifting, first, h, bound));
-        const auto* second_directional = second.directional_continuation();
+        const auto& second_directional_rows = second.directional_continuations();
+        ARIADNE_TESTING_PROVE(second_directional_rows.size() <= 1u);
+        const auto* second_directional = second_directional_rows.empty() ? nullptr : &second_directional_rows.front();
         ARIADNE_TESTING_PROVE(second_directional != nullptr);
         if (second_directional == nullptr) {
             return;
@@ -267,7 +271,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const auto fallback = continued->step(ValidatedIntegrationRequest(full_rank, initial, h, bound));
         ARIADNE_TESTING_EXPECT_EQUAL(fallback.time_step(), h);
         ARIADNE_TESTING_PROVE(fallback.has_evolve_model());
-        ARIADNE_TESTING_PROVE(fallback.directional_continuation() == nullptr);
+        ARIADNE_TESTING_PROVE(fallback.directional_continuations().empty());
     }
 
     Void test_explicit_directional_rows() {
@@ -313,7 +317,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(X(0u, dp), next[0u].evolve_model(point)));
         ARIADNE_TESTING_PROVE(refines(exp(X(-0.25_x, dp)), next[1u].evolve_model(point)));
 
-        solver.set_directional_continuation(true);
+        solver.set_dynamic_directional_continuation(true);
         Matrix<X> combined(2u, 2u, X(1u, dp));
         combined[1u][1u] = X(0u, dp);
         solver.set_directional_directions(combined);
@@ -328,7 +332,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(ValidatedIntegrationRequest(full_rank, initial, h, bound)));
         solver.clear_directional_directions();
-        solver.set_directional_continuation(false);
+        solver.set_dynamic_directional_continuation(false);
         ARIADNE_TESTING_PROVE(!solver.directional_continuation_enabled());
     }
 
@@ -351,11 +355,13 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const IntegratorInterface& solver = native;
         const ValidatedIntegrationRequest request(conservative, initial, h, bound, start);
         const auto qr_only = solver.step(request);
-        ARIADNE_TESTING_PROVE(qr_only.directional_continuation() == nullptr);
+        ARIADNE_TESTING_PROVE(qr_only.directional_continuations().empty());
 
-        native.set_directional_continuation(true);
+        native.set_dynamic_directional_continuation(true);
         const auto first = solver.step(request);
-        const auto* first_directional = first.directional_continuation();
+        const auto& first_directional_rows = first.directional_continuations();
+        ARIADNE_TESTING_PROVE(first_directional_rows.size() <= 1u);
+        const auto* first_directional = first_directional_rows.empty() ? nullptr : &first_directional_rows.front();
         ARIADNE_TESTING_PROVE(first.has_affine_continuation());
         ARIADNE_TESTING_PROVE(first_directional != nullptr);
         ARIADNE_TESTING_PROVE(cast_exact_box(first.reach()) == cast_exact_box(qr_only.reach()));
@@ -367,7 +373,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(first_directional->direction[0u][1u] == X(1u, dp));
 
         const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
-        const auto* directional = second.directional_continuation();
+        const auto& directional_rows = second.directional_continuations();
+        ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+        const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
         ARIADNE_TESTING_PROVE(second.has_affine_continuation());
         ARIADNE_TESTING_PROVE(directional != nullptr);
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start + h);
@@ -425,10 +433,12 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 if (symbolic) {
                     solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
                 }
-                solver.set_directional_continuation(true);
+                solver.set_dynamic_directional_continuation(true);
                 const auto first = solver.step(
                     ValidatedIntegrationRequest(conservative, initial, start, h, parameters, bound));
-                const auto* first_directional = first.directional_continuation();
+                const auto& first_directional_rows = first.directional_continuations();
+                ARIADNE_TESTING_PROVE(first_directional_rows.size() <= 1u);
+                const auto* first_directional = first_directional_rows.empty() ? nullptr : &first_directional_rows.front();
                 ARIADNE_TESTING_PROVE(first_directional != nullptr);
                 ARIADNE_TESTING_EXPECT_EQUAL(first.reach_time_index().value(), qr || symbolic ? 3u : 2u);
                 if (first_directional == nullptr) {
@@ -439,7 +449,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp), first_directional->evolve_model(low)));
 
                 const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
-                const auto* directional = second.directional_continuation();
+                const auto& directional_rows = second.directional_continuations();
+                ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+                const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
                 ARIADNE_TESTING_PROVE(directional != nullptr);
                 ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start + h);
                 ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index().value(), 3u);
@@ -455,7 +467,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(refines(X(0.275390625_x, dp), directional->reach_models.front()(middle)));
 
                 const auto parameter_step = solver.step(ValidatedIntegrationRequest(parameter_only, first, h, bound));
-                const auto* parameter_directional = parameter_step.directional_continuation();
+                const auto& parameter_directional_rows = parameter_step.directional_continuations();
+                ARIADNE_TESTING_PROVE(parameter_directional_rows.size() <= 1u);
+                const auto* parameter_directional = parameter_directional_rows.empty() ? nullptr : &parameter_directional_rows.front();
                 ARIADNE_TESTING_PROVE(parameter_directional != nullptr);
                 if (parameter_directional != nullptr) {
                     ARIADNE_TESTING_PROVE(refines(X(0.15625_x, dp), parameter_directional->evolve_model(low)));
@@ -503,7 +517,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 if (symbolic) {
                     solver.set_remainder_policy(policy);
                 }
-                solver.set_directional_continuation(true);
+                solver.set_dynamic_directional_continuation(true);
                 const auto request = symbolic
                                        ? ValidatedIntegrationRequest(field, SymbolicTaylorState::from_taylor_function(mapping, policy),
                                                                      start, suggest(maximum), parameters)
@@ -520,7 +534,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
                 ARIADNE_TESTING_PROVE(second.evolve_model().domain() == chart);
                 ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
-                const auto* directional = second.directional_continuation();
+                const auto& directional_rows = second.directional_continuations();
+                ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+                const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
                 ARIADNE_TESTING_PROVE(directional != nullptr);
                 if (directional != nullptr) {
                     const auto elapsed = second.final_time() - start;
@@ -534,11 +550,11 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         PosteriorTaylorIntegrator posterior(StepMaximumError(1e-6));
         ExponentialSeriesIntegrator exponential(StepMaximumError(1e-6));
         for (auto* solver: {static_cast<IntegratorBase*>(&posterior), static_cast<IntegratorBase*>(&exponential)}) {
-            solver->set_directional_continuation(true);
+            solver->set_dynamic_directional_continuation(true);
             const auto result = solver->step(
                 ValidatedIntegrationRequest(field, initial, start, suggest(small_cap), parameters));
             ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u) && result.time_step() < small_cap);
-            ARIADNE_TESTING_PROVE(result.directional_continuation() != nullptr);
+            ARIADNE_TESTING_PROVE(result.directional_continuations().size() == 1u);
         }
     }
 
@@ -665,11 +681,13 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         };
         const StepSizeType h(0.125_x), start(2u);
         OverlappingFlowIntegrator solver;
-        solver.set_directional_continuation(true);
+        solver.set_dynamic_directional_continuation(true);
         const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
         const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
-        const auto* directional = second.directional_continuation();
-        ARIADNE_TESTING_PROVE(first.directional_continuation() != nullptr);
+        const auto& directional_rows = second.directional_continuations();
+        ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+        const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
+        ARIADNE_TESTING_PROVE(first.directional_continuations().size() == 1u);
         ARIADNE_TESTING_PROVE(directional != nullptr);
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
         if (directional == nullptr) {
@@ -703,9 +721,11 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         };
         const StepSizeType h(0.03125_x), start(2u);
         ExponentialSeriesIntegrator solver(StepMaximumError(1e-6));
-        solver.set_directional_continuation(true);
+        solver.set_dynamic_directional_continuation(true);
         const auto result = solver.step(ValidatedIntegrationRequest(transfer, initial, h, bound, start));
-        const auto* directional = result.directional_continuation();
+        const auto& directional_rows = result.directional_continuations();
+        ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+        const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
         ARIADNE_TESTING_PROVE(directional != nullptr);
         if (directional == nullptr) {
             return;
@@ -970,7 +990,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
 
         for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&selected)}) {
-            solver->set_directional_continuation(true);
+            solver->set_dynamic_directional_continuation(true);
             for (const bool qr: {false, true}) {
                 if (qr) {
                     solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
@@ -991,8 +1011,10 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                         next.set_affine_local_bound(local_bound);
                     }
                     const auto second = solver->step(next);
-                    const auto* certificate = second.directional_continuation();
-                    ARIADNE_TESTING_PROVE(first.directional_continuation() != nullptr);
+                    const auto& certificate_rows = second.directional_continuations();
+                    ARIADNE_TESTING_PROVE(certificate_rows.size() <= 1u);
+                    const auto* certificate = certificate_rows.empty() ? nullptr : &certificate_rows.front();
+                    ARIADNE_TESTING_PROVE(first.directional_continuations().size() == 1u);
                     ARIADNE_TESTING_PROVE(certificate != nullptr);
                     if (certificate == nullptr) {
                         continue;
@@ -1328,7 +1350,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                     lipschitz_tolerance = 0.5_x, order = 8);
         SelectedParametricMultifunctionIntegrator selected(base,
                                                            InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
-        selected.set_directional_continuation(true);
+        selected.set_dynamic_directional_continuation(true);
         const IntegratorInterface& common = selected;
         const auto& factory = common.function_factory();
         const auto id = factory.create_identity(domain);
@@ -1391,7 +1413,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 total += h;
                 const auto& endpoint = step.evolve_model();
                 check_section(endpoint, total);
-                const auto* directional = step.directional_continuation();
+                const auto& directional_rows = step.directional_continuations();
+                ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+                const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
                 ARIADNE_TESTING_PROVE(directional != nullptr);
                 if (directional != nullptr) {
                     ARIADNE_TESTING_PROVE(directional->evolve_model.domain() == endpoint.domain());
@@ -2258,9 +2282,11 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, high.step(request));
 
         TaylorMultifunctionIntegrator first_order;
-        first_order.set_directional_continuation(true);
+        first_order.set_dynamic_directional_continuation(true);
         const auto step = first_order.step(request);
-        const auto* directional = step.directional_continuation();
+        const auto& directional_rows = step.directional_continuations();
+        ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+        const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
         ARIADNE_TESTING_PROVE(directional != nullptr);
         if (directional != nullptr) {
             const auto value = cast_singleton(directional->evolve_model.range());

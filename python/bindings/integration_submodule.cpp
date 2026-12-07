@@ -84,7 +84,7 @@ Void export_integrators(pybind11::module& module) {
         .def("set_remainder_policy", &IntegratorBase::set_remainder_policy, pybind11::arg("policy"))
         .def("remainder_policy", &IntegratorBase::remainder_policy)
         .def("set_reconditioning_strategy", &IntegratorBase::set_reconditioning_strategy, pybind11::arg("strategy"))
-        .def("set_directional_continuation", &IntegratorBase::set_directional_continuation, pybind11::arg("enabled"))
+        .def("set_dynamic_directional_continuation", &IntegratorBase::set_dynamic_directional_continuation, pybind11::arg("enabled"))
         .def("directional_continuation_enabled", &IntegratorBase::directional_continuation_enabled)
         .def("dynamic_directional_continuation_enabled", &IntegratorBase::dynamic_directional_continuation_enabled)
         .def("set_directional_directions", &IntegratorBase::set_directional_directions, pybind11::arg("directions"))

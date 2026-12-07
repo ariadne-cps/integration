@@ -272,10 +272,12 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             policy);
         TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
         solver.set_remainder_policy(policy);
-        solver.set_directional_continuation(true);
+        solver.set_dynamic_directional_continuation(true);
 
         const auto first = solver.step(ValidatedIntegrationRequest(conservative, state, h, bound, start));
-        const auto* first_directional = first.directional_continuation();
+        const auto& first_directional_rows = first.directional_continuations();
+        ARIADNE_TESTING_PROVE(first_directional_rows.size() <= 1u);
+        const auto* first_directional = first_directional_rows.empty() ? nullptr : &first_directional_rows.front();
         ARIADNE_TESTING_PROVE(first.symbolic_continuation() != nullptr);
         ARIADNE_TESTING_PROVE(first_directional != nullptr);
         if (first_directional == nullptr) {
@@ -288,7 +290,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE((carried_mass.upper_raw() - carried_mass.lower_raw()) < maximum_width);
 
         const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
-        const auto* second_directional = second.directional_continuation();
+        const auto& second_directional_rows = second.directional_continuations();
+        ARIADNE_TESTING_PROVE(second_directional_rows.size() <= 1u);
+        const auto* second_directional = second_directional_rows.empty() ? nullptr : &second_directional_rows.front();
         ARIADNE_TESTING_PROVE(second.symbolic_continuation() != nullptr);
         ARIADNE_TESTING_PROVE(second_directional != nullptr);
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
@@ -308,7 +312,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         // With a varying l*f, the direct symbolic projection is tighter than
         // applying a uniform integral over the full physical reach box.
         const auto variant = solver.step(ValidatedIntegrationRequest(shear, first, h, bound));
-        const auto* variant_directional = variant.directional_continuation();
+        const auto& variant_directional_rows = variant.directional_continuations();
+        ARIADNE_TESTING_PROVE(variant_directional_rows.size() <= 1u);
+        const auto* variant_directional = variant_directional_rows.empty() ? nullptr : &variant_directional_rows.front();
         const auto* variant_symbolic = variant.symbolic_continuation();
         ARIADNE_TESTING_PROVE(variant_directional != nullptr && variant_symbolic != nullptr);
         if (variant_directional != nullptr && variant_symbolic != nullptr) {
@@ -352,12 +358,12 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
             solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
             solver.set_remainder_policy(policy);
-            solver.set_directional_continuation(directional_enabled);
+            solver.set_dynamic_directional_continuation(directional_enabled);
 
             const auto first = solver.step(ValidatedIntegrationRequest(conservative, state, h, bound, start));
             const auto* frame = first.affine_continuation();
             ARIADNE_TESTING_PROVE(frame != nullptr);
-            ARIADNE_TESTING_PROVE((first.directional_continuation() != nullptr) == directional_enabled);
+            ARIADNE_TESTING_PROVE((first.directional_continuations().size() == 1u) == directional_enabled);
             if (frame == nullptr) {
                 continue;
             }
@@ -367,7 +373,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
             const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
             const auto* symbolic = second.symbolic_continuation();
-            const auto* directional = second.directional_continuation();
+            const auto& directional_rows = second.directional_continuations();
+            ARIADNE_TESTING_PROVE(directional_rows.size() <= 1u);
+            const auto* directional = directional_rows.empty() ? nullptr : &directional_rows.front();
             ARIADNE_TESTING_PROVE(second.has_affine_continuation());
             ARIADNE_TESTING_PROVE(symbolic != nullptr);
             ARIADNE_TESTING_PROVE((directional != nullptr) == directional_enabled);
@@ -429,7 +437,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     if (symbolic) {
                         solver.set_remainder_policy(policy);
                     }
-                    solver.set_directional_continuation(directional);
+                    solver.set_dynamic_directional_continuation(directional);
                     const auto request = symbolic
                                            ? ValidatedIntegrationRequest::with_conditioning(field, state, clock, parameters, suggest(h))
                                            : ValidatedIntegrationRequest::with_conditioning(field, mapping, clock, parameters, suggest(h));
@@ -439,7 +447,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     for (const auto* step: {&first, &second}) {
                         ARIADNE_TESTING_PROVE(step->has_affine_continuation() == qr);
                         ARIADNE_TESTING_PROVE((step->symbolic_continuation() != nullptr) == symbolic);
-                        ARIADNE_TESTING_PROVE((step->directional_continuation() != nullptr) == directional);
+                        ARIADNE_TESTING_PROVE((step->directional_continuations().size() == 1u) == directional);
                         ARIADNE_TESTING_EXPECT_EQUAL(step->initial_time(), StepSizeType(0u));
                         ARIADNE_TESTING_EXPECT_LESS_EQUAL(step->time_step(), h);
                         ARIADNE_TESTING_PROVE(!step->has_explicit_time());
@@ -464,7 +472,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                             const auto uncertainty = remainder->evolve_model().symbolic_remainder().support(Vector<FloatDP>({one, zero}));
                             ARIADNE_TESTING_PROVE(uncertainty.raw() > FloatDP(0.015625_x, dp));
                         }
-                        if (const auto* certificate = second.directional_continuation()) {
+                        for (const auto& certificate_value: second.directional_continuations()) {
+                            const auto* certificate = &certificate_value;
                             const auto endpoint = certificate->evolve_model(point);
                             ARIADNE_TESTING_PROVE(refines(expected, endpoint));
                             ARIADNE_TESTING_PROVE(endpoint.upper_raw() - endpoint.lower_raw() < FloatDP(0.00390625_x, dp));
@@ -557,7 +566,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         if (symbolic == nullptr) {
             return;
         }
-        ARIADNE_TESTING_PROVE(second.directional_continuation() == nullptr);
+        ARIADNE_TESTING_PROVE(second.directional_continuations().empty());
         ARIADNE_TESTING_PROVE(!second.has_affine_continuation());
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
         ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);

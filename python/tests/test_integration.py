@@ -83,13 +83,14 @@ class TestValidatedSteps(unittest.TestCase):
         h = Dyadic("0.125")
         solver = TaylorSeriesIntegrator(1e-6, 8)
         self.assertFalse(solver.directional_continuation_enabled())
-        solver.set_directional_continuation(True)
+        solver.set_dynamic_directional_continuation(True)
         self.assertIsNone(solver.affine_preconditioning())
         first = solver.step(ValidatedIntegrationRequest(conservative, initial, h, bound))
         second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound))
         self.assertFalse(second.has_affine_continuation())
-        directional = second.directional_continuation()
-        self.assertIsNotNone(directional)
+        certificates = second.directional_continuations()
+        self.assertEqual(len(certificates), 1)
+        directional = certificates[0]
         self.assertEqual(len(directional.reach_models), len(second.reach_models()))
         self.assertEqual(directional.evolve_model.domain(), second.evolve_model().domain())
         point = FloatDPBoundsVector([1, 0], dp)
@@ -138,7 +139,7 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertIsInstance(second, ValidatedIntegrationStep)
         self.assertEqual(second.initial_time(), first.final_time())
         self.assertFalse(second.has_affine_continuation())
-        self.assertIsNone(second.directional_continuation())
+        self.assertEqual(len(second.directional_continuations()), 0)
         symbolic = second.symbolic_continuation()
         self.assertIsNotNone(symbolic)
         self.assertEqual(symbolic.evolve_model().domain(), second.evolve_model().domain())
@@ -162,18 +163,18 @@ class TestValidatedSteps(unittest.TestCase):
                     SymbolicRemainderPolicy(8) if symbolic_enabled else IntervalRemainderPolicy())
                 for directional in (False, True):
                     with self.subTest(qr=qr, symbolic=symbolic_enabled, directional=directional):
-                        solver.set_directional_continuation(directional)
+                        solver.set_dynamic_directional_continuation(directional)
                         result = solver.step(ValidatedIntegrationRequest(field, restarted, h, bound))
                         self.assertEqual(result.has_affine_continuation(), qr)
                         self.assertEqual(result.symbolic_continuation() is not None, symbolic_enabled)
-                        self.assertEqual(result.directional_continuation() is not None, directional)
+                        self.assertEqual(len(result.directional_continuations()), int(directional))
                         self.assert_encloses(result.evolve(), 0.125, 0.25)
 
         solver.set_remainder_policy(IntervalRemainderPolicy())
         interval = solver.step(ValidatedIntegrationRequest(field, result, h, bound))
         self.assertTrue(interval.has_affine_continuation())
         self.assertIsNone(interval.symbolic_continuation())
-        self.assertIsNotNone(interval.directional_continuation())
+        self.assertEqual(len(interval.directional_continuations()), 1)
         self.assert_encloses(interval.evolve(), 0.15625, 0.28125)
 
     def test_externally_conditioned_symbolic_state(self):
@@ -386,7 +387,7 @@ class TestValidatedSteps(unittest.TestCase):
         for solver in (TaylorPicardIntegrator(1e-6),
                        PosteriorTaylorIntegrator(tolerance=1e-6),
                        ExponentialSeriesIntegrator(tolerance=1e-6)):
-            solver.set_directional_continuation(True)
+            solver.set_dynamic_directional_continuation(True)
             first = solver.step(ValidatedIntegrationRequest.with_maximum_step(
                 field, initial, h, start, parameters))
             second = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, first, h))
@@ -395,7 +396,7 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertEqual(second.initial_time(), first.final_time())
             self.assertGreater(second.time_step(), Dyadic(0))
             self.assertLessEqual(second.time_step(), h)
-            self.assertIsNotNone(second.directional_continuation())
+            self.assertEqual(len(second.directional_continuations()), 1)
 
     def test_prescribed_parameter_only_equation(self):
         p = EffectiveScalarMultivariateFunction.coordinate(2, 1)

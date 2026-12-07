@@ -76,7 +76,6 @@ Void export_validated_steps(pybind11::module& module) {
             return python_patches(step.reach_sections(time));
         })
         .def("has_affine_continuation", &ValidatedIntegrationStep::has_affine_continuation)
-        .def("directional_continuation", &ValidatedIntegrationStep::directional_continuation, py::return_value_policy::reference_internal)
         .def("directional_continuations", [](const ValidatedIntegrationStep& step) {
             const auto& certificates = step.directional_continuations();
             return std::vector<DirectionalContinuation>(certificates.begin(), certificates.end());

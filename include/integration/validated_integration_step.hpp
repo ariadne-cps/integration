@@ -173,10 +173,6 @@ class ValidatedIntegrationStep {
         static const List<DirectionalContinuation> empty;
         return _directional_continuations ? *_directional_continuations : empty;
     }
-    //! \brief Compatibility accessor for the first certificate, or nullptr.
-    const DirectionalContinuation* directional_continuation() const {
-        return directional_continuations().empty() ? nullptr : &directional_continuations().front();
-    }
 
     //! \brief The native symbolic tube and endpoint, or nullptr for ordinary results.
     const SymbolicTaylorFlowStep* symbolic_continuation() const { return _symbolic_continuation.get(); }

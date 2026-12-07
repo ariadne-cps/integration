@@ -1884,7 +1884,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     std::unique_ptr<IntegratorBase> local(this->clone());
     local->clear_affine_preconditioning();
     local->set_remainder_policy(IntervalRemainderPolicy{});
-    local->set_directional_continuation(false);
+    local->set_dynamic_directional_continuation(false);
     local->clear_directional_directions();
     const auto strategy = configuration.strategy;
     const auto duration = request.time_step();
