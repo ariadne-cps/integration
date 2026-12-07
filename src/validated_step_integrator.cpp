@@ -28,7 +28,7 @@ namespace {
 // The prescribed numerical chart always contains absolute time. A
 // parameter-only equation needs only a projection, not a new uncertain
 // input or a change to the original trajectory-constant parameter domain.
-ValidatedVectorMultivariateFunction prescribed_equation_field(
+ValidatedVectorMultivariateFunction timed_equation_field(
     const ValidatedVectorMultivariateFunction& field, SizeType n, SizeType np) {
     if (np == 0u || field.result_size() != n || field.argument_size() != n + np) {
         return field;
@@ -89,10 +89,14 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     const ExactBoxType& constant_parameters, const UpperBoxType& bounding_box)
     : ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), initial_time, time_step,
                                   constant_parameters, bounding_box) {
+    this->_set_symbolic_initial_mapping(initial);
+}
+
+void ValidatedIntegrationRequest::_set_symbolic_initial_mapping(const SymbolicTaylorState& initial) {
     const SizeType n = initial.result_size();
-    const SizeType p = constant_parameters.dimension();
+    const SizeType p = _constant_parameter_domain.dimension();
     if (p != 0u && (initial.argument_size() < n + p ||
-                    !(initial.domain()[range(n, n + p)] == constant_parameters))) {
+                    !(initial.domain()[range(n, n + p)] == _constant_parameter_domain))) {
         throw std::invalid_argument("Symbolic continuation must reuse the original trajectory-constant parameter domain");
     }
     _symbolic_initial_mapping = std::make_shared<const SymbolicTaylorState>(initial);
@@ -125,16 +129,48 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
     this->validate();
 }
 
-ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
-                                                         const ExactBoxType& initial,
-                                                         const StepSizeType& initial_time,
-                                                         const StepSizeType& time_step,
-                                                         const ExactBoxType& constant_parameters,
-                                                         const UpperBoxType& bounding_box) : _field(prescribed_equation_field(field, initial.dimension(), constant_parameters.dimension())), _initial(initial), _time_step(time_step),
-                                                                                             _initial_time(initial_time), _bounding_box(bounding_box),
-                                                                                             _has_explicit_time(true),
-                                                                                             _constant_parameter_domain(constant_parameters) {
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const StepSizeType& initial_time, const StepSizeType& duration, const ExactBoxType& constant_parameters,
+    std::optional<UpperBoxType> bound)
+    : _field(timed_equation_field(field, initial.dimension(), constant_parameters.dimension())),
+      _initial(initial), _time_step(duration), _initial_time(initial_time), _bounding_box(std::move(bound)),
+      _maximum_step(!_bounding_box.has_value()), _has_explicit_time(true), _constant_parameter_domain(constant_parameters) {
     this->validate();
+}
+
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const StepSizeType& initial_time, const StepSizeType& time_step,
+    const ExactBoxType& constant_parameters, const UpperBoxType& bounding_box)
+    : ValidatedIntegrationRequest(field, initial, initial_time, time_step,
+                                  constant_parameters, std::optional(bounding_box)) {}
+
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const StepSizeType& initial_time, const Suggestion<StepSizeType>& maximum_step,
+    const ExactBoxType& constant_parameters)
+    : ValidatedIntegrationRequest(field, initial, initial_time, maximum_step.suggestion(),
+                                  constant_parameters, std::nullopt) {}
+
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& initial,
+    const StepSizeType& initial_time, const Suggestion<StepSizeType>& maximum_step,
+    const ExactBoxType& constant_parameters)
+    : ValidatedIntegrationRequest(timed_equation_field(field, initial.result_size(), constant_parameters.dimension()),
+                                  initial, maximum_step, initial_time) {
+    _has_explicit_time = true;
+    _constant_parameter_domain = constant_parameters;
+    this->validate();
+}
+
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial,
+    const StepSizeType& initial_time, const Suggestion<StepSizeType>& maximum_step,
+    const ExactBoxType& constant_parameters)
+    : ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), initial_time,
+                                  maximum_step, constant_parameters) {
+    this->_set_symbolic_initial_mapping(initial);
 }
 
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<const ValidatedTimedBoxMultifunctionInterface> field,
@@ -152,8 +188,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                                          const ValidatedIntegrationStep& previous,
                                                          const StepSizeType& time_step,
-                                                         const UpperBoxType& bounding_box) : _field(previous.has_explicit_time() ? prescribed_equation_field(field, previous.evolve().dimension(),
-                                                                                                                                                             previous.constant_parameter_domain().dimension())
+                                                         const UpperBoxType& bounding_box) : _field(previous.has_explicit_time() ? timed_equation_field(field, previous.evolve().dimension(),
+                                                                                                                                                        previous.constant_parameter_domain().dimension())
                                                                                                                                  : field),
                                                                                              _initial(continuation_domain(previous)),
                                                                                              _time_step(time_step), _initial_time(previous.final_time()),
@@ -334,8 +370,8 @@ const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationRequest::ini
 }
 
 void ValidatedIntegrationRequest::validate() const {
-    if (_maximum_step && _has_explicit_time) {
-        throw std::invalid_argument("Adaptive step requests require an autonomous equation field");
+    if (_maximum_step && !field_as<ValidatedVectorMultivariateFunction>()) {
+        throw std::invalid_argument("Adaptive step requests require a single-valued equation field");
     }
     if (not(_time_step > StepSizeType(0u)) ||
         (_bounding_box && _initial.dimension() != _bounding_box->dimension())) {
@@ -1070,6 +1106,41 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     return PreconditionedFlowStep{std::move(physical), std::move(next)};
 }
 
+// Certify the physical time interval and retry only when the caller supplied a cap.
+template<class Attempt>
+auto certify_timed_step(const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+                        const ExactBoxType& initial, const StepSizeType& initial_time,
+                        const ExactBoxType& parameters, StepSizeType cap, bool adaptive,
+                        const MinimumStepSize& minimum_step, const Attempt& attempt) {
+    const StepSizeType minimum(minimum_step.value());
+    for (unsigned retry = 0u;; ++retry) {
+        const auto bounded = bounder.compute(field, initial, initial_time, parameters, suggest(cap));
+        if (!(bounded.first > StepSizeType(0u)) || bounded.first > cap) {
+            throw FlowBoundsException("Invalid timed flow bound duration");
+        }
+        if (!adaptive && bounded.first < cap) {
+            throw FlowTimeStepException("Could not certify a bound for the prescribed timed step");
+        }
+        // Native timed maps use binary64 on their absolute clock axis.
+        // Rounding the end down keeps the local step inside the certified bound.
+        const StepSizeType duration = adaptive
+                                        ? StepSizeType(FloatDP(initial_time + bounded.first, FloatDP::ROUND_DOWNWARD, dp)) - initial_time
+                                        : bounded.first;
+        if (!(duration > StepSizeType(0u))) {
+            throw FlowTimeStepException("The timed step has no positive representable duration");
+        }
+        try {
+            return attempt(duration, bounded.second);
+        } catch (const FlowTimeStepException&) {
+            const auto smaller = hlf(duration);
+            if (!adaptive || retry >= 64u || smaller < minimum || !(smaller > StepSizeType(0u))) {
+                throw;
+            }
+            cap = smaller;
+        }
+    }
+}
+
 PreconditionedFlowStep finish_preconditioned_flow(
     const IntegratorInterface& integrator,
     const ValidatedVectorMultivariateFunction& field,
@@ -1238,6 +1309,39 @@ PreconditionedFlowStep preconditioned_flow_step(
     }
 }
 
+namespace {
+
+PreconditionedFlowStep timed_preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const BounderInterface& bounder,
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedState& previous,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    const ExactBoxType& constant_parameters,
+    AffinePreconditioningStrategy strategy,
+    const ExactDouble& physical_maximum_error,
+    bool adaptive, const MinimumStepSize& minimum_step) {
+    const auto equation = timed_equation_field(field, previous.centre().size(), constant_parameters.dimension());
+    check_preconditioned_arguments(equation, previous, constant_parameters, true, physical_maximum_error);
+    if (!(duration > StepSizeType(0u))) {
+        throw std::invalid_argument("Preconditioned timed duration must be positive");
+    }
+    const auto transformed = precondition_vector_field(equation, previous.centre(), previous.linear_map());
+    return certify_timed_step(bounder, transformed, previous.local_domain(), initial_time, constant_parameters,
+                              duration, adaptive, minimum_step, [&](const StepSizeType& accepted, const UpperBoxType& bound) {
+                                  const auto local = integrator.step(ValidatedIntegrationRequest(
+                                      transformed, previous.local_domain(), initial_time, accepted, constant_parameters, bound));
+                                  if (local.time_step() != accepted || local.initial_time() != initial_time ||
+                                      !local.has_explicit_time() || !(local.constant_parameter_domain() == constant_parameters)) {
+                                      throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
+                                  }
+                                  return finish_preconditioned_flow(integrator, equation, local, previous, strategy, physical_maximum_error);
+                              });
+}
+
+} // namespace
+
 PreconditionedFlowStep preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const BounderInterface& bounder,
@@ -1248,24 +1352,9 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ExactBoxType& constant_parameters,
     AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error) {
-    const auto equation = prescribed_equation_field(field, previous.centre().size(), constant_parameters.dimension());
-    check_preconditioned_arguments(equation, previous, constant_parameters, true, physical_maximum_error);
-    if (!(duration > StepSizeType(0u))) {
-        throw std::invalid_argument("Preconditioned prescribed duration must be positive");
-    }
-    const auto transformed = precondition_vector_field(equation, previous.centre(), previous.linear_map());
-    const auto bounded = bounder.compute(transformed, previous.local_domain(),
-                                         initial_time, constant_parameters, suggest(duration));
-    if (bounded.first < duration) {
-        throw FlowTimeStepException("Could not certify local bound for the prescribed preconditioned step");
-    }
-    const auto local = integrator.step(ValidatedIntegrationRequest(
-        transformed, previous.local_domain(), initial_time, duration, constant_parameters, bounded.second));
-    if (local.time_step() != duration || local.initial_time() != initial_time ||
-        !local.has_explicit_time() || !(local.constant_parameter_domain() == constant_parameters)) {
-        throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
-    }
-    return finish_preconditioned_flow(integrator, equation, local, previous, strategy, physical_maximum_error);
+    return timed_preconditioned_flow_step(integrator, bounder, field, previous, initial_time,
+                                          duration, constant_parameters, strategy, physical_maximum_error,
+                                          false, DEFAULT_MINIMUM_STEP_SIZE);
 }
 
 PreconditionedFlowStep preconditioned_flow_step(
@@ -1729,9 +1818,10 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
                                                 strategy, configuration.physical_maximum_error, configuration.minimum_step);
             }
             if (request.has_explicit_time()) {
-                return preconditioned_flow_step(*local, affine_bounder(), *field, state,
-                                                request.initial_time(), duration, parameters, strategy,
-                                                configuration.physical_maximum_error);
+                return timed_preconditioned_flow_step(*local, affine_bounder(), *field, state,
+                                                      request.initial_time(), duration, parameters, strategy,
+                                                      configuration.physical_maximum_error,
+                                                      request.step_size_is_maximum(), configuration.minimum_step);
             }
             return local->_affine_autonomous_step(*field, state, suggest(duration),
                                                   strategy, configuration.physical_maximum_error, request.initial_time(),
@@ -1817,7 +1907,19 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
         not definitely(subset(current, cast_exact_box(request.bounding_box())))) {
         throw std::invalid_argument("Equation continuation endpoint exceeds the state bound");
     }
+    StepSizeType duration = request.time_step();
     const auto local = [&]() -> FlowStepModelType {
+        if (explicit_time && request.step_size_is_maximum()) {
+            return certify_timed_step(this->_default_affine_bounder(), *field, current, request.initial_time(),
+                                      request.constant_parameter_domain(), duration, true, DEFAULT_MINIMUM_STEP_SIZE,
+                                      [&](const StepSizeType& accepted, const UpperBoxType& bound) {
+                                          auto flow = this->flow_step(*field, current,
+                                                                      Interval<StepSizeType>(request.initial_time(), request.initial_time() + accepted),
+                                                                      request.constant_parameter_domain(), bound);
+                                          duration = accepted;
+                                          return flow;
+                                      });
+        }
         if (request.step_size_is_maximum()) {
             auto flow = this->flow_step(*field, current, suggest(request.time_step()));
             auto domain = flow.domain();
@@ -1835,10 +1937,11 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
         }
         return this->flow_step(*field, current, request.time_step(), request.bounding_box());
     }();
-    const Interval<StepSizeType> time_domain = request.step_size_is_maximum()
-                                                 ? Interval<StepSizeType>(StepSizeType(0u), StepSizeType(local.domain()[n].upper_bound()))
-                                                 : Interval<StepSizeType>(explicit_time ? request.initial_time() : StepSizeType(0u),
-                                                                          (explicit_time ? request.initial_time() : StepSizeType(0u)) + request.time_step());
+    const StepSizeType first_time = explicit_time ? request.initial_time() : StepSizeType(0u);
+    const StepSizeType last_time = request.step_size_is_maximum() && !explicit_time
+                                     ? StepSizeType(local.domain()[n].upper_bound())
+                                     : first_time + duration;
+    const Interval<StepSizeType> time_domain(first_time, last_time);
     if (!request.has_initial_mapping()) {
         return validated_integration_step(local, time_domain, request.initial_time(),
                                           std::nullopt, explicit_time, request.constant_parameter_domain());

@@ -373,6 +373,72 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    Void test_adaptive_timed_equation_continuation() {
+        using X = FloatDPBounds;
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(4u, 0u);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const EffectiveVectorMultivariateFunction field = {-x, x + time + parameter};
+        const ExactBoxType initial{
+            {0.125_x,  0.25_x},
+            {  0.0_x, 0.125_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
+        const StepSizeType maximum(0.125_x), start(2u);
+        const EulerBounder restrictive(LipschitzTolerance(0.0625_x));
+        const auto chart = product(initial, parameters);
+        const P mapping = P::projection(chart, range(0u, 2u), TrivialSweeper<FloatDP>(dp));
+        const Vector<X> point({X(0.125_x, dp), X(0u, dp), X(0.25_x, dp)});
+        const SymbolicRemainderPolicy policy(16u);
+
+        for (const bool qr: {false, true}) {
+            for (const bool symbolic: {false, true}) {
+                TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+                solver.set_bounder(restrictive);
+                if (qr) {
+                    solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+                    solver.set_affine_bounder(restrictive);
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                                  solver.step(ValidatedIntegrationRequest(field, initial, start, maximum, parameters, bound)));
+                }
+                if (symbolic) {
+                    solver.set_remainder_policy(policy);
+                }
+                solver.set_directional_continuation(true);
+                const auto request = symbolic
+                                       ? ValidatedIntegrationRequest(field, SymbolicTaylorState::from_taylor_function(mapping, policy),
+                                                                     start, suggest(maximum), parameters)
+                                       : ValidatedIntegrationRequest(field, ValidatedVectorMultivariateFunctionPatch(mapping),
+                                                                     start, suggest(maximum), parameters);
+                ARIADNE_TESTING_PROVE(request.step_size_is_maximum() && request.has_explicit_time());
+                const auto first = solver.step(request);
+                ARIADNE_TESTING_PROVE(first.time_step() > StepSizeType(0u) && first.time_step() < maximum);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
+                ARIADNE_TESTING_PROVE(first.constant_parameter_domain() == parameters);
+
+                const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(maximum)));
+                ARIADNE_TESTING_PROVE(second.time_step() > StepSizeType(0u) && second.time_step() < maximum);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                ARIADNE_TESTING_PROVE(second.evolve_model().domain() == chart);
+                ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
+                const auto* directional = second.directional_continuation();
+                ARIADNE_TESTING_PROVE(directional != nullptr);
+                if (directional != nullptr) {
+                    const auto elapsed = second.final_time() - start;
+                    const X mass = X(0.125_x, dp) + X(elapsed, dp) * (X(start, dp) + X(0.25_x, dp) + X(hlf(elapsed), dp));
+                    ARIADNE_TESTING_PROVE(refines(mass, directional->evolve_model(point)));
+                }
+            }
+        }
+    }
+
     Void test_directional_increment_with_time_offset() {
         using X = FloatDPBounds;
         using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
@@ -2028,6 +2094,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_timed_equation);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_timed_equation_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_time_offset);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);

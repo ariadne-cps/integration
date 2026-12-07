@@ -324,16 +324,16 @@ with a `ValidatedIntegrationRequest`. Every successful call returns a
 for correlated external clocks the time metadata is local elapsed time.
 
 A request with a duration and a state bound asks for an exact step. For an
-adaptive autonomous equation, pass `suggest(maximum_step)` without a state bound
-(optionally with an absolute initial time). The same solver chooses its bound
-and may reduce the step for accuracy. The adapter caps a longer returned flow
-at the requested maximum; `time_step()` on the result is the certified duration.
+adaptive equation, pass `suggest(maximum_step)` without a state bound. The
+solver chooses its bound and may reduce the step. Supply the absolute initial
+time and fixed parameter domain for an explicit-time equation. The certified
+duration is available through `time_step()`. Adaptive continuation keeps the
+previous endpoint map, uncertainty coordinates and time metadata.
 `step_size_is_maximum()` and `has_bounding_box()` distinguish the requests;
-accessing a missing bound throws `std::logic_error`. Adaptive continuation keeps
-the previous endpoint map and uncertainty coordinates. Ordinary explicit-time
-and inclusion requests require exact steps and explicit bounds; the externally
-conditioned affine equation request is a separate adaptive path. Python exposes
-the adaptive constructors as `ValidatedIntegrationRequest.with_maximum_step(...)`.
+accessing a missing bound throws `std::logic_error`. Inclusion requests still
+use an exact duration and a supplied bound. Python exposes adaptive equation
+requests as `ValidatedIntegrationRequest.with_maximum_step(...)`, with a
+`constant_parameters` argument for native timed equations.
 
 | Adapter | Numerical field | Structured result |
 |---|---|---|
@@ -395,9 +395,11 @@ suggest the physical row. Bound its action on the field over each certified
 state slab, its absolute time and the fixed parameter domain. Obtain absolute
 time by adding the reported offset to the slab coordinate. Insert that
 coordinate at the reported index when lifting the carried scalar endpoint.
-The first extension implements this path. Its regressions cover
-time-dependent drift and parameter-only fields over two steps, with time
-both before and after the fixed parameters.
+Native timed equations now support this path with either a prescribed or
+adaptive duration. The regressions cover time-dependent drift and
+parameter-only fields over two steps, with time both before and after the
+fixed parameters. They check that the directional proof and continuation
+use the shorter certified duration when the solver reduces a suggestion.
 
 Next, extend the slab proof to general coverage and adapt it to externally
 conditioned equations. Bound clock and parameter values using the caller's
@@ -425,7 +427,7 @@ by default. Select `SymbolicRemainderPolicy(max_generators)` via
 steps. Use the same `ValidatedIntegrationRequest` and
 `ValidatedIntegrationStep` types. The symbolic path requires structured native
 DP Taylor patches and supports autonomous and prescribed explicit-time
-equations, including fixed parameters. Both types of equation steps can
+equations, including fixed parameters. Both types of equation steps support an exact or adaptive duration and can
 produce a directional certificate with or without affine preconditioning.
 
 With affine preconditioning, the full symbolic state is mapped through a
@@ -476,8 +478,8 @@ directional data.
 ### Configured directional continuation
 
 Enable `set_directional_continuation(true)` on a native solver and submit
-an autonomous or prescribed timed equation via
-`step(ValidatedIntegrationRequest(...))`. The latter also supports fixed
+an autonomous or timed equation via `step(ValidatedIntegrationRequest(...))`.
+Both accept an exact duration or a maximum duration. Timed steps also support fixed
 parameters and parameter-only fields lifted to the timed signature.
 Directional continuation supports native DP Taylor patches with interval
 or symbolic remainders. With affine preconditioning, including QR,

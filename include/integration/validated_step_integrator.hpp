@@ -110,7 +110,7 @@ class ValidatedIntegrationRequest {
                                 const Suggestion<StepSizeType>& maximum_step,
                                 const StepSizeType& initial_time = StepSizeType(0u));
 
-    /** @brief Adaptive autonomous continuation retaining the previous map. */
+    /** @brief Adaptive equation continuation retaining the previous map and clock. */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ValidatedIntegrationStep& previous,
                                 const Suggestion<StepSizeType>& maximum_step);
@@ -150,6 +150,27 @@ class ValidatedIntegrationRequest {
                                 const StepSizeType& time_step,
                                 const ExactBoxType& constant_parameters,
                                 const UpperBoxType& bounding_box);
+
+    //! \brief Adaptive timed equation step with fixed parameters and a maximum duration.
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const ExactBoxType& initial,
+                                const StepSizeType& initial_time,
+                                const Suggestion<StepSizeType>& maximum_step,
+                                const ExactBoxType& constant_parameters);
+
+    //! \brief Adaptive timed equation step from an ordinary state map.
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const ValidatedVectorMultivariateFunctionPatch& initial,
+                                const StepSizeType& initial_time,
+                                const Suggestion<StepSizeType>& maximum_step,
+                                const ExactBoxType& constant_parameters);
+
+    //! \brief Adaptive timed equation step from a symbolic state map.
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const SymbolicTaylorState& initial,
+                                const StepSizeType& initial_time,
+                                const Suggestion<StepSizeType>& maximum_step,
+                                const ExactBoxType& constant_parameters);
 
     //! \brief Prescribed timed step from a caller-supplied symbolic map.
     //! \details Fixed parameter coordinates immediately follow the original
@@ -267,6 +288,12 @@ class ValidatedIntegrationRequest {
     }
 
   private:
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const ExactBoxType& initial, const StepSizeType& initial_time,
+                                const StepSizeType& duration, const ExactBoxType& constant_parameters,
+                                std::optional<UpperBoxType> bound);
+    void _set_symbolic_initial_mapping(const SymbolicTaylorState& initial);
+
     ValidatedIntegrationRequest(Field field, const ValidatedVectorMultivariateFunctionPatch& initial,
                                 const ValidatedScalarMultivariateFunctionPatch& clock,
                                 const ValidatedVectorMultivariateFunctionPatch& parameters,

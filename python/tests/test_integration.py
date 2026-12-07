@@ -322,6 +322,28 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertEqual(second.final_time(), Dyadic("0.5625"))
             self.assert_encloses(second.evolve(), 0.041015625, 0.173828125)
 
+    def test_adaptive_timed_equation(self):
+        t = EffectiveScalarMultivariateFunction.coordinate(3, 1)
+        p = EffectiveScalarMultivariateFunction.coordinate(3, 2)
+        field = EffectiveVectorMultivariateFunction([t + p])
+        initial = exact_box([(0.0, 0.125)])
+        parameters = exact_box([(0.125, 0.25)])
+        h = Dyadic("0.03125")
+        start = Dyadic("0.5")
+        for solver in (TaylorPicardIntegrator(1e-6),
+                       PosteriorTaylorIntegrator(tolerance=1e-6),
+                       ExponentialSeriesIntegrator(tolerance=1e-6)):
+            solver.set_directional_continuation(True)
+            first = solver.step(ValidatedIntegrationRequest.with_maximum_step(
+                field, initial, h, start, parameters))
+            second = solver.step(ValidatedIntegrationRequest.with_maximum_step(field, first, h))
+            self.assertTrue(second.has_explicit_time())
+            self.assertEqual(second.constant_parameter_domain(), parameters)
+            self.assertEqual(second.initial_time(), first.final_time())
+            self.assertGreater(second.time_step(), Dyadic(0))
+            self.assertLessEqual(second.time_step(), h)
+            self.assertIsNotNone(second.directional_continuation())
+
     def test_prescribed_parameter_only_equation(self):
         p = EffectiveScalarMultivariateFunction.coordinate(2, 1)
         field = EffectiveVectorMultivariateFunction([p])
