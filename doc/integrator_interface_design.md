@@ -1101,7 +1101,60 @@ Start with ordinary symbolic W001, T=4, and compare the prior
 graded-threshold-picard baseline with each unified mode.
 Extend to T=20 and W005/W01 only once the shorter runs are
 credible. Then revisit QR original-procedure evaluation.
-No new performance results are claimed for unified sweeping.
+#### Measured unified sweeping at tolerance/8
+
+User-reported Release, 8818eb1, W001, T=4, ordinary
+symbolic-32, one sample, same history policy and tolerance.
+Both local and carried policy diagnostics agree throughout
+the new runs. The degree cap is 6 for GradedThreshold.
+
+| Solver | Sweeper mode | Steps | Combined s | Local-attempt s | Composition s | Final terms | Endpoint remainder | Final x4 width | Reach x4 upper |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| TaylorPicard | unified-threshold | 108 | 1.841812 | 1.484366 | .285930 | 248 | 2.785837090e-4 | .059459779887 | 3.9527409502 |
+| TaylorPicard | unified-graded-threshold | 108 | 1.813104 | 1.455913 | .285281 | 248 | 2.785837090e-4 | .059459779887 | 3.9527409502 |
+| GradedTaylorSeries | unified-threshold | 558 | 10.8922 | 9.648248 | .988749 | 199 | 6.761023066e-4 | .060090075866 | 3.9528059323 |
+| GradedTaylorSeries | unified-graded-threshold | 558 | 10.7868 | 9.543076 | .987512 | 199 | 6.761023066e-4 | .060090075866 | 3.9528059323 |
+
+All four complete T=4 and verify x4 < 4.5.
+Within each solver the two unified modes produce the same
+reported endpoint statistics. Picard matches the previous
+mixed-policy result numerically. Series needs 558 rather than
+102 steps, with about 4.52x the combined time and 3.47x the
+endpoint remainder of the mixed-policy baseline. Its default
+local ThresholdSweeper uses tolerance/1024 (9.765625e-11
+here), not tolerance/8 as in Picard. The first accepted step
+shrinks by a factor of four under the unified tolerance/8
+policy. The degree cap alone cannot explain this result,
+since the threshold-only mode behaves identically.
+A likely cause is additional local sweeping error and
+consequent reduction of accepted step lengths.
+
+#### Unified lower-threshold experiment
+
+Retain a single sweeper policy per experiment, not necessarily
+a universal threshold for all integrators. Extend the existing
+--carried-sweeper values with unified-graded-threshold-series
+(tolerance/1024), unified-graded-threshold-1e-10 (absolute),
+and unified-graded-threshold-1e-9 (absolute). All use the same
+degree cap 6, passed to both the local solver and initial
+carried map by the existing unified configuration path.
+Keep the historical mixed-policy modes and production defaults
+unchanged. Compare first the native Series threshold and 1e-9
+on W001 at T=4, with ordinary symbolic-32 and unchanged
+history, tolerance and orders. The 1e-10 mode is available but
+nearly duplicates tolerance/1024 for the current tolerance;
+it is not essential for the first comparison.
+
+    for sweeper in unified-graded-threshold-series unified-graded-threshold-1e-9; do
+      benchmarks/benchmark_LALO20 --integrator graded-taylor-series --policy symbolic --carried-sweeper "$sweeper" --generator-budget 32 --instance 1 --horizon 4 --time-budget 30 --trajectory-samples 1 --profile 1 --progress 2
+    done
+
+Evaluate step count and reached time, local and composition
+cost, polynomial terms, materialized remainder, x4 width and
+safety. A smaller threshold can recover local acceptance
+but make the carried representation denser. Do not select
+the production default until full-horizon and wider initial
+sets are measured. No new low-threshold results yet.
 
 #### Interpretation of corrected screening
 

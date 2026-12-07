@@ -122,8 +122,9 @@ P initial_state(unsigned instance, const std::string& carried_sweeper) {
         return P::identity(domain, reference.sweeper());
     }
     // Same total-degree cap as the baseline, with validated coefficient sweeping.
-    const double threshold = carried_sweeper == "graded-threshold-1e-10" ? 1e-10
-                             : carried_sweeper == "graded-threshold-1e-9" ? 1e-9
+    const double threshold = carried_sweeper == "unified-graded-threshold-series" ? tolerance_value / 1024.0
+                             : (carried_sweeper == "graded-threshold-1e-10" || carried_sweeper == "unified-graded-threshold-1e-10") ? 1e-10
+                             : (carried_sweeper == "graded-threshold-1e-9" || carried_sweeper == "unified-graded-threshold-1e-9") ? 1e-9
                              : tolerance_value / 8.0;
     return P::identity(domain, GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(threshold), dp)));
 }
@@ -165,13 +166,14 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.policy = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "carried-sweeper", "graded6 (default), threshold-picard, graded-threshold-1e-10, graded-threshold-1e-9, graded-threshold-picard, unified-threshold, unified-graded-threshold",
+                                                            make_valued_argument_parser("", "carried-sweeper", "graded6 (default), threshold-picard, graded-threshold-1e-10, graded-threshold-1e-9, graded-threshold-picard, unified-threshold, unified-graded-threshold, unified-graded-threshold-series (tolerance/1024), unified-graded-threshold-1e-10, unified-graded-threshold-1e-9",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
                                                                                             if (selected != "graded6" && selected != "threshold-picard" &&
                                                                                                 selected != "graded-threshold-1e-10" && selected != "graded-threshold-1e-9" &&
                                                                                                 selected != "graded-threshold-picard" && selected != "unified-threshold" &&
-                                                                                                selected != "unified-graded-threshold") {
+                                                                                                selected != "unified-graded-threshold" && selected != "unified-graded-threshold-series" &&
+                                                                                                selected != "unified-graded-threshold-1e-10" && selected != "unified-graded-threshold-1e-9") {
                                                                                                 throw std::invalid_argument("Unknown LALO20 carried sweeper");
                                                                                             }
                                                                                             return [&options, selected] { options.carried_sweeper = selected; };
@@ -271,7 +273,10 @@ int main(int argc, const char* argv[]) {
             throw std::invalid_argument("Alternative carried sweepers require an ordinary or graded-taylor-series-qr selector");
         }
         const bool unified_sweeper = options.carried_sweeper == "unified-threshold" ||
-                                     options.carried_sweeper == "unified-graded-threshold";
+                                     options.carried_sweeper == "unified-graded-threshold" ||
+                                     options.carried_sweeper == "unified-graded-threshold-series" ||
+                                     options.carried_sweeper == "unified-graded-threshold-1e-10" ||
+                                     options.carried_sweeper == "unified-graded-threshold-1e-9";
         if (unified_sweeper && options.integrator != "taylor-picard" &&
             options.integrator != "graded-taylor-series" && options.integrator != "graded-taylor-series-qr") {
             throw std::invalid_argument("Unified sweepers require an explicit TaylorPicard or GradedTaylorSeries selector");
