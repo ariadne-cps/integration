@@ -255,18 +255,9 @@ Void IntegratorBase::_attach_directional_continuation(
     // Each optional proof is isolated from other rows and the physical step.
     const auto certify = [&](const Matrix<FloatDPBounds>* specified, bool dynamic) -> std::optional<DirectionalContinuation> {
         try {
-            const auto conditioning = request.has_external_conditioning()
-                                        ? std::optional(join(request.initial_clock(), request.parameter_mapping()))
-                                        : std::nullopt;
-            const auto* native_conditioning = conditioning
-                                                ? dynamic_cast<const VectorPatch*>(conditioning->raw_pointer())
-                                                : nullptr;
-            auto proof = [&]() -> std::optional<DirectionalProof> {
+            const auto prove = [&](const VectorPatch* native_conditioning) -> std::optional<DirectionalProof> {
                 if (field == nullptr) {
                     return certify_inclusion_direction(request, result, native_conditioning, specified, dynamic ? previous_dynamic : nullptr);
-                }
-                if (conditioning && native_conditioning == nullptr) {
-                    return std::nullopt;
                 }
                 auto direction = [&] {
                     if (specified != nullptr) {
@@ -293,6 +284,19 @@ Void IntegratorBase::_attach_directional_continuation(
                     return std::nullopt;
                 }
                 return DirectionalProof{std::move(*direction), std::move(*increments)};
+            };
+            // Keep the conditioning patch alive throughout the proof without
+            // an optional owning FunctionPatch (GCC 13 Release diagnostic).
+            auto proof = [&]() -> std::optional<DirectionalProof> {
+                if (!request.has_external_conditioning()) {
+                    return prove(nullptr);
+                }
+                const auto conditioning = join(request.initial_clock(), request.parameter_mapping());
+                const auto* native_conditioning = dynamic_cast<const VectorPatch*>(conditioning.raw_pointer());
+                if (field != nullptr && native_conditioning == nullptr) {
+                    return std::nullopt;
+                }
+                return prove(native_conditioning);
             }();
             if (!proof) {
                 return std::nullopt;
