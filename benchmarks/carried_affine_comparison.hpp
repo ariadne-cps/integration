@@ -5,7 +5,7 @@
  ****************************************************************************/
 
 //! @file carried_affine_comparison.hpp
-//! @brief End-to-end carried QR comparison on the same initial map.
+//! @brief End-to-end common continuation comparison on the same initial map.
 
 #ifndef ARIADNE_BENCHMARK_CARRIED_AFFINE_COMPARISON_HPP
 #define ARIADNE_BENCHMARK_CARRIED_AFFINE_COMPARISON_HPP
@@ -16,11 +16,15 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
+#include <memory>
 
 #include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/validated_integration_request.hpp"
+#include "integration/symbolic_flow_step.hpp"
+#include "integration/exponential_series_integrator.hpp"
 
 #include "ariadne-benchmarking.hpp"
 
@@ -61,6 +65,8 @@ struct Result {
     double nanoseconds = 0.0;
     std::string status = "ok";
     std::optional<FloatDP> reach_coordinate_upper;
+    std::optional<ValidatedIntegrationStep> last;
+    SizeType directional_steps = 0u;
 };
 
 //! \brief Validate the full carried result, never reinterpret accumulated error
@@ -100,7 +106,8 @@ template<class Options>
 Result trajectory(const ValidatedVectorMultivariateFunction& field,
                   const Patch& initial, const Options& options,
                   const IntegratorInterface& configured, const std::string& label,
-                  const CoordinateUpperLimit* safety = nullptr) {
+                  const CoordinateUpperLimit* safety = nullptr,
+                  bool affine = true, bool symbolic = false, bool directional = false) {
     Result result(initial);
     const auto original = initial.domain();
     const SizeType n = initial.result_size();
@@ -113,6 +120,11 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
     std::optional<ValidatedIntegrationStep> previous;
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
+        if (options.time_budget_seconds != 0u &&
+            result.nanoseconds >= static_cast<double>(options.time_budget_seconds) * 1e9) {
+            result.status = "time-limit";
+            break;
+        }
         const StepSizeType remaining = options.horizon - result.elapsed;
         auto proposal = options.step_strategy == "history" ? history.propose(remaining)
                                                            : min(remaining, options.maximum_step);
@@ -146,6 +158,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 result.status = "bounds";
             } catch (const BoundingNotFoundException&) {
                 result.status = "bounds";
+            } catch (const DomainException& error) {
+                result.status = "composition-domain";
+                std::cerr << label << ": " << error.what() << std::endl;
             } catch (const FlowTimeStepException& error) {
                 result.status = "uncertified";
                 std::cerr << label << ": " << error.what() << std::endl;
@@ -159,14 +174,24 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         if (!(accepted > StepSizeType(0u)) || accepted > proposal || patches == 0u) {
             throw std::runtime_error("Invalid accepted carried affine step");
         }
-        if (!new_step->has_affine_continuation() || new_step->initial_time() != result.elapsed ||
+        if (new_step->has_affine_continuation() != affine ||
+            (new_step->symbolic_continuation() != nullptr) != symbolic ||
+            new_step->initial_time() != result.elapsed ||
             !new_step->reach_time_index() || *new_step->reach_time_index() != original.dimension()) {
-            throw std::runtime_error("Configured affine result did not carry its frame/time");
+            throw std::runtime_error("Configured result did not carry its requested frame, remainder or time");
         }
-        const auto& frame = *new_step->affine_continuation();
-        if (frame.strategy != AffinePreconditioningStrategy::QR ||
-            !(frame.state.parameter_domain() == original)) {
-            throw std::runtime_error("Configured affine frame changed the carried domain");
+        if (affine) {
+            const auto& frame = *new_step->affine_continuation();
+            if (frame.strategy != AffinePreconditioningStrategy::QR ||
+                !(frame.state.parameter_domain() == original)) {
+                throw std::runtime_error("Configured affine frame changed the carried domain");
+            }
+        }
+        if (new_step->directional_continuation() != nullptr) {
+            if (!directional) {
+                throw std::runtime_error("Unexpected directional continuation");
+            }
+            ++result.directional_steps;
         }
         for (const auto& map: new_step->reach_models()) {
             const auto domain = map.domain();
@@ -174,6 +199,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         }
         check_map(new_step->evolve_model(), original, n);
         result.endpoint = new_step->evolve_model();
+        result.last = std::move(new_step);
         if (options.step_strategy == "history") {
             history.accept(proposal, accepted);
         }
@@ -237,7 +263,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     gronwall_series_physical.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
     auto gronwall_series_degree15 = gronwall_series_physical;
     gronwall_series_degree15.set_gronwall_residual_evaluation_degree(15u);
-    const IntegratorInterface* solvers[] = {&gronwall, &gronwall_patch, &series,
+    const GradedTaylorSeriesIntegrator* solvers[] = {&gronwall, &gronwall_patch, &series,
                                             &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
                                             &gronwall_series_physical, &gronwall_series_degree15};
     const char* names[] = {"configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
@@ -245,7 +271,58 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                            "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical", "configured-qr-gronwall-series-degree15"};
     const char* selectors[] = {"affine-gronwall", "affine-gronwall-patch", "affine-series",
                                "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical", "affine-gronwall-series-degree15"};
-    for (unsigned method = 0u; method != 10u; ++method) {
+    struct Configuration {
+        std::unique_ptr<IntegratorBase> solver;
+        std::string name;
+        bool affine;
+        bool symbolic;
+        bool directional;
+    };
+    std::vector<Configuration> configurations;
+    const bool matrix = options.integrator == "continuation-comparison";
+    const bool reference_matrix = options.integrator == "continuation-reference-comparison";
+    if (matrix || reference_matrix) {
+        // Use the same numerical correction and native recurrence throughout
+        // the factorial comparison. Original-Procedure and physical-patch
+        // options only have meaning in an affine frame.
+        auto base = check_mass ? gronwall_series_degree15 : safety != nullptr ? series_physical_endpoint : gronwall;
+        const std::string method_name = check_mass ? "hybrid15" : safety != nullptr ? "series" : "gronwall";
+        if (!reference_matrix) {
+            base.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
+            base.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
+            base.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+            base.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+        }
+        const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+        for (const bool exponential_family: {false, true}) {
+            if (reference_matrix && exponential_family) { continue; }
+            for (const bool affine: {false, true}) {
+                if (reference_matrix && !affine) { continue; }
+                for (const bool symbolic: {false, true}) {
+                    for (const bool directional: {false, true}) {
+                        std::unique_ptr<IntegratorBase> solver(exponential_family
+                            ? static_cast<IntegratorBase*>(exponential.clone())
+                            : static_cast<IntegratorBase*>(base.clone()));
+                        if (affine) {
+                            solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
+                        } else {
+                            solver->clear_affine_preconditioning();
+                        }
+                        if (symbolic) { solver->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget)); }
+                        solver->set_directional_continuation(directional);
+                        const std::string name = (exponential_family ? "exponential-graded" : "graded-" + method_name) +
+                            (reference_matrix ? "/reference" : "/native") +
+                            (affine ? "/qr" : "/none") +
+                            (symbolic ? "/symbolic-" + std::to_string(options.generator_budget) : "/interval") +
+                            (directional ? "/directional" : "/ordinary");
+                        configurations.push_back(Configuration{std::move(solver), name, affine, symbolic, directional});
+                    }
+                }
+            }
+        }
+    } else for (unsigned method = 0u; method != 10u; ++method) {
         const std::string selector(selectors[method]);
         const bool reference_method = selector == "affine-gronwall" ||
                                       selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
@@ -253,7 +330,10 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             !(options.integrator == "affine-reference-comparison" && reference_method)) {
             continue;
         }
-        const std::string label = problem + "/" + names[method];
+        configurations.push_back(Configuration{std::unique_ptr<IntegratorBase>(solvers[method]->clone()), names[method], true, false, false});
+    }
+    for (const auto& configuration: configurations) {
+        const std::string label = problem + "/" + configuration.name;
         Result result(initial);
         std::optional<Result> expected;
         Bench::Samples samples;
@@ -265,10 +345,12 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 std::cerr << label << " round=" << round+1u
                           << " horizon=" << options.horizon << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
-                result = trajectory(field, initial, options, *solvers[method], label, safety); }, [&] {
-                if (expected) {
+                result = trajectory(field, initial, options, *configuration.solver, label, safety,
+                                    configuration.affine, configuration.symbolic, configuration.directional); }, [&] {
+                if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||
+                        expected->directional_steps != result.directional_steps ||
                         expected->reach_coordinate_upper.has_value() != result.reach_coordinate_upper.has_value() ||
                         (result.reach_coordinate_upper.has_value() &&
                          expected->reach_coordinate_upper->get_d() != result.reach_coordinate_upper->get_d()) ||
@@ -302,7 +384,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                     }
                 }
                 ++round; });
-        timings.add_row({problem, names[method], result.status, number(result.elapsed.get_d())},
+        timings.add_row({problem, configuration.name, result.status, number(result.elapsed.get_d())},
                         Bench::summarize(samples));
         const auto bounds = UpperBoxType(result.endpoint.range());
         FloatDP width(0u, dp);
@@ -326,11 +408,66 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                          ? "yes"
                          : "no";
         }
+        // The coordinate hull remains comparable with historical measurements.
+        // In addition, evaluate the actual native linear observable before
+        // boxing the remainder, and report any separately certified direction.
+        using X = FloatDPBounds;
+        const auto interval_width = [](const X& interval) {
+            return number(sub(up, interval.upper_raw(), interval.lower_raw()).get_d());
+        };
+        std::string generators = "-", direction_text = "-", direction_width = "-", direct_width = "-";
+        std::string projected_mass_width = "-", certified_mass_width = "-", certified_mass_verified = "-";
+        const auto* symbolic_result = result.last ? result.last->symbolic_continuation() : nullptr;
+        const auto* directional_result = result.last ? result.last->directional_continuation() : nullptr;
+        if (symbolic_result != nullptr) {
+            generators = std::to_string(symbolic_result->evolve_model().symbolic_remainder().number_of_generators());
+        }
+        const auto project = [&](const Matrix<X>& row) {
+            if (symbolic_result != nullptr) {
+                return cast_singleton(symbolic_result->evolve_model().linear_image(row).range()[0u]);
+            }
+            return cast_singleton((row * native(result.endpoint)).range()[0u]);
+        };
+        if (directional_result != nullptr) {
+            std::ostringstream stream;
+            stream << directional_result->direction;
+            direction_text = stream.str();
+            const auto enclosure = cast_singleton(directional_result->evolve_model.range());
+            direction_width = interval_width(enclosure);
+            direct_width = interval_width(project(directional_result->direction));
+        }
+        if (check_mass) {
+            Matrix<X> mass_row(1u, 3u, X(1u, dp));
+            const X projected = project(mass_row);
+            projected_mass_width = interval_width(projected);
+            X certified = projected;
+            if (directional_result != nullptr) {
+                const auto& row = directional_result->direction;
+                const X scale = row[0u][0u];
+                if (scale.lower_raw() == scale.upper_raw() &&
+                    scale.lower_raw() != FloatDP(0u, dp) &&
+                    row[0u][1u].lower_raw() == scale.lower_raw() && row[0u][1u].upper_raw() == scale.upper_raw() &&
+                    row[0u][2u].lower_raw() == scale.lower_raw() && row[0u][2u].upper_raw() == scale.upper_raw()) {
+                    const X candidate = cast_singleton(directional_result->evolve_model.range()) / scale;
+                    if (sub(up, candidate.upper_raw(), candidate.lower_raw()) <
+                        sub(up, certified.upper_raw(), certified.lower_raw())) {
+                        certified = candidate;
+                    }
+                }
+            }
+            certified_mass_width = interval_width(certified);
+            const FloatDP limit = (X(1u, dp) / X(100000u, dp)).lower_raw();
+            certified_mass_verified = result.status == "ok" && definitely(refines(X(1u, dp), certified)) &&
+                sub(up, certified.upper_raw(), certified.lower_raw()) < limit ? "yes" : "no";
+        }
+        std::string reach_upper = "-", safety_verified = "-";
         if (safety != nullptr) {
             const auto coordinate_bounds = cast_singleton(bounds[safety->coordinate]);
             const auto coordinate_width = sub(up, coordinate_bounds.upper_raw(), coordinate_bounds.lower_raw());
             const bool safe = result.status == "ok" && result.elapsed == options.horizon &&
                               result.reach_coordinate_upper.has_value() && *result.reach_coordinate_upper < safety->limit;
+            if (result.reach_coordinate_upper) { reach_upper = number(result.reach_coordinate_upper->get_d()); }
+            safety_verified = safe ? "yes" : "not-proved";
             std::cerr << label << " reach-safety coordinate=" << safety->coordinate + 1u
                       << " upper=" << number(result.reach_coordinate_upper->get_d())
                       << " strict-limit=" << number(safety->limit.get_d())
@@ -338,16 +475,18 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                       << " verified=" << (safe ? "yes" : "not-proved") << std::endl;
         }
         const double mean = result.steps == 0u ? 0.0 : result.elapsed.get_d() / static_cast<double>(result.steps);
-        quality.add_row({problem, names[method], result.status, number(result.elapsed.get_d()),
+        quality.add_row({problem, configuration.name, result.status, number(result.elapsed.get_d()),
                          std::to_string(result.steps), std::to_string(result.patches), number(result.minimum_step.get_d()),
                          number(mean), number(result.maximum_step.get_d()), number(width.get_d()),
                          number(native(result.endpoint).error().raw().get_d()), mass_lower, mass_upper, mass_width,
-                         verified, endpoint_text.str()});
+                         verified, endpoint_text.str(), generators, std::to_string(result.directional_steps),
+                         direction_text, direct_width, direction_width, projected_mass_width,
+                         certified_mass_width, certified_mass_verified, reach_upper, safety_verified});
     }
 }
 
 inline Bench::Table quality_table() {
-    return Bench::Table({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Max width"}, {"Endpoint remainder"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}, {"Physical endpoint box"}}, Bench::TableOptions::ruled());
+    return Bench::Table({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Max width"}, {"Endpoint remainder"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}, {"Physical endpoint box"}, {"Generators"}, {"Directional steps"}, {"Direction"}, {"Direct direction width"}, {"Certified direction width"}, {"Projected mass width"}, {"Certified mass width"}, {"Certified mass verified"}, {"Reach safety upper"}, {"Safety verified"}}, Bench::TableOptions::ruled());
 }
 
 } // namespace Ariadne::AffineBenchmark

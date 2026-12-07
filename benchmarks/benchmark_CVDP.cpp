@@ -82,6 +82,7 @@ struct Options {
     StepSizeType maximum_step = arch_step_cap();
     unsigned maximum_steps = 1000000u;
     unsigned samples = 1u;
+    unsigned time_budget_seconds = 0u;
     unsigned generator_budget = 32u;
     unsigned graded_order = 3u;
     unsigned picard_order = 8u;
@@ -670,10 +671,11 @@ int main(int argc, const char* argv[]) {
     try {
         Bench::CommandLine command_line;
         Options options;
-        command_line.add(CommandLineContribution("cvdp", {make_valued_argument_parser("", "integrator", "graded-series, graded-gronwall, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all (existing methods)",
+        command_line.add(CommandLineContribution("cvdp", {make_valued_argument_parser("", "integrator", "continuation-comparison, continuation-reference-comparison, graded-series, graded-gronwall, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all (existing methods)",
                                                                                       [&options](const String& value) -> VoidFunction {
                                                                                           const std::string selected(value);
-                                                                                          if (selected != "all" && selected != "affine-comparison" &&
+                                                                                          if (selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
+                                                                                                selected != "all" && selected != "affine-comparison" &&
                                                                                               selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
                                                                                               selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" && selected != "graded-gronwall" &&
                                                                                               selected != "graded-picard" && selected != "posterior-taylor" &&
@@ -710,7 +712,12 @@ int main(int argc, const char* argv[]) {
                                                                                           }
                                                                                           return [&options, selected] { options.maximum_steps = selected; };
                                                                                       }),
-                                                          make_valued_argument_parser("", "trajectory-samples", "Measured trajectories per case (default 1)",
+                                                          make_valued_argument_parser("", "time-budget", "Combined numerical seconds per trajectory; 0=unlimited (checked between steps)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            return [&options, selected] { options.time_budget_seconds = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "trajectory-samples", "Measured trajectories per case (default 1)",
                                                                                       [&options](const String& value) -> VoidFunction {
                                                                                           const unsigned selected = Bench::parse_unsigned<unsigned>(value);
                                                                                           if (selected == 0u) {
@@ -817,19 +824,20 @@ int main(int argc, const char* argv[]) {
         if (!command_line.acquire(argc, argv)) {
             return 0;
         }
-        if (options.integrator == "affine-comparison" ||
+        const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
+        if (matrix || options.integrator == "affine-comparison" ||
             options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
             options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15") {
-            if (options.policy != "interval" || options.composition_profile_enabled) {
-                throw std::invalid_argument("Affine comparison requires --policy interval and diagnostics disabled");
+            if (options.policy != (matrix ? "all" : "interval") || options.composition_profile_enabled) {
+                throw std::invalid_argument("Continuation matrix requires --policy all; affine comparison requires --policy interval; disable separate diagnostics");
             }
             const Bench::Runner affine_runner(command_line, 2u);
-            Bench::Report affine_timings("Carried QR comparison: combined step cost", command_line.summary_fields());
+            Bench::Report affine_timings("Common continuation comparison: combined step cost", command_line.summary_fields());
             affine_timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
             affine_timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
-            affine_timings.set_parameter_header("DP | fixed orders 5/5 | QR | tolerance=" +
+            affine_timings.set_parameter_header("DP | Graded orders 5/5; Exponential 6/8 residual 3 | tolerance=" +
                                                 AffineBenchmark::number(tolerance_value) + " | horizon=" + AffineBenchmark::number(options.horizon.get_d()) +
                                                 " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
                                                 " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval));

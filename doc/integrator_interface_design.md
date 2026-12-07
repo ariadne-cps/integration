@@ -596,3 +596,49 @@ an explicit clock chart can additionally condition a step on its source time
 without creating a physical state or trajectory-constant model parameter.
 
 See the [numerical configuration reference](exponential_series_integrator_design.md#numerical-configuration-reference) for graded Taylor correction, candidate construction, recurrence evaluation and residual degree.
+
+## Continuation configuration comparison
+
+Compare the eight combinations of no affine preconditioning / QR,
+interval / symbolic, and disabled / enabled directional continuation
+for each of GradedTaylorSeriesIntegrator and ExponentialSeriesIntegrator
+on ROBE25, LALO20 and CVDP (48 trajectories for one instance per problem).
+All use the public step(request) contract with identical initial maps,
+problem tolerances, proposal caps and history within each problem.
+Graded uses fixed spatial/temporal orders 5/5, DIRECT candidate,
+transformed-function recurrence, native bounding and native endpoint;
+ROBE25 uses Gronwall with SERIES fallback and residual degree 15,
+CVDP strict Gronwall, LALO20 SERIES. Exponential uses spatial degree 6,
+slab degree 8, residual degree 3, graded residual construction with
+baseline and graded candidates, and the existing 4096 patch limit.
+These are fixed family settings, not identical orders between different
+algorithms. No new numerical tuning. Symbolic generator budget defaults
+to 32. The optional continuation-reference-comparison retains the four
+Graded QR combinations with the prior problem-specific affine settings.
+
+Report accepted duration, steps, slabs, combined numerical cost,
+physical widths and endpoint coordinate-hull remainder, native generator
+count and actual directional certificate count. Report final direction,
+its direct projected width and certified width when available.
+ROBE25 retains the historical componentwise mass check and separately
+reports direct joint projection and certified mass width over the full
+parameter domain. Use the directional certificate for mass only if its
+row is exactly a nonzero multiple of (1,1,1). LALO20 checks the strict
+safety limit over every physical reach patch. Directional absence does
+not invalidate the physical result.
+
+Initial bounded screening (from build directory):
+
+```sh
+benchmarks/benchmark_robe25 --integrator continuation-comparison --policy all --instance 3 --horizon 1/8 --time-budget 10 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_LALO20 --integrator continuation-comparison --policy all --instance 1 --horizon 1/8 --time-budget 10 --trajectory-samples 1 --progress 1
+benchmarks/benchmark_CVDP --integrator continuation-comparison --policy all --horizon 1/8 --time-budget 10 --trajectory-samples 1 --progress 1
+```
+
+The budget limits cumulative measured numerical work per trajectory,
+checked between accepted steps, not inside a solver call. A single call
+may exceed it. Time-limited prefixes are not full-horizon results and
+must not be treated as equal-horizon speedups. One measured trajectory
+per case is a screening, not a statistically robust performance study.
+Measurements pending. No production algorithms, defaults, dependencies
+or regression tests changed.

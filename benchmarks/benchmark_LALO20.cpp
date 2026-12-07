@@ -72,6 +72,9 @@ struct Options {
     unsigned instance = 1u;
     unsigned maximum_steps = 1000000u;
     unsigned samples = 1u;
+    unsigned time_budget_seconds = 0u;
+    unsigned generator_budget = 32u;
+    std::string policy = "interval";
     unsigned progress = 0u;
     bool profile_enabled = false;
     std::string step_strategy = "history";
@@ -123,10 +126,11 @@ int main(int argc, const char* argv[]) {
     try {
         Bench::CommandLine command_line;
         Options options;
-        command_line.add(CommandLineContribution("lalo20", {make_valued_argument_parser("", "integrator", "affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
+        command_line.add(CommandLineContribution("lalo20", {make_valued_argument_parser("", "integrator", "continuation-comparison, continuation-reference-comparison, affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
-                                                                                            if (selected != "affine-reference-comparison" && selected != "affine-comparison" &&
+                                                                                            if (selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
+                                                                                                selected != "affine-reference-comparison" && selected != "affine-comparison" &&
                                                                                                 selected != "affine-gronwall" &&
                                                                                                 selected != "affine-gronwall-patch" && selected != "affine-series" &&
                                                                                                 selected != "affine-series-physical" && selected != "affine-series-original" &&
@@ -137,12 +141,18 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.integrator = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "policy", "interval (only)",
-                                                                                        [](const String& value) -> VoidFunction {
-                                                                                            if (std::string(value) != "interval") {
-                                                                                                throw std::invalid_argument("LALO20 requires interval policy");
+                                                            make_valued_argument_parser("", "policy", "interval or all (continuation matrix)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "interval" && selected != "all") {
+                                                                                                throw std::invalid_argument("Unknown LALO20 remainder policy");
                                                                                             }
-                                                                                            return [] {};
+                                                                                            return [&options, selected] { options.policy = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "generator-budget", "Symbolic generator cap (default 32)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            return [&options, selected] { options.generator_budget = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "instance", "0 or all: all widths; 1: W=0.01 (default); 2: W=0.05; 3: W=0.1",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -169,6 +179,11 @@ int main(int argc, const char* argv[]) {
                                                                                                 throw std::invalid_argument("Positive step limit required");
                                                                                             }
                                                                                             return [&options, selected] { options.maximum_steps = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "time-budget", "Combined numerical seconds per trajectory; 0=unlimited (checked between steps)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            return [&options, selected] { options.time_budget_seconds = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "trajectory-samples", "Measured trajectories per case (default 1)",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -213,11 +228,15 @@ int main(int argc, const char* argv[]) {
         if (!command_line.acquire(argc, argv)) {
             return 0;
         }
+        const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
+        if (options.policy != (matrix ? "all" : "interval")) {
+            throw std::invalid_argument("Continuation matrix requires --policy all; affine comparison requires --policy interval");
+        }
         const Bench::Runner runner(command_line, 2u);
-        Bench::Report timings("Carried QR comparison: combined step cost", command_line.summary_fields());
+        Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());
         timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
-        timings.set_parameter_header("DP | fixed orders 5/5 | QR | tolerance=" +
+        timings.set_parameter_header("DP | Graded orders 5/5; Exponential 6/8 residual 3 | tolerance=" +
                                      AffineBenchmark::number(tolerance_value) + " | horizon=" + AffineBenchmark::number(options.horizon.get_d()) +
                                      " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval));
