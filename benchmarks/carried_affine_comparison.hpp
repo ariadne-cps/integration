@@ -112,6 +112,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                   bool affine = true, bool symbolic = false, bool directional = false) {
     Result result(initial);
     const auto original = initial.domain();
+    if (options.profile_enabled && options.progress >= 2u) {
+        std::cerr << label << " initial-sweeper=" << native(initial).properties() << std::endl;
+    }
     const SizeType n = initial.result_size();
     if (safety != nullptr) {
         if (safety->coordinate >= n) {
@@ -204,14 +207,15 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         if (options.profile_enabled && options.progress >= 2u) {
             const auto& endpoint = native(result.endpoint);
             SizeType terms = 0u;
-            SizeType degree = 0u;
+            SizeType maximum_total_degree = 0u;
             for (SizeType i = 0u; i != endpoint.result_size(); ++i) {
                 terms += static_cast<SizeType>(endpoint.model(i).number_of_terms());
-                degree = std::max(degree, static_cast<SizeType>(endpoint.model(i).degree()));
+                maximum_total_degree = std::max(maximum_total_degree, static_cast<SizeType>(endpoint.model(i).degree()));
             }
             std::cerr << label << " endpoint step=" << result.steps + 1u
-                      << " total-terms=" << terms << " max-total-degree=" << degree
-                      << " remainder=" << endpoint.error().raw() << std::endl;
+                      << " total-terms=" << terms << " max-total-degree=" << maximum_total_degree
+                      << " remainder=" << endpoint.error().raw()
+                      << " sweeper=" << endpoint.properties() << std::endl;
         }
         result.last = std::move(new_step);
         if (options.step_strategy == "history") {

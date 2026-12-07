@@ -75,6 +75,7 @@ struct Options {
     unsigned time_budget_seconds = 0u;
     unsigned generator_budget = 32u;
     std::string policy = "interval";
+    std::string carried_sweeper = "graded6";
     unsigned progress = 0u;
     bool profile_enabled = false;
     std::string step_strategy = "history";
@@ -104,7 +105,7 @@ ValidatedVectorMultivariateFunction laub_loomis() {
 
 //! \brief Full independent ARCH box, not a diagonal or singleton subset.
 //! \details Centres and half-widths are exact hundredths, enclosed by DP bounds.
-P initial_state(unsigned instance) {
+P initial_state(unsigned instance, const std::string& carried_sweeper) {
     const unsigned half_width = instance == 1u ? 1u : (instance == 2u ? 5u : 10u);
     const auto interval = [&](unsigned centre) {
         const X lower = X(centre - half_width, dp) / X(100u, dp);
@@ -113,7 +114,18 @@ P initial_state(unsigned instance) {
     };
     const ExactBoxType domain{interval(120u), interval(105u), interval(150u), interval(240u),
                               interval(100u), interval(10u), interval(45u)};
-    return P::identity(domain, GradedSweeper<FloatDP>(dp, 6u));
+    if (carried_sweeper == "graded6") {
+        return P::identity(domain, GradedSweeper<FloatDP>(dp, 6u));
+    }
+    if (carried_sweeper == "threshold-picard") {
+        const TaylorPicardIntegrator reference{StepMaximumError(tolerance_value)};
+        return P::identity(domain, reference.sweeper());
+    }
+    // Same total-degree cap as the baseline, with validated coefficient sweeping.
+    const double threshold = carried_sweeper == "graded-threshold-1e-10" ? 1e-10
+                             : carried_sweeper == "graded-threshold-1e-9" ? 1e-9
+                             : tolerance_value / 8.0;
+    return P::identity(domain, GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(threshold), dp)));
 }
 
 const char* instance_name(unsigned instance) {
@@ -151,6 +163,16 @@ int main(int argc, const char* argv[]) {
                                                                                                 throw std::invalid_argument("Unknown LALO20 remainder policy");
                                                                                             }
                                                                                             return [&options, selected] { options.policy = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "carried-sweeper", "graded6 (default), threshold-picard, graded-threshold-1e-10, graded-threshold-1e-9, graded-threshold-picard",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "graded6" && selected != "threshold-picard" &&
+                                                                                                selected != "graded-threshold-1e-10" && selected != "graded-threshold-1e-9" &&
+                                                                                                selected != "graded-threshold-picard") {
+                                                                                                throw std::invalid_argument("Unknown LALO20 carried sweeper");
+                                                                                            }
+                                                                                            return [&options, selected] { options.carried_sweeper = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "generator-budget", "Symbolic generator cap (default 32)",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -235,6 +257,14 @@ int main(int argc, const char* argv[]) {
         if (options.policy != (matrix ? "all" : "interval")) {
             throw std::invalid_argument("Continuation matrix requires --policy all; other comparisons require --policy interval");
         }
+        const bool ordinary = options.integrator == "ordinary-comparison" ||
+                              options.integrator == "taylor-picard" ||
+                              options.integrator == "graded-taylor-picard" ||
+                              options.integrator == "graded-taylor-series" ||
+                              options.integrator == "exponential-series";
+        if (!ordinary && options.carried_sweeper != "graded6") {
+            throw std::invalid_argument("Alternative carried sweepers require an ordinary integrator selector");
+        }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());
         timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
@@ -242,7 +272,7 @@ int main(int argc, const char* argv[]) {
         timings.set_parameter_header("DP | TaylorPicard defaults; GradedPicard order 8; GradedSeries 5/5; Exponential 6/8 residual 3 | tolerance=" +
                                      AffineBenchmark::number(tolerance_value) + " | horizon=" + AffineBenchmark::number(options.horizon.get_d()) +
                                      " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
-                                     " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval));
+                                     " | carried sweeper=" + options.carried_sweeper + " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval));
         auto quality = AffineBenchmark::quality_table();
         const auto field = laub_loomis();
         for (unsigned instance = 1u; instance <= 3u; ++instance) {
@@ -251,7 +281,7 @@ int main(int argc, const char* argv[]) {
             }
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
-                                     initial_state(instance), options, runner, tolerance_value, false, timings, quality, &safety);
+                                     initial_state(instance, options.carried_sweeper), options, runner, tolerance_value, false, timings, quality, &safety);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

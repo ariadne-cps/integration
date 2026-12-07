@@ -798,6 +798,65 @@ verification. Compare the full horizon only through a matching
 Evolution configuration after the initial diagnosis. No new
 measurements have been recorded yet.
 
+#### Ordinary LALO profiling and carried sweeper experiment
+
+User-reported Release measurements at W001, T=1/8, tolerance
+1e-7, original degree-6 carried sweeper, no QR/symbolic/DIR,
+one measured sample (112c96b):
+
+| Solver | First accepted h | First step seconds | Endpoint terms | Max degree | Endpoint remainder |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TaylorPicard | .024529042386 | .157432 | 61 | 2 | 1.99429809e-7 |
+| GradedTaylorPicard | .09375 | 2.873406 | 519 | 4 | 7.84949947e-8 |
+| GradedTaylorSeries | .024529042386 | .072820 | 104 | 3 | 5.39087412e-8 |
+| ExponentialSeries | .015625 | 8.842230 | 868 | 5 | 3.42956423e-8 |
+
+| Solver | Reached T | Steps | Combined s | Local-attempt s | Composition s | Flow-assembly s | Endpoint terms | Max degree | Endpoint remainder |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| TaylorPicard | .098116169545 | 4 | 19.013572 | .172467 | 18.760983 | .079097 | 11116 | 6 | 7.79060917e-7 |
+| GradedTaylorPicard | .125 | 2 | 21.734869 | 3.746715 | 17.935656 | .051979 | 12001 | 6 | 7.91293257e-8 |
+
+The first run hits the between-step budget; the second completes
+the short horizon. Composition accounts for 98.67% and 82.52%
+of the measured combined times respectively. TaylorPicard endpoint
+terms grow 61, 546, 6779, 11116. The fourth step takes about
+18.675 s. GradedTaylorSeries is faster than TaylorPicard on the
+matched first accepted duration; do not conclude that it is
+intrinsically slower on LALO. Exponential is expensive even on
+the first step. The accumulated remainder and the full physical
+width are distinct quantities. There is no full-horizon speedup
+or safety comparison with ARCH yet.
+
+The original carried identity uses GradedSweeper(dp, 6u), which
+has no coefficient threshold. TaylorPicard's default is a
+ThresholdSweeper at tolerance/8 = 1.25e-8, and Evolution uses
+the integrator's function factory for its initial enclosure.
+In the pinned Function submodule (5ba50b3), scaled-patch
+composition unscales the inner models and evaluates the outer
+expansion on them by Horner evaluation, retaining validated
+remainders. The carried-map sweeper can therefore affect
+intermediate polynomial arithmetic, not just output compression.
+This is the next controlled experiment, not a confirmed diagnosis
+of the entire ARCH performance gap.
+
+LALO's new --carried-sweeper accepts graded6 (unchanged default),
+threshold-picard (the actual TaylorPicard default),
+graded-threshold-1e-10, graded-threshold-1e-9 and
+graded-threshold-picard (degree 6, threshold tolerance/8).
+Alternative sweepers are restricted to ordinary selectors;
+local solver configuration and the original parameter domain
+are unchanged. With --profile 1 --progress 2, the initial and
+actual endpoint sweeper are printed alongside term counts.
+Use TaylorPicard and GradedTaylorSeries first. Keep W001,
+T=1/8, the same step proposal and the existing 10 s budget;
+compare reached horizon, time, composition, term counts, final
+x4 width, remainder and full-prefix safety. Do not compare
+endpoint widths across differing horizons as if equal-time.
+Extend the horizon only after confirming effective sweeping
+and acceptable rigorous enclosure quality. This experiment
+does not reproduce Evolution's reconditioning or its separate
+reach/endpoint application path.
+
 #### Interpretation of corrected screening
 
 ROBE: Graded symbolic without QR reduces the remainder by about
