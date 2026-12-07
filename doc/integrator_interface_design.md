@@ -640,5 +640,143 @@ checked between accepted steps, not inside a solver call. A single call
 may exceed it. Time-limited prefixes are not full-horizon results and
 must not be treated as equal-horizon speedups. One measured trajectory
 per case is a screening, not a statistically robust performance study.
-Measurements pending. No production algorithms, defaults, dependencies
-or regression tests changed.
+### User measurements, 2026-12-07
+
+Measured on commit be4e063, one trajectory per configuration, with
+symbolic budget 32, no additional tuning. ROBE25-3 and CVDP use the
+commands above. For LALO20-W001 the initial run encountered a roughly
+90--102 second third step, despite a 10 second budget. The shortened
+screening used --horizon 1/32 --max-step 1/64 --max-steps 2.
+The time limit is checked between complete calls, not within a call.
+A completed horizon can therefore also exceed the budget.
+
+Each row below represents two configurations (directional disabled /
+enabled). Remainder is the maximum component uniform error of the
+materialized endpoint; it is not the width of the full reachable set.
+For different reached times, compare progress, not endpoint accuracy.
+
+| System | Family | QR | Remainder policy | Reached T (off/on) | Steps (off/on) | Time in seconds (off/on) | Endpoint remainder (off/on) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ROBE25-3 | Graded | no | interval | .0384934/.0379897 | 324/320 | 10.0039/10.0023 | 1.842e-7/1.806e-7 |
+| ROBE25-3 | Graded | no | symbolic | .0372345/.0364792 | 314/308 | 10.0267/10.0251 | 2.490e-9/2.478e-9 |
+| ROBE25-3 | Graded | yes | interval | .00911297/.00911297 | 90/90 | 10.0067/10.0518 | 2.031e-9/2.031e-9 |
+| ROBE25-3 | Graded | yes | symbolic | .00886260/.00886260 | 88/88 | 10.0326/10.0826 | 2.027e-9/2.027e-9 |
+| ROBE25-3 | Exponential | no | interval | .053125/.053125 | 77/77 | 10.1052/10.1613 | 1.465e-9/1.465e-9 |
+| ROBE25-3 | Exponential | no | symbolic | .041125/.041125 | 74/74 | 10.1566/10.2213 | 1.465e-9/1.465e-9 |
+| ROBE25-3 | Exponential | yes | interval | .00040625/.00040625 | 32/32 | 10.0462/10.0643 | 6.125e-11/6.125e-11 |
+| ROBE25-3 | Exponential | yes | symbolic | .000398437/.000398437 | 31/31 | 10.4660/10.4515 | 6.064e-11/6.064e-11 |
+| LALO20-W001 | Graded | no | interval | .03125/.03125 | 2/2 | .466118/.464009 | 1.019e-8/1.019e-8 |
+| LALO20-W001 | Graded | no | symbolic | .03125/.03125 | 2/2 | .427492/.427287 | 1.001e-8/1.001e-8 |
+| LALO20-W001 | Graded | yes | interval | .03125/.03125 | 2/2 | 23.1617/23.1969 | 1.282e-8/1.282e-8 |
+| LALO20-W001 | Graded | yes | symbolic | .03125/.03125 | 2/2 | 28.2083/28.2366 | 1.111e-8/1.111e-8 |
+| LALO20-W001 | Exponential | no | interval | .015625/.015625 | 1/1 | 12.0221/12.0035 | 3.430e-8/3.430e-8 |
+| LALO20-W001 | Exponential | no | symbolic | .015625/.015625 | 1/1 | 12.1109/12.0830 | 3.430e-8/3.430e-8 |
+| LALO20-W001 | Exponential | yes | interval | .015625/.015625 | 1/1 | 83.6083/83.7896 | 3.445e-8/3.445e-8 |
+| LALO20-W001 | Exponential | yes | symbolic | .015625/.015625 | 1/1 | 87.3601/86.8274 | 3.430e-8/3.430e-8 |
+| CVDP | Graded | no | interval | .125/.125 | 11/11 | 5.11703/5.13324 | 9.333e-7/9.333e-7 |
+| CVDP | Graded | no | symbolic | .125/.125 | 11/11 | 5.64818/5.64682 | 5.451e-7/5.451e-7 |
+| CVDP | Graded | yes | interval | .08125/.08125 | 7/7 | 10.3858/10.3648 | 1.174e-6/1.174e-6 |
+| CVDP | Graded | yes | symbolic | .07125/.07125 | 6/6 | 12.4699/12.6184 | 4.978e-7/4.978e-7 |
+| CVDP | Exponential | no | interval | .025/.025 | 5/5 | 12.9895/12.9811 | 2.789e-8/2.789e-8 |
+| CVDP | Exponential | no | symbolic | .025/.025 | 5/5 | 13.0582/13.0614 | 2.785e-8/2.785e-8 |
+| CVDP | Exponential | yes | interval | .01/.01 | 2/2 | 11.9898/11.9891 | 1.813e-8/1.813e-8 |
+| CVDP | Exponential | yes | symbolic | .01/.01 | 2/2 | 19.6334/19.5780 | 1.110e-8/1.110e-8 |
+
+Only the eight LALO Graded trajectories and four CVDP Graded
+trajectories without QR completed their respective target horizon.
+All ROBE trajectories, all Exponential LALO/CVDP trajectories and
+the QR Graded CVDP trajectories stopped at the time limit.
+ROBE detected the exact mass direction (1,1,1) and certified it on
+every accepted step in all eight enabled cases. The final direct
+projection versus independently certified mass widths were:
+
+| Family | QR | Policy | Direct width | Certified width |
+| --- | --- | --- | --- | --- |
+| Graded | no | interval | 3.67455e-7 | 1.42109e-13 |
+| Graded | no | symbolic | 5.12050e-9 | 1.36779e-13 |
+| Graded | yes | interval | 4.11771e-9 | 3.99680e-14 |
+| Graded | yes | symbolic | 4.10862e-9 | 3.90799e-14 |
+| Exponential | no | interval | 2.96731e-9 | 3.41949e-14 |
+| Exponential | no | symbolic | 2.95807e-9 | 3.28626e-14 |
+| Exponential | yes | interval | 1.76552e-10 | 1.42109e-14 |
+| Exponential | yes | symbolic | 1.76400e-10 | 1.37668e-14 |
+
+The full-horizon mass verification flag remains false for all ROBE
+runs because of the time limit, not necessarily a failure of the
+mass bound. No directional certificates were obtained in any enabled
+LALO or CVDP run. This demonstrates a limitation of the current
+near-null heuristic on these examples, not of directional certificates
+in general; the exact reasons for candidate absence or proof failure
+have not been isolated. All eight LALO Graded runs proved the safety
+bound on the shortened horizon, not the ARCH horizon 20. The other
+LALO runs established the reported reach upper bounds on their
+shorter prefixes, not full-horizon verification.
+
+In this screening QR is expensive for both families. LALO's first
+Exponential step alone costs about 69 times the corresponding
+ordinary Graded step without QR. Graded QR's second LALO step costs
+about 22--27 seconds. Polynomial densification and composition
+are plausible contributors, but the stage-specific costs are not
+established. CVDP Graded symbolic without QR reduces the remainder
+by 41.6% at 10.4% more cost over the same eleven steps. Exponential QR
+symbolic reduces it by 38.8% at 63.8% more cost over the same two steps.
+These gains concern numerical remainder, not necessarily total set
+width. One sample, short horizons, different reached prefixes and
+different fixed numerical settings across families prevent universal
+rankings or long-term wrapping conclusions. Do not repeat this
+screening merely for documentation.
+
+## Direction selection for certified linear observables
+
+The agreed design has three complementary, combinable selection modes.
+This is a roadmap, not a claim that the new modes are implemented.
+
+* Dynamic: propose directions from the dynamics, including the existing
+  approximate left-null direction of the point Jacobian. A nearly
+  conserved observable is a useful candidate, not an assumed invariant.
+* Geometric: propose directions of small width of the state enclosure
+  or its correlated remainder. Treat these as separate geometric
+  criteria: a small remainder width need not mean a small state-set
+  width. Candidate selection may use the available native representation
+  and linear-algebra heuristics; certification remains rigorous and
+  independent of the quality of that heuristic.
+* Explicit: accept physical linear directions supplied by the caller,
+  without requiring a near-null Jacobian direction. This supports
+  property-oriented certification, for example the fourth coordinate
+  of LALO20. Integration receives directions, not safety thresholds or
+  system properties.
+
+Generalize the current single observable to a collection of physical
+rows (equivalently a matrix A with one row per observable). Use the same
+validated scalar certificate machinery for each row, independently
+retaining successful certificates. All accepted rows must be finite,
+nonzero and dimensionally compatible with the physical state. A failed
+certificate must not invalidate an otherwise valid numerical step or
+other successful certificates. Preserve the association of each row
+with its ordered reach slabs and independent endpoint. Continue a row
+with its own carried scalar endpoint when the row and parameterization
+remain compatible. A newly selected row must start from a certified
+projection of the current physical state, not reuse an unrelated scalar
+certificate. Define transport of these maps under reparameterization
+before relying on it; preserve the distinction between reach and endpoint.
+
+For an exact fixed row d, certify d*f on the validated reach slabs and
+integrate its signed enclosure, as in the current scalar method. A
+selected direction is a candidate for an improvement, not a guarantee
+of a tighter observable. Compare the certified scalar map with the direct
+projection; do not infer a bound on the other components or shrink the
+physical state merely because a scalar certificate is available. The
+directional data may later support a constrained representation in
+Evolution, but this design does not yet implement such feedback.
+Rows for a property A*x <= b may be requested by Evolution or another
+verification client; those clients own the thresholds b and the proof
+of the property. QR, symbolic remainder and directional certification
+remain independently configurable.
+
+Implement explicit multiple-row selection first, retaining the existing
+dynamic mode, then introduce automatic geometric selection. Define
+candidate deduplication, selection budgets and policy combinations as
+part of that design. Keep common-step and Python/C++ interfaces aligned.
+Function retains purely mathematical operations and no solver or
+property-selection concepts. No production code, defaults, dependencies
+or regression tests are changed by this journal update.
