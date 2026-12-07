@@ -756,6 +756,48 @@ gap to any one component, inspect the ARCH configuration and compare
 matching numerical and enclosure settings. Do not rerun the full
 factorial screening or extrapolate the short trajectory to T=20.
 
+#### Targeted ordinary LALO comparison
+
+The ARCH configuration is confirmed in suite/nln/LALO20.hpp
+(arch revision ba05a24562204e14b731d1b8cbef37fd5596661d):
+TaylorPicardIntegrator(1e-7), maximum enclosure radius 1.0,
+maximum step 0.2, maximum spatial error 1e-4, T=20.
+The ordinary Evolution path enables reconditioning by default
+(evolution revision 71e75d665fe9e22d1bce1e8253eda334b8dd29d5);
+the actual dependency revisions of the reported ARCH run remain
+unconfirmed. The Integration carried harness retains the initial
+parameterization and is not an end-to-end replica of Evolution.
+
+Use the new ordinary-comparison selector (or run any one of
+taylor-picard, graded-taylor-picard, graded-taylor-series,
+exponential-series independently). All use the original LALO
+box, tolerance 1e-7, the same step proposal and the interval
+remainder, without QR, symbolic remainder or directional proof.
+TaylorPicard uses its defaults, GradedTaylorPicard uses total
+degree 8 (a starting configuration, not an optimized order),
+GradedTaylorSeries uses spatial/temporal orders 5/5 and DIRECT,
+Exponential uses 6/8 and residual order 3 as in the screening.
+
+Start in Release with W001, a short horizon and a single accepted
+step, using the same options for each solver:
+
+    benchmarks/benchmark_LALO20 --integrator ordinary-comparison --policy interval --instance 1 --horizon 1/8 --max-steps 1 --time-budget 10 --trajectory-samples 1 --profile 1 --progress 2
+
+Then remove the one-step limit to study carried composition.
+Use individual selectors for expensive cases. The time budget
+is checked between steps and is not a hard timeout.
+The ordinary step profile reports inclusive local-attempt
+(including adaptive bounds and retries), composition (including
+argument construction) and flow-assembly (validated reach and
+endpoint extraction). Existing nested numerical profiles are not
+additive with these inclusive timings. Progress level 2 with
+profiling also reports endpoint total terms, maximum total degree
+and remainder outside the combined numerical timer. The ordinary
+harness still checks every reach patch; a prefix is not an ARCH
+verification. Compare the full horizon only through a matching
+Evolution configuration after the initial diagnosis. No new
+measurements have been recorded yet.
+
 #### Interpretation of corrected screening
 
 ROBE: Graded symbolic without QR reduces the remainder by about

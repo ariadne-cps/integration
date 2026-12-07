@@ -1990,6 +1990,7 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
     }
     StepSizeType duration = request.time_step();
     const auto local = [&]() -> FlowStepModelType {
+        IntegrationDetail::AffineProfileTimer local_attempt(IntegrationDetail::AffineProfileStage::LocalAttempt);
         if (explicit_time && request.step_size_is_maximum()) {
             return certify_timed_step(this->_default_affine_bounder(), *field, current, request.initial_time(),
                                       request.constant_parameter_domain(), duration, true, DEFAULT_MINIMUM_STEP_SIZE,
@@ -2024,11 +2025,13 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
                                      : first_time + duration;
     const Interval<StepSizeType> time_domain(first_time, last_time);
     if (!request.has_initial_mapping()) {
+        IntegrationDetail::AffineProfileTimer assembly(IntegrationDetail::AffineProfileStage::FlowAssembly);
         return validated_integration_step(local, time_domain, request.initial_time(),
                                           std::nullopt, explicit_time, request.constant_parameter_domain());
     }
 
     // Preserve the previous map and every existing uncertainty coordinate.
+    IntegrationDetail::AffineProfileTimer composition(IntegrationDetail::AffineProfileStage::Composition);
     const auto& previous = request.initial_mapping();
     const auto embedded = embed(previous, IntervalDomainType(time_domain));
     const SizeType time_index = previous.argument_size();
@@ -2044,6 +2047,7 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
         arguments = join(arguments, parameter);
     }
     const FlowStepModelType composed(compose(local, arguments));
+    composition.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);
     return validated_integration_step(composed, time_domain,
                                       request.initial_time(), time_index,
                                       explicit_time, request.constant_parameter_domain());

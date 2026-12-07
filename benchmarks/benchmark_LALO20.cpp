@@ -126,10 +126,13 @@ int main(int argc, const char* argv[]) {
     try {
         Bench::CommandLine command_line;
         Options options;
-        command_line.add(CommandLineContribution("lalo20", {make_valued_argument_parser("", "integrator", "continuation-comparison, continuation-reference-comparison, affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
+        command_line.add(CommandLineContribution("lalo20", {make_valued_argument_parser("", "integrator", "ordinary-comparison, taylor-picard, graded-taylor-picard, graded-taylor-series, exponential-series, continuation-comparison, continuation-reference-comparison, affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
-                                                                                            if (selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
+                                                                                            if (selected != "ordinary-comparison" && selected != "taylor-picard" &&
+                                                                                                selected != "graded-taylor-picard" && selected != "graded-taylor-series" &&
+                                                                                                selected != "exponential-series" &&
+                                                                                                selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
                                                                                                 selected != "affine-reference-comparison" && selected != "affine-comparison" &&
                                                                                                 selected != "affine-gronwall" &&
                                                                                                 selected != "affine-gronwall-patch" && selected != "affine-series" &&
@@ -209,7 +212,7 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.growth_interval = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "profile", "Exponential or carried affine internal profiling 0=off, 1=on",
+                                                            make_valued_argument_parser("", "profile", "Internal step profiling 0=off, 1=on",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const unsigned selected = Bench::parse_unsigned<unsigned>(value);
                                                                                             if (selected > 1u) {
@@ -230,13 +233,13 @@ int main(int argc, const char* argv[]) {
         }
         const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
         if (options.policy != (matrix ? "all" : "interval")) {
-            throw std::invalid_argument("Continuation matrix requires --policy all; affine comparison requires --policy interval");
+            throw std::invalid_argument("Continuation matrix requires --policy all; other comparisons require --policy interval");
         }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());
         timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
-        timings.set_parameter_header("DP | Graded orders 5/5; Exponential 6/8 residual 3 | tolerance=" +
+        timings.set_parameter_header("DP | TaylorPicard defaults; GradedPicard order 8; GradedSeries 5/5; Exponential 6/8 residual 3 | tolerance=" +
                                      AffineBenchmark::number(tolerance_value) + " | horizon=" + AffineBenchmark::number(options.horizon.get_d()) +
                                      " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval));

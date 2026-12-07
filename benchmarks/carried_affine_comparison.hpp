@@ -25,6 +25,7 @@
 #include "integration/validated_integration_request.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/exponential_series_integrator.hpp"
+#include "integration/integrator.hpp"
 
 #include "ariadne-benchmarking.hpp"
 
@@ -199,6 +200,18 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         }
         check_map(new_step->evolve_model(), original, n);
         result.endpoint = new_step->evolve_model();
+        if (options.profile_enabled && options.progress >= 2u) {
+            const auto& endpoint = native(result.endpoint);
+            SizeType terms = 0u;
+            SizeType degree = 0u;
+            for (SizeType i = 0u; i != endpoint.result_size(); ++i) {
+                terms += static_cast<SizeType>(endpoint.model(i).number_of_terms());
+                degree = max(degree, static_cast<SizeType>(endpoint.model(i).degree()));
+            }
+            std::cerr << label << " endpoint step=" << result.steps + 1u
+                      << " total-terms=" << terms << " max-total-degree=" << degree
+                      << " remainder=" << endpoint.error().raw() << std::endl;
+        }
         result.last = std::move(new_step);
         if (options.step_strategy == "history") {
             history.accept(proposal, accepted);
@@ -281,7 +294,37 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     std::vector<Configuration> configurations;
     const bool matrix = options.integrator == "continuation-comparison";
     const bool reference_matrix = options.integrator == "continuation-reference-comparison";
-    if (matrix || reference_matrix) {
+    const bool ordinary = options.integrator == "ordinary-comparison" ||
+                          options.integrator == "taylor-picard" ||
+                          options.integrator == "graded-taylor-picard" ||
+                          options.integrator == "graded-taylor-series" ||
+                          options.integrator == "exponential-series";
+    if (ordinary) {
+        const auto add = [&](const char* selector, const IntegratorBase& solver) {
+            if (options.integrator != "ordinary-comparison" && options.integrator != selector) {
+                return;
+            }
+            std::unique_ptr<IntegratorBase> local(solver.clone());
+            local->clear_affine_preconditioning();
+            local->set_remainder_policy(IntervalRemainderPolicy{});
+            local->set_dynamic_directional_continuation(false);
+            local->clear_directional_directions();
+            configurations.push_back(Configuration{std::move(local), std::string(selector) + "/none/interval/ordinary",
+                                                   false, false, false});
+        };
+        const TaylorPicardIntegrator picard(error);
+        const GradedTaylorPicardIntegrator graded_picard(error, order = 8);
+        const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+        // Match the native LALO series screening, without the affine frame.
+        auto graded_series = series;
+        graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
+        add("taylor-picard", picard);
+        add("graded-taylor-picard", graded_picard);
+        add("graded-taylor-series", graded_series);
+        add("exponential-series", exponential);
+    } else if (matrix || reference_matrix) {
         // Use the same numerical correction and native recurrence throughout
         // the factorial comparison. Original-Procedure and physical-patch
         // options only have meaning in an affine frame.
