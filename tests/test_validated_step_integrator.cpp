@@ -515,6 +515,37 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    Void test_directional_increment_with_correlated_conditioning() {
+        using X = FloatDPBounds;
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const auto coordinate = P::identity(domain, TrivialSweeper<FloatDP>(dp)).get(0u);
+        const auto clock = X(2u, dp) + coordinate;
+        const P parameters({X(1u, dp) - coordinate});
+        const auto conditioning = join(clock, parameters);
+        const P initial({coordinate, -coordinate});
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const EffectiveVectorMultivariateFunction field = {0 * time, time + parameter};
+        const TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        const auto request = ValidatedIntegrationRequest::with_conditioning(
+            field, ValidatedVectorMultivariateFunctionPatch(initial), ValidatedScalarMultivariateFunctionPatch(clock),
+            ValidatedVectorMultivariateFunctionPatch(parameters), suggest(StepSizeType(0.125_x)));
+        const auto result = solver.step(request);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
+        const auto increments = IntegrationDetail::integrate_directional_observable(
+            field, result, Matrix<X>(1u, 2u, X(1u, dp)), 5u, &conditioning);
+        ARIADNE_TESTING_PROVE(increments.has_value());
+        if (increments) {
+            const X h(result.time_step(), dp);
+            // The common coordinate cancels in clock + parameter before taking the range.
+            ARIADNE_TESTING_PROVE(increments->endpoint.lower_raw() == (3 * h).lower_raw());
+            ARIADNE_TESTING_PROVE(increments->endpoint.upper_raw() == ((3 + h) * h).upper_raw());
+        }
+    }
+
     Void test_directional_overlapping_increments() {
         using X = FloatDPBounds;
         using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
@@ -2218,6 +2249,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_timed_equation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_timed_equation_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_time_offset);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_correlated_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_increments);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);

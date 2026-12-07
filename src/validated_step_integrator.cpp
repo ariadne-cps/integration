@@ -248,11 +248,12 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
       _initial_mapping(initial), _external_conditioning(ExternalConditioning{clock, parameters}),
       _maximum_step(maximum_step) {
     const SizeType n = initial.result_size();
-    if (n == 0u || initial.argument_size() < n ||
-        !(clock.domain() == initial.domain()) || !(parameters.domain() == initial.domain())) {
+    if (n == 0u || !(clock.domain() == initial.domain()) || !(parameters.domain() == initial.domain())) {
         throw std::invalid_argument("External conditioning must share the original state-map domain");
     }
-    _initial = ExactBoxType(initial.domain()[range(0u, n)]);
+    _initial = initial.argument_size() < n
+                 ? cast_exact_box(UpperBoxType(initial.range()))
+                 : ExactBoxType(initial.domain()[range(0u, n)]);
     this->validate();
 }
 
@@ -268,12 +269,30 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
 
 ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     const ValidatedVectorMultivariateFunction& field,
+    const SymbolicTaylorState& initial,
+    const ValidatedScalarMultivariateFunctionPatch& clock,
+    const ValidatedVectorMultivariateFunctionPatch& parameters,
+    const Suggestion<StepSizeType>& maximum_step) {
+    auto request = with_conditioning(field, ValidatedVectorMultivariateFunctionPatch(initial.materialize()),
+                                     clock, parameters, maximum_step);
+    request._initial_mapping.reset();
+    request._set_symbolic_initial_mapping(initial);
+    return request;
+}
+
+ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
+    const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& previous,
     const ValidatedScalarMultivariateFunctionPatch& clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const Suggestion<StepSizeType>& maximum_step) {
     auto request = with_conditioning(field, previous.evolve_model(), clock, parameters, maximum_step);
     request._affine_continuation = previous._affine_continuation;
+    request._directional_continuation = previous._directional_continuation;
+    if (previous._symbolic_continuation) {
+        request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
+            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
+    }
     return request;
 }
 
@@ -379,11 +398,16 @@ void ValidatedIntegrationRequest::validate() const {
     if (_constant_parameter_domain.dimension() != 0u && not _has_explicit_time) {
         throw std::invalid_argument("Trajectory-constant equation parameters require explicit-time field semantics");
     }
-    if (_initial_mapping &&
-        (_initial_mapping->result_size() != _initial.dimension() ||
-         _initial_mapping->argument_size() < _initial.dimension() ||
-         not(_initial_mapping->domain()[range(0u, _initial.dimension())] == _initial))) {
-        throw std::invalid_argument("Validated continuation mapping has an incompatible initial-state domain");
+    if (_initial_mapping) {
+        if (_initial_mapping->result_size() != _initial.dimension()) {
+            throw std::invalid_argument("Validated continuation mapping has an incompatible result size");
+        }
+        if (!_external_conditioning) {
+            if (_initial_mapping->argument_size() < _initial.dimension() ||
+                !(_initial_mapping->domain()[range(0u, _initial.dimension())] == _initial)) {
+                throw std::invalid_argument("Validated continuation mapping has an incompatible initial-state domain");
+            }
+        }
     }
     if (_initial_mapping && _constant_parameter_domain.dimension() != 0u) {
         const SizeType n = _initial.dimension();
@@ -724,6 +748,39 @@ ValidatedIntegrationStep preserve_stationary_components(
                                     physical.constant_parameter_domain(), physical.reach_time_offset());
 }
 
+// In the numerical chart the elapsed time and the initial clock are
+// separate coordinates. The original field uses their sum as absolute time.
+ValidatedVectorMultivariateFunction conditioned_equation_field(
+    const ValidatedVectorMultivariateFunction& field, SizeType n, SizeType parameter_count) {
+    const bool uses_time = field.argument_size() == n + 1u + parameter_count;
+    if (field.result_size() != n || (!uses_time && field.argument_size() != n + parameter_count)) {
+        throw std::invalid_argument("Incompatible clocked equation arity");
+    }
+    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 2u + parameter_count);
+    List<ValidatedScalarMultivariateFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        arguments.append(coordinates[i]);
+    }
+    if (uses_time) {
+        arguments.append(coordinates[n] + coordinates[n + 1u]);
+    }
+    for (SizeType j = 0u; j != parameter_count; ++j) {
+        arguments.append(coordinates[n + 2u + j]);
+    }
+    return compose(field, ValidatedVectorMultivariateFunction(arguments));
+}
+
+ExactBoxType conditioning_box(const ValidatedVectorMultivariateFunctionPatch& conditioning, bool symbolic) {
+    if (!symbolic) {
+        return cast_exact_box(UpperBoxType(conditioning.range()));
+    }
+    const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(conditioning.raw_pointer());
+    if (native == nullptr) {
+        throw std::invalid_argument("Symbolic conditioning requires native DP Taylor maps");
+    }
+    return symbolic_flow_domain(SymbolicTaylorState::from_taylor_function(*native, SymbolicRemainderPolicy(0u)));
+}
+
 // Lift the original maps into the local state/time/conditioning order.
 ValidatedVectorMultivariateFunctionPatch conditioned_flow_arguments(
     const ValidatedVectorMultivariateFunctionPatch& previous,
@@ -752,6 +809,9 @@ ValidatedIntegrationStep compose_conditioned_flow(
     const ValidatedVectorMultivariateFunctionPatch& previous,
     const ValidatedVectorMultivariateFunctionPatch& conditioning) {
     const SizeType n = previous.result_size(), np = conditioning.result_size();
+    if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
+        throw std::invalid_argument("Conditioned equation requires structured local certificates");
+    }
     const SizeType index = *local.reach_time_index();
     if (index < n || index > n + np ||
         local.evolve_model().argument_size() != n + np ||
@@ -1152,9 +1212,6 @@ PreconditionedFlowStep finish_preconditioned_flow(
     using IntegrationDetail::AffineProfileStage;
     using IntegrationDetail::AffineProfileTimer;
     AffineProfileTimer affine_phase(AffineProfileStage::Reconstruction);
-    if (previous.symbolic_mapping() != nullptr && conditioning != nullptr) {
-        throw std::invalid_argument("Affine symbolic continuation requires native equation conditioning");
-    }
     const auto& factory = integrator.function_factory();
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Preconditioned equation step requires structured local certificates");
@@ -1222,7 +1279,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
     if (previous.symbolic_mapping() != nullptr) {
         affine_phase.switch_to(AffineProfileStage::Composition);
         auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
-            compose_affine_symbolic_flow_step(local, previous, endpoint_evaluation));
+            compose_affine_symbolic_flow_step(local, previous, endpoint_evaluation, conditioning));
         auto physical = retain_symbolic_continuation(symbolic);
         affine_phase.switch_to(AffineProfileStage::Transition);
         const auto transition = factor_transition();
@@ -1367,28 +1424,14 @@ PreconditionedFlowStep preconditioned_flow_step(
     AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step) {
-    const SizeType n = previous.centre().size(), np = parameters.result_size();
-    const bool timed = field.argument_size() == n + 1u + np;
-    if (field.result_size() != n || (!timed && field.argument_size() != n + np) ||
-        !(initial_clock.domain() == previous.parameter_domain()) ||
+    const SizeType n = previous.centre().size();
+    if (!(initial_clock.domain() == previous.parameter_domain()) ||
         !(parameters.domain() == previous.parameter_domain())) {
         throw std::invalid_argument("Incompatible external clock or parameter maps");
     }
-    // Validate the carried geometry independently of the external arity.
-    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 2u + np);
-    List<ValidatedScalarMultivariateFunction> arguments;
-    for (SizeType i = 0u; i != n; ++i) {
-        arguments.append(coordinates[i]);
-    }
-    if (timed) {
-        arguments.append(coordinates[n] + coordinates[n + 1u]);
-    }
-    for (SizeType j = 0u; j != np; ++j) {
-        arguments.append(coordinates[n + 2u + j]);
-    }
-    const auto clocked = compose(field, ValidatedVectorMultivariateFunction(arguments));
+    const auto clocked = conditioned_equation_field(field, n, parameters.result_size());
     const auto conditioning = join(initial_clock, parameters);
-    const auto conditioning_domain = cast_exact_box(UpperBoxType(conditioning.range()));
+    const auto conditioning_domain = conditioning_box(conditioning, previous.symbolic_mapping() != nullptr);
     const auto& mapping = previous.normalised_mapping();
     if (n == 0u || mapping.result_size() != n ||
         previous.local_domain().dimension() != n ||
@@ -1735,13 +1778,45 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 
 } // namespace
 
+ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
+    const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy) const {
+    const auto& field = *request.field_as<ValidatedVectorMultivariateFunction>();
+    const auto& parameters = request.parameter_mapping();
+    const auto conditioning = join(request.initial_clock(), parameters);
+    const auto domain = conditioning_box(conditioning, policy != nullptr);
+    const auto clocked = conditioned_equation_field(field, request.initial().dimension(), parameters.result_size());
+    const auto symbolic = policy != nullptr
+                            ? std::optional(this->_symbolic_initial_state(request, *policy))
+                            : std::nullopt;
+    const auto physical = symbolic ? symbolic_flow_domain(*symbolic) : cast_exact_box(UpperBoxType(request.initial_mapping().range()));
+    const ValidatedIntegrationRequest numerical(clocked, physical, StepSizeType(0u),
+                                                suggest(request.time_step()), domain);
+    const auto local = this->_unconditioned_step(numerical);
+    if (local.initial_time() != StepSizeType(0u) || local.time_step() > request.time_step() ||
+        !local.has_explicit_time() || !(local.constant_parameter_domain() == domain)) {
+        throw std::invalid_argument("Incompatible conditioned equation step metadata");
+    }
+    auto result = symbolic
+                    ? retain_symbolic_continuation(std::make_shared<const SymbolicTaylorFlowStep>(
+                          compose_symbolic_flow_step(local, *symbolic, &conditioning)))
+                    : compose_conditioned_flow(local, request.initial_mapping(), conditioning);
+    if (_directional_continuation_enabled) {
+        this->_attach_directional_continuation(request, result, symbolic ? &*symbolic : nullptr);
+    }
+    return result;
+}
+
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
     const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
-    if (symbolic_policy != nullptr && !_affine_configuration) {
-        return this->_symbolic_step(request, *symbolic_policy);
-    }
     if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
         throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
+    }
+    if (!_affine_configuration && request.has_external_conditioning() && !request.has_affine_local_bound() &&
+        request.field_as<ValidatedVectorMultivariateFunction>() != nullptr) {
+        return this->_conditioned_equation_step(request, symbolic_policy);
+    }
+    if (symbolic_policy != nullptr && !_affine_configuration) {
+        return this->_symbolic_step(request, *symbolic_policy);
     }
     if (!_affine_configuration) {
         if (request.has_external_conditioning() || request.has_affine_local_bound()) {

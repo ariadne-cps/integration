@@ -394,6 +394,89 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Keep the shared clock, parameter and state dependence across two steps.
+    void test_externally_conditioned_equation() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(4u, 0u);
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const EffectiveVectorMultivariateFunction field{-x, x + t + p};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
+        const P coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        const ValidatedVectorMultivariateFunctionPatch mapping(coordinates);
+        const ValidatedScalarMultivariateFunctionPatch clock(coordinates.get(0u) + X(2u, dp));
+        const ValidatedVectorMultivariateFunctionPatch parameters(P({X(1u, dp) - coordinates.get(0u)}));
+        const FloatDP zero(0u, dp), one(1u, dp);
+        const FloatDP radius(0.03125_x, dp);
+        const Matrix<FloatDP> generators(2u, 1u, [&](SizeType i, SizeType) { return i == 0u ? radius : -radius; });
+        const SymbolicRemainderPolicy policy(32u);
+        const SymbolicTaylorState state(coordinates,
+                                        SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), generators,
+                                                                       Vector<FloatDP>(2u, zero)),
+                                        policy);
+        const Matrix<FloatDP> sum(1u, 2u, one);
+        const StepSizeType h(0.03125_x);
+
+        for (const bool qr: {false, true}) {
+            for (const bool symbolic: {false, true}) {
+                for (const bool directional: {false, true}) {
+                    TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+                    if (qr) {
+                        solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+                    }
+                    if (symbolic) {
+                        solver.set_remainder_policy(policy);
+                    }
+                    solver.set_directional_continuation(directional);
+                    const auto request = symbolic
+                                           ? ValidatedIntegrationRequest::with_conditioning(field, state, clock, parameters, suggest(h))
+                                           : ValidatedIntegrationRequest::with_conditioning(field, mapping, clock, parameters, suggest(h));
+                    const auto first = solver.step(request);
+                    const auto second = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                        field, first, clock + first.time_step(), parameters, suggest(h)));
+                    for (const auto* step: {&first, &second}) {
+                        ARIADNE_TESTING_PROVE(step->has_affine_continuation() == qr);
+                        ARIADNE_TESTING_PROVE((step->symbolic_continuation() != nullptr) == symbolic);
+                        ARIADNE_TESTING_PROVE((step->directional_continuation() != nullptr) == directional);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step->initial_time(), StepSizeType(0u));
+                        ARIADNE_TESTING_EXPECT_LESS_EQUAL(step->time_step(), h);
+                        ARIADNE_TESTING_PROVE(!step->has_explicit_time());
+                        ARIADNE_TESTING_EXPECT_EQUAL(step->constant_parameter_domain().dimension(), 0u);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step->reach_time_index().value(), 2u);
+                        ARIADNE_TESTING_PROVE(step->evolve_model().domain() == domain);
+                    }
+
+                    // x+y has derivative clock(s)+p(s)+elapsed = 3+elapsed.
+                    const X before(first.time_step(), dp);
+                    const X elapsed(first.time_step() + second.time_step(), dp);
+                    const X middle(first.time_step() + hlf(second.time_step()), dp);
+                    for (const X& s: {X(0u, dp), X(0.125_x, dp)}) {
+                        const Vector<X> point({s, X(zero)});
+                        const auto expected = s + 3 * elapsed + sqr(elapsed) / 2;
+                        const auto ordinary = second.evolve_model()(point);
+                        ARIADNE_TESTING_PROVE(refines(expected, ordinary[0u] + ordinary[1u]));
+                        if (const auto* remainder = second.symbolic_continuation()) {
+                            const auto projected = remainder->evolve_model().linear_image(sum)(point)[0u];
+                            ARIADNE_TESTING_PROVE(refines(expected, projected));
+                            ARIADNE_TESTING_PROVE(projected.upper_raw() - projected.lower_raw() < FloatDP(0.00390625_x, dp));
+                            const auto uncertainty = remainder->evolve_model().symbolic_remainder().support(Vector<FloatDP>({one, zero}));
+                            ARIADNE_TESTING_PROVE(uncertainty.raw() > FloatDP(0.015625_x, dp));
+                        }
+                        if (const auto* certificate = second.directional_continuation()) {
+                            const auto endpoint = certificate->evolve_model(point);
+                            ARIADNE_TESTING_PROVE(refines(expected, endpoint));
+                            ARIADNE_TESTING_PROVE(endpoint.upper_raw() - endpoint.lower_raw() < FloatDP(0.00390625_x, dp));
+                            const auto section = certificate->reach_models.front()(Vector<X>({s, X(zero), middle - before}));
+                            ARIADNE_TESTING_PROVE(refines(s + 3 * middle + sqr(middle) / 2, section));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     void test_reparameterized_symbolic_request() {
         const BoxDomainType domain{
             {-1, 1}
@@ -706,6 +789,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_qr_symbolic_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_externally_conditioned_equation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);

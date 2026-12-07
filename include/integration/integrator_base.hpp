@@ -154,6 +154,9 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _symbolic_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
 
+    ValidatedIntegrationStep _conditioned_equation_step(
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy) const;
+
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
         const SymbolicTaylorState* symbolic_initial = nullptr) const;

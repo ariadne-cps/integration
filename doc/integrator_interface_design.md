@@ -206,9 +206,8 @@ the factory methods for initial maps and preceding results preserve the
 original domain and affine continuation. Conditioned results use elapsed
 time as before; the caller advances/embeds its external maps. Ordinary
 requests and disabled preconditioning retain their previous behavior.
-External conditioning is currently an affine continuation capability:
-the new external requests are explicitly rejected when that capability
-is disabled, not silently resampled.
+This initial version required affine continuation for externally
+conditioned requests.
 
 Prescribed inclusion requests carry a physical bound. Its inverse
 affine image is only a local candidate, not a certificate. An explicit
@@ -383,7 +382,7 @@ for its mean-velocity enclosure.
 | --- | --- | --- |
 | Autonomous equation with native DP Taylor maps | All eight combinations | Keep the configuration and two-step correlation regressions. |
 | Native equation with explicit time or fixed parameters | Prescribed and adaptive steps, with directional, QR and both remainder representations | Keep the absolute-time and fixed-parameter regressions across accepted durations. |
-| Equation with caller-supplied clock and parameter maps | Interval affine continuation | Share the conditioned argument lift across ordinary and affine steps. Carry the original clock and parameter maps through symbolic composition and directional certification. |
+| Equation with caller-supplied clock and parameter maps | Adaptive steps with all eight combinations on native DP Taylor maps | Keep the two-step correlation regressions and verify additional patch types as their validated operations become available. |
 | Autonomous and timed structured inclusion, including correlated conditioning where available | Structured interval steps, with affine continuation on the supported paths | Certify projected admissible velocities and carry the old symbolic remainder jointly with the fresh input coordinates in reach and endpoint maps. |
 | General certified slab coverage and chart changes | Directional proof accepts chronological slabs, including overlaps and point sections, on a shared chart and reuses the scalar endpoint there | Generalize to distinct certified charts. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
 | Caller-selected directional observable | A state Jacobian proposes a near-null row. A failed proposal leaves the physical certificate available. | Accept an explicit physical row for cases where the heuristic supplies none and run the same validated proof. |
@@ -407,9 +406,13 @@ directional proof uses a linear scan for consecutive slabs and a disjoint
 temporal partition when the slabs overlap. It retains the order of the
 physical maps and requires a shared parameter domain.
 
-Next, adapt the proof to externally conditioned equations. Bound clock and
-parameter values using the caller's
-maps and retain their dependence wherever it enters the continuation.
+Externally conditioned equations certify a numerical step over elapsed
+time with an independent enclosing box for the clock and parameter values.
+Both interval and symbolic composition substitute the original maps over
+their common domain. In the directional proof, the clock and parameters
+are composed over that same domain before taking the projected derivative
+range on each slab. This retains cancellations between their maps.
+
 Extend the same directional increment proof to inclusions using certified
 support in the chosen physical direction. A coordinate interval extension
 can supply a conservative support bound when the field exposes no tighter
@@ -432,16 +435,18 @@ by default. Select `SymbolicRemainderPolicy(max_generators)` via
 `set_remainder_policy` to carry correlated remainders between common equation
 steps. Use the same `ValidatedIntegrationRequest` and
 `ValidatedIntegrationStep` types. The symbolic path requires structured native
-DP Taylor patches and supports autonomous and prescribed explicit-time
-equations, including fixed parameters. Both types of equation steps support an exact or adaptive duration and can
-produce a directional certificate with or without affine preconditioning.
+DP Taylor patches. Autonomous and native explicit-time equations,
+including fixed parameters, support prescribed and adaptive durations.
+Equations with external conditioning use adaptive durations. Each of these
+requests can produce a directional certificate with or without affine
+preconditioning.
 
 With affine preconditioning, the full symbolic state is mapped through a
 validated inverse into the local frame. Both the polynomial and remainder
 are mapped back to physical coordinates before the generator budget is
 applied. The native symbolic endpoint and the next affine frame are
-retained for continuation. This combination uses the native equation
-conditioning contract.
+retained for continuation. External clock and parameter maps are substituted
+on the original domain during the same composition.
 
 `symbolic_continuation()` exposes the symbolic reach patches and independent
 endpoint. The existing physical accessors give interval materializations for
@@ -560,12 +565,15 @@ bounder may be overridden explicitly.
 
 For correlated external conditioning, use
 `ValidatedIntegrationRequest::with_conditioning(field, initial_map, initial_time_map, constant_parameter_map, suggest(h))`.
-This requires enabled affine continuation. All maps share the original
-uncertainty domain. For each next step pass the previous result, advance the
-external clock map by the certified duration and reuse the parameter map.
-The result uses local elapsed time in this case, not a single scalar absolute
-clock; the caller owns the external clock map. Exactly stationary physical
-components retain their original maps.
+All maps share the original uncertainty domain. The clock gives the
+absolute time at the beginning of the step, and the parameter map gives the
+values held fixed during it. A native symbolic initial state is also
+accepted with the symbolic remainder policy. For each next step, pass the
+previous result, advance the external clock map by the certified duration
+and reuse the parameter map. The result uses local elapsed time and carries
+the available affine, symbolic and directional continuations. The
+conditioned inclusion overloads currently use prescribed durations and
+interval affine continuation.
 
 ### Approximate steps with external time
 

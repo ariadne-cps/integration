@@ -154,6 +154,37 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertIsNotNone(interval.directional_continuation())
         self.assert_encloses(interval.evolve(), 0.15625, 0.28125)
 
+    def test_externally_conditioned_symbolic_state(self):
+        solver = TaylorSeriesIntegrator(1e-6, 8)
+        factory = solver.function_factory()
+        domain = BoxDomainType(exact_box([(-0.125, 0.125)]))
+        s = EffectiveScalarMultivariateFunction.coordinate(1, 0)
+        clock = factory.create(domain, 2 + s)
+        parameters = factory.create(domain, EffectiveVectorMultivariateFunction([1 - s]))
+        initial = ValidatedVectorMultivariateTaylorFunctionModelDP.identity(
+            domain, ThresholdSweeperDP(dp, 0.0))
+        policy = SymbolicRemainderPolicy(8)
+        state = make_taylor_function_with_remainder(initial, policy)
+        t = EffectiveScalarMultivariateFunction.coordinate(3, 1)
+        p = EffectiveScalarMultivariateFunction.coordinate(3, 2)
+        field = EffectiveVectorMultivariateFunction([t + p])
+        h = Dyadic("0.03125")
+        request = ValidatedIntegrationRequest.with_conditioning(field, state, clock, parameters, h)
+        with self.assertRaises(ValueError):
+            solver.step(request)
+
+        solver.set_remainder_policy(policy)
+        first = solver.step(request)
+        next_clock = factory.create(domain, 2 + s + first.time_step())
+        second = solver.step(ValidatedIntegrationRequest.with_conditioning(field, first, next_clock, parameters, h))
+        self.assertEqual(second.initial_time(), Dyadic(0))
+        self.assertEqual(second.evolve_model().domain(), domain)
+        self.assertIsNotNone(second.symbolic_continuation())
+        elapsed = FloatDPBounds(first.time_step() + second.time_step(), dp)
+        expected = 3 * elapsed + elapsed * elapsed / 2
+        value = second.evolve_model()(FloatDPBoundsVector([0], dp))[0]
+        self.assertTrue(refines(expected, value))
+
     def test_configured_affine_continuation(self):
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])

@@ -306,6 +306,36 @@ inline BoxDomainType directional_field_domain(const ValidatedIntegrationStep& st
     return product(product(physical, outward_time_domain(start, end)), step.constant_parameter_domain());
 }
 
+// Keep the clock and parameters as functions of the same original arguments.
+// The validated slab state box supplies the leading physical coordinates.
+inline ValidatedVectorMultivariateTaylorFunctionModelDP conditioned_directional_arguments(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& physical,
+    const StepSizeType& start, const StepSizeType& end,
+    const ValidatedVectorMultivariateTaylorFunctionModelDP& conditioning,
+    const Sweeper<FloatDP>& sweeper) {
+    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
+    const SizeType n = physical.dimension();
+    const SizeType count = conditioning.result_size();
+    if (count == 0u || (field.argument_size() != n + count && field.argument_size() != n + count - 1u)) {
+        throw std::invalid_argument("Invalid clocked field for directional certification");
+    }
+    const auto leading = product(physical, outward_time_domain(start, end));
+    const auto domain = product(leading, conditioning.domain());
+    P result = P::projection(domain, range(0u, n), sweeper);
+    if (field.argument_size() == n + count) {
+        auto clock = embed(leading, conditioning.get(0u), BoxDomainType(0u));
+        clock.set_properties(sweeper);
+        result = join(result, clock + S::coordinate(domain, n, sweeper));
+    }
+    for (SizeType i = 1u; i != count; ++i) {
+        auto parameter = embed(leading, conditioning.get(i), BoxDomainType(0u));
+        parameter.set_properties(sweeper);
+        result = join(result, parameter);
+    }
+    return result;
+}
+
 //! \details Evaluate l*f on each physical slab before integrating over
 //! a disjoint temporal partition. Apply the row before taking a range to
 //! retain cancellations between field components. The slabs share the
@@ -315,7 +345,8 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& step,
     const Matrix<FloatDPBounds>& direction,
-    DegreeType field_degree = 5u) {
+    DegreeType field_degree = 5u,
+    const ValidatedVectorMultivariateTaylorFunctionModelDP* conditioning = nullptr) {
     using X = FloatDPBounds;
     using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
     const FloatDP zero(0u, dp);
@@ -323,7 +354,7 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
     const SizeType conditioning_size = step.has_explicit_time()
                                          ? 1u + step.constant_parameter_domain().dimension()
                                          : 0u;
-    if (n == 0u || field.argument_size() != n + conditioning_size ||
+    if (n == 0u || (conditioning == nullptr && field.argument_size() != n + conditioning_size) ||
         direction.row_size() != 1u || direction.column_size() != n ||
         !step.has_evolve_model() || !step.has_reach_models() || !step.reach_time_index()) {
         return std::nullopt;
@@ -348,6 +379,11 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
         return std::nullopt;
     }
     const auto initial_domain = endpoint->domain();
+    if (conditioning != nullptr) {
+        if (!(conditioning->domain() == initial_domain)) {
+            return std::nullopt;
+        }
+    }
     std::vector<DirectionalDerivativeSlab> slabs;
     slabs.reserve(step.reach_models().size());
     const Sweeper<FloatDP> field_sweeper = GradedSweeper<FloatDP>(dp, field_degree);
@@ -367,8 +403,10 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
         X derivative(zero);
         if (right > left) {
             const auto physical_box = cast_exact_box(UpperBoxType(native->range()));
-            const auto arguments = directional_field_domain(step, physical_box, left + offset, right + offset);
-            const auto coordinates = P::identity(arguments, field_sweeper);
+            const auto coordinates = conditioning != nullptr
+                                       ? conditioned_directional_arguments(field, physical_box, left + offset, right + offset,
+                                                                           *conditioning, field_sweeper)
+                                       : P::identity(directional_field_domain(step, physical_box, left + offset, right + offset), field_sweeper);
             const auto evaluated = compose(field, coordinates);
             const auto projected = coefficient_matrix_product(direction, evaluated);
             derivative = cast_singleton(projected.range()[0u]);

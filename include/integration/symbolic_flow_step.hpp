@@ -55,12 +55,13 @@ class SymbolicTaylorFlowStep {
     ExactBoxType _constant_parameter_domain;
 
     SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
-                           const ValidatedIntegrationStep& local);
+                           const ValidatedIntegrationStep& local, bool externally_conditioned);
 
     friend SymbolicTaylorFlowStep compose_symbolic_flow_step(
-        const ValidatedIntegrationStep&, const SymbolicTaylorState&);
+        const ValidatedIntegrationStep&, const SymbolicTaylorState&, const ValidatedVectorMultivariateFunctionPatch*);
     friend SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(
-        const ValidatedIntegrationStep&, const PreconditionedState&, AffineEndpointEvaluation);
+        const ValidatedIntegrationStep&, const PreconditionedState&, AffineEndpointEvaluation,
+        const ValidatedVectorMultivariateFunctionPatch*);
 
   public:
     //! \brief All validated reach patches on the original arguments and their time slabs.
@@ -134,13 +135,17 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state);
 //! The generator-based representation and its budget policy are Ariadne
 //! implementation choices. This operation is independent of the local
 //! integration method; it does not implement Section IV's decomposition.
+//! When supplied, conditioning maps the original parameters to the local fixed
+//! coordinates, with the initial clock first. The composed step uses elapsed time.
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
-                                                  const SymbolicTaylorState& previous);
+                                                  const SymbolicTaylorState& previous,
+                                                  const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr);
 
 //! \brief Compose the local Taylor maps and transform their remainders to physical space.
 SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                          const PreconditionedState& previous,
-                                                         AffineEndpointEvaluation endpoint_evaluation);
+                                                         AffineEndpointEvaluation endpoint_evaluation,
+                                                         const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr);
 
 //! \brief Compute and propagate an autonomous step of a prescribed duration.
 //! \details The supplied state bound must satisfy the local solver's

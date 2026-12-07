@@ -59,17 +59,24 @@ const P& taylor_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
 SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
                                    const ExactBoxType& parameters,
                                    const std::optional<IntervalDomainType>& time,
-                                   SizeType local_time_index) {
+                                   SizeType local_time_index,
+                                   const P* conditioning) {
     const SizeType n = previous.result_size();
     const SizeType np = parameters.dimension();
     const SizeType m = previous.argument_size();
     const auto domain = previous.domain();
-    if (np != 0u && m < n + np) {
-        throw std::invalid_argument("Symbolic state has too few fixed-parameter coordinates");
-    }
-    for (SizeType j = 0u; j != np; ++j) {
-        if (not(domain[n + j] == parameters[j])) {
-            throw std::invalid_argument("Symbolic state has an incompatible fixed-parameter domain");
+    if (conditioning != nullptr) {
+        if (conditioning->result_size() != np || !(conditioning->domain() == domain)) {
+            throw std::invalid_argument("Symbolic conditioning must share the carried parameter domain");
+        }
+    } else {
+        if (np != 0u && m < n + np) {
+            throw std::invalid_argument("Symbolic state has too few fixed-parameter coordinates");
+        }
+        for (SizeType j = 0u; j != np; ++j) {
+            if (!(domain[n + j] == parameters[j])) {
+                throw std::invalid_argument("Symbolic state has an incompatible fixed-parameter domain");
+            }
         }
     }
     if (!time && np == 0u) {
@@ -81,10 +88,14 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     const SizeType count = n + np + (time.has_value() ? 1u : 0u);
     SizeType parameter = 0u;
     for (SizeType i = n; i != count; ++i) {
-        const SizeType coordinate = time.has_value() && i == local_time_index
-                                      ? m
-                                      : n + parameter++;
-        polynomial = join(polynomial, S::coordinate(argument_domain, coordinate, properties));
+        if (time && i == local_time_index) {
+            polynomial = join(polynomial, S::coordinate(argument_domain, m, properties));
+        } else if (conditioning != nullptr) {
+            const auto value = conditioning->get(parameter++);
+            polynomial = join(polynomial, time ? embed(BoxDomainType(0u), value, BoxDomainType(1u, *time)) : value);
+        } else {
+            polynomial = join(polynomial, S::coordinate(argument_domain, n + parameter++, properties));
+        }
     }
     Matrix<Raw> lift(n + np + (time ? 1u : 0u), n, Raw(0u, dp));
     for (SizeType i = 0u; i != n; ++i) {
@@ -155,11 +166,11 @@ PreconditionedState::PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP>
 }
 
 SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
-                                               const ValidatedIntegrationStep& local)
+                                               const ValidatedIntegrationStep& local, bool externally_conditioned)
     : _reach_models(std::move(reaches)), _evolve_model(std::move(evolve)),
       _initial_time(local.initial_time()), _time_step(local.time_step()),
-      _reach_time_offset(local.reach_time_offset()), _has_explicit_time(local.has_explicit_time()),
-      _constant_parameter_domain(local.constant_parameter_domain()) {}
+      _reach_time_offset(local.reach_time_offset()), _has_explicit_time(!externally_conditioned && local.has_explicit_time()),
+      _constant_parameter_domain(externally_conditioned ? ExactBoxType(0u) : local.constant_parameter_domain()) {}
 
 const SymbolicTaylorState& SymbolicTaylorFlowStep::reach_model() const {
     if (_reach_models.size() != 1u) {
@@ -248,7 +259,8 @@ template<class Composition>
 auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                            const SymbolicTaylorState& previous,
                            const Composition& compose_map,
-                           AffineEndpointEvaluation endpoint_evaluation = AffineEndpointEvaluation::NATIVE_ENDPOINT) {
+                           AffineEndpointEvaluation endpoint_evaluation,
+                           const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     const SizeType n = previous.result_size();
     const SizeType np = local.constant_parameter_domain().dimension();
     const auto time = local.reach_time_index();
@@ -272,6 +284,7 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
         throw std::invalid_argument("Local Taylor endpoint has incompatible state or parameter dimensions");
     }
     const auto parameters = local.constant_parameter_domain();
+    const P* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
     std::vector<SymbolicTaylorState> reaches;
     reaches.reserve(local.reach_models().size());
     for (const auto& model: local.reach_models()) {
@@ -282,27 +295,28 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
         const auto reach_domain = reach.domain();
         // These are restrictions of one local flow, not successive ODE steps.
         // Each patch starts from the same carried symbolic state.
-        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index], local_time_index);
+        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index], local_time_index, conditioning_patch);
         reaches.push_back(compose_map(reach, reach_arguments));
     }
     // Keep the tighter endpoint error and linear image instead of reusing
     // any of the necessarily time-uniform propagated tube remainders.
-    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n);
+    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n, conditioning_patch);
     return std::pair(std::move(reaches), compose_map(endpoint, endpoint_arguments));
 }
 
 } // namespace
 
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
-                                                  const SymbolicTaylorState& previous) {
-    auto [reaches, endpoint] = compose_symbolic_maps(local, previous,
-                                                     [](const P& outer, const SymbolicTaylorState& inner) { return compose(outer, inner); });
-    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local);
+                                                  const SymbolicTaylorState& previous,
+                                                  const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, [](const P& outer, const SymbolicTaylorState& inner) { return compose(outer, inner); }, AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
 SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                          const PreconditionedState& previous,
-                                                         AffineEndpointEvaluation endpoint_evaluation) {
+                                                         AffineEndpointEvaluation endpoint_evaluation,
+                                                         const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     const auto* symbolic = previous.symbolic_mapping();
     if (symbolic == nullptr) {
         throw std::invalid_argument("Affine symbolic composition requires a native local symbolic state");
@@ -312,8 +326,9 @@ SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrat
         return translate_symbolic_mapping(compose_linear_image(physical_output, outer, inner),
                                           previous.centre(), symbolic->physical_policy);
     };
-    auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_physical, endpoint_evaluation);
-    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local);
+    auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_physical,
+                                                     endpoint_evaluation, conditioning);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
 SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
@@ -353,8 +368,8 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
 SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedIntegrationRequest& request,
                                                             SymbolicRemainderPolicy policy) const {
     if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
-        request.has_external_conditioning() || request.has_affine_local_bound()) {
-        throw std::invalid_argument("Symbolic continuation requires a single-valued equation with native conditioning");
+        request.has_affine_local_bound()) {
+        throw std::invalid_argument("Symbolic continuation requires a single-valued equation");
     }
 
     if (request._symbolic_initial_mapping) {

@@ -60,7 +60,7 @@ Void IntegratorBase::_attach_directional_continuation(
     const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
     const SymbolicTaylorState* symbolic_initial) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
-    if (field == nullptr || request.has_external_conditioning() || !result.has_evolve_model() ||
+    if (field == nullptr || !result.has_evolve_model() ||
         !result.has_reach_models() || !result.reach_time_index()) {
         return;
     }
@@ -72,19 +72,34 @@ Void IntegratorBase::_attach_directional_continuation(
     // Directional certification is optional. Its failure leaves the
     // previously validated physical result and its accepted duration intact.
     try {
+        const auto conditioning = request.has_external_conditioning()
+                                    ? std::optional(join(request.initial_clock(), request.parameter_mapping()))
+                                    : std::nullopt;
+        const auto* native_conditioning = conditioning
+                                            ? dynamic_cast<const VectorPatch*>(conditioning->raw_pointer())
+                                            : nullptr;
+        if (conditioning && native_conditioning == nullptr) {
+            return;
+        }
         const auto& previous = request._directional_continuation;
         auto direction = [&] {
             if (previous) {
                 return std::optional(previous->direction);
             }
-            const auto arguments = IntegrationDetail::directional_field_domain(
-                result, cast_exact_box(result.reach()), result.initial_time(), result.final_time());
+            const auto physical = cast_exact_box(result.reach());
+            const auto arguments = native_conditioning != nullptr
+                                     ? cast_exact_box(UpperBoxType(IntegrationDetail::conditioned_directional_arguments(
+                                                                       *field, physical, result.initial_time(), result.final_time(),
+                                                                       *native_conditioning, TrivialSweeper<FloatDP>(dp))
+                                                                       .range()))
+                                     : IntegrationDetail::directional_field_domain(result, physical, result.initial_time(), result.final_time());
             return IntegrationDetail::choose_near_null_direction(exponential_linear_part(*field, arguments));
         }();
         if (!direction) {
             return;
         }
-        const auto increments = IntegrationDetail::integrate_directional_observable(*field, result, *direction);
+        const auto increments = IntegrationDetail::integrate_directional_observable(
+            *field, result, *direction, 5u, native_conditioning);
         if (!increments) {
             return;
         }

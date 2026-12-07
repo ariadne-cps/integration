@@ -223,14 +223,24 @@ class ValidatedIntegrationRequest {
                                 const UpperBoxType& bounding_box);
 
     //! \brief Adaptive equation step with correlated external clock and parameter maps.
-    //! \details All maps share the original parameter domain. Result times are elapsed.
+    //! \details All maps share the original parameter domain. The clock gives the absolute
+    //! time at the start; result times are elapsed. Model parameters remain fixed over the step.
     static ValidatedIntegrationRequest with_conditioning(
         const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& initial,
         const ValidatedScalarMultivariateFunctionPatch& clock,
         const ValidatedVectorMultivariateFunctionPatch& parameters,
         const Suggestion<StepSizeType>& maximum_step);
-    //! \brief Continue an externally conditioned equation, retaining the affine frame if available.
+    //! \brief Start an externally conditioned equation from a native symbolic state.
+    //! \details Requires the symbolic remainder policy.
+    static ValidatedIntegrationRequest with_conditioning(
+        const ValidatedVectorMultivariateFunction& field,
+        const SymbolicTaylorState& initial,
+        const ValidatedScalarMultivariateFunctionPatch& clock,
+        const ValidatedVectorMultivariateFunctionPatch& parameters,
+        const Suggestion<StepSizeType>& maximum_step);
+    //! \brief Continue an externally conditioned equation with the available continuation data.
+    //! \details Supply the clock at the new start, on the same domain as the previous endpoint.
     static ValidatedIntegrationRequest with_conditioning(
         const ValidatedVectorMultivariateFunction& field,
         const ValidatedIntegrationStep& previous,
