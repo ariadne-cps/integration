@@ -113,8 +113,8 @@ class OverlappingFlowIntegrator : public TaylorPicardIntegrator {
         const auto quarter = hlf(hlf(duration));
         List<ValidatedVectorMultivariateFunctionPatch> reaches;
         auto tube = full.reach();
-        for (const auto& interval: {IntervalDomainType(origin + quarter, origin + duration),
-                                    IntervalDomainType(origin, origin + duration - quarter)}) {
+        for (const auto& interval: {IntervalDomainType(origin, origin + duration - quarter),
+                                    IntervalDomainType(origin + quarter, origin + duration)}) {
             auto domain = reach.domain();
             domain[time_index] = interval;
             auto slab = restriction(reach, domain);
@@ -529,7 +529,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const auto endpoint = partial_evaluate(full, 1u, X(duration, dp));
         List<ValidatedVectorMultivariateFunctionPatch> reaches;
         UpperBoxType tube(full.range());
-        for (const auto& interval: {IntervalDomainType(0.25_x, 1u), IntervalDomainType(0u, 0.75_x),
+        for (const auto& interval: {IntervalDomainType(0u, 0.75_x), IntervalDomainType(0.25_x, 1u),
                                     IntervalDomainType(0.25_x, 1u), IntervalDomainType(0.5_x, 0.5_x)}) {
             auto domain = chart;
             domain[1u] = interval;
@@ -550,12 +550,12 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(increments->tube.size(), 4u);
         ARIADNE_TESTING_PROVE(increments->endpoint.lower_raw() == FloatDP(2.1875_x, dp));
         ARIADNE_TESTING_PROVE(increments->endpoint.upper_raw() == FloatDP(2.8125_x, dp));
-        ARIADNE_TESTING_PROVE(increments->tube[0u].lower_raw() == FloatDP(0.5_x, dp));
-        ARIADNE_TESTING_PROVE(increments->tube[0u].upper_raw() == FloatDP(2.8125_x, dp));
-        ARIADNE_TESTING_PROVE(increments->tube[1u].lower_raw() == FloatDP(0u, dp));
-        ARIADNE_TESTING_PROVE(increments->tube[1u].upper_raw() == FloatDP(2.0625_x, dp));
-        ARIADNE_TESTING_PROVE(increments->tube[2u].lower_raw() == increments->tube[0u].lower_raw());
-        ARIADNE_TESTING_PROVE(increments->tube[2u].upper_raw() == increments->tube[0u].upper_raw());
+        ARIADNE_TESTING_PROVE(increments->tube[0u].lower_raw() == FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[0u].upper_raw() == FloatDP(2.0625_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[1u].lower_raw() == FloatDP(0.5_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[1u].upper_raw() == FloatDP(2.8125_x, dp));
+        ARIADNE_TESTING_PROVE(increments->tube[2u].lower_raw() == increments->tube[1u].lower_raw());
+        ARIADNE_TESTING_PROVE(increments->tube[2u].upper_raw() == increments->tube[1u].upper_raw());
         ARIADNE_TESTING_PROVE(increments->tube[3u].lower_raw() == FloatDP(1.0625_x, dp));
         ARIADNE_TESTING_PROVE(increments->tube[3u].upper_raw() == FloatDP(1.375_x, dp));
     }
@@ -587,8 +587,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(directional->reach_models[1u].domain() == second.reach_models()[1u].domain());
         const auto first_slab = directional->reach_models[0u].domain();
         const auto second_slab = directional->reach_models[1u].domain();
-        ARIADNE_TESTING_PROVE(first_slab[1u].lower_bound() > second_slab[1u].lower_bound());
-        ARIADNE_TESTING_PROVE(first_slab[1u].lower_bound() < second_slab[1u].upper_bound());
+        ARIADNE_TESTING_PROVE(first_slab[1u].lower_bound() < second_slab[1u].lower_bound());
+        ARIADNE_TESTING_PROVE(first_slab[1u].upper_bound() > second_slab[1u].lower_bound());
         const Vector<X> middle({X(0u, dp), X(hlf(h), dp)});
         for (const auto& observable: directional->reach_models) {
             ARIADNE_TESTING_PROVE(refines(X(0.1875_x, dp), observable(middle)));

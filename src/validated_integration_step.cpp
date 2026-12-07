@@ -58,55 +58,40 @@ ValidatedIntegrationStep::ValidatedIntegrationStep(const StepSizeType& time_step
             }
         }
     };
-    for (const auto& model: _reach_models) {
-        if (model.result_size() != reach.dimension() ||
-            not _reach_time_index || *_reach_time_index >= model.argument_size()) {
-            throw std::invalid_argument("Validated reach model has incompatible state or time coordinates");
-        }
-        validate_parameters(model, _reach_time_index);
-        // Backend time may be local to the step or already absolute.
-        // Each certified patch must lie within the correctly shifted
-        // step interval; different patches may cover different parts.
+    if (!_reach_models.empty()) {
         const IntervalDomainType model_step_time(
             _initial_time - _reach_time_offset,
             _initial_time + _time_step - _reach_time_offset);
-        if (not definitely(subset(model.domain()[*_reach_time_index], model_step_time))) {
-            throw std::invalid_argument("Validated reach patch lies outside the step's time interval");
-        }
-        // The common reach box must enclose ALL states certified by
-        // every reach patch. A contradictory box is not a valid
-        // lossy projection of a structured reach certificate.
-        if (not definitely(subset(cast_exact_box(UpperBoxType(model.range())),
-                                  cast_exact_box(_reach)))) {
-            throw std::invalid_argument("Validated reach box does not enclose a reach patch");
-        }
-    }
-    if (not _reach_models.empty()) {
-        // Individual patch intervals may be split, overlap and arrive
-        // unsorted. The structured reach must nonetheless certify a
-        // section throughout the WHOLE step. Otherwise callers could
-        // silently miss trajectories at intermediate physical times.
-        const IntervalDomainType model_step_time(
-            _initial_time - _reach_time_offset,
-            _initial_time + _time_step - _reach_time_offset);
-        auto covered = model_step_time.lower_bound();
-        while (covered < model_step_time.upper_bound()) {
-            auto next = covered;
-            for (const auto& model: _reach_models) {
-                // domain() returns a box BY VALUE. Retaining a reference
-                // to one of its elements after this expression would
-                // dangle, corrupting the time coverage comparison.
-                const auto domain = model.domain();
-                const auto& interval = domain[*_reach_time_index];
-                if (interval.lower_bound() <= covered && interval.upper_bound() > next) {
-                    next = interval.upper_bound();
-                }
+        auto previous_start = model_step_time.lower_bound();
+        auto covered_until = previous_start;
+        for (const auto& model: _reach_models) {
+            if (model.result_size() != reach.dimension() ||
+                !_reach_time_index || *_reach_time_index >= model.argument_size()) {
+                throw std::invalid_argument("Validated reach model has incompatible state or time coordinates");
             }
-            if (not(next > covered)) {
-                throw std::invalid_argument(
-                    "Validated reach patches do not cover the whole step time interval");
+            validate_parameters(model, _reach_time_index);
+            const auto domain = model.domain();
+            const auto& interval = domain[*_reach_time_index];
+            if (!definitely(subset(interval, model_step_time))) {
+                throw std::invalid_argument("Validated reach patch lies outside the step's time interval");
             }
-            covered = next;
+            if (interval.lower_bound() < previous_start) {
+                throw std::invalid_argument("Validated reach patches must be ordered by start time");
+            }
+            if (interval.lower_bound() > covered_until) {
+                throw std::invalid_argument("Validated reach patches do not cover the whole step time interval");
+            }
+            previous_start = interval.lower_bound();
+            covered_until = max(covered_until, interval.upper_bound());
+
+            // The common reach box must enclose every structured patch.
+            if (!definitely(subset(cast_exact_box(UpperBoxType(model.range())),
+                                   cast_exact_box(_reach)))) {
+                throw std::invalid_argument("Validated reach box does not enclose a reach patch");
+            }
+        }
+        if (covered_until < model_step_time.upper_bound()) {
+            throw std::invalid_argument("Validated reach patches do not cover the whole step time interval");
         }
     }
     if (_evolve_model && _evolve_model->result_size() != evolve.dimension()) {

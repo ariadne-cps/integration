@@ -117,9 +117,8 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
     }
 
     Void test_piecewise_reach_sections_cover_every_time() {
-        // Two certified restrictions of the SAME numerical flow provide a
-        // multi-patch reach. They deliberately arrive in reverse temporal
-        // order; the common contract must not depend on patch ordering.
+        // Two consecutive restrictions of one certified flow cover the
+        // whole step and both certify the section at the shared boundary.
         const EffectiveVectorMultivariateFunction field = {
             EffectiveScalarMultivariateFunction::constant(1u, 1)};
         const ExactBoxType initial({
@@ -142,8 +141,8 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                                                      BoxDomainType(initial), IntervalDomainType(0.015625_x, 0.03125_x)));
 
         List<ValidatedVectorMultivariateFunctionPatch> pieces;
-        pieces.append(last_half);
         pieces.append(first_half);
+        pieces.append(last_half);
         const ValidatedIntegrationStep step(
             h, native.reach(), native.evolve(), {}, pieces,
             native.evolve_model(), StepSizeType(0u), 1u);
@@ -216,11 +215,16 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                                                       BoxDomainType(initial), IntervalDomainType(0.0078125_x, 0.03125_x))),
                                 new_parameters);
 
-        // Reversed order, different argument counts, and shared time index
-        // (index 1) despite the extra parameter placed AFTER time.
+        // Different argument counts and a shared time index (index 1)
+        // despite the extra parameter placed after time in the later slab.
         List<ValidatedVectorMultivariateFunctionPatch> pieces;
-        pieces.append(late);
         pieces.append(early);
+        pieces.append(late);
+        auto unordered = pieces;
+        unordered.append(early);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationStep(h, native.reach(), native.evolve(), {}, unordered,
+                                                               native.evolve_model(), t0, 1u, false, ExactBoxType(0u), t0));
         const ValidatedIntegrationStep step(
             h, native.reach(), native.evolve(), {}, pieces,
             native.evolve_model(), t0, 1u, false, ExactBoxType(0u), t0);
@@ -234,11 +238,11 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
 
         const auto overlap = step.reach_sections(StepSizeType(0.515625_x));
         ARIADNE_TESTING_EXPECT_EQUAL(overlap.size(), 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(overlap[0u].argument_size(), 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(overlap[1u].argument_size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(overlap[0u].argument_size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(overlap[1u].argument_size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(overlap[0u].domain(), BoxDomainType(initial));
         ARIADNE_TESTING_EXPECT_EQUAL(
-            overlap[0u].domain(), product(BoxDomainType(initial), new_parameters));
-        ARIADNE_TESTING_EXPECT_EQUAL(overlap[1u].domain(), BoxDomainType(initial));
+            overlap[1u].domain(), product(BoxDomainType(initial), new_parameters));
         for (const auto& section: overlap) {
             ARIADNE_TESTING_PROVE(definitely(subset(
                 ExactBoxType({

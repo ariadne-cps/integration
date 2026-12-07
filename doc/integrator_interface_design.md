@@ -385,7 +385,7 @@ for its mean-velocity enclosure.
 | Native equation with explicit time or fixed parameters | Prescribed and adaptive steps, with directional, QR and both remainder representations | Keep the absolute-time and fixed-parameter regressions across accepted durations. |
 | Equation with caller-supplied clock and parameter maps | Interval affine continuation | Share the conditioned argument lift across ordinary and affine steps. Carry the original clock and parameter maps through symbolic composition and directional certification. |
 | Autonomous and timed structured inclusion, including correlated conditioning where available | Structured interval steps, with affine continuation on the supported paths | Certify projected admissible velocities and carry the old symbolic remainder jointly with the fresh input coordinates in reach and endpoint maps. |
-| General certified slab coverage and chart changes | Directional proof accepts overlapping, unordered and point slabs on a shared chart and reuses the scalar endpoint there | Generalize to distinct certified charts. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
+| General certified slab coverage and chart changes | Directional proof accepts chronological slabs, including overlaps and point sections, on a shared chart and reuses the scalar endpoint there | Generalize to distinct certified charts. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
 | Caller-selected directional observable | A state Jacobian proposes a near-null row. A failed proposal leaves the physical certificate available. | Accept an explicit physical row for cases where the heuristic supplies none and run the same validated proof. |
 | Rectangular or rank-deficient state map | Affine centring with identity orientation as the QR fallback | Select an orientation from the span of the validated linear part, complete it to a state-space frame and certify its inverse. |
 | Compatible function factories and patch types beyond native DP Taylor maps | Common step carries the structured results supported by the solver | Identify the projection, linearisation, error and composition capabilities used by each continuation. Reuse existing validated operations and add tests for each supported patch family. |
@@ -401,10 +401,11 @@ parameter-only fields over two steps, with time both before and after the
 fixed parameters. They check that the directional proof and continuation
 use the shorter certified duration when the solver reduces a suggestion.
 
-The slab proof now integrates a disjoint temporal partition even when the
-physical reach patches overlap or arrive out of order. It retains the
-original order of the scalar reach maps and supports point sections. The
-directional proof still requires a shared parameter domain.
+Reach slabs are ordered by nondecreasing start time and cover the whole
+step. Overlaps, equal starts and point sections are allowed. The
+directional proof uses a linear scan for consecutive slabs and a disjoint
+temporal partition when the slabs overlap. It retains the order of the
+physical maps and requires a shared parameter domain.
 
 Next, adapt the proof to externally conditioned equations. Bound clock and
 parameter values using the caller's

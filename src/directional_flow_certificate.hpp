@@ -188,39 +188,72 @@ struct DirectionalDerivativeSlab {
     FloatDPBounds derivative;
 };
 
-// Integrate on disjoint time segments while recording a bound over each
-// original slab, including point sections. The active slabs certify the same
-// trajectories on the same parameter domain, so their derivative bounds can
-// be intersected wherever their time domains overlap.
+// Integrate chronologically ordered slabs, including point sections.
+// Consecutive slabs need only a linear scan. For overlapping intervals,
+// integrate disjoint time segments and record a bound for each original slab.
+// Active slabs certify the same trajectories on the same parameter domain,
+// so their derivative bounds can be intersected wherever they overlap.
 inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
     const std::vector<DirectionalDerivativeSlab>& slabs, const StepSizeType& start,
     const StepSizeType& finish) {
     using X = FloatDPBounds;
     const FloatDP zero(0u, dp);
     DirectionalFlowIncrements result{std::vector<X>(slabs.size(), X(zero)), X(zero), zero};
-    std::vector<StepSizeType> boundaries{start, finish};
-    std::vector<SizeType> by_start;
-    by_start.reserve(slabs.size());
-    for (SizeType i = 0u; i != slabs.size(); ++i) {
-        const auto& slab = slabs[i];
-        if (slab.left < start || slab.right > finish || slab.right < slab.left) {
+    const auto integrate_interval = [&](const X& derivative, const StepSizeType& duration) -> std::optional<X> {
+        const X length(duration, dp);
+        if (!finite_interval(length) || !(length.lower_raw() > zero)) {
             return std::nullopt;
         }
+        result.maximum_derivative = max(result.maximum_derivative, abs(derivative).upper_raw());
+        const X partial = result.endpoint + X(zero, length.upper_raw()) * derivative;
+        result.endpoint += length * derivative;
+        if (!finite_interval(partial) || !finite_interval(result.endpoint)) {
+            return std::nullopt;
+        }
+        return partial;
+    };
+
+    auto cursor = start;
+    bool consecutive = true;
+    for (const auto& slab: slabs) {
+        if (slab.left != cursor || !(slab.right > slab.left)) {
+            consecutive = false;
+            break;
+        }
+        cursor = slab.right;
+    }
+    if (consecutive && cursor == finish) {
+        for (SizeType i = 0u; i != slabs.size(); ++i) {
+            const auto& slab = slabs[i];
+            const auto partial = integrate_interval(slab.derivative, slab.right - slab.left);
+            if (!partial) {
+                return std::nullopt;
+            }
+            result.tube[i] = *partial;
+        }
+        return result;
+    }
+
+    std::vector<StepSizeType> boundaries{start, finish};
+    auto previous_start = start;
+    for (const auto& slab: slabs) {
+        if (slab.left < previous_start || slab.right > finish || slab.right < slab.left) {
+            return std::nullopt;
+        }
+        previous_start = slab.left;
         boundaries.push_back(slab.left);
         boundaries.push_back(slab.right);
-        by_start.push_back(i);
     }
     std::sort(boundaries.begin(), boundaries.end());
     boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
-    std::sort(by_start.begin(), by_start.end(), [&](SizeType a, SizeType b) { return slabs[a].left < slabs[b].left; });
 
     std::vector<SizeType> active;
     SizeType next_slab = 0u;
     for (SizeType i = 0u; i != boundaries.size(); ++i) {
         const auto& time = boundaries[i];
         std::erase_if(active, [&](SizeType slab) { return slabs[slab].right <= time; });
-        while (next_slab != by_start.size()) {
-            const SizeType slab = by_start[next_slab];
+        while (next_slab != slabs.size()) {
+            const SizeType slab = next_slab;
             if (slabs[slab].left != time) {
                 break;
             }
@@ -245,21 +278,14 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
         if (upper < lower) {
             return std::nullopt;
         }
-        const X derivative(lower, upper);
-        const X length(boundaries[i + 1u] - time, dp);
-        if (!finite_interval(length) || !(length.lower_raw() > zero)) {
-            return std::nullopt;
-        }
-        result.maximum_derivative = max(result.maximum_derivative, abs(derivative).upper_raw());
-        const X partial = result.endpoint + X(zero, length.upper_raw()) * derivative;
-        result.endpoint += length * derivative;
-        if (!finite_interval(partial) || !finite_interval(result.endpoint)) {
+        const auto partial = integrate_interval(X(lower, upper), boundaries[i + 1u] - time);
+        if (!partial) {
             return std::nullopt;
         }
         for (const SizeType slab: active) {
             const X& previous = result.tube[slab];
-            result.tube[slab] = X(min(previous.lower_raw(), partial.lower_raw()),
-                                  max(previous.upper_raw(), partial.upper_raw()));
+            result.tube[slab] = X(min(previous.lower_raw(), partial->lower_raw()),
+                                  max(previous.upper_raw(), partial->upper_raw()));
         }
     }
     return result;

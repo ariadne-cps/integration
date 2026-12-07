@@ -64,7 +64,8 @@ class SymbolicTaylorFlowStep {
 
   public:
     //! \brief All validated reach patches on the original arguments and their time slabs.
-    //! \details Every patch is composed from the same carried state, not the
+    //! \details Slabs are ordered by nondecreasing start time.
+    //! Every patch is composed from the same carried state, not the
     //! previous slab's endpoint. The collection covers the entire step.
     const std::vector<SymbolicTaylorState>& reach_models() const { return _reach_models; }
     //! \brief Single-patch convenience accessor retained for ordinary local solvers.

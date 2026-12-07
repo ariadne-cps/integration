@@ -87,6 +87,10 @@ class ValidatedIntegrationStep {
         std::shared_ptr<const SymbolicTaylorFlowStep>);
 
   public:
+    //! \brief Construct a validated step from its physical bounds and maps.
+    //! \pre Multiple reach slabs are supplied in nondecreasing order of their
+    //! start times. Their intervals together cover the whole step.
+    //! \throws std::invalid_argument if the slab order or coverage is invalid.
     ValidatedIntegrationStep(const StepSizeType& time_step,
                              const UpperBoxType& reach,
                              const UpperBoxType& evolve,
@@ -120,8 +124,10 @@ class ValidatedIntegrationStep {
     const UpperBoxType& evolve() const;
 
     /** @brief Structured reach-tube certificates, if the algorithm provides any.
-     *  The list may contain several patches with different parameter domains.
-     *  An empty list means the algorithm certified only box enclosures.
+     *  Multiple slabs are in chronological order by the lower bound of
+     *  their time interval at reach_time_index(). Equal starts, overlaps
+     *  and different parameter domains are allowed. The intervals cover
+     *  the whole step. An empty list means only box enclosures are available.
      */
     const List<ValidatedVectorMultivariateFunctionPatch>& reach_models() const;
     bool has_reach_models() const;
