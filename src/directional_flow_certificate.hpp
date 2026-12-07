@@ -182,10 +182,25 @@ struct DirectionalFlowIncrements {
     FloatDP maximum_derivative;
 };
 
+//! \brief Original argument domain after removing the reach time coordinate.
+inline BoxDomainType directional_parameter_domain(const BoxDomainType& reach_domain, SizeType time_index) {
+    return product(reach_domain[range(0u, time_index)], reach_domain[range(time_index + 1u, reach_domain.size())]);
+}
+
+//! \brief Arguments of the physical equation over a certified reach slab.
+inline BoxDomainType directional_field_domain(const ValidatedIntegrationStep& step,
+                                              const ExactBoxType& physical,
+                                              const IntervalDomainType& absolute_time) {
+    return step.has_explicit_time()
+             ? product(product(physical, absolute_time), step.constant_parameter_domain())
+             : physical;
+}
+
 //! \details Integrate l*f separately on each physical slab. Apply the row
 //! before taking a range to retain cancellations between field components.
 //! The proof also accepts already-composed maps on an original parameter domain.
-//! Consecutive slabs must cover the whole step, with time in the last argument.
+//! Consecutive slabs must cover the whole step. The reported time index
+//! identifies the slab coordinate and its offset gives the absolute time.
 inline std::optional<DirectionalFlowIncrements> integrate_directional_observable(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& step,
@@ -195,16 +210,18 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
     using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
     const FloatDP zero(0u, dp);
     const SizeType n = field.result_size();
-    if (n == 0u || field.argument_size() != n ||
+    const SizeType conditioning_size = step.has_explicit_time()
+                                         ? 1u + step.constant_parameter_domain().dimension()
+                                         : 0u;
+    if (n == 0u || field.argument_size() != n + conditioning_size ||
         direction.row_size() != 1u || direction.column_size() != n ||
-        step.has_explicit_time() || step.constant_parameter_domain().dimension() != 0u ||
         !step.has_evolve_model() || !step.has_reach_models() || !step.reach_time_index()) {
         return std::nullopt;
     }
     const auto* endpoint = dynamic_cast<const P*>(step.evolve_model().raw_pointer());
     const SizeType time_index = *step.reach_time_index();
     if (endpoint == nullptr || endpoint->result_size() != n ||
-        endpoint->argument_size() != time_index) {
+        time_index > endpoint->argument_size()) {
         return std::nullopt;
     }
     bool nonzero = false;
@@ -227,12 +244,12 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
     StepSizeType previous_end = step.initial_time() - step.reach_time_offset();
     for (const auto& model: step.reach_models()) {
         const auto* native = dynamic_cast<const P*>(model.raw_pointer());
-        if (native == nullptr || native->argument_size() != time_index + 1u ||
+        if (native == nullptr || native->argument_size() != endpoint->argument_size() + 1u ||
             native->result_size() != n) {
             return std::nullopt;
         }
         const auto domain = native->domain();
-        if (not(domain[range(0u, time_index)] == initial_domain)) {
+        if (not(directional_parameter_domain(domain, time_index) == initial_domain)) {
             return std::nullopt;
         }
         const StepSizeType left(domain[time_index].lower_bound());
@@ -245,7 +262,8 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
             return std::nullopt;
         }
         const auto physical_box = cast_exact_box(UpperBoxType(native->range()));
-        const auto coordinates = P::identity(physical_box, field_sweeper);
+        const IntervalDomainType absolute_time(left + step.reach_time_offset(), right + step.reach_time_offset());
+        const auto coordinates = P::identity(directional_field_domain(step, physical_box, absolute_time), field_sweeper);
         const auto evaluated = compose(field, coordinates);
         const auto projected = coefficient_matrix_product(direction, evaluated);
         const X derivative = cast_singleton(projected.range()[0u]);

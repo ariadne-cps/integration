@@ -32,6 +32,17 @@ ScalarPatch project_observable(const Matrix<FloatDPBounds>& direction,
     return ScalarPatch(projected.domain(), projected.model(0u));
 }
 
+ScalarPatch lift_observable(const ScalarPatch& observable, const BoxDomainType& reach_domain,
+                            SizeType time_index) {
+    if (time_index == observable.argument_size()) {
+        return embed(BoxDomainType(0u), observable, BoxDomainType(1u, reach_domain[time_index]));
+    }
+    const auto properties = observable.properties();
+    const auto before = VectorPatch::projection(reach_domain, range(0u, time_index), properties);
+    const auto after = VectorPatch::projection(reach_domain, range(time_index + 1u, reach_domain.size()), properties);
+    return compose(observable, join(before, after));
+}
+
 // Both models enclose the same scalar observable on the same domain. A
 // uniform integral can lose parameter dependence when the field drifts.
 ScalarPatch propagate_observable(ScalarPatch carried, const FloatDPBounds& increment, ScalarPatch projected) {
@@ -49,7 +60,7 @@ Void IntegratorBase::_attach_directional_continuation(
     const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
     const SymbolicTaylorState* symbolic_initial) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
-    if (field == nullptr || request.has_explicit_time() || !result.has_evolve_model() ||
+    if (field == nullptr || request.has_external_conditioning() || !result.has_evolve_model() ||
         !result.has_reach_models() || !result.reach_time_index()) {
         return;
     }
@@ -62,9 +73,14 @@ Void IntegratorBase::_attach_directional_continuation(
     // previously validated physical result and its accepted duration intact.
     try {
         const auto& previous = request._directional_continuation;
-        auto direction = previous ? std::optional(previous->direction)
-                                  : IntegrationDetail::choose_near_null_direction(
-                                        exponential_linear_part(*field, cast_exact_box(result.reach())));
+        auto direction = [&] {
+            if (previous) {
+                return std::optional(previous->direction);
+            }
+            const auto arguments = IntegrationDetail::directional_field_domain(
+                result, cast_exact_box(result.reach()), IntervalDomainType(result.initial_time(), result.final_time()));
+            return IntegrationDetail::choose_near_null_direction(exponential_linear_part(*field, arguments));
+        }();
         if (!direction) {
             return;
         }
@@ -85,8 +101,9 @@ Void IntegratorBase::_attach_directional_continuation(
                 return project_observable(*direction, *symbolic_initial);
             }
             if (!request.has_initial_mapping()) {
-                return project_observable(*direction,
-                                          VectorPatch::identity(request.initial(), TrivialSweeper<FloatDP>(dp)));
+                const auto domain = product(request.initial(), request.constant_parameter_domain());
+                return project_observable(*direction, VectorPatch::projection(
+                                                          domain, range(0u, field->result_size()), TrivialSweeper<FloatDP>(dp)));
             }
             const auto* physical = dynamic_cast<const VectorPatch*>(request.initial_mapping().raw_pointer());
             if (physical != nullptr) {
@@ -103,9 +120,7 @@ Void IntegratorBase::_attach_directional_continuation(
         SizeType slab = 0u;
         for (const auto& model: result.reach_models()) {
             const auto& physical = dynamic_cast<const VectorPatch&>(*model.raw_pointer());
-            const auto domain = physical.domain();
-            auto carried = embed(BoxDomainType(0u), *initial_observable,
-                                 BoxDomainType(1u, domain[*result.reach_time_index()]));
+            auto carried = lift_observable(*initial_observable, physical.domain(), *result.reach_time_index());
             auto projected = symbolic_result != nullptr ? project_observable(*direction, symbolic_result->reach_models()[slab])
                                                         : project_observable(*direction, physical);
             reaches.append(ValidatedScalarMultivariateFunctionPatch(

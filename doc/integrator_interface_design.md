@@ -386,6 +386,7 @@ for its mean-velocity enclosure.
 | Equation with caller-supplied clock and parameter maps | Interval affine continuation | Share the conditioned argument lift across ordinary and affine steps. Carry the original clock and parameter maps through symbolic composition and directional certification. |
 | Autonomous and timed structured inclusion, including correlated conditioning where available | Structured interval steps, with affine continuation on the supported paths | Certify projected admissible velocities and carry the old symbolic remainder jointly with the fresh input coordinates in reach and endpoint maps. |
 | General certified slab coverage and chart changes | Directional proof accepts consecutive slabs and reuses the previous scalar endpoint on its domain | Integrate on a covering partition for overlapping or unordered slabs. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
+| Caller-selected directional observable | A state Jacobian proposes a near-null row. A failed proposal leaves the physical certificate available. | Accept an explicit physical row for cases where the heuristic supplies none and run the same validated proof. |
 | Rectangular or rank-deficient state map | Affine centring with identity orientation as the QR fallback | Select an orientation from the span of the validated linear part, complete it to a state-space frame and certify its inverse. |
 | Compatible function factories and patch types beyond native DP Taylor maps | Common step carries the structured results supported by the solver | Identify the projection, linearisation, error and composition capabilities used by each continuation. Reuse existing validated operations and add tests for each supported patch family. |
 
@@ -394,10 +395,11 @@ suggest the physical row. Bound its action on the field over each certified
 state slab, its absolute time and the fixed parameter domain. Obtain absolute
 time by adding the reported offset to the slab coordinate. Insert that
 coordinate at the reported index when lifting the carried scalar endpoint.
-Test time-dependent drift and parameter-only fields over two steps, with time
+The first extension implements this path. Its regressions cover
+time-dependent drift and parameter-only fields over two steps, with time
 both before and after the fixed parameters.
 
-Then extend the slab proof to general coverage and adapt it to externally
+Next, extend the slab proof to general coverage and adapt it to externally
 conditioned equations. Bound clock and parameter values using the caller's
 maps and retain their dependence wherever it enters the continuation.
 Extend the same directional increment proof to inclusions using certified
@@ -423,9 +425,8 @@ by default. Select `SymbolicRemainderPolicy(max_generators)` via
 steps. Use the same `ValidatedIntegrationRequest` and
 `ValidatedIntegrationStep` types. The symbolic path requires structured native
 DP Taylor patches and supports autonomous and prescribed explicit-time
-equations, including fixed parameters. It can produce a directional
-certificate on autonomous steps whether affine preconditioning is enabled
-or disabled.
+equations, including fixed parameters. Both types of equation steps can
+produce a directional certificate with or without affine preconditioning.
 
 With affine preconditioning, the full symbolic state is mapped through a
 validated inverse into the local frame. Both the polynomial and remainder
@@ -475,7 +476,9 @@ directional data.
 ### Configured directional continuation
 
 Enable `set_directional_continuation(true)` on a native solver and submit
-an autonomous equation via `step(ValidatedIntegrationRequest(...))`.
+an autonomous or prescribed timed equation via
+`step(ValidatedIntegrationRequest(...))`. The latter also supports fixed
+parameters and parameter-only fields lifted to the timed signature.
 Directional continuation supports native DP Taylor patches with interval
 or symbolic remainders. With affine preconditioning, including QR,
 directional certification runs on the reconstructed physical maps. It
@@ -488,8 +491,10 @@ On the first certified step, a point Jacobian suggests a physical row
 `l`. Over the already certified physical tube, apply `l` to the field
 before taking interval ranges. Integrating `l*f` on each slab provides
 signed partial increments for the tube and a separate full increment for
-the endpoint. Each scalar map shares the original arguments of its physical
-counterpart. When the integral estimate has a larger uniform remainder,
+the endpoint. The evaluation uses the reported slab time plus its offset
+and the fixed parameter domain for timed fields. Each scalar map shares the
+original arguments of its physical counterpart, including the reported
+position of time. When the integral estimate has a larger uniform remainder,
 the direct scalar projection provides the certified map instead.
 
 `directional_continuation()` gives the physical row, the corresponding
