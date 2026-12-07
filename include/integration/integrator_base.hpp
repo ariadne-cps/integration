@@ -58,7 +58,7 @@ class IntegratorBase : public IntegratorInterface {
 
     //! \brief Select how the remainder is carried by common equation steps.
     //! \details Interval is the default. Symbolic continuation currently
-    //! requires native DP Taylor maps with directional and affine configuration disabled.
+    //! requires native DP Taylor maps and affine preconditioning disabled.
     using RemainderPolicy = std::variant<IntervalRemainderPolicy, SymbolicRemainderPolicy>;
     Void set_remainder_policy(RemainderPolicy policy) { _remainder_policy = policy; }
     RemainderPolicy remainder_policy() const { return _remainder_policy; }
@@ -69,9 +69,9 @@ class IntegratorBase : public IntegratorInterface {
 
     //! \brief Enable continuation of a certified physical linear observable.
     //! \details Disabled by default. Available for autonomous equation steps
-    //! with native DP Taylor maps, including physical maps produced with
-    //! affine preconditioning. A failed directional proof leaves the
-    //! physical step and its affine continuation intact.
+    //! with native DP Taylor maps, including physical maps produced by
+    //! affine preconditioning or symbolic remainder propagation.
+    //! A failed directional proof leaves the validated step intact.
     Void set_directional_continuation(bool enabled) { _directional_continuation_enabled = enabled; }
     bool directional_continuation_enabled() const { return _directional_continuation_enabled; }
 
@@ -151,7 +151,8 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
 
     Void _attach_directional_continuation(
-        const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result) const;
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
+        const ValidatedVectorTaylorFunction<FloatDP, SymbolicRemainderPolicy>* symbolic_initial = nullptr) const;
 
     bool _directional_continuation_enabled = false;
     struct AffineConfiguration {

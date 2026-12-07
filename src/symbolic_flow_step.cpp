@@ -306,6 +306,9 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous));
     auto result = symbolic->materialize();
     result._symbolic_continuation = std::move(symbolic);
+    if (_directional_continuation_enabled) {
+        this->_attach_directional_continuation(request, result, &previous);
+    }
     return result;
 }
 

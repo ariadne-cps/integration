@@ -248,6 +248,78 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(fixed_end[1u].lower_raw() <= FloatDP(-0.0625_x, dp));
         ARIADNE_TESTING_PROVE(fixed_end[1u].upper_raw() >= FloatDP(0u, dp));
     }
+    void test_directional_symbolic_continuation() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction conservative = {-x, x};
+        const EffectiveVectorMultivariateFunction drifting = {-x, x + 1};
+        const EffectiveVectorMultivariateFunction shear = {0 * x, x};
+        const BoxDomainType domain{
+            {1.0_x, 1.125_x},
+            {0.0_x, 0.125_x}
+        };
+        const StepSizeType h(0.125_x), start(2u);
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        Matrix<FloatDP> generators(2u, 1u, radius);
+        generators[1u][0u] = -radius;
+        const SymbolicRemainderPolicy policy(16u);
+        const SymbolicTaylorState state(
+            P::identity(domain, TrivialSweeper<FloatDP>(dp)),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), generators, Vector<FloatDP>(2u, zero)),
+            policy);
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        solver.set_remainder_policy(policy);
+        solver.set_directional_continuation(true);
+
+        const auto first = solver.step(ValidatedIntegrationRequest(conservative, state, h, bound, start));
+        const auto* first_directional = first.directional_continuation();
+        ARIADNE_TESTING_PROVE(first.symbolic_continuation() != nullptr);
+        ARIADNE_TESTING_PROVE(first_directional != nullptr);
+        if (first_directional == nullptr) {
+            return;
+        }
+        const Vector<X> point({X(1u, dp), X(0u, dp)});
+        const auto carried_mass = first_directional->evolve_model(point);
+        ARIADNE_TESTING_PROVE(refines(X(1u, dp), carried_mass));
+        ARIADNE_TESTING_PROVE((carried_mass.upper_raw() - carried_mass.lower_raw()) < FloatDP(1e-5_x, dp));
+
+        const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
+        const auto* second_directional = second.directional_continuation();
+        ARIADNE_TESTING_PROVE(second.symbolic_continuation() != nullptr);
+        ARIADNE_TESTING_PROVE(second_directional != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        if (second_directional == nullptr) {
+            return;
+        }
+        ARIADNE_TESTING_PROVE(second_directional->evolve_model.domain() == domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(second_directional->reach_models.size(), second.reach_models().size());
+        ARIADNE_TESTING_PROVE(second_directional->reach_models.front().domain() == second.reach_models().front().domain());
+        const auto mass = second_directional->evolve_model(point);
+        const auto physical = second.evolve_model()(point);
+        const auto boxed_mass = physical[0u] + physical[1u];
+        ARIADNE_TESTING_PROVE(refines(X(1.125_x, dp), mass));
+        ARIADNE_TESTING_PROVE(mass.lower_raw() > boxed_mass.lower_raw());
+        ARIADNE_TESTING_PROVE(mass.upper_raw() < boxed_mass.upper_raw());
+
+        // With a varying l*f, the direct symbolic projection is tighter than
+        // applying a uniform integral over the full physical reach box.
+        const auto variant = solver.step(ValidatedIntegrationRequest(shear, first, h, bound));
+        const auto* variant_directional = variant.directional_continuation();
+        const auto* variant_symbolic = variant.symbolic_continuation();
+        ARIADNE_TESTING_PROVE(variant_directional != nullptr && variant_symbolic != nullptr);
+        if (variant_directional != nullptr && variant_symbolic != nullptr) {
+            const auto value = variant_directional->evolve_model(point);
+            const auto projected = variant_symbolic->evolve_model()
+                                       .linear_image(first_directional->direction)
+                                       .materialize()(point)[0u];
+            ARIADNE_TESTING_PROVE(refines(projected, value));
+            ARIADNE_TESTING_PROVE(refines(value, projected));
+        }
+    }
+
     void test_reparameterized_symbolic_request() {
         const BoxDomainType domain{
             {-1, 1}
@@ -542,6 +614,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);

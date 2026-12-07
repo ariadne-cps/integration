@@ -5,11 +5,12 @@
  ****************************************************************************/
 
 /** @file src/directional_flow_step.cpp
- *  @brief Certified directional continuation of ordinary physical steps.
+ *  @brief Certified directional continuation of validated physical steps.
  */
 
 #include "directional_flow_certificate.hpp"
 #include "integration/exponential_bounder.hpp"
+#include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_step_integrator.hpp"
 
 namespace Ariadne {
@@ -24,12 +25,17 @@ ScalarPatch project_observable(const Matrix<FloatDPBounds>& direction, VectorPat
     return ScalarPatch(projected.domain(), projected.model(0u));
 }
 
+ScalarPatch project_observable(const Matrix<FloatDPBounds>& direction,
+                               const SymbolicTaylorState& physical) {
+    // Apply the row before converting the correlated remainder to a scalar interval.
+    const auto projected = physical.linear_image(direction).materialize();
+    return ScalarPatch(projected.domain(), projected.model(0u));
+}
+
 // Both models enclose the same scalar observable on the same domain. A
 // uniform integral can lose parameter dependence when the field drifts.
-ScalarPatch propagate_observable(const Matrix<FloatDPBounds>& direction, const VectorPatch& physical,
-                                 ScalarPatch carried, const FloatDPBounds& increment) {
+ScalarPatch propagate_observable(ScalarPatch carried, const FloatDPBounds& increment, ScalarPatch projected) {
     carried.model() += increment;
-    auto projected = project_observable(direction, physical);
     if (carried.model().error().raw() <= projected.model().error().raw() &&
         IntegrationDetail::finite_interval(cast_singleton(carried.range()))) {
         return carried;
@@ -40,7 +46,8 @@ ScalarPatch propagate_observable(const Matrix<FloatDPBounds>& direction, const V
 } // namespace
 
 Void IntegratorBase::_attach_directional_continuation(
-    const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result) const {
+    const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
+    const SymbolicTaylorState* symbolic_initial) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (field == nullptr || request.has_explicit_time() || !result.has_evolve_model() ||
         !result.has_reach_models() || !result.reach_time_index()) {
@@ -66,13 +73,16 @@ Void IntegratorBase::_attach_directional_continuation(
             return;
         }
 
-        const auto initial_observable = [&]() -> std::optional<ScalarPatch> {
+        auto initial_observable = [&]() -> std::optional<ScalarPatch> {
             if (previous) {
                 const auto* scalar = dynamic_cast<const ScalarPatch*>(previous->evolve_model.raw_pointer());
                 if (scalar != nullptr) {
                     return *scalar;
                 }
                 return std::nullopt;
+            }
+            if (symbolic_initial != nullptr) {
+                return project_observable(*direction, *symbolic_initial);
             }
             if (!request.has_initial_mapping()) {
                 return project_observable(*direction,
@@ -88,17 +98,23 @@ Void IntegratorBase::_attach_directional_continuation(
             return;
         }
 
+        const auto* symbolic_result = result.symbolic_continuation();
         List<ValidatedScalarMultivariateFunctionPatch> reaches;
         SizeType slab = 0u;
         for (const auto& model: result.reach_models()) {
             const auto& physical = dynamic_cast<const VectorPatch&>(*model.raw_pointer());
             const auto domain = physical.domain();
-            const auto carried = embed(BoxDomainType(0u), *initial_observable,
-                                       BoxDomainType(1u, domain[*result.reach_time_index()]));
+            auto carried = embed(BoxDomainType(0u), *initial_observable,
+                                 BoxDomainType(1u, domain[*result.reach_time_index()]));
+            auto projected = symbolic_result != nullptr ? project_observable(*direction, symbolic_result->reach_models()[slab])
+                                                        : project_observable(*direction, physical);
             reaches.append(ValidatedScalarMultivariateFunctionPatch(
-                propagate_observable(*direction, physical, carried, increments->tube[slab++])));
+                propagate_observable(std::move(carried), increments->tube[slab], std::move(projected))));
+            ++slab;
         }
-        auto evolve = propagate_observable(*direction, *endpoint, *initial_observable, increments->endpoint);
+        auto projected = symbolic_result != nullptr ? project_observable(*direction, symbolic_result->evolve_model())
+                                                    : project_observable(*direction, *endpoint);
+        auto evolve = propagate_observable(std::move(*initial_observable), increments->endpoint, std::move(projected));
         result._directional_continuation = std::make_shared<const DirectionalContinuation>(
             DirectionalContinuation{std::move(*direction), std::move(reaches),
                                     ValidatedScalarMultivariateFunctionPatch(std::move(evolve))});

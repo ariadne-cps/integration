@@ -1631,8 +1631,8 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
     if (const auto* symbolic = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy)) {
-        if (_affine_configuration || _directional_continuation_enabled) {
-            throw std::invalid_argument("Symbolic continuation currently requires affine and directional continuation to be disabled");
+        if (_affine_configuration) {
+            throw std::invalid_argument("Symbolic continuation currently requires affine preconditioning to be disabled");
         }
         return this->_symbolic_step(request, *symbolic);
     }
