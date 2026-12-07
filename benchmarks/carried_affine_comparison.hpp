@@ -164,7 +164,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             throw std::runtime_error("Configured affine result did not carry its frame/time");
         }
         const auto& frame = *new_step->affine_continuation();
-        if (frame.strategy != AffinePreconditioning::QR ||
+        if (frame.strategy != AffinePreconditioningStrategy::QR ||
             !(frame.state.parameter_domain() == original)) {
             throw std::runtime_error("Configured affine frame changed the carried domain");
         }
@@ -213,7 +213,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         solver->set_maximum_spacial_order(5u);
         solver->set_minimum_temporal_order(5u);
         solver->set_maximum_temporal_order(5u);
-        solver->set_affine_preconditioning(AffinePreconditioning::QR, physical_error);
+        solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
     }
     gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
     gronwall_patch.set_correction(GradedTaylorSeriesCorrection::GRONWALL);

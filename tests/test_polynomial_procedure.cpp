@@ -57,7 +57,7 @@ class TestPolynomialProcedure : public Ariadne::Testing::ContextFixture {
             solver.set_maximum_spacial_order(2u);
             solver.set_minimum_temporal_order(2u);
             solver.set_maximum_temporal_order(2u);
-            solver.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
+            solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
             solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
             solver.set_candidate_construction(construction);
             for (Nat kind: {0u, 1u, 2u, 3u}) {

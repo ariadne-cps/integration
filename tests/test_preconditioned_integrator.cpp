@@ -73,7 +73,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         auto state = factory.create_zeros(2u, domain);
         state[0u] = id[0u] + FloatDPBounds(3, dp) * id[1u];
         state[1u] = FloatDPBounds(2, dp) * id[0u] + hlf(id[1u]);
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             const auto factored = precondition_state(state, factory, mode);
             check_factorisation(factored, state, Vector<FloatDPBounds>({0, 0}, dp));
             check_factorisation(factored, state, Vector<FloatDPBounds>({1, -1}, dp));
@@ -137,7 +137,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         };
         const ExactDouble tolerance(1e-6);
         const GradedTaylorSeriesIntegrator plain(step_maximum_error = 1e-8);
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             GradedTaylorSeriesIntegrator configured(plain);
             ARIADNE_TESTING_PROVE(!configured.affine_preconditioning().has_value());
             configured.set_affine_preconditioning(mode, tolerance);
@@ -220,7 +220,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         initial[1u] = X(1, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
         const Vector<X> point({X(1, dp), X(-1, dp)});
         const auto value = initial(point);
-        for (const auto orientation: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (const auto orientation: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             configured.set_affine_preconditioning(orientation, ExactDouble(1e-7));
             for (const auto bounding: {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
                 configured.set_affine_bounding_coordinates(bounding);
@@ -343,7 +343,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             mapping[0u] = X(1, dp) + X(0.125_x, dp) * id[0u] + X(0.25_x, dp) * id[1u];
             mapping[1u] = X(1, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
             const auto initial = mapping(point);
-            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
                 auto state = precondition_state(mapping, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 2u; ++k) {
@@ -385,7 +385,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             {2, 3}
         };
         integrator.set_affine_bounder(bounder);
-        integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
+        integrator.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
         const StepSizeType start(1u), h(0.015625_x);
         const Vector<X> point({X(0.5_x, dp), X(2.5_x, dp)});
         const ExactBoxType initial{
@@ -413,7 +413,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
         const ExactBoxType domain(2u, ExactIntervalType(0.875_x, 1.125_x));
         const StepSizeType h(0.03125_x);
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             GradedTaylorSeriesIntegrator solver(step_maximum_error = 1e-6);
             solver.set_minimum_spacial_order(5u);
             solver.set_maximum_spacial_order(5u);
@@ -456,7 +456,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         for (const IntegratorInterface* backend: {
                  static_cast<const IntegratorInterface*>(&graded),
                  static_cast<const IntegratorInterface*>(&picard)}) {
-            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
                 const auto& factory = backend->function_factory();
                 const auto id = factory.create_identity(domain);
                 auto initial = factory.create_zeros(2u, domain);
@@ -541,11 +541,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const FloatDP constant_value(1.25_x, dp);
         const StepSizeType h(0.03125_x);
 
-        for (auto mode: {AffinePreconditioning::IDENTITY,
-                         AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY,
+                         AffinePreconditioningStrategy::QR}) {
             ARIADNE_TESTING_NOTE(
                 "Constant component with preconditioning="
-                << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY"));
+                << (mode == AffinePreconditioningStrategy::QR ? "QR" : "IDENTITY"));
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
             integrator.set_minimum_spacial_order(5u);
             integrator.set_maximum_spacial_order(5u);
@@ -619,11 +619,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         };
         const StepSizeType h(0.03125_x);
 
-        for (auto mode: {AffinePreconditioning::IDENTITY,
-                         AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY,
+                         AffinePreconditioningStrategy::QR}) {
             ARIADNE_TESTING_NOTE(
                 "Stationary parameterised component, mode="
-                << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY"));
+                << (mode == AffinePreconditioningStrategy::QR ? "QR" : "IDENTITY"));
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
             integrator.set_minimum_spacial_order(5u);
             integrator.set_maximum_spacial_order(5u);
@@ -673,7 +673,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             initial[0u] = X(1, dp) + X(0.125_x, dp) * id[0u] + X(0.25_x, dp) * id[1u];
             initial[1u] = X(2, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
             const auto values = initial(point);
-            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
                 auto state = precondition_state(initial, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 3u; ++k) {
@@ -714,7 +714,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             auto initial = factory.create_zeros(2u, domain);
             initial[0u] = factory.create_constant(domain, constant);
             initial[1u] = factory.create_coordinate(domain, 1u);
-            for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
                 auto state = precondition_state(initial, factory, mode);
                 StepSizeType elapsed(0u);
                 for (SizeType k = 0u; k != 3u; ++k) {
@@ -782,7 +782,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             }
             // Exercise the configured public continuation, not a separate
             // preconditioned solver or a direct call to the proposal helper.
-            for (const auto geometry: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+            for (const auto geometry: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
                 owned->set_affine_preconditioning(geometry, ExactDouble(0.125));
                 const IntegratorInterface& configured = *owned;
                 const auto first = configured.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
@@ -864,7 +864,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         auto mapping = factory.create_zeros(2u, domain);
         mapping[0u] = FloatDPBounds(1, dp) + id[0u] + FloatDPBounds(3, dp) * id[1u];
         mapping[1u] = FloatDPBounds(2, dp) + FloatDPBounds(2, dp) * id[0u] + hlf(id[1u]);
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             const auto state = precondition_state(mapping, factory, mode);
             check_factorisation(state, mapping, Vector<FloatDPBounds>({1, -1}, dp));
             check_factorisation(state, mapping, Vector<FloatDPBounds>({0, 0}, dp));
@@ -884,7 +884,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         auto rectangular = factory.create_zeros(2u, parameter_domain);
         rectangular[0u] = parameters[0u] + parameters[2u];
         rectangular[1u] = parameters[1u];
-        const auto rectangular_state = precondition_state(rectangular, factory, AffinePreconditioning::QR);
+        const auto rectangular_state = precondition_state(rectangular, factory, AffinePreconditioningStrategy::QR);
         check_factorisation(rectangular_state, rectangular, Vector<FloatDPBounds>({1, -1, 1}, dp));
         for (SizeType i = 0u; i != 2u; ++i) {
             for (SizeType j = 0u; j != 2u; ++j) {
@@ -896,7 +896,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         auto constant = factory.create_zeros(2u, domain);
         constant[0u] = factory.create_constant(domain, 1);
         constant[1u] = factory.create_constant(domain, 2);
-        const auto rank_deficient = precondition_state(constant, factory, AffinePreconditioning::QR);
+        const auto rank_deficient = precondition_state(constant, factory, AffinePreconditioningStrategy::QR);
         check_factorisation(rank_deficient, constant, Vector<FloatDPBounds>({0, 0}, dp));
         ARIADNE_TESTING_EXPECT_EQUAL(rank_deficient.linear_map()[0u][0u], FloatDP(1, dp));
         ARIADNE_TESTING_EXPECT_EQUAL(rank_deficient.linear_map()[1u][1u], FloatDP(1, dp));
@@ -906,7 +906,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         };
         auto large = factory.create_identity(large_domain);
         large[0u] = large[0u] * FloatDPBounds(0x1p1020_x, dp);
-        const auto large_state = precondition_state(large, factory, AffinePreconditioning::QR);
+        const auto large_state = precondition_state(large, factory, AffinePreconditioningStrategy::QR);
         ARIADNE_TESTING_EXPECT_EQUAL(large_state.linear_map()[0u][0u], FloatDP(1, dp));
         check_factorisation(large_state, large, Vector<FloatDPBounds>({FloatDPBounds(1, dp)}));
     }
@@ -924,7 +924,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({x});
         const ValidatedVectorMultivariateFunction wrong_result = EffectiveVectorMultivariateFunction({x, x});
         const ValidatedVectorMultivariateFunction wrong_arguments = EffectiveVectorMultivariateFunction({y});
-        const auto mode = AffinePreconditioning::QR;
+        const auto mode = AffinePreconditioningStrategy::QR;
         const auto state = precondition_state(mapping, factory, mode);
         const auto h = suggest(StepSizeType(0.03125_x));
         const ExactDouble tolerance(1e-6);
@@ -959,7 +959,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             {-1, 1}
         };
         const StepSizeType h(0.03125_x);
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
             integrator.set_minimum_spacial_order(0u);
             integrator.set_maximum_spacial_order(0u);
@@ -995,7 +995,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             integrator.set_maximum_spacial_order(configuration == 1u ? 2u : 1u);
             integrator.set_minimum_temporal_order(1u);
             integrator.set_maximum_temporal_order(configuration == 2u ? 2u : 1u);
-            integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
+            integrator.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
             const auto initial = integrator.function_factory().create_identity(domain);
             const auto step = integrator.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
             ARIADNE_TESTING_PROVE(step.has_affine_continuation());
@@ -1021,7 +1021,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         // prescribed steps, so 0.125 exceeds the default Lipschitz cap.
         // Keep the original duration and field; configure only the bounder.
         const EulerBounder bounder(LipschitzTolerance(1.0_x));
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
             integrator.set_minimum_spacial_order(5u);
             integrator.set_maximum_spacial_order(5u);
@@ -1047,7 +1047,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                     for (const auto& initial: {ExactBoxType{{-1, 1}}, ExactBoxType{{0, 0}}}) {
                         ARIADNE_TESTING_NOTE("Prescribed equation kind=" << kind
                                                                          << ", affine=" << affine
-                                                                         << ", orientation=" << (mode == AffinePreconditioning::QR ? "QR" : "IDENTITY")
+                                                                         << ", orientation=" << (mode == AffinePreconditioningStrategy::QR ? "QR" : "IDENTITY")
                                                                          << ", initial=" << initial);
                         const auto original = product(initial, parameters);
                         const ValidatedIntegrationRequest request(field, initial, origin, h, parameters, bound);
@@ -1123,7 +1123,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_minimum_temporal_order(5u);
         integrator.set_maximum_temporal_order(5u);
         integrator.set_affine_bounder(bounder);
-        integrator.set_affine_preconditioning(AffinePreconditioning::IDENTITY, ExactDouble(1e-7));
+        integrator.set_affine_preconditioning(AffinePreconditioningStrategy::IDENTITY, ExactDouble(1e-7));
         const ValidatedIntegrationRequest request(field, initial, origin, h, parameters, bound);
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, integrator.step(request));
 
@@ -1149,7 +1149,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
 
     //! \brief Preserve parameter-only and time-only correlated continuation.
     Void test_common_carried_time_only_and_parameter_only_fields() {
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             for (bool timed: {false, true}) {
                 GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
                 integrator.set_affine_preconditioning(mode, ExactDouble(1e-7));
@@ -1201,7 +1201,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             {0.5_x, 2.0_x}
         };
         const StepSizeType h(0.03125_x);
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-6);
             integrator.set_minimum_spacial_order(5u);
             integrator.set_maximum_spacial_order(5u);
@@ -1257,7 +1257,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             {-4, 4}
         };
         const EulerBounder bounder(LipschitzTolerance(1.0_x));
-        for (auto mode: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             GradedTaylorSeriesIntegrator integrator(step_maximum_error = 1e-7);
             integrator.set_minimum_spacial_order(5u);
             integrator.set_maximum_spacial_order(5u);
@@ -1328,7 +1328,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_maximum_spacial_order(5u);
         integrator.set_minimum_temporal_order(5u);
         integrator.set_maximum_temporal_order(5u);
-        integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-7));
+        integrator.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-7));
         const auto c = EffectiveScalarMultivariateFunction::coordinates(3u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({c[1u] + c[2u]});
         const ExactBoxType initial{
@@ -1379,7 +1379,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_minimum_temporal_order(1u);
         integrator.set_maximum_temporal_order(1u);
         integrator.set_step_maximum_error(1e-16);
-        integrator.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-16));
+        integrator.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-16));
         const ValidatedVectorMultivariateFunction nonlinear =
             EffectiveVectorMultivariateFunction({c[0u] * c[0u] + c[1u] * c[2u]});
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
@@ -1408,13 +1408,13 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         auto initial = factory.create_zeros(2u, domain);
         initial[0u] = X(1, dp) + X(0.125_x, dp) * id[0u] + X(0.25_x, dp) * id[1u];
         initial[1u] = X(1, dp) + X(0.25_x, dp) * id[0u] + X(0.125_x, dp) * id[1u];
-        for (auto orientation: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto orientation: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             integrator.set_affine_preconditioning(orientation, tolerance, MinimumStepSize(minimum));
             const auto first = integrator.step(ValidatedIntegrationRequest(field, initial, suggest(h), origin));
             ARIADNE_TESTING_REQUIRE(first.has_affine_continuation());
-            const auto other = orientation == AffinePreconditioning::QR
-                                 ? AffinePreconditioning::IDENTITY
-                                 : AffinePreconditioning::QR;
+            const auto other = orientation == AffinePreconditioningStrategy::QR
+                                 ? AffinePreconditioningStrategy::IDENTITY
+                                 : AffinePreconditioningStrategy::QR;
             integrator.set_affine_preconditioning(other, tolerance, MinimumStepSize(minimum));
             std::unique_ptr<GradedTaylorSeriesIntegrator> clone(integrator.clone());
             ARIADNE_TESTING_EXPECT_EQUAL(clone->affine_minimum_step(), minimum);
@@ -1473,7 +1473,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         solver.set_maximum_spacial_order(5u);
         solver.set_minimum_temporal_order(5u);
         solver.set_maximum_temporal_order(5u);
-        for (auto strategy: {AffinePreconditioning::IDENTITY, AffinePreconditioning::QR}) {
+        for (auto strategy: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
             for (auto coordinates: {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
                 solver.set_affine_bounding_coordinates(coordinates);

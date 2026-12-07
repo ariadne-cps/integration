@@ -40,8 +40,10 @@ namespace Ariadne {
 //! \brief Orientation selection for affine state preconditioning.
 //! \details IDENTITY retains centring without rotating the coordinates.
 //! No preconditioning is a separate choice: bypass this operation.
-enum class AffinePreconditioning { IDENTITY,
-                                   QR };
+enum class AffinePreconditioningStrategy { IDENTITY,
+                                           QR };
+// Source-compatible name for the previously exposed strategy type.
+using AffinePreconditioning = AffinePreconditioningStrategy;
 
 //! \brief Coordinates used for an autonomous affine flow bound.
 //! \details NATIVE preserves the ordinary solver's adaptive bounder.
@@ -103,7 +105,7 @@ class PreconditionedState {
 //! \details Its orientation records the configuration used to create the frame.
 //! Changing the orientation requires factoring the physical endpoint anew.
 struct AffineContinuation {
-    AffinePreconditioning strategy;
+    AffinePreconditioningStrategy strategy;
     PreconditionedState state;
 };
 
@@ -116,7 +118,7 @@ struct AffineContinuation {
 PreconditionedState precondition_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
-    AffinePreconditioning strategy);
+    AffinePreconditioningStrategy strategy);
 
 //! \brief Bound the physical image of a full local state box.
 //! \details Use the same patch arithmetic and outward widening as the

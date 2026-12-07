@@ -83,6 +83,14 @@ template<class P>
 class FunctionPatchFactory;
 using ValidatedFunctionPatchFactory = FunctionPatchFactory<ValidatedTag>;
 
+//! \brief Algorithm selected for explicit reconditioning of a complete enclosure.
+//! \details KUHN reduces eligible coordinates and exposes remaining uniform
+//! errors. UNIFORM_ERROR exposes uniform errors without reducing coordinates.
+//! The enclosure owner decides when to apply the selected strategy.
+enum class ReconditioningStrategy { KUHN,
+                                    UNIFORM_ERROR };
+inline constexpr ReconditioningStrategy DEFAULT_RECONDITIONING_STRATEGY = ReconditioningStrategy::KUHN;
+
 //! \ingroup DifferentialEquationSubModule
 //! \brief Common numerical interface for validated equation and inclusion solvers.
 class IntegratorInterface {
@@ -98,6 +106,9 @@ class IntegratorInterface {
 
     //! \brief Factory for validated function patches used by clients of the solver.
     virtual const ValidatedFunctionPatchFactory& function_factory() const = 0;
+
+    //! \brief Strategy for callers that explicitly recondition their enclosure.
+    virtual ReconditioningStrategy reconditioning_strategy() const { return DEFAULT_RECONDITIONING_STRATEGY; }
 
     //! \brief Write to an output stream.
     virtual OutputStream& _write(OutputStream& os) const = 0;

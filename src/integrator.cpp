@@ -1669,7 +1669,7 @@ PreconditionedFlowStep GradedTaylorSeriesIntegrator::_affine_autonomous_step(
     const ValidatedVectorMultivariateFunction& field,
     const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    AffinePreconditioning strategy, const ExactDouble& physical_error,
+    AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
     if (this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
         return this->_explicit_affine_autonomous_step(field, previous, maximum_step,
@@ -1760,7 +1760,7 @@ Bool exact_constant_taylor_model_component(
 PreconditionedState precondition_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
-    AffinePreconditioning strategy) {
+    AffinePreconditioningStrategy strategy) {
     const auto& state_taylor =
         dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP&>(
             state.reference());
@@ -1789,7 +1789,7 @@ PreconditionedState precondition_state(
     // coefficients; the same idea is used here.  If the parameter dimension
     // does not match the state dimension, retain the identity orientation.
     Matrix<FloatDP> rotation = Matrix<FloatDP>::identity(n, dp);
-    if (strategy == AffinePreconditioning::QR && state_taylor.argument_size() == n) {
+    if (strategy == AffinePreconditioningStrategy::QR && state_taylor.argument_size() == n) {
         // Extract the first-order coefficients directly.  Calling the
         // jacobian_value template here would require a FloatDP instantiation
         // that is not exported by the algebra library.

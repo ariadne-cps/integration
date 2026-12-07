@@ -392,6 +392,23 @@ perturbation domain. The common continuation then composes each slab and the
 endpoint independently with the symbolic state. Reconditioning remains a
 separate configuration and operation as described above.
 
+### Configured reconditioning strategy
+
+Select `ReconditioningStrategy::KUHN` (the default) or
+`ReconditioningStrategy::UNIFORM_ERROR` through
+`IntegratorBase::set_reconditioning_strategy` in C++ or
+`set_reconditioning_strategy` with the corresponding enum in Python.
+Kuhn reduces eligible parameter axes and exposes remaining uniform errors.
+Uniform-error exposure extends the shared parameter domain without
+discarding existing axes. The solver's clone retains the selection.
+An enclosure client can read it through `IntegratorInterface`.
+
+Integration's `step` certifies the numerical step. Evolution owns the
+trigger and the operation on the complete enclosure. Its common-step
+migration connects this selector to that operation. The same parameter-domain
+change applies to the state and its remainder, clock, fixed parameter maps,
+dwell time, constraints and any carried directional data.
+
 ### Configured directional continuation
 
 Enable `set_directional_continuation(true)` on a native solver and submit
@@ -419,6 +436,9 @@ result available with empty directional data. The directional scalar
 map is a value enclosure on its slab.
 
 ### Configured affine continuation
+
+The orientation is selected by `AffinePreconditioningStrategy` in C++
+and Python. `AffinePreconditioning` aliases the same strategy type.
 
 Affine preconditioning is an optional configuration of a native validated
 solver, not a separate integrator class. Enable it with

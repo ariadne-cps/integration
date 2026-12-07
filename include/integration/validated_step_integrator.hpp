@@ -282,7 +282,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ValidatedVectorMultivariateFunction& field,
     const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error,
     const StepSizeType& initial_time = StepSizeType(0u),
     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
@@ -303,7 +303,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const StepSizeType& initial_time,
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error);
 
 //! \brief Adaptive equation step with an external correlated clock and parameters.
@@ -322,7 +322,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ValidatedScalarMultivariateFunctionPatch& initial_clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const Suggestion<StepSizeType>& maximum_step,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
 
@@ -340,7 +340,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const PreconditionedState& previous,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const StepSizeType& initial_time = StepSizeType(0u));
 
 //! \brief Prescribed structured timed inclusion with fixed parameter axes.
@@ -355,7 +355,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
     const UpperBoxType& local_bound,
-    AffinePreconditioning strategy);
+    AffinePreconditioningStrategy strategy);
 
 //! \brief Prescribed timed inclusion with externally correlated clock and parameters.
 //! \details The maps share the previous parameter domain. Solve in elapsed
@@ -374,7 +374,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    AffinePreconditioning strategy);
+    AffinePreconditioningStrategy strategy);
 
 } // namespace Ariadne
 

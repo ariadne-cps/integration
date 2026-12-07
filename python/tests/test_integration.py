@@ -38,6 +38,9 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertIsInstance(solver, IntegratorInterface)
             self.assertIsInstance(solver, IntegratorBase)
             self.assertEqual(isinstance(solver, SingleFlowIntegratorBase), isinstance(solver, TaylorSeriesIntegrator))
+            self.assertEqual(solver.reconditioning_strategy(), ReconditioningStrategy.KUHN)
+            solver.set_reconditioning_strategy(ReconditioningStrategy.UNIFORM_ERROR)
+            self.assertEqual(solver.reconditioning_strategy(), ReconditioningStrategy.UNIFORM_ERROR)
             result = solver.step(request)
             self.assertEqual(result.time_step(), h)
             self.assertEqual(result.initial_time(), origin)
@@ -129,7 +132,8 @@ class TestValidatedSteps(unittest.TestCase):
         h = Dyadic("0.03125")
         solver = GradedTaylorSeriesIntegrator(1e-6)
         self.assertIsNone(solver.affine_preconditioning())
-        for mode in (AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
+        self.assertIs(AffinePreconditioning, AffinePreconditioningStrategy)
+        for mode in (AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
             solver.set_affine_preconditioning(mode, 1e-5)
             self.assertEqual(solver.affine_preconditioning(), mode)
             first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound))
@@ -230,7 +234,7 @@ class TestValidatedSteps(unittest.TestCase):
         solver.set_minimum_temporal_order(3)
         solver.set_maximum_temporal_order(3)
         solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation.ORIGINAL_PROCEDURE)
-        solver.set_affine_preconditioning(AffinePreconditioning.QR, 1e-6)
+        solver.set_affine_preconditioning(AffinePreconditioningStrategy.QR, 1e-6)
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])
         initial = exact_box([(0.0, 0.125)])
@@ -278,7 +282,7 @@ class TestValidatedSteps(unittest.TestCase):
         h = Dyadic("0.03125")
         solver = TaylorPicardIntegrator(1e-6)
         solver.set_affine_bounder(EulerBounder())
-        for mode in (AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
+        for mode in (AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
             solver.set_affine_preconditioning(mode, 1e-5)
             first = solver.step(ValidatedIntegrationRequest(field, initial, Dyadic("0.5"), h, parameters, bound))
             second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
@@ -296,7 +300,7 @@ class TestValidatedSteps(unittest.TestCase):
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         h = Dyadic("0.03125")
         solver = TaylorPicardIntegrator(1e-7)
-        for mode in (None, AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
+        for mode in (None, AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
             if mode is None:
                 solver.clear_affine_preconditioning()
             else:
@@ -327,7 +331,7 @@ class TestValidatedSteps(unittest.TestCase):
         structured_solver = SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()))
         for solver in (taylor_solver, structured_solver):
-            for mode in (None, AffinePreconditioning.IDENTITY, AffinePreconditioning.QR):
+            for mode in (None, AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
                 if mode is None:
                     solver.clear_affine_preconditioning()
                 else:

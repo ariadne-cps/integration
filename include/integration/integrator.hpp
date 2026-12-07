@@ -547,7 +547,7 @@ class GradedTaylorSeriesIntegrator
         const ValidatedVectorMultivariateFunction& field,
         const PreconditionedState& previous,
         const Suggestion<StepSizeType>& maximum_step,
-        AffinePreconditioning strategy, const ExactDouble& physical_error,
+        AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const override;
     ValidatedIntegrationStep _affine_bounded_local_step(
         const ValidatedVectorMultivariateFunction& field,

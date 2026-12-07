@@ -33,6 +33,7 @@
 
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
+#include "integration/validated_step_integrator.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -59,6 +60,36 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         std::ostringstream text;
         text << integrator;
         ARIADNE_TESTING_PROVE(not text.str().empty());
+    }
+
+    Void test_reconditioning_strategy_selection() {
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 6);
+        const IntegratorInterface& interface = solver;
+        ARIADNE_TESTING_PROVE(interface.reconditioning_strategy() == ReconditioningStrategy::KUHN);
+
+        const EffectiveVectorMultivariateFunction field = {
+            EffectiveScalarMultivariateFunction::constant(1u, 1)};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        const ValidatedIntegrationRequest request(field, domain, StepSizeType(0.03125_x), bound);
+        const auto ordinary = interface.step(request);
+
+        solver.set_reconditioning_strategy(ReconditioningStrategy::UNIFORM_ERROR);
+        std::unique_ptr<IntegratorInterface> copy(interface.clone());
+        ARIADNE_TESTING_PROVE(interface.reconditioning_strategy() == ReconditioningStrategy::UNIFORM_ERROR);
+        solver.set_reconditioning_strategy(ReconditioningStrategy::KUHN);
+        ARIADNE_TESTING_PROVE(interface.reconditioning_strategy() == ReconditioningStrategy::KUHN);
+        ARIADNE_TESTING_PROVE(copy->reconditioning_strategy() == ReconditioningStrategy::UNIFORM_ERROR);
+
+        const auto selected = copy->step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(selected.time_step(), ordinary.time_step());
+        ARIADNE_TESTING_PROVE(selected.evolve_model().domain() == domain);
+        ARIADNE_TESTING_PROVE(cast_exact_box(selected.evolve()) == cast_exact_box(ordinary.evolve()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(selected.reach()) == cast_exact_box(ordinary.reach()));
     }
 
     Void test_picard_configuration() {
@@ -268,6 +299,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_integrator_configuration");
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_strategy_selection);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_graded_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_series_configuration);

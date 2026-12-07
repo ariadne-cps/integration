@@ -54,9 +54,13 @@ Void export_integrators(pybind11::module& module) {
     flow_model_class.def("__getitem__", &__getitem__<FlowModelType, SizeType>);
     flow_model_class.def("__str__", &__cstr__<FlowModelType>);
 
+    pybind11::enum_<ReconditioningStrategy>(module, "ReconditioningStrategy")
+        .value("KUHN", ReconditioningStrategy::KUHN)
+        .value("UNIFORM_ERROR", ReconditioningStrategy::UNIFORM_ERROR);
     pybind11::class_<IntegratorInterface> integrator_interface_class(module, "IntegratorInterface");
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);
+    integrator_interface_class.def("reconditioning_strategy", &IntegratorInterface::reconditioning_strategy);
     integrator_interface_class.def("function_factory", &IntegratorInterface::function_factory, pybind11::return_value_policy::copy);
 
     pybind11::class_<BounderInterface>(module, "BounderInterface");
@@ -67,9 +71,10 @@ Void export_integrators(pybind11::module& module) {
              pybind11::arg("lipschitz") = DEFAULT_LIPSCHITZ_TOLERANCE.value(),
              pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
 
-    pybind11::enum_<AffinePreconditioning>(module, "AffinePreconditioning")
-        .value("IDENTITY", AffinePreconditioning::IDENTITY)
-        .value("QR", AffinePreconditioning::QR);
+    pybind11::enum_<AffinePreconditioningStrategy>(module, "AffinePreconditioningStrategy")
+        .value("IDENTITY", AffinePreconditioningStrategy::IDENTITY)
+        .value("QR", AffinePreconditioningStrategy::QR);
+    module.attr("AffinePreconditioning") = module.attr("AffinePreconditioningStrategy");
     pybind11::enum_<AffineBoundingCoordinates>(module, "AffineBoundingCoordinates")
         .value("NATIVE", AffineBoundingCoordinates::NATIVE)
         .value("PHYSICAL", AffineBoundingCoordinates::PHYSICAL);
@@ -79,9 +84,10 @@ Void export_integrators(pybind11::module& module) {
     pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
         .def("set_remainder_policy", &IntegratorBase::set_remainder_policy, pybind11::arg("policy"))
         .def("remainder_policy", &IntegratorBase::remainder_policy)
+        .def("set_reconditioning_strategy", &IntegratorBase::set_reconditioning_strategy, pybind11::arg("strategy"))
         .def("set_directional_continuation", &IntegratorBase::set_directional_continuation, pybind11::arg("enabled"))
         .def("directional_continuation_enabled", &IntegratorBase::directional_continuation_enabled)
-        .def("set_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioning strategy, double maximum_error, const ExactDouble& minimum_step) { integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step)); }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
+        .def("set_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioningStrategy strategy, double maximum_error, const ExactDouble& minimum_step) { integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step)); }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
         .def("clear_affine_preconditioning", &IntegratorBase::clear_affine_preconditioning)
         .def("affine_preconditioning", &IntegratorBase::affine_preconditioning)
         .def("affine_physical_maximum_error", &IntegratorBase::affine_physical_maximum_error)

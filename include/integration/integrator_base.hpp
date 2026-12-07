@@ -63,6 +63,10 @@ class IntegratorBase : public IntegratorInterface {
     Void set_remainder_policy(RemainderPolicy policy) { _remainder_policy = policy; }
     RemainderPolicy remainder_policy() const { return _remainder_policy; }
 
+    //! \brief Select the strategy used when the caller reconditions an enclosure.
+    Void set_reconditioning_strategy(ReconditioningStrategy strategy) { _reconditioning_strategy = strategy; }
+    ReconditioningStrategy reconditioning_strategy() const override { return _reconditioning_strategy; }
+
     //! \brief Enable continuation of a certified physical linear observable.
     //! \details Disabled by default. Available for autonomous equation steps
     //! with native DP Taylor maps and affine preconditioning disabled.
@@ -76,13 +80,13 @@ class IntegratorBase : public IntegratorInterface {
     //! Supported for common autonomous, timed and externally conditioned
     //! equations and structured inclusion requests. Unsupported numerical
     //! solver/field combinations are rejected, not silently replaced.
-    Void set_affine_preconditioning(AffinePreconditioning strategy,
+    Void set_affine_preconditioning(AffinePreconditioningStrategy strategy,
                                     const ExactDouble& physical_maximum_error,
                                     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
     //! \brief Disable affine continuation (ordinary numerical step).
     //! \details Direct flow_step calls are native operations regardless of this configuration.
     Void clear_affine_preconditioning();
-    std::optional<AffinePreconditioning> affine_preconditioning() const;
+    std::optional<AffinePreconditioningStrategy> affine_preconditioning() const;
     ExactDouble affine_physical_maximum_error() const;
     ExactDouble affine_minimum_step() const;
     //! \brief Override the bounder for explicit affine bounding paths.
@@ -119,7 +123,7 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedVectorMultivariateFunction& field,
         const PreconditionedState& previous,
         const Suggestion<StepSizeType>& maximum_step,
-        AffinePreconditioning strategy, const ExactDouble& physical_error,
+        AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
     //! \brief Compute one certified local step with explicit validated bounds.
     //! \details physical_bound encloses the same trajectories as local_bound.
@@ -138,7 +142,7 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedVectorMultivariateFunction& field,
         const PreconditionedState& previous,
         const Suggestion<StepSizeType>& maximum_step,
-        AffinePreconditioning strategy, const ExactDouble& physical_error,
+        AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
         const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
 
   private:
@@ -150,12 +154,13 @@ class IntegratorBase : public IntegratorInterface {
 
     bool _directional_continuation_enabled = false;
     struct AffineConfiguration {
-        AffinePreconditioning strategy;
+        AffinePreconditioningStrategy strategy;
         ExactDouble physical_maximum_error;
         MinimumStepSize minimum_step;
     };
     ValidatedFunctionPatchFactory _function_factory;
     RemainderPolicy _remainder_policy = IntervalRemainderPolicy{};
+    ReconditioningStrategy _reconditioning_strategy = DEFAULT_RECONDITIONING_STRATEGY;
     std::optional<AffineConfiguration> _affine_configuration;
     std::shared_ptr<const BounderInterface> _affine_bounder_override;
     AffineBoundingCoordinates _affine_bounding_coordinates = AffineBoundingCoordinates::NATIVE;

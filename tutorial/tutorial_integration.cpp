@@ -108,7 +108,7 @@ int main() {
     graded.set_minimum_temporal_order(5u);
     graded.set_maximum_temporal_order(5u);
     graded.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
-    graded.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-6));
+    graded.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
     const IntegratorInterface& affine_solver = graded;
     const auto rotated_first = affine_solver.step(ValidatedIntegrationRequest(rotation, rotation_initial, suggest(h1)));
     // Pass the complete result, not evolve(), which is only a box.
@@ -129,7 +129,7 @@ int main() {
     };
     const StepSizeType origin(0.5_x);
     TaylorPicardIntegrator timed_solver(step_maximum_error = 1e-6);
-    timed_solver.set_affine_preconditioning(AffinePreconditioning::QR, ExactDouble(1e-5));
+    timed_solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
     const auto timed_first = timed_solver.step(ValidatedIntegrationRequest(timed, initial, origin, h1, parameters, bound));
     const auto timed_second = timed_solver.step(ValidatedIntegrationRequest(timed, timed_first, h1, bound));
     show("absolute final time", timed_second.final_time());

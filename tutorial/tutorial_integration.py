@@ -75,7 +75,7 @@ def tutorial_integration():
     graded.set_minimum_temporal_order(5)
     graded.set_maximum_temporal_order(5)
     graded.set_correction(GradedTaylorSeriesCorrection.GRONWALL)
-    graded.set_affine_preconditioning(AffinePreconditioning.QR, 1e-6)
+    graded.set_affine_preconditioning(AffinePreconditioningStrategy.QR, 1e-6)
     rotated_first = graded.step(ValidatedIntegrationRequest.with_maximum_step(
         rotation, rotation_initial, h1))
     # Continue with the full result, not its endpoint box.
@@ -95,7 +95,7 @@ def tutorial_integration():
     parameters = exact_box([(0.125, 0.25)])
     origin = Dyadic("0.5")
     timed_solver = TaylorPicardIntegrator(1e-6)
-    timed_solver.set_affine_preconditioning(AffinePreconditioning.QR, 1e-5)
+    timed_solver.set_affine_preconditioning(AffinePreconditioningStrategy.QR, 1e-5)
     timed_first = timed_solver.step(ValidatedIntegrationRequest(
         timed, initial, origin, h1, parameters, bound))
     timed_second = timed_solver.step(ValidatedIntegrationRequest(

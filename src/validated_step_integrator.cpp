@@ -712,7 +712,7 @@ ValidatedIntegrationStep compose_conditioned_flow(
 PreconditionedState factor_conditioned_endpoint(
     const ValidatedVectorMultivariateFunctionPatch& endpoint,
     const ValidatedFunctionPatchFactory& factory,
-    AffinePreconditioning strategy) {
+    AffinePreconditioningStrategy strategy) {
     const SizeType n = endpoint.result_size();
     if (endpoint.argument_size() == n) {
         return precondition_state(endpoint, factory, strategy);
@@ -965,7 +965,7 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     const Field& field,
     const ValidatedIntegrationStep& local,
     const PreconditionedState& previous,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const StepSizeType& initial_time,
     const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
@@ -1038,7 +1038,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& local,
     const PreconditionedState& previous,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const ExactDouble& tolerance,
     const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
     AffineEndpointEvaluation endpoint_evaluation = AffineEndpointEvaluation::NATIVE_ENDPOINT) {
@@ -1146,7 +1146,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ValidatedVectorMultivariateFunction& field,
     const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error,
     const StepSizeType& initial_time,
     const MinimumStepSize& minimum_step) {
@@ -1192,7 +1192,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const StepSizeType& initial_time,
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error) {
     const auto equation = prescribed_equation_field(field, previous.centre().size(), constant_parameters.dimension());
     check_preconditioned_arguments(equation, previous, constant_parameters, true, physical_maximum_error);
@@ -1222,7 +1222,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ValidatedScalarMultivariateFunctionPatch& initial_clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const Suggestion<StepSizeType>& maximum_step,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step) {
     const SizeType n = previous.centre().size(), np = parameters.result_size();
@@ -1295,7 +1295,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const PreconditionedState& previous,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    AffinePreconditioning strategy,
+    AffinePreconditioningStrategy strategy,
     const StepSizeType& initial_time) {
     check_inclusion_geometry(previous, ExactBoxType(0u), local_bound, duration);
     const PreconditionedBoxMultifunction transformed(field, previous.centre(),
@@ -1319,7 +1319,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const StepSizeType& duration,
     const ExactBoxType& constant_parameters,
     const UpperBoxType& local_bound,
-    AffinePreconditioning strategy) {
+    AffinePreconditioningStrategy strategy) {
     check_inclusion_geometry(previous, constant_parameters, local_bound, duration);
     const PreconditionedTimedBoxMultifunction transformed(field, previous.centre(),
                                                           previous.linear_map(), cast_exact_box(local_bound));
@@ -1341,7 +1341,7 @@ PreconditionedFlowStep preconditioned_flow_step(
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     const StepSizeType& duration,
     const UpperBoxType& local_bound,
-    AffinePreconditioning strategy) {
+    AffinePreconditioningStrategy strategy) {
     if (!(initial_clock.domain() == previous.parameter_domain()) ||
         !(parameters.domain() == previous.parameter_domain()) ||
         parameters.result_size() != field.parameter_domain().dimension()) {
@@ -1385,10 +1385,10 @@ OutputStream& SelectedParametricMultifunctionIntegrator::_write(OutputStream& os
 }
 
 Void IntegratorBase::set_affine_preconditioning(
-    AffinePreconditioning strategy, const ExactDouble& physical_maximum_error,
+    AffinePreconditioningStrategy strategy, const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step) {
-    if ((strategy != AffinePreconditioning::IDENTITY &&
-         strategy != AffinePreconditioning::QR) ||
+    if ((strategy != AffinePreconditioningStrategy::IDENTITY &&
+         strategy != AffinePreconditioningStrategy::QR) ||
         !std::isfinite(physical_maximum_error.get_d()) ||
         !(physical_maximum_error > 0.0_x) ||
         !std::isfinite(minimum_step.value().get_d()) ||
@@ -1400,7 +1400,7 @@ Void IntegratorBase::set_affine_preconditioning(
 
 Void IntegratorBase::clear_affine_preconditioning() { _affine_configuration.reset(); }
 
-std::optional<AffinePreconditioning> IntegratorBase::affine_preconditioning() const {
+std::optional<AffinePreconditioningStrategy> IntegratorBase::affine_preconditioning() const {
     if (!_affine_configuration) {
         return std::nullopt;
     }
@@ -1477,7 +1477,7 @@ PreconditionedFlowStep IntegratorBase::_affine_autonomous_step(
     const ValidatedVectorMultivariateFunction& field,
     const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    AffinePreconditioning strategy, const ExactDouble& physical_error,
+    AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
     if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL ||
         this->affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
@@ -1502,7 +1502,7 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
     const ValidatedVectorMultivariateFunction& field,
     const PreconditionedState& previous,
     const Suggestion<StepSizeType>& maximum_step,
-    AffinePreconditioning strategy, const ExactDouble& physical_error,
+    AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
     const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const {
     using IntegrationDetail::AffineProfileStage;
     using IntegrationDetail::AffineProfileTimer;
