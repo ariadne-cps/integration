@@ -938,8 +938,108 @@ Check the native sweeper, bounded generator count, completed
 horizon, elapsed time, materialized remainder, x4 endpoint
 width and reach upper bound. Do not equate smaller remainder
 with better physical enclosure without checking the width.
-No symbolic measurements have been recorded for this new
-configuration yet.
+#### Measured symbolic continuation results
+
+Release, 0b49eec, one measured sample per configuration,
+GradedThresholdSweeper(6, tolerance/8), original parameter
+domain, no QR, no directional certificates, no reconditioning.
+T=4 repeats the interval runs with identical numerical results.
+Composition and local-attempt are inclusive profile stages;
+the combined timer excludes the external safety observations.
+
+| T | Solver | Policy | Steps | Combined s | Local-attempt s | Composition s | Final terms | Final degree | Endpoint remainder | Final x4 width | Reach x4 upper |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | TaylorPicard | interval | 122 | 1.75022 | 1.495381 | .141969 | 233 | 2 | .008351493768 | .075529424197 | 3.9606185801 |
+| 4 | TaylorPicard | symbolic-32 | 108 | 1.83321 | 1.475405 | .286264 | 248 | 2 | .000278583709 | .059459779887 | 3.9527409502 |
+| 4 | GradedTaylorSeries | interval | 102 | 2.11637 | 1.795521 | .224280 | 240 | 2 | .006741182298 | .072343821336 | 3.9590273236 |
+| 4 | GradedTaylorSeries | symbolic-32 | 102 | 2.38867 | 1.855337 | .420492 | 246 | 2 | .000194702131 | .059294676467 | 3.9524826896 |
+
+At T=4 symbolic reduces the materialized remainder by
+29.98x (Picard) and 34.62x (Series), with runtime increases
+of 4.7% and 12.9%, and x4 width reductions of 21.3% and
+18.0%. All four cases verify x4 < 4.5.
+
+Full T=20, same configuration, symbolic-32 only:
+
+| Instance | Solver | Steps | Combined s | Local-attempt s | Composition s | Final terms | Final degree | Endpoint remainder | Final x4 width | Reach x4 upper |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| W001 | TaylorPicard | 395 | 5.16935 | 4.017137 | .918998 | 156 | 2 | .000518607985 | .003595534082 | 4.2537675493 |
+| W001 | GradedTaylorSeries | 387 | 8.21489 | 6.517249 | 1.336820 | 151 | 2 | .000399567722 | .003349398092 | 4.2536686154 |
+| W005 | TaylorPicard | 817 | 15.239297 | 7.196948 | 7.448560 | 336 | 3 | .003361169312 | .020337322394 | 4.3837963021 |
+| W005 | GradedTaylorSeries | 659 | 20.308048 | 10.498460 | 9.004583 | 354 | 3 | .002620368695 | .018838682517 | 4.3831336936 |
+| W01 | TaylorPicard | 1021 | 56.390174 | 12.330914 | 43.103983 | 798 | 4 | .013820692280 | .057506765755 | 4.5753946804 |
+| W01 | GradedTaylorSeries | 769 | 61.359098 | 13.599218 | 46.571323 | 833 | 4 | .010534173793 | .050996556254 | 4.5741268421 |
+
+All six reach T=20 exactly, retain 32 final generators and
+verify the original strict reach upper limits (4.5 for W001
+and W005, 5 for W01). Some runs have a final tiny positive
+dyadic step to close the horizon; retain it in reported counts.
+The reference ARCH runs are 6.154, 43.016, 246.845 seconds
+(total 296.015), with x4 widths .0037915051, .021137666,
+.087407899. Integration TaylorPicard totals 76.799 s,
+GradedTaylorSeries 89.882 s. These are ratios of measured
+times, not certified end-to-end speedups: ARCH includes
+Evolution operations and verification excluded from the
+Integration combined timer. All six final x4 widths are
+narrower than the supplied ARCH widths. The exact ARCH
+dependency revision and repeated timings remain unavailable.
+
+Composition accounts for 17.8%, 16.3% (W001), 48.9%, 44.3%
+(W005), and 76.4%, 75.9% (W01), respectively. W01 again
+requires optimizing composition rather than only local flow
+generation. A smaller endpoint remainder need not imply
+smaller width in every coordinate or tighter full reach tube.
+
+#### Controlled QR comparison after sweeping
+
+The new graded-taylor-series-qr selector uses the same graded
+5/5 direct series family as graded-taylor-series, with native
+bounding/endpoint and transformed-field QR path, no directional
+continuation. QR also invokes the existing local physical
+error acceptance test (1e-7), so accepted time steps need not
+match ordinary steps. It is an end-to-end strategy comparison,
+not an isolated measurement of a rotation at fixed h.
+Both selectors accept interval and symbolic policies. Existing
+factorial and reference selectors retain their prior CLI rules.
+
+A configured initial interval QR frame formerly used the
+numerical integrator's factory even for an explicitly supplied
+Taylor mapping with a different sweeper. Its normalized map
+could therefore start with the wrong carried policy. Factor
+the native initial map using a factory made from its own
+properties; keep the local solver/transition factory unchanged.
+Symbolic frame construction already uses the carried polynomial
+for its linear image. Both use validated composition and
+retain original parameter domains. The new two-step regression
+checks physical and normalized sweeper preservation and
+analytic containment for both remainder policies. No numerical
+acceptance tolerances or symbolic reduction rules are changed.
+Run the regression before performance measurements.
+
+At progress 2, inspect actual physical and normalized
+sweepers and term counts; for symbolic QR also inspect the
+native local polynomial's sweeper and local generator count.
+The local symbolic frame may contain more than 32 columns:
+the policy limits physical generators, and local reduction is
+deliberately delayed until the physical image is formed.
+Do not interpret the local count as a budget violation.
+
+Start with W001 and T=1 (30 s between-step budget; one local
+step can overshoot); then W005/W01 and longer horizons only
+when the short comparison is numerically and computationally
+credible:
+
+    for integrator in graded-taylor-series graded-taylor-series-qr; do
+      for policy in interval symbolic; do
+        benchmarks/benchmark_LALO20 --integrator "$integrator" --policy "$policy" --carried-sweeper graded-threshold-picard --generator-budget 32 --instance 1 --horizon 1 --time-budget 30 --trajectory-samples 1 --profile 1 --progress 2
+      done
+    done
+
+Evaluate full-prefix safety, reached time, accepted steps,
+physical enclosure widths, materialized error, actual carried
+sweeper and the composition/reconstruction/transition profiles.
+No QR performance conclusion is yet supported with this
+controlled baseline.
 
 #### Interpretation of corrected screening
 

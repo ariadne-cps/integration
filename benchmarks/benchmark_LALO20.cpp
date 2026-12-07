@@ -138,11 +138,12 @@ int main(int argc, const char* argv[]) {
     try {
         Bench::CommandLine command_line;
         Options options;
-        command_line.add(CommandLineContribution("lalo20", {make_valued_argument_parser("", "integrator", "ordinary-comparison, taylor-picard, graded-taylor-picard, graded-taylor-series, exponential-series, continuation-comparison, continuation-reference-comparison, affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
+        command_line.add(CommandLineContribution("lalo20", {make_valued_argument_parser("", "integrator", "ordinary-comparison, taylor-picard, graded-taylor-picard, graded-taylor-series, graded-taylor-series-qr, exponential-series, continuation-comparison, continuation-reference-comparison, affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
                                                                                             if (selected != "ordinary-comparison" && selected != "taylor-picard" &&
                                                                                                 selected != "graded-taylor-picard" && selected != "graded-taylor-series" &&
+                                                                                                selected != "graded-taylor-series-qr" &&
                                                                                                 selected != "exponential-series" &&
                                                                                                 selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
                                                                                                 selected != "affine-reference-comparison" && selected != "affine-comparison" &&
@@ -156,7 +157,7 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.integrator = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "policy", "interval (default), symbolic (ordinary selectors), or all (continuation matrix)",
+                                                            make_valued_argument_parser("", "policy", "interval (default), symbolic (ordinary or graded-taylor-series-qr selectors), or all (continuation matrix)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
                                                                                             if (selected != "interval" && selected != "symbolic" && selected != "all") {
@@ -259,13 +260,14 @@ int main(int argc, const char* argv[]) {
                               options.integrator == "graded-taylor-picard" ||
                               options.integrator == "graded-taylor-series" ||
                               options.integrator == "exponential-series";
+        const bool controlled = ordinary || options.integrator == "graded-taylor-series-qr";
         if ((matrix && options.policy != "all") ||
-            (ordinary && options.policy != "interval" && options.policy != "symbolic") ||
-            (!matrix && !ordinary && options.policy != "interval")) {
-            throw std::invalid_argument("Continuation matrix requires --policy all; ordinary selectors accept interval or symbolic; other comparisons require interval");
+            (controlled && options.policy != "interval" && options.policy != "symbolic") ||
+            (!matrix && !controlled && options.policy != "interval")) {
+            throw std::invalid_argument("Continuation matrix requires --policy all; ordinary and graded-taylor-series-qr selectors accept interval or symbolic; other comparisons require interval");
         }
-        if (!ordinary && options.carried_sweeper != "graded6") {
-            throw std::invalid_argument("Alternative carried sweepers require an ordinary integrator selector");
+        if (!controlled && options.carried_sweeper != "graded6") {
+            throw std::invalid_argument("Alternative carried sweepers require an ordinary or graded-taylor-series-qr selector");
         }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());

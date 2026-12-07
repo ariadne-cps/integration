@@ -197,6 +197,48 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Preserve an explicit carried sweeper independently of the local solver.
+    Void test_configured_carried_sweeper() {
+        using X = FloatDPBounds;
+        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
+        const ExactBoxType domain{{0.5_x, 1.0_x}, {-0.25_x, 0.25_x}};
+        const StepSizeType h(0.03125_x);
+        const ValidatedFunctionPatchFactory carried_factory(
+            make_taylor_function_patch_factory(GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(1.25e-8), dp))));
+        const auto initial = carried_factory.create_identity(domain);
+        const auto properties_text = [](const ValidatedVectorMultivariateFunctionPatch& patch) {
+            const auto& model = dynamic_cast<const Native&>(patch.reference());
+            std::ostringstream stream;
+            stream << model.properties();
+            return stream.str();
+        };
+        const auto expected_properties = properties_text(initial);
+        for (const bool symbolic_enabled: {false, true}) {
+            GradedTaylorSeriesIntegrator solver(step_maximum_error = 1e-8);
+            solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
+            if (symbolic_enabled) {
+                solver.set_remainder_policy(SymbolicRemainderPolicy(32u));
+            }
+            const auto first = solver.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+            const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
+            for (const auto* step: {&first, &second}) {
+                ARIADNE_TESTING_PROVE(step->has_affine_continuation());
+                ARIADNE_TESTING_EXPECT_EQUAL(step->evolve_model().domain(), domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(properties_text(step->evolve_model()), expected_properties);
+                ARIADNE_TESTING_EXPECT_EQUAL(properties_text(step->affine_continuation()->state.normalised_mapping()), expected_properties);
+                ARIADNE_TESTING_PROVE((step->symbolic_continuation() != nullptr) == symbolic_enabled);
+                const Vector<X> point({X(0.75_x, dp), X(0, dp)});
+                const X elapsed(step->final_time(), dp);
+                const auto endpoint = step->evolve_model()(point);
+                ARIADNE_TESTING_PROVE(refines(point[0u] * cos(elapsed), endpoint[0u]));
+                ARIADNE_TESTING_PROVE(refines(point[0u] * sin(elapsed), endpoint[1u]));
+            }
+        }
+    }
+
     //! \brief Check fixed-order original-field evaluation through common requests.
     Void test_configured_original_affine_procedure() {
         using X = FloatDPBounds;
@@ -1556,6 +1598,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_carried_sweeper);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_original_affine_procedure);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_timed_flow);

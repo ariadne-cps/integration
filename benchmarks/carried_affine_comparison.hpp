@@ -216,6 +216,27 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                       << " total-terms=" << terms << " max-total-degree=" << maximum_total_degree
                       << " remainder=" << endpoint.error().raw()
                       << " sweeper=" << endpoint.properties() << std::endl;
+            if (affine) {
+                const auto& carried_frame = new_step->affine_continuation()->state;
+                const auto& normalized = native(carried_frame.normalised_mapping());
+                SizeType normalized_terms = 0u;
+                SizeType normalized_degree = 0u;
+                for (SizeType i = 0u; i != normalized.result_size(); ++i) {
+                    normalized_terms += static_cast<SizeType>(normalized.model(i).number_of_terms());
+                    normalized_degree = std::max(normalized_degree, static_cast<SizeType>(normalized.model(i).degree()));
+                }
+                std::cerr << label << " affine endpoint step=" << result.steps + 1u
+                          << " normalized-terms=" << normalized_terms
+                          << " normalized-max-total-degree=" << normalized_degree
+                          << " normalized-remainder=" << normalized.error().raw()
+                          << " normalized-sweeper=" << normalized.properties() << std::endl;
+                if (const auto* symbolic_frame = carried_frame.symbolic_mapping()) {
+                    std::cerr << label << " affine symbolic endpoint step=" << result.steps + 1u
+                              << " native-local-sweeper=" << symbolic_frame->local.polynomial_part().properties()
+                              << " local-generators=" << symbolic_frame->local.symbolic_remainder().number_of_generators()
+                              << std::endl;
+                }
+            }
             if (const auto* symbolic_step = new_step->symbolic_continuation()) {
                 const auto& carried = symbolic_step->evolve_model();
                 const auto& polynomial = carried.polynomial_part();
@@ -316,13 +337,18 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                           options.integrator == "graded-taylor-picard" ||
                           options.integrator == "graded-taylor-series" ||
                           options.integrator == "exponential-series";
-    if (ordinary) {
+    const bool controlled_qr = options.integrator == "graded-taylor-series-qr";
+    if (ordinary || controlled_qr) {
         const auto add = [&](const char* selector, const IntegratorBase& solver) {
             if (options.integrator != "ordinary-comparison" && options.integrator != selector) {
                 return;
             }
             std::unique_ptr<IntegratorBase> local(solver.clone());
-            local->clear_affine_preconditioning();
+            if (controlled_qr) {
+                local->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
+            } else {
+                local->clear_affine_preconditioning();
+            }
             const bool symbolic_enabled = options.policy == "symbolic";
             if (symbolic_enabled) {
                 local->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
@@ -332,8 +358,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             local->set_dynamic_directional_continuation(false);
             local->clear_directional_directions();
             const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
-            configurations.push_back(Configuration{std::move(local), std::string(selector) + "/none/" + remainder_name + "/ordinary",
-                                                   false, symbolic_enabled, false});
+            const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/none/";
+            configurations.push_back(Configuration{std::move(local), method_name + remainder_name + "/ordinary",
+                                                   controlled_qr, symbolic_enabled, false});
         };
         const TaylorPicardIntegrator picard(error);
         const GradedTaylorPicardIntegrator graded_picard(error, order = 8);
@@ -343,10 +370,17 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         // Match the native LALO series screening, without the affine frame.
         auto graded_series = series;
         graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
-        add("taylor-picard", picard);
-        add("graded-taylor-picard", graded_picard);
-        add("graded-taylor-series", graded_series);
-        add("exponential-series", exponential);
+        if (controlled_qr) {
+            graded_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
+            graded_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+            graded_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+            add("graded-taylor-series-qr", graded_series);
+        } else {
+            add("taylor-picard", picard);
+            add("graded-taylor-picard", graded_picard);
+            add("graded-taylor-series", graded_series);
+            add("exponential-series", exponential);
+        }
     } else if (matrix || reference_matrix) {
         // Use the same numerical correction and native recurrence throughout
         // the factorial comparison. Original-Procedure and physical-patch

@@ -1876,9 +1876,20 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
             const auto chosen = precondition_state(symbolic_initial->polynomial_part(), patch_factory, configuration.strategy);
             return PreconditionedState(chosen.centre(), chosen.linear_map(), *symbolic_initial);
         }
-        return frame != nullptr && carried == nullptr
-                 ? *frame
-                 : precondition_state(mapping, patch_factory, configuration.strategy);
+        if (frame != nullptr && carried == nullptr) {
+            return *frame;
+        }
+        // The carried map and the local numerical solver can intentionally
+        // use different sweepers. Preserve the map's own policy when
+        // creating its initial normalized representation. The local
+        // transition and numerical certification still use patch_factory.
+        using NativeMapping = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        if (const auto* native_mapping = dynamic_cast<const NativeMapping*>(mapping.raw_pointer())) {
+            const ValidatedFunctionPatchFactory carried_factory(
+                make_taylor_function_patch_factory(native_mapping->properties()));
+            return precondition_state(mapping, carried_factory, configuration.strategy);
+        }
+        return precondition_state(mapping, patch_factory, configuration.strategy);
     }();
 
     std::unique_ptr<IntegratorBase> local(this->clone());
