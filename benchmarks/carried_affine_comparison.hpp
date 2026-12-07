@@ -22,6 +22,7 @@
 
 #include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
+#include "function/taylor_composition_profile.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "integration/symbolic_flow_step.hpp"
@@ -453,12 +454,16 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         Bench::Samples samples;
         unsigned round = 0u;
         IntegrationDetail::AffineStepProfile affine_profile;
+        TaylorCompositionDetail::Profile composition_profile;
         (void)runner.run(label, options.samples, [&] {
                 result = Result(initial);
                 affine_profile = IntegrationDetail::AffineStepProfile{};
+                composition_profile = TaylorCompositionDetail::Profile{};
                 std::cerr << label << " round=" << round+1u
                           << " horizon=" << options.horizon << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
+                const TaylorCompositionDetail::ScopedProfile composition_scope(
+                    options.profile_enabled && configuration.symbolic ? &composition_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
                                     configuration.affine, configuration.symbolic, configuration.directional); }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
@@ -487,6 +492,29 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                     static_cast<IntegrationDetail::AffineProfileStage>(i))
                                 << " calls=" << measurement.calls
                                 << " seconds=" << number(measurement.seconds) << std::endl;
+                        }
+                        for (std::size_t i = 0u; i != composition_profile.phase_count; ++i) {
+                            const auto& measurement = composition_profile.phases[i];
+                            if (measurement.calls == 0u) { continue; }
+                            std::cerr << label << " composition-profile round=" << round-runner.warmups()+1u
+                                << " phase=" << TaylorCompositionDetail::phase_name(
+                                    static_cast<TaylorCompositionDetail::Phase>(i))
+                                << " calls=" << measurement.calls
+                                << " seconds=" << number(measurement.seconds) << std::endl;
+                        }
+                        for (std::size_t group = 0u; group != composition_profile.products.size(); ++group) {
+                            for (std::size_t i = 0u; i != composition_profile.path_count; ++i) {
+                                const auto& measurement = composition_profile.products[group][i];
+                                if (measurement.calls == 0u) { continue; }
+                                std::cerr << label << " composition-product round=" << round-runner.warmups()+1u
+                                    << " arguments=" << (group == 0u ? "7" : (group == 1u ? "8" : "other"))
+                                    << " path=" << TaylorCompositionDetail::path_name(
+                                        static_cast<TaylorCompositionDetail::ProductPath>(i))
+                                    << " calls=" << measurement.calls
+                                    << " seconds=" << number(measurement.seconds)
+                                    << " possible-pairs=" << measurement.possible_pairs
+                                    << " visited-pairs=" << measurement.visited_pairs << std::endl;
+                            }
                         }
                         for (std::size_t i = 0u; i != affine_profile.event_count; ++i) {
                             if (affine_profile.events[i] == 0u) { continue; }

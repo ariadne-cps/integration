@@ -1156,6 +1156,120 @@ but make the carried representation denser. Do not select
 the production default until full-horizon and wider initial
 sets are measured. No new low-threshold results yet.
 
+#### Measured lower unified thresholds and full LALO horizon
+
+User-reported Release, ebcde7e, W001, T=4, ordinary symbolic-32,
+degree cap 6, one sample, same history policy and tolerance.
+
+| Unified threshold | Steps | Combined s | Local s | Composition s | Final terms | Endpoint remainder | Final x4 width |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tolerance/1024 | 102 | 4.09986 | 1.897191 | 2.071280 | 749 | 1.242245188e-5 | .058968527885 |
+| 1e-9 | 103 | 2.64494 | 1.838487 | .715865 | 402 | 4.032925419e-5 | .059020292764 |
+
+Both Series runs complete and verify the safety property. The
+mixed-policy reference (102 steps, 2.38867 s, 1.947021309e-4
+remainder) has lower cost but a larger remainder.
+
+Full horizon T=20, same commit, one sample each, verified from
+the six supplied logs. Picard uses unified GradedThreshold
+(tolerance/8), Series unified GradedThreshold (1e-9).
+Both use degree cap 6 and symbolic budget 32.
+
+| Width | Solver | Steps | Combined s | Local s | Composition s | Max terms | Final terms | Endpoint remainder | Final x4 width |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| .01 | Picard | 395 | 5.12225 | 3.976524 | .915759 | 249 | 156 | 5.186079850e-4 | .0035955340818 |
+| .01 | Series | 396 | 8.77551 | 6.487942 | 1.982098 | 414 | 253 | 8.348483248e-5 | .0027219411941 |
+| .05 | Picard | 817 | 15.3785 | 7.264186 | 7.522656 | 698 | 336 | .003361169312 | .020337322394 |
+| .05 | Series | 736 | 53.6655 | 11.219363 | 41.650136 | 1461 | 888 | .000519950151 | .014725447525 |
+| .10 | Picard | 1021 | 55.9991 | 12.037499 | 43.008455 | 1395 | 798 | .013820707982 | .057506797161 |
+| .10 | Series | 829 | 265.469 | 13.916159 | 250.242424 | 3351 | 2042 | .002048965688 | .034363162606 |
+
+All six verify the instance-specific x4 bound. Picard is
+essentially unchanged from its mixed-policy reference.
+Series gains accuracy but pays strongly increasing composition
+cost with width. One sample per configuration; do not treat
+small timing differences as statistically significant.
+
+#### Targeted composition diagnosis
+
+Function directional-slabs c81ffe9 is a direct child of the
+previous pinned Function 5ba50b3, containing temporary
+composition instrumentation only (not Function main).
+Update ss/fun to that revision and collect the profile under
+the existing --profile option in the common continuation
+benchmark. Reset per measured round; collect only symbolic
+composition. Report segment, polynomial, gradient, generator
+transport, assembly, scalar errors, reduction and sweeping,
+plus actual direct/dense/dense-cutoff/sparse product dispatch,
+separated by 7/8/other arguments. Product and sweep times
+overlap polynomial; scalar errors and reduction overlap
+assembly. Do not add inclusive totals. No new CLI flag,
+numerical algorithm or production default. Compare W01 at T=4
+with prior mixed and unified policies; if the short prefix
+does not exercise the costly degree regime, extend the horizon.
+Remove temporary Function instrumentation after diagnosis.
+
+#### Sweeping policy: accuracy-driven automatic configuration
+
+The purpose of the tool is not to expose a matrix of
+benchmark-tuned thresholds. The user specifies an accuracy
+target and resource constraints; the integrator chooses step
+and order, and the representation chooses how to spend its
+error budget. A shared sweeper is a useful default, not a
+mathematical requirement. Separate local and carried policies
+may be internally selected, without requiring the user to
+supply two thresholds. Existing explicit sweeper configuration
+remains an advanced override. Benchmark selectors are
+diagnostic only and should not become public production options.
+
+A per-coefficient threshold is not an error budget: on the
+normalized unit domain the upward absolute sum of omitted
+coefficients is a bound on the discarded polynomial, and
+many individually small coefficients can consume a large
+fraction of a local tolerance. Both threshold and total-degree
+cutoff, arithmetic roundoff, and propagating pre-existing
+errors must be included. Measure actual sweep charges separately
+from total Taylor errors. The local target constrains the
+accepted flow enclosure, including all error sources, not just
+truncation. Existing validation and acceptance tests must
+remain unchanged. A locally rejected attempt may be retried
+with a smaller truncation budget before reducing the time step
+when sweep error is identified as the cause. This is a proposed
+controller, not a new acceptance criterion.
+
+The transported map has a different error role: sweeping
+adds irreversible uncertainty to the carried enclosure.
+Do not equate step maximum error with a global error target,
+or require the total state width to be below a numerical error
+tolerance (physical initial uncertainty may dominate).
+A future continuation/evolution accuracy contract should
+specify a representation-error target or an allowable added
+enclosure width and choose per-step budgets using certified
+transport amplification and the remaining horizon, or an
+explicit local representation target when no global target is
+available. Observed cost and growth can guide selection but
+cannot substitute for validated error bounds. Use the actual
+coefficient tail (per output, at the relevant normalization)
+and the remaining budget to derive a threshold; choose the
+largest admissible discarded tail under that budget, rather
+than tuning a constant per problem. Degree and generator
+compression must obey the same accounting. Existing error
+already absorbed into a remainder cannot be recovered by
+lowering a future threshold. Trial operations must restart
+from the unswept/pre-attempt input, not a previously degraded
+representation.
+
+Research order: (1) diagnose and optimize composition without
+changing its enclosure contract; (2) measure certified sweep
+charges, local rejection causes and carried amplification;
+(3) design and test budget-based sweep selection against the
+same accuracy goal, not just compare wall time at different
+accuracy; (4) validate on LALO, CVDP, ROBE and other problems
+without problem-specific constants. No auto-policy
+implementation or universal threshold is claimed yet. The
+current fixed-threshold experiments are evidence to guide
+this controller, not the desired final user interface.
+
 #### Interpretation of corrected screening
 
 ROBE: Graded symbolic without QR reduces the remainder by about
