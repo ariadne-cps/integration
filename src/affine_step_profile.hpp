@@ -51,6 +51,7 @@ struct AffineStepProfile {
     };
     static constexpr std::size_t stage_count = static_cast<std::size_t>(AffineProfileStage::Count);
     std::array<Measurement, stage_count> measurements{};
+    std::array<std::size_t, stage_count> active_depth{};
     static constexpr std::size_t event_count = static_cast<std::size_t>(AffineProfileEvent::Count);
     std::array<std::size_t, event_count> events{};
 };
@@ -76,40 +77,51 @@ inline void record_affine_profile_event(AffineProfileEvent event) noexcept {
     }
 }
 
-//! \brief Exception-safe timer; no clock reads with diagnostics disabled.
+//! \brief Exception-safe inclusive timer; nested instances of the same stage count once.
+//! \details Different stages remain inclusive; no clock reads with diagnostics disabled.
 class AffineProfileTimer {
     using Clock = std::chrono::steady_clock;
     AffineStepProfile* _profile;
     AffineProfileStage _stage;
     Clock::time_point _start{};
-    bool _running;
+    bool _running = false;
+    bool _outermost = false;
+
+    void start() noexcept {
+        _running = _profile != nullptr;
+        if (_running) {
+            auto& depth = _profile->active_depth[static_cast<std::size_t>(_stage)];
+            _outermost = depth++ == 0u;
+            if (_outermost) {
+                _start = Clock::now();
+            }
+        }
+    }
 
   public:
     explicit AffineProfileTimer(AffineProfileStage stage) noexcept
-        : _profile(ScopedAffineStepProfile::current()), _stage(stage),
-          _running(_profile != nullptr) {
-        if (_running) {
-            _start = Clock::now();
-        }
+        : _profile(ScopedAffineStepProfile::current()), _stage(stage) {
+        start();
     }
     ~AffineProfileTimer() { stop(); }
     AffineProfileTimer(const AffineProfileTimer&) = delete;
     AffineProfileTimer& operator=(const AffineProfileTimer&) = delete;
     void stop() noexcept {
         if (_running) {
-            auto& record = _profile->measurements[static_cast<std::size_t>(_stage)];
-            ++record.calls;
-            record.seconds += std::chrono::duration<double>(Clock::now() - _start).count();
+            const auto index = static_cast<std::size_t>(_stage);
+            --_profile->active_depth[index];
+            if (_outermost) {
+                auto& record = _profile->measurements[index];
+                ++record.calls;
+                record.seconds += std::chrono::duration<double>(Clock::now() - _start).count();
+            }
             _running = false;
         }
     }
     void switch_to(AffineProfileStage stage) noexcept {
         stop();
         _stage = stage;
-        _running = _profile != nullptr;
-        if (_running) {
-            _start = Clock::now();
-        }
+        start();
     }
 };
 

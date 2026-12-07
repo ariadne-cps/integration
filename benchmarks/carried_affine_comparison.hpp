@@ -279,7 +279,7 @@ template<class Options>
 void compare(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
              const Patch& initial, const Options& options, const Bench::Runner& runner,
              double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
-             const CoordinateUpperLimit* safety = nullptr) {
+             const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -362,13 +362,20 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             configurations.push_back(Configuration{std::move(local), method_name + remainder_name + "/ordinary",
                                                    controlled_qr, symbolic_enabled, false});
         };
-        const TaylorPicardIntegrator picard(error);
+        const auto carried_properties = native(initial).properties();
+        const TaylorPicardIntegrator picard = unified_sweeper
+            ? TaylorPicardIntegrator(error, carried_properties, DEFAULT_LIPSCHITZ_TOLERANCE,
+                                     MinimumTemporalOrder(0), MaximumTemporalOrder(12))
+            : TaylorPicardIntegrator(error);
         const GradedTaylorPicardIntegrator graded_picard(error, order = 8);
         const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
             4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
             ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
         // Match the native LALO series screening, without the affine frame.
         auto graded_series = series;
+        if (unified_sweeper) {
+            graded_series.set_sweeper(carried_properties);
+        }
         graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
         if (controlled_qr) {
             graded_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
@@ -434,6 +441,13 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     }
     for (const auto& configuration: configurations) {
         const std::string label = problem + "/" + configuration.name;
+        if (options.profile_enabled && options.progress >= 2u) {
+            // The local patch factory is distinct from an explicitly supplied
+            // initial patch; expose both policies outside the measured rounds.
+            const auto local_identity = configuration.solver->function_factory().create_identity(initial.domain());
+            std::cerr << label << " local-factory-sweeper=" << native(local_identity).properties()
+                      << " carried-sweeper=" << native(initial).properties() << std::endl;
+        }
         Result result(initial);
         std::optional<Result> expected;
         Bench::Samples samples;

@@ -117,7 +117,7 @@ P initial_state(unsigned instance, const std::string& carried_sweeper) {
     if (carried_sweeper == "graded6") {
         return P::identity(domain, GradedSweeper<FloatDP>(dp, 6u));
     }
-    if (carried_sweeper == "threshold-picard") {
+    if (carried_sweeper == "threshold-picard" || carried_sweeper == "unified-threshold") {
         const TaylorPicardIntegrator reference{StepMaximumError(tolerance_value)};
         return P::identity(domain, reference.sweeper());
     }
@@ -165,12 +165,13 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.policy = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "carried-sweeper", "graded6 (default), threshold-picard, graded-threshold-1e-10, graded-threshold-1e-9, graded-threshold-picard",
+                                                            make_valued_argument_parser("", "carried-sweeper", "graded6 (default), threshold-picard, graded-threshold-1e-10, graded-threshold-1e-9, graded-threshold-picard, unified-threshold, unified-graded-threshold",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
                                                                                             if (selected != "graded6" && selected != "threshold-picard" &&
                                                                                                 selected != "graded-threshold-1e-10" && selected != "graded-threshold-1e-9" &&
-                                                                                                selected != "graded-threshold-picard") {
+                                                                                                selected != "graded-threshold-picard" && selected != "unified-threshold" &&
+                                                                                                selected != "unified-graded-threshold") {
                                                                                                 throw std::invalid_argument("Unknown LALO20 carried sweeper");
                                                                                             }
                                                                                             return [&options, selected] { options.carried_sweeper = selected; };
@@ -269,11 +270,17 @@ int main(int argc, const char* argv[]) {
         if (!controlled && options.carried_sweeper != "graded6") {
             throw std::invalid_argument("Alternative carried sweepers require an ordinary or graded-taylor-series-qr selector");
         }
+        const bool unified_sweeper = options.carried_sweeper == "unified-threshold" ||
+                                     options.carried_sweeper == "unified-graded-threshold";
+        if (unified_sweeper && options.integrator != "taylor-picard" &&
+            options.integrator != "graded-taylor-series" && options.integrator != "graded-taylor-series-qr") {
+            throw std::invalid_argument("Unified sweepers require an explicit TaylorPicard or GradedTaylorSeries selector");
+        }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());
         timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
-        timings.set_parameter_header("DP | TaylorPicard defaults; GradedPicard order 8; GradedSeries 5/5; Exponential 6/8 residual 3 | tolerance=" +
+        timings.set_parameter_header("DP | TaylorPicard default orders; GradedPicard order 8; GradedSeries 5/5; Exponential 6/8 residual 3 | tolerance=" +
                                      AffineBenchmark::number(tolerance_value) + " | horizon=" + AffineBenchmark::number(options.horizon.get_d()) +
                                      " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
                                      " | carried sweeper=" + options.carried_sweeper + " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval));
@@ -285,7 +292,7 @@ int main(int argc, const char* argv[]) {
             }
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
-                                     initial_state(instance, options.carried_sweeper), options, runner, tolerance_value, false, timings, quality, &safety);
+                                     initial_state(instance, options.carried_sweeper), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

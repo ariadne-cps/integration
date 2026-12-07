@@ -1038,8 +1038,70 @@ credible:
 Evaluate full-prefix safety, reached time, accepted steps,
 physical enclosure widths, materialized error, actual carried
 sweeper and the composition/reconstruction/transition profiles.
-No QR performance conclusion is yet supported with this
-controlled baseline.
+#### Measured native QR comparison
+
+User-reported Release, b96e2f5, W001, requested T=1, carried
+GradedThreshold(6, tolerance/8), graded direct series 5/5,
+one sample, 30 s budget checked between accepted steps.
+
+| Frame | Policy | Reached T | Steps | Combined s | Series recurrence s | Composition s | Final terms | Endpoint remainder | Final x4 width |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| none | interval | 1 | 31 | .658872 | .568098 | .058003 | 208 | 5.759794701e-5 | .038916560759 |
+| none | symbolic-32 | 1 | 31 | .719844 | .561398 | .116713 | 222 | 1.248399624e-5 | .038830673602 |
+| QR | interval | .251422684458 | 12 | 30.6842 | 30.474078 | .033062 | 177 | 8.217122227e-6 | .025338552666 |
+| QR | symbolic-32 | .251422684458 | 12 | 30.5632 | 30.315481 | .074287 | 152 | see log | .025340412687 |
+
+Both QR runs stop on the time budget, not a safety violation;
+their full requested horizon is not proved. Both preserve the
+carried sweeper in the physical and normalized maps. The
+symbolic frame has 46 local generators and 32 physical
+generators at step 12, consistent with delayed reduction.
+The two completed ordinary runs verify x4 < 4.5. All four
+observed prefix upper bounds are 2.4107671611. Endpoint
+widths at differing horizons are not directly comparable.
+The QR recurrence alone accounts for over 99% of combined
+time. This is not a failure of carried sweeping. A plausible
+cause is densification of the sparse quadratic LALO field
+under the rotated coordinates; test the existing original
+procedure evaluation before rejecting QR generally. The
+original local-attempt profile double-counted nested same-stage
+timers (roughly 61 s on a 30 s run).
+
+#### Unified sweeper experiment and profiling correction
+
+The benchmark now accepts two additional values of its existing
+--carried-sweeper option: unified-threshold and
+unified-graded-threshold. They configure both the local solver
+and the carried initial mapping from the same actual sweeper:
+Threshold at tolerance/8, or GradedThreshold at degree 6 and
+tolerance/8, respectively. Only explicit TaylorPicard and
+GradedTaylorSeries selectors (including the controlled QR
+selector) are enabled for this experiment. GradedTaylorPicard
+and ExponentialSeries have distinct internal order constraints;
+do not claim a universal configuration for these solvers yet.
+Historical modes retain their defaults and numerical settings.
+GradedTaylorSeries uses its set_sweeper accessor, which updates
+both the internal sweeper and function factory. TaylorPicard
+uses the existing explicit constructor with the original
+Lipschitz tolerance and temporal order range 0..12.
+Report the local factory policy as well as the actual initial
+and carried policies. A common patch policy does not replace
+the recurrence's algorithmic spatial and temporal orders.
+Applying an overall degree cap to the local flow can affect
+accepted steps and error, so measure before making it the
+production default.
+
+The inclusive profiler now counts an enclosing same-stage
+interval once, with separate call counts for disjoint intervals.
+Different stages remain inclusive (e.g. recurrence contains
+flow assembly); do not add all stage totals. A deterministic
+nested-timer test checks the call counts and balanced depths.
+
+Start with ordinary symbolic W001, T=4, and compare the prior
+graded-threshold-picard baseline with each unified mode.
+Extend to T=20 and W005/W01 only once the shorter runs are
+credible. Then revisit QR original-procedure evaluation.
+No new performance results are claimed for unified sweeping.
 
 #### Interpretation of corrected screening
 

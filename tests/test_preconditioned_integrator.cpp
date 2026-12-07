@@ -197,6 +197,27 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Nested same-stage profiling counts the enclosing interval only.
+    Void test_nested_affine_profile() {
+        using namespace IntegrationDetail;
+        AffineStepProfile profile;
+        {
+            const ScopedAffineStepProfile scope(&profile);
+            AffineProfileTimer enclosing(AffineProfileStage::LocalAttempt);
+            {
+                AffineProfileTimer nested(AffineProfileStage::LocalAttempt);
+                nested.switch_to(AffineProfileStage::SeriesRecurrence);
+            }
+            enclosing.stop();
+            AffineProfileTimer separate(AffineProfileStage::LocalAttempt);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.measurements[static_cast<std::size_t>(AffineProfileStage::LocalAttempt)].calls, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.measurements[static_cast<std::size_t>(AffineProfileStage::SeriesRecurrence)].calls, 1u);
+        for (const auto depth: profile.active_depth) {
+            ARIADNE_TESTING_EXPECT_EQUAL(depth, 0u);
+        }
+    }
+
     //! \brief Preserve an explicit carried sweeper independently of the local solver.
     Void test_configured_carried_sweeper() {
         using X = FloatDPBounds;
@@ -1599,6 +1620,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_carried_sweeper);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_nested_affine_profile);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_original_affine_procedure);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_timed_flow);
