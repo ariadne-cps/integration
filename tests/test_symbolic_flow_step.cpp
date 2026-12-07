@@ -284,7 +284,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const Vector<X> point({X(1u, dp), X(0u, dp)});
         const auto carried_mass = first_directional->evolve_model(point);
         ARIADNE_TESTING_PROVE(refines(X(1u, dp), carried_mass));
-        ARIADNE_TESTING_PROVE((carried_mass.upper_raw() - carried_mass.lower_raw()) < FloatDP(1e-5_x, dp));
+        const FloatDP maximum_width(Dyadic(1, 17u), dp);
+        ARIADNE_TESTING_PROVE((carried_mass.upper_raw() - carried_mass.lower_raw()) < maximum_width);
 
         const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
         const auto* second_directional = second.directional_continuation();
