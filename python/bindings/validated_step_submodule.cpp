@@ -48,6 +48,7 @@ Void export_validated_steps(pybind11::module& module) {
 
     py::class_<DirectionalContinuation>(module, "DirectionalContinuation")
         .def_property_readonly("direction", [](const DirectionalContinuation& data) { return data.direction; })
+        .def_readonly("dynamically_selected", &DirectionalContinuation::dynamically_selected)
         .def_property_readonly("reach_models", [](const DirectionalContinuation& data) {
             return std::vector<ValidatedScalarMultivariateFunctionPatch>(
                 data.reach_models.begin(), data.reach_models.end());
@@ -76,6 +77,10 @@ Void export_validated_steps(pybind11::module& module) {
         })
         .def("has_affine_continuation", &ValidatedIntegrationStep::has_affine_continuation)
         .def("directional_continuation", &ValidatedIntegrationStep::directional_continuation, py::return_value_policy::reference_internal)
+        .def("directional_continuations", [](const ValidatedIntegrationStep& step) {
+            const auto& certificates = step.directional_continuations();
+            return std::vector<DirectionalContinuation>(certificates.begin(), certificates.end());
+        })
         .def("symbolic_continuation", &ValidatedIntegrationStep::symbolic_continuation, py::return_value_policy::reference_internal)
         .def("has_evolve_model", &ValidatedIntegrationStep::has_evolve_model)
         .def("evolve_model", &ValidatedIntegrationStep::evolve_model, py::return_value_policy::copy);

@@ -399,14 +399,14 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     }
     numerical._initial_mapping.reset();
     numerical._affine_continuation.reset();
-    numerical._directional_continuation.reset();
+    numerical._directional_continuations.reset();
     numerical._symbolic_initial_mapping.reset();
     numerical.validate();
 
     const auto local = this->_unconditioned_step(numerical);
     auto result = retain_symbolic_continuation(
         std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous)));
-    if (_directional_continuation_enabled) {
+    if (this->directional_continuation_enabled()) {
         this->_attach_directional_continuation(request, result, &previous);
     }
     return result;

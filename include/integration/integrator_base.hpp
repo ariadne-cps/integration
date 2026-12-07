@@ -68,13 +68,20 @@ class IntegratorBase : public IntegratorInterface {
     Void set_reconditioning_strategy(ReconditioningStrategy strategy) { _reconditioning_strategy = strategy; }
     ReconditioningStrategy reconditioning_strategy() const override { return _reconditioning_strategy; }
 
-    //! \brief Enable continuation of a certified physical linear observable.
-    //! \details Disabled by default. Available for autonomous equation steps
-    //! with native DP Taylor maps, including physical maps produced by
-    //! affine preconditioning or symbolic remainder propagation.
+    //! \brief Enable the automatic dynamic selection of a physical observable.
+    //! \details Disabled by default. Independent of explicitly requested rows.
     //! A failed directional proof leaves the validated step intact.
     Void set_directional_continuation(bool enabled) { _directional_continuation_enabled = enabled; }
-    bool directional_continuation_enabled() const { return _directional_continuation_enabled; }
+    bool dynamic_directional_continuation_enabled() const { return _directional_continuation_enabled; }
+    //! \brief Supply exact nonzero physical rows for independent certification.
+    //! \details Reject nonfinite, nonsingleton or zero rows; check their
+    //! physical dimension at step dispatch. No property threshold is stored.
+    Void set_directional_directions(const Matrix<FloatDPBounds>& directions);
+    Void clear_directional_directions() { _directional_directions.reset(); }
+    //! \brief Whether either automatic or explicit selection is enabled.
+    bool directional_continuation_enabled() const {
+        return _directional_continuation_enabled || _directional_directions.has_value();
+    }
 
     //! \brief Configure affine preconditioning for common step requests.
     //! \details Disabled by default. IDENTITY centres without rotating.
@@ -162,6 +169,7 @@ class IntegratorBase : public IntegratorInterface {
         const SymbolicTaylorState* symbolic_initial = nullptr) const;
 
     bool _directional_continuation_enabled = false;
+    std::optional<Matrix<FloatDPBounds>> _directional_directions;
     struct AffineConfiguration {
         AffinePreconditioningStrategy strategy;
         ExactDouble physical_maximum_error;

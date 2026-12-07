@@ -796,7 +796,7 @@ tests changed by this correction.
 ## Direction selection for certified linear observables
 
 The agreed design has three complementary, combinable selection modes.
-This is a roadmap, not a claim that the new modes are implemented.
+Explicit multiple-row selection and dynamic selection are implemented as described below; geometric selection remains a roadmap.
 
 * Dynamic: propose directions from the dynamics, including the existing
   approximate left-null direction of the point Jacobian. A nearly
@@ -840,10 +840,28 @@ verification client; those clients own the thresholds b and the proof
 of the property. QR, symbolic remainder and directional certification
 remain independently configurable.
 
-Implement explicit multiple-row selection first, retaining the existing
-dynamic mode, then introduce automatic geometric selection. Define
+Explicit multiple-row selection is implemented through
+`IntegratorBase::set_directional_directions(A)` and
+`clear_directional_directions()`. The existing
+`set_directional_continuation(bool)` toggles the dynamic heuristic only;
+`directional_continuation_enabled()` reports either active mode.
+`dynamic_directional_continuation_enabled()` reports just the heuristic.
+Exact nonzero finite rows are validated on configuration, and their
+physical dimension is checked at common step dispatch. Results expose
+`directional_continuations()` (successful certificates in selection
+order), retaining `directional_continuation()` as the first-certificate
+compatibility accessor. The dynamic candidate is first, if certified;
+explicit rows follow in caller order, skipping identical already
+certified rows. No rescaling of requested observables is performed.
+Each certificate records whether it was dynamically selected; the next
+step continues the previous dynamic row and matches explicit rows by
+exact coefficients, including when reordered. No previous scalar is
+used for a different row. Failed optional proofs are isolated.
+The C++ and Python interfaces expose the same selection and result
+operations. Automatic geometric selection is the next extension. Define
 candidate deduplication, selection budgets and policy combinations as
 part of that design. Keep common-step and Python/C++ interfaces aligned.
 Function retains purely mathematical operations and no solver or
-property-selection concepts. No production code, defaults, dependencies
-or regression tests are changed by this journal update.
+property-selection concepts. Defaults and dependency pins are unchanged.
+The multiple-row implementation adds C++ and Python regressions; no local
+build or test execution by the assistant.

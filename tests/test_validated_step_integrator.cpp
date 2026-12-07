@@ -270,6 +270,68 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(fallback.directional_continuation() == nullptr);
     }
 
+    Void test_explicit_directional_rows() {
+        using X = FloatDPBounds;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction full_rank = {-x, -y};
+        const EffectiveVectorMultivariateFunction conservative = {-x, x};
+        const ExactBoxType initial{{1.0_x, 1.125_x}, {0.0_x, 0.125_x}};
+        const UpperBoxType bound{{-2.0_x, 2.0_x}, {-2.0_x, 2.0_x}};
+        const StepSizeType h(0.125_x);
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        Matrix<X> directions(3u, 2u, X(0u, dp));
+        directions[0u][0u] = X(1u, dp);
+        directions[1u][1u] = X(1u, dp);
+        directions[2u][0u] = X(1u, dp); // duplicate
+        solver.set_directional_directions(directions);
+        ARIADNE_TESTING_PROVE(solver.directional_continuation_enabled());
+        ARIADNE_TESTING_PROVE(!solver.dynamic_directional_continuation_enabled());
+        const auto first = solver.step(ValidatedIntegrationRequest(full_rank, initial, h, bound));
+        const auto& rows = first.directional_continuations();
+        ARIADNE_TESTING_EXPECT_EQUAL(rows.size(), 2u);
+        if (rows.size() != 2u) { return; }
+        const Vector<X> point({X(1u, dp), X(0u, dp)});
+        const auto expected = exp(X(-0.125_x, dp));
+        ARIADNE_TESTING_PROVE(refines(expected, rows[0u].evolve_model(point)));
+        ARIADNE_TESTING_PROVE(refines(X(0u, dp), rows[1u].evolve_model(point)));
+        for (const auto& row: rows) {
+            ARIADNE_TESTING_PROVE(!row.dynamically_selected);
+            ARIADNE_TESTING_EXPECT_EQUAL(row.reach_models.size(), first.reach_models().size());
+            ARIADNE_TESTING_PROVE(row.evolve_model.domain() == first.evolve_model().domain());
+        }
+        // Reorder the rows on a continuation. A scalar endpoint cannot
+        // be reused for a different physical observable.
+        Matrix<X> reordered(2u, 2u, X(0u, dp));
+        reordered[0u][1u] = X(1u, dp);
+        reordered[1u][0u] = X(1u, dp);
+        solver.set_directional_directions(reordered);
+        const auto second = solver.step(ValidatedIntegrationRequest(full_rank, first, h, bound));
+        const auto& next = second.directional_continuations();
+        ARIADNE_TESTING_EXPECT_EQUAL(next.size(), 2u);
+        if (next.size() != 2u) { return; }
+        ARIADNE_TESTING_PROVE(refines(X(0u, dp), next[0u].evolve_model(point)));
+        ARIADNE_TESTING_PROVE(refines(exp(X(-0.25_x, dp)), next[1u].evolve_model(point)));
+
+        solver.set_directional_continuation(true);
+        Matrix<X> combined(2u, 2u, X(1u, dp));
+        combined[1u][1u] = X(0u, dp);
+        solver.set_directional_directions(combined);
+        const auto both = solver.step(ValidatedIntegrationRequest(conservative, initial, h, bound));
+        ARIADNE_TESTING_EXPECT_EQUAL(both.directional_continuations().size(), 2u);
+        if (both.directional_continuations().size() == 2u) {
+            ARIADNE_TESTING_PROVE(both.directional_continuations()[0u].dynamically_selected);
+            ARIADNE_TESTING_PROVE(refines(X(1u, dp), both.directional_continuations()[0u].evolve_model(point)));
+        }
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.set_directional_directions(Matrix<X>(1u, 2u, X(0u, dp))));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.set_directional_directions(Matrix<X>(1u, 2u, X(0.0_x, 1.0_x, dp))));
+        solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(ValidatedIntegrationRequest(full_rank, initial, h, bound)));
+        solver.clear_directional_directions();
+        solver.set_directional_continuation(false);
+        ARIADNE_TESTING_PROVE(!solver.directional_continuation_enabled());
+    }
+
     Void test_directional_qr_continuation() {
         using X = FloatDPBounds;
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
@@ -2366,6 +2428,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_step_proposal);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_directional_rows);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_timed_equation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_timed_equation_continuation);

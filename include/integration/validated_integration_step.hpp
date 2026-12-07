@@ -52,6 +52,7 @@ struct DirectionalContinuation {
     Matrix<FloatDPBounds> direction;
     List<ValidatedScalarMultivariateFunctionPatch> reach_models;
     ValidatedScalarMultivariateFunctionPatch evolve_model;
+    bool dynamically_selected = false; //!< Also selected by the dynamic heuristic.
 };
 
 /** @brief Common, validated enclosures of a single integration step.
@@ -81,7 +82,7 @@ class ValidatedIntegrationStep {
     ExactBoxType _constant_parameter_domain;
     std::any _representation;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
-    std::shared_ptr<const DirectionalContinuation> _directional_continuation;
+    std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
     friend class IntegratorBase;
     friend class ValidatedIntegrationRequest;
@@ -167,8 +168,15 @@ class ValidatedIntegrationStep {
     //! \brief Read-only continuation data, or nullptr for ordinary results.
     const AffineContinuation* affine_continuation() const { return _affine_continuation.get(); }
 
-    //! \brief The certified physical observable, or nullptr if unavailable.
-    const DirectionalContinuation* directional_continuation() const { return _directional_continuation.get(); }
+    //! \brief All successfully certified physical observables, in selection order.
+    const List<DirectionalContinuation>& directional_continuations() const {
+        static const List<DirectionalContinuation> empty;
+        return _directional_continuations ? *_directional_continuations : empty;
+    }
+    //! \brief Compatibility accessor for the first certificate, or nullptr.
+    const DirectionalContinuation* directional_continuation() const {
+        return directional_continuations().empty() ? nullptr : &directional_continuations().front();
+    }
 
     //! \brief The native symbolic tube and endpoint, or nullptr for ordinary results.
     const SymbolicTaylorFlowStep* symbolic_continuation() const { return _symbolic_continuation.get(); }

@@ -100,6 +100,28 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertGreater(observed.lower().raw(), ordinary_sum.lower().raw())
         self.assertLess(observed.upper().raw(), ordinary_sum.upper().raw())
 
+    def test_explicit_directional_rows(self):
+        x = EffectiveScalarMultivariateFunction.coordinate(2, 0)
+        y = EffectiveScalarMultivariateFunction.coordinate(2, 1)
+        field = EffectiveVectorMultivariateFunction([-x, -y])
+        initial = exact_box([(1.0, 1.125), (0.0, 0.125)])
+        bound = FloatDPUpperBox(exact_box([(-2.0, 2.0), (-2.0, 2.0)]))
+        h = Dyadic("0.125")
+        solver = TaylorSeriesIntegrator(1e-6, 8)
+        solver.set_directional_directions(FloatDPBoundsMatrix([[1, 0], [0, 1], [1, 0]], dp))
+        self.assertTrue(solver.directional_continuation_enabled())
+        self.assertFalse(solver.dynamic_directional_continuation_enabled())
+        first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound))
+        self.assertEqual(len(first.directional_continuations()), 2)
+        point = FloatDPBoundsVector([1, 0], dp)
+        self.assertTrue(refines(FloatDPBounds(0, dp), first.directional_continuations()[1].evolve_model(point)))
+        solver.set_directional_directions(FloatDPBoundsMatrix([[0, 1], [1, 0]], dp))
+        second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
+        self.assertEqual(len(second.directional_continuations()), 2)
+        self.assertTrue(refines(FloatDPBounds(0, dp), second.directional_continuations()[0].evolve_model(point)))
+        solver.clear_directional_directions()
+        self.assertFalse(solver.directional_continuation_enabled())
+
     def test_configured_symbolic_remainder(self):
         field = EffectiveVectorMultivariateFunction([
             EffectiveScalarMultivariateFunction.constant(1, 1)])

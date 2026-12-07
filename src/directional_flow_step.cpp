@@ -107,11 +107,24 @@ std::optional<Matrix<FloatDPBounds>> narrowest_velocity_coordinate(const UpperBo
     return direction;
 }
 
+bool same_direction(const Matrix<FloatDPBounds>& left, const Matrix<FloatDPBounds>& right) {
+    if (left.row_size() != 1u || right.row_size() != 1u || left.column_size() != right.column_size()) {
+        return false;
+    }
+    for (SizeType j = 0u; j != left.column_size(); ++j) {
+        if (left[0u][j].lower_raw() != right[0u][j].lower_raw() ||
+            left[0u][j].upper_raw() != right[0u][j].upper_raw()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 using DirectionalProof = std::pair<Matrix<FloatDPBounds>, IntegrationDetail::DirectionalFlowIncrements>;
 
 std::optional<DirectionalProof> certify_inclusion_direction(
     const ValidatedIntegrationRequest& request, const ValidatedIntegrationStep& step,
-    const VectorPatch* conditioning, const DirectionalContinuation* previous) {
+    const VectorPatch* conditioning, const Matrix<FloatDPBounds>* specified, const DirectionalContinuation* previous) {
     using X = FloatDPBounds;
     const auto* autonomous = request.field_as<ValidatedBoxMultifunctionInterface>();
     const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
@@ -143,7 +156,8 @@ std::optional<DirectionalProof> certify_inclusion_direction(
                               : physical;
         return product(prefix, data->inputs);
     };
-    auto direction = previous != nullptr ? std::optional(previous->direction) : std::nullopt;
+    auto direction = specified != nullptr ? std::optional(*specified)
+                     : previous != nullptr ? std::optional(previous->direction) : std::nullopt;
     if (!direction && data) {
         direction = IntegrationDetail::choose_near_null_direction(exponential_linear_part(
             data->field, structured_arguments(step.reach(), step.initial_time(), step.final_time())));
@@ -185,6 +199,26 @@ std::optional<DirectionalProof> certify_inclusion_direction(
 
 } // namespace
 
+Void IntegratorBase::set_directional_directions(const Matrix<FloatDPBounds>& directions) {
+    if (directions.row_size() == 0u || directions.column_size() == 0u) {
+        throw std::invalid_argument("Explicit directional rows must be nonempty");
+    }
+    for (SizeType i = 0u; i != directions.row_size(); ++i) {
+        bool nonzero = false;
+        for (SizeType j = 0u; j != directions.column_size(); ++j) {
+            const FloatDPBounds entry = directions[i][j];
+            if (!IntegrationDetail::finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
+                throw std::invalid_argument("Explicit directional coefficients must be finite exact points");
+            }
+            nonzero = nonzero || entry.lower_raw() != FloatDP(0u, dp);
+        }
+        if (!nonzero) {
+            throw std::invalid_argument("Explicit directional rows must be nonzero");
+        }
+    }
+    _directional_directions = directions;
+}
+
 Void IntegratorBase::_attach_directional_continuation(
     const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
     const SymbolicTaylorState* symbolic_initial) const {
@@ -197,131 +231,183 @@ Void IntegratorBase::_attach_directional_continuation(
         return;
     }
 
-    // Directional certification is optional. Its failure leaves the
-    // previously validated physical result and its accepted duration intact.
-    try {
-        const auto conditioning = request.has_external_conditioning()
-                                    ? std::optional(join(request.initial_clock(), request.parameter_mapping()))
-                                    : std::nullopt;
-        const auto* native_conditioning = conditioning
-                                            ? dynamic_cast<const VectorPatch*>(conditioning->raw_pointer())
-                                            : nullptr;
-        const auto* previous = request._directional_continuation.get();
-        auto proof = [&]() -> std::optional<DirectionalProof> {
-            if (field == nullptr) {
-                return certify_inclusion_direction(request, result, native_conditioning, previous);
-            }
-            if (conditioning && native_conditioning == nullptr) {
-                return std::nullopt;
-            }
-            auto direction = [&] {
-                if (previous != nullptr) {
-                    return std::optional(previous->direction);
+    const auto* previous_dynamic = [&]() -> const DirectionalContinuation* {
+        if (request._directional_continuations) {
+            for (const auto& certificate: *request._directional_continuations) {
+                if (certificate.dynamically_selected) {
+                    return &certificate;
                 }
-                const auto physical = cast_exact_box(result.reach());
-                const auto arguments = native_conditioning != nullptr
-                                         ? cast_exact_box(UpperBoxType(IntegrationDetail::conditioned_directional_arguments(
-                                                                           *field, physical, result.initial_time(), result.final_time(),
-                                                                           *native_conditioning, TrivialSweeper<FloatDP>(dp))
-                                                                           .range()))
-                                         : IntegrationDetail::directional_field_domain(result, physical, result.initial_time(), result.final_time());
-                return IntegrationDetail::choose_near_null_direction(exponential_linear_part(*field, arguments));
+            }
+        }
+        return nullptr;
+    }();
+    const auto find_previous = [&](const Matrix<FloatDPBounds>& direction) -> const DirectionalContinuation* {
+        if (request._directional_continuations) {
+            for (const auto& certificate: *request._directional_continuations) {
+                if (same_direction(certificate.direction, direction)) {
+                    return &certificate;
+                }
+            }
+        }
+        return nullptr;
+    };
+
+    // Each optional proof is isolated from other rows and the physical step.
+    const auto certify = [&](const Matrix<FloatDPBounds>* specified, bool dynamic) -> std::optional<DirectionalContinuation> {
+        try {
+            const auto conditioning = request.has_external_conditioning()
+                                        ? std::optional(join(request.initial_clock(), request.parameter_mapping()))
+                                        : std::nullopt;
+            const auto* native_conditioning = conditioning
+                                                ? dynamic_cast<const VectorPatch*>(conditioning->raw_pointer())
+                                                : nullptr;
+            auto proof = [&]() -> std::optional<DirectionalProof> {
+                if (field == nullptr) {
+                    return certify_inclusion_direction(request, result, native_conditioning, specified, dynamic ? previous_dynamic : nullptr);
+                }
+                if (conditioning && native_conditioning == nullptr) {
+                    return std::nullopt;
+                }
+                auto direction = [&] {
+                    if (specified != nullptr) {
+                        return std::optional(*specified);
+                    }
+                    if (previous_dynamic != nullptr) {
+                        return std::optional(previous_dynamic->direction);
+                    }
+                    const auto physical = cast_exact_box(result.reach());
+                    const auto arguments = native_conditioning != nullptr
+                                             ? cast_exact_box(UpperBoxType(IntegrationDetail::conditioned_directional_arguments(
+                                                                               *field, physical, result.initial_time(), result.final_time(),
+                                                                               *native_conditioning, TrivialSweeper<FloatDP>(dp))
+                                                                               .range()))
+                                             : IntegrationDetail::directional_field_domain(result, physical, result.initial_time(), result.final_time());
+                    return IntegrationDetail::choose_near_null_direction(exponential_linear_part(*field, arguments));
+                }();
+                if (!direction) {
+                    return std::nullopt;
+                }
+                auto increments = IntegrationDetail::integrate_directional_observable(
+                    *field, result, *direction, 5u, native_conditioning);
+                if (!increments) {
+                    return std::nullopt;
+                }
+                return DirectionalProof{std::move(*direction), std::move(*increments)};
             }();
-            if (!direction) {
+            if (!proof) {
                 return std::nullopt;
             }
-            auto increments = IntegrationDetail::integrate_directional_observable(
-                *field, result, *direction, 5u, native_conditioning);
-            if (!increments) {
-                return std::nullopt;
-            }
-            return DirectionalProof{std::move(*direction), std::move(*increments)};
-        }();
-        if (!proof) {
-            return;
-        }
-        auto& [direction, increments] = *proof;
+            auto& [direction, increments] = *proof;
+            const auto* previous = find_previous(direction);
 
-        auto initial_observable = [&]() -> std::optional<ScalarPatch> {
-            if (previous) {
-                const auto* scalar = dynamic_cast<const ScalarPatch*>(previous->evolve_model.raw_pointer());
-                if (scalar != nullptr) {
-                    return *scalar;
+            auto initial_observable = [&]() -> std::optional<ScalarPatch> {
+                if (previous) {
+                    const auto* scalar = dynamic_cast<const ScalarPatch*>(previous->evolve_model.raw_pointer());
+                    if (scalar != nullptr) {
+                        return *scalar;
+                    }
+                    return std::nullopt;
+                }
+                if (symbolic_initial != nullptr) {
+                    return project_observable(direction, *symbolic_initial);
+                }
+                if (!request.has_initial_mapping()) {
+                    const auto domain = product(request.initial(), request.constant_parameter_domain());
+                    return project_observable(direction, VectorPatch::projection(
+                                                             domain, range(0u, endpoint->result_size()), TrivialSweeper<FloatDP>(dp)));
+                }
+                const auto* physical = dynamic_cast<const VectorPatch*>(request.initial_mapping().raw_pointer());
+                if (physical != nullptr) {
+                    return project_observable(direction, *physical);
                 }
                 return std::nullopt;
+            }();
+            if (!initial_observable) {
+                return std::nullopt;
             }
-            if (symbolic_initial != nullptr) {
-                return project_observable(direction, *symbolic_initial);
+            const auto initial_domain = initial_observable->domain();
+            const auto endpoint_domain = endpoint->domain();
+            if ((field != nullptr && endpoint_domain.dimension() != initial_domain.dimension()) ||
+                !extends_parameter_domain(endpoint_domain, initial_domain)) {
+                return std::nullopt;
             }
-            if (!request.has_initial_mapping()) {
-                const auto domain = product(request.initial(), request.constant_parameter_domain());
-                return project_observable(direction, VectorPatch::projection(
-                                                         domain, range(0u, endpoint->result_size()), TrivialSweeper<FloatDP>(dp)));
-            }
-            const auto* physical = dynamic_cast<const VectorPatch*>(request.initial_mapping().raw_pointer());
-            if (physical != nullptr) {
-                return project_observable(direction, *physical);
-            }
-            return std::nullopt;
-        }();
-        if (!initial_observable) {
-            return;
-        }
-        const auto initial_domain = initial_observable->domain();
-        const auto endpoint_domain = endpoint->domain();
-        if ((field != nullptr && endpoint_domain.dimension() != initial_domain.dimension()) ||
-            !extends_parameter_domain(endpoint_domain, initial_domain)) {
-            return;
-        }
-        const SizeType time_index = *result.reach_time_index();
-        const auto propagate = [&](ScalarPatch carried, const FloatDPBounds& increment, const VectorPatch& physical,
-                                   const SymbolicTaylorState* symbolic) {
-            if (field == nullptr) {
-                // A direct projection of an inclusion map can have zero
-                // Taylor error while varying with every fresh input axis.
-                // Keep the bound proved for all admissible selections.
-                carried.model() += increment;
-                if (!IntegrationDetail::finite_interval(cast_singleton(carried.range()))) {
-                    throw std::overflow_error("Nonfinite directional inclusion bound");
+            const SizeType time_index = *result.reach_time_index();
+            const auto propagate = [&](ScalarPatch carried, const FloatDPBounds& increment, const VectorPatch& physical,
+                                       const SymbolicTaylorState* symbolic) {
+                if (field == nullptr) {
+                    // A direct projection of an inclusion map can have zero
+                    // Taylor error while varying with every fresh input axis.
+                    // Keep the bound proved for all admissible selections.
+                    carried.model() += increment;
+                    if (!IntegrationDetail::finite_interval(cast_singleton(carried.range()))) {
+                        throw std::overflow_error("Nonfinite directional inclusion bound");
+                    }
+                    return carried;
                 }
-                return carried;
-            }
-            auto projected = symbolic != nullptr ? project_observable(direction, *symbolic)
-                                                 : project_observable(direction, physical);
-            return propagate_observable(std::move(carried), increment, std::move(projected));
-        };
+                auto projected = symbolic != nullptr ? project_observable(direction, *symbolic)
+                                                     : project_observable(direction, physical);
+                return propagate_observable(std::move(carried), increment, std::move(projected));
+            };
 
-        const auto* symbolic_result = result.symbolic_continuation();
-        List<ValidatedScalarMultivariateFunctionPatch> reaches;
-        SizeType slab = 0u;
-        for (const auto& model: result.reach_models()) {
-            const auto& physical = dynamic_cast<const VectorPatch&>(*model.raw_pointer());
-            const auto domain = physical.domain();
-            if (!extends_parameter_domain(IntegrationDetail::directional_parameter_domain(domain, time_index), initial_domain)) {
-                return;
+            const auto* symbolic_result = result.symbolic_continuation();
+            List<ValidatedScalarMultivariateFunctionPatch> reaches;
+            SizeType slab = 0u;
+            for (const auto& model: result.reach_models()) {
+                const auto& physical = dynamic_cast<const VectorPatch&>(*model.raw_pointer());
+                const auto domain = physical.domain();
+                if (!extends_parameter_domain(IntegrationDetail::directional_parameter_domain(domain, time_index), initial_domain)) {
+                    return std::nullopt;
+                }
+                auto carried = lift_observable(*initial_observable, domain, time_index);
+                const auto* symbolic = symbolic_result != nullptr ? &symbolic_result->reach_models()[slab] : nullptr;
+                reaches.append(ValidatedScalarMultivariateFunctionPatch(
+                    propagate(std::move(carried), increments.tube[slab], physical, symbolic)));
+                ++slab;
             }
-            auto carried = lift_observable(*initial_observable, domain, time_index);
-            const auto* symbolic = symbolic_result != nullptr ? &symbolic_result->reach_models()[slab] : nullptr;
-            reaches.append(ValidatedScalarMultivariateFunctionPatch(
-                propagate(std::move(carried), increments.tube[slab], physical, symbolic)));
-            ++slab;
+            auto carried = lift_observable(*initial_observable, endpoint_domain, endpoint_domain.dimension());
+            const auto* symbolic = symbolic_result != nullptr ? &symbolic_result->evolve_model() : nullptr;
+            auto evolve = propagate(std::move(carried), increments.endpoint, *endpoint, symbolic);
+            return DirectionalContinuation{std::move(direction), std::move(reaches),
+                                           ValidatedScalarMultivariateFunctionPatch(std::move(evolve)), dynamic};
+        } catch (const NotImplemented&) {
+            // The field does not supply the required Taylor or differential evaluation.
+        } catch (const std::invalid_argument&) {
+            // The direction heuristic could not use this linearization domain.
+        } catch (const DomainException&) {
+            // The extra proof could not evaluate the field on its slab box.
+        } catch (const BoundingNotFoundException&) {
+            // The direction heuristic could not compute a finite Jacobian.
+        } catch (const std::overflow_error&) {
+            // Directional arithmetic could not produce finite bounds.
         }
-        auto carried = lift_observable(*initial_observable, endpoint_domain, endpoint_domain.dimension());
-        const auto* symbolic = symbolic_result != nullptr ? &symbolic_result->evolve_model() : nullptr;
-        auto evolve = propagate(std::move(carried), increments.endpoint, *endpoint, symbolic);
-        result._directional_continuation = std::make_shared<const DirectionalContinuation>(
-            DirectionalContinuation{std::move(direction), std::move(reaches),
-                                    ValidatedScalarMultivariateFunctionPatch(std::move(evolve))});
-    } catch (const NotImplemented&) {
-        // The field does not supply the required Taylor or differential evaluation.
-    } catch (const std::invalid_argument&) {
-        // The direction heuristic could not use this linearization domain.
-    } catch (const DomainException&) {
-        // The extra proof could not evaluate the field on its slab box.
-    } catch (const BoundingNotFoundException&) {
-        // The direction heuristic could not compute a finite Jacobian.
-    } catch (const std::overflow_error&) {
-        // Directional arithmetic could not produce finite bounds.
+        return std::nullopt;
+    };
+
+    List<DirectionalContinuation> certificates;
+    if (_directional_continuation_enabled) {
+        if (auto certificate = certify(nullptr, true)) {
+            certificates.append(std::move(*certificate));
+        }
+    }
+    if (_directional_directions) {
+        for (SizeType i = 0u; i != _directional_directions->row_size(); ++i) {
+            Matrix<FloatDPBounds> direction(1u, _directional_directions->column_size(), FloatDPBounds(0u, dp));
+            for (SizeType j = 0u; j != direction.column_size(); ++j) {
+                direction[0u][j] = (*_directional_directions)[i][j];
+            }
+            bool duplicate = false;
+            for (const auto& certificate: certificates) {
+                duplicate = duplicate || same_direction(certificate.direction, direction);
+            }
+            if (!duplicate) {
+                if (auto certificate = certify(&direction, false)) {
+                    certificates.append(std::move(*certificate));
+                }
+            }
+        }
+    }
+    if (!certificates.empty()) {
+        result._directional_continuations = std::make_shared<const List<DirectionalContinuation>>(std::move(certificates));
     }
 }
 

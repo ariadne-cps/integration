@@ -197,7 +197,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
-                                                                                             _directional_continuation(previous._directional_continuation),
+                                                                                             _directional_continuations(previous._directional_continuations),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     if (previous._symbolic_continuation) {
@@ -217,7 +217,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
-                                                                                             _directional_continuation(previous._directional_continuation),
+                                                                                             _directional_continuations(previous._directional_continuations),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -233,7 +233,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
-                                                                                             _directional_continuation(previous._directional_continuation),
+                                                                                             _directional_continuations(previous._directional_continuations),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -290,7 +290,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     const Suggestion<StepSizeType>& maximum_step) {
     auto request = with_conditioning(field, previous.evolve_model(), clock, parameters, maximum_step);
     request._affine_continuation = previous._affine_continuation;
-    request._directional_continuation = previous._directional_continuation;
+    request._directional_continuations = previous._directional_continuations;
     if (previous._symbolic_continuation) {
         request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
@@ -316,7 +316,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     const StepSizeType& duration, const UpperBoxType& physical_bound) {
     auto request = with_conditioning(field, previous.evolve_model(), clock, parameters, duration, physical_bound);
     request._affine_continuation = previous._affine_continuation;
-    request._directional_continuation = previous._directional_continuation;
+    request._directional_continuations = previous._directional_continuations;
     return request;
 }
 
@@ -1803,13 +1803,16 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
                     ? retain_symbolic_continuation(std::make_shared<const SymbolicTaylorFlowStep>(
                           compose_symbolic_flow_step(local, *symbolic, &conditioning)))
                     : compose_conditioned_flow(local, request.initial_mapping(), conditioning);
-    if (_directional_continuation_enabled) {
+    if (this->directional_continuation_enabled()) {
         this->_attach_directional_continuation(request, result, symbolic ? &*symbolic : nullptr);
     }
     return result;
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
+    if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
+        throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
+    }
     const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
         throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
@@ -1826,7 +1829,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
             throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");
         }
         auto result = this->_unconditioned_step(request);
-        if (_directional_continuation_enabled) {
+        if (this->directional_continuation_enabled()) {
             this->_attach_directional_continuation(request, result);
         }
         return result;
@@ -1882,6 +1885,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     local->clear_affine_preconditioning();
     local->set_remainder_policy(IntervalRemainderPolicy{});
     local->set_directional_continuation(false);
+    local->clear_directional_directions();
     const auto strategy = configuration.strategy;
     const auto duration = request.time_step();
     auto result = [&]() -> PreconditionedFlowStep {
@@ -1958,7 +1962,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     }
     result.physical._affine_continuation = std::make_shared<const AffineContinuation>(
         AffineContinuation{strategy, std::move(result.next)});
-    if (_directional_continuation_enabled) {
+    if (this->directional_continuation_enabled()) {
         this->_attach_directional_continuation(request, result.physical,
                                                symbolic_initial ? &*symbolic_initial : nullptr);
     }
