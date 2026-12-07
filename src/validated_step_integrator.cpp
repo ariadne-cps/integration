@@ -1649,9 +1649,6 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
         }
         return result;
     }
-    if (_directional_continuation_enabled) {
-        throw std::invalid_argument("Directional continuation currently requires affine preconditioning to be disabled");
-    }
     this->_validate_affine_request(request);
     const auto& configuration = *_affine_configuration;
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
@@ -1676,6 +1673,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
 
     std::unique_ptr<IntegratorBase> local(this->clone());
     local->clear_affine_preconditioning();
+    local->set_directional_continuation(false);
     const auto strategy = configuration.strategy;
     const auto duration = request.time_step();
     auto result = [&]() -> PreconditionedFlowStep {
@@ -1751,6 +1749,9 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     }
     result.physical._affine_continuation = std::make_shared<const AffineContinuation>(
         AffineContinuation{strategy, std::move(result.next)});
+    if (_directional_continuation_enabled) {
+        this->_attach_directional_continuation(request, result.physical);
+    }
     return std::move(result.physical);
 }
 

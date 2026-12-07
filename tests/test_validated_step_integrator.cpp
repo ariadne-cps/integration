@@ -237,9 +237,65 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(fallback.time_step(), h);
         ARIADNE_TESTING_PROVE(fallback.has_evolve_model());
         ARIADNE_TESTING_PROVE(fallback.directional_continuation() == nullptr);
+    }
 
-        continued->set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, continued->step(request));
+    Void test_directional_qr_continuation() {
+        using X = FloatDPBounds;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction conservative = {-x, x};
+        const EffectiveVectorMultivariateFunction drifting = {-x, x + 1};
+        const ExactBoxType initial{
+            {1.0_x, 1.125_x},
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-2.0_x, 2.0_x},
+            {-2.0_x, 2.0_x}
+        };
+        const StepSizeType h(0.125_x), start(2u);
+        TaylorSeriesIntegrator native(step_maximum_error = 1e-6, order = 8);
+        native.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+        const IntegratorInterface& solver = native;
+        const ValidatedIntegrationRequest request(conservative, initial, h, bound, start);
+        const auto qr_only = solver.step(request);
+        ARIADNE_TESTING_PROVE(qr_only.directional_continuation() == nullptr);
+
+        native.set_directional_continuation(true);
+        const auto first = solver.step(request);
+        const auto* first_directional = first.directional_continuation();
+        ARIADNE_TESTING_PROVE(first.has_affine_continuation());
+        ARIADNE_TESTING_PROVE(first_directional != nullptr);
+        ARIADNE_TESTING_PROVE(cast_exact_box(first.reach()) == cast_exact_box(qr_only.reach()));
+        ARIADNE_TESTING_PROVE(cast_exact_box(first.evolve()) == cast_exact_box(qr_only.evolve()));
+        if (first_directional == nullptr) {
+            return;
+        }
+        ARIADNE_TESTING_PROVE(first_directional->direction[0u][0u] == X(1u, dp));
+        ARIADNE_TESTING_PROVE(first_directional->direction[0u][1u] == X(1u, dp));
+
+        const auto second = solver.step(ValidatedIntegrationRequest(drifting, first, h, bound));
+        const auto* directional = second.directional_continuation();
+        ARIADNE_TESTING_PROVE(second.has_affine_continuation());
+        ARIADNE_TESTING_PROVE(directional != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start + h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+        if (directional == nullptr) {
+            return;
+        }
+        ARIADNE_TESTING_PROVE(directional->evolve_model.domain() == second.evolve_model().domain());
+        ARIADNE_TESTING_PROVE(directional->evolve_model.domain() == initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(directional->reach_models.size(), second.reach_models().size());
+        ARIADNE_TESTING_PROVE(directional->reach_models.front().domain() == second.reach_models().front().domain());
+        const Vector<X> point({X(1u, dp), X(0u, dp)});
+        const auto mass = directional->evolve_model(point);
+        const auto physical = second.evolve_model()(point);
+        const auto boxed_mass = physical[0u] + physical[1u];
+        ARIADNE_TESTING_PROVE(refines(X(1.125_x, dp), mass));
+        ARIADNE_TESTING_PROVE(mass.lower_raw() > boxed_mass.lower_raw());
+        ARIADNE_TESTING_PROVE(mass.upper_raw() < boxed_mass.upper_raw());
+        const Vector<X> mid_point({X(1u, dp), X(0u, dp),
+                                   X(second.initial_time() + hlf(h) - second.reach_time_offset(), dp)});
+        ARIADNE_TESTING_PROVE(refines(X(1.0625_x, dp), directional->reach_models.front()(mid_point)));
     }
 
     Void test_directional_multiple_reach_slabs() {
@@ -1860,6 +1916,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_step_proposal);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);

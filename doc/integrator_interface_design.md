@@ -422,9 +422,10 @@ directional data.
 
 Enable `set_directional_continuation(true)` on a native solver and submit
 an autonomous equation via `step(ValidatedIntegrationRequest(...))`.
-This mode uses ordinary DP Taylor patches with interval remainders and
-requires affine preconditioning to be disabled. It leaves step selection,
-physical reach patches and the physical endpoint with the native solver.
+Directional continuation supports ordinary DP Taylor patches with interval
+remainders. With affine preconditioning, including QR, directional
+certification runs on the reconstructed physical maps. It shares their
+parameter domain and preserves the affine continuation and accepted step.
 
 On the first certified step, a point Jacobian suggests a physical row
 `l`. Over the already certified physical tube, apply `l` to the field

@@ -69,8 +69,9 @@ class IntegratorBase : public IntegratorInterface {
 
     //! \brief Enable continuation of a certified physical linear observable.
     //! \details Disabled by default. Available for autonomous equation steps
-    //! with native DP Taylor maps and affine preconditioning disabled.
-    //! The physical maps remain available when no direction can be certified.
+    //! with native DP Taylor maps, including physical maps produced with
+    //! affine preconditioning. A failed directional proof leaves the
+    //! physical step and its affine continuation intact.
     Void set_directional_continuation(bool enabled) { _directional_continuation_enabled = enabled; }
     bool directional_continuation_enabled() const { return _directional_continuation_enabled; }
 
