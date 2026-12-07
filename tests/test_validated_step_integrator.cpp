@@ -868,6 +868,105 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Certify the same observable on reach and endpoint input extensions.
+    Void test_directional_structured_inclusion() {
+        using X = FloatDPBounds;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const auto timed_x = EffectiveScalarMultivariateFunction::coordinate(5u, 0u);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(5u, 2u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(5u, 3u);
+        const auto timed_u = EffectiveScalarMultivariateFunction::coordinate(5u, 4u);
+        const BoxDomainType states{
+            {-4, 4},
+            {-4, 4}
+        },
+            inputs{{-0.125_x, 0.125_x}};
+        const ValidatedInputFieldBoxAdapterDP autonomous(
+            EffectiveVectorMultivariateFunction{-x + u, x - u}, inputs, states);
+        const ValidatedTimedInputFieldBoxAdapterDP timed(
+            EffectiveVectorMultivariateFunction{
+                -timed_x + timed_u, timed_x - timed_u + time + parameter
+        },
+            states, IntervalDomainType(0u, 1u), BoxDomainType{{0, 1}}, inputs);
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x},
+            {0.0_x, 0.125_x}
+        };
+        const ExactBoxType parameters{
+            {0.125_x, 0.25_x}
+        };
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        },
+            local_bound{{-1, 1}, {-1, 1}};
+        const StepSizeType origin(0.5_x), h(0.03125_x);
+        const TaylorSeriesIntegrator base(step_maximum_error = 1e-6, order = 8);
+        TaylorMultifunctionIntegrator first_order;
+        SelectedParametricMultifunctionIntegrator selected(
+            base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+
+        for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&selected)}) {
+            solver->set_directional_continuation(true);
+            for (const bool qr: {false, true}) {
+                if (qr) {
+                    solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
+                } else {
+                    solver->clear_affine_preconditioning();
+                }
+                for (const bool explicit_time: {false, true}) {
+                    auto request = explicit_time
+                                     ? ValidatedIntegrationRequest(timed, initial, origin, h, parameters, bound)
+                                     : ValidatedIntegrationRequest(autonomous, initial, h, bound, origin);
+                    if (qr) {
+                        request.set_affine_local_bound(local_bound);
+                    }
+                    const auto first = solver->step(request);
+                    auto next = explicit_time ? ValidatedIntegrationRequest(timed, first, h, bound)
+                                              : ValidatedIntegrationRequest(autonomous, first, h, bound);
+                    if (qr) {
+                        next.set_affine_local_bound(local_bound);
+                    }
+                    const auto second = solver->step(next);
+                    const auto* certificate = second.directional_continuation();
+                    ARIADNE_TESTING_PROVE(first.directional_continuation() != nullptr);
+                    ARIADNE_TESTING_PROVE(certificate != nullptr);
+                    if (certificate == nullptr) {
+                        continue;
+                    }
+                    ARIADNE_TESTING_PROVE(second.has_affine_continuation() == qr);
+                    ARIADNE_TESTING_PROVE(certificate->evolve_model.domain() == second.evolve_model().domain());
+                    const auto& slab = certificate->reach_models.front();
+                    ARIADNE_TESTING_PROVE(slab.domain() == second.reach_models().front().domain());
+                    ARIADNE_TESTING_PROVE(certificate->direction[0u][0u].lower_raw() == FloatDP(1u, dp));
+                    ARIADNE_TESTING_PROVE(certificate->direction[0u][1u].lower_raw() == FloatDP(1u, dp));
+
+                    const auto at_initial_point = [&](const ValidatedScalarMultivariateFunctionPatch& map) {
+                        const auto slice = partial_evaluate(partial_evaluate(map, 1u, X(0u, dp)), 0u, X(0.125_x, dp));
+                        return cast_singleton(explicit_time ? partial_evaluate(slice, 0u, X(0.125_x, dp)).range() : slice.range());
+                    };
+                    const auto check_observable = [&](const X& value, const StepSizeType& elapsed, const FloatDP& width_limit) {
+                        const X H(elapsed, dp);
+                        const X expected = X(0.125_x, dp) +
+                                           (explicit_time ? H * (X(origin, dp) + X(0.125_x, dp) + hlf(H)) : X(0u, dp));
+                        ARIADNE_TESTING_PROVE(refines(expected, value));
+                        ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() < width_limit);
+                    };
+                    const auto middle = hlf(h);
+                    const SizeType time_index = *second.reach_time_index();
+                    const auto time_coordinate = second.initial_time() + middle - second.reach_time_offset();
+                    const auto midsection = partial_evaluate(slab, time_index, X(time_coordinate, dp));
+                    // The reach increment covers the whole slab, including its initial section.
+                    const FloatDP reach_width(explicit_time ? 0.03125_x : 0.0009765625_x, dp);
+                    const FloatDP endpoint_width(explicit_time ? 0.01171875_x : 0.0009765625_x, dp);
+                    check_observable(at_initial_point(midsection), h + middle, reach_width);
+                    check_observable(at_initial_point(certificate->evolve_model), 2 * h, endpoint_width);
+                }
+            }
+        }
+    }
+
     //! \brief Retain old and fresh input coordinates in affine continuation.
     Void test_preconditioned_structured_inclusion() {
         const auto u = EffectiveFormula::coordinate(1u);
@@ -1167,6 +1266,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                     lipschitz_tolerance = 0.5_x, order = 8);
         SelectedParametricMultifunctionIntegrator selected(base,
                                                            InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        selected.set_directional_continuation(true);
         const IntegratorInterface& common = selected;
         const auto& factory = common.function_factory();
         const auto id = factory.create_identity(domain);
@@ -1229,6 +1329,19 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 total += h;
                 const auto& endpoint = step.evolve_model();
                 check_section(endpoint, total);
+                const auto* directional = step.directional_continuation();
+                ARIADNE_TESTING_PROVE(directional != nullptr);
+                if (directional != nullptr) {
+                    ARIADNE_TESTING_PROVE(directional->evolve_model.domain() == endpoint.domain());
+                    ARIADNE_TESTING_PROVE(directional->reach_models.front().domain() == step.reach_models().front().domain());
+                    const auto value = cast_singleton(partial_evaluate(directional->evolve_model, 0u, X(0u, dp)).range());
+                    const X elapsed(total, dp);
+                    const X centre = X(0.125_x, dp) + elapsed * (X(0.75_x, dp) + hlf(elapsed));
+                    const X radius = elapsed * X(0.125_x, dp);
+                    ARIADNE_TESTING_PROVE(refines(centre - radius, value));
+                    ARIADNE_TESTING_PROVE(refines(centre + radius, value));
+                    ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() < FloatDP(0.375_x, dp) * FloatDP(total, dp));
+                }
                 const auto suffix = next_domain[range(domain.dimension(), next_domain.dimension())];
                 const X H(total, dp);
                 const auto expected = embed(original.get(0u), suffix) + H * (X(0.75_x, dp) + hlf(H));
@@ -2075,15 +2188,23 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         SelectedParametricMultifunctionIntegrator high(
             taylor, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const IntegratorInterface& adapter = high;
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                                      adapter.step(ValidatedIntegrationRequest(
-                                          field, ExactBoxType({
-                                                     {0.0_x, 0.0_x}
-        }),
-                                          StepSizeType(0.5_x),
-                                          StepSizeType(0.03125_x), ExactBoxType({{0.125_x, 0.25_x}}),
-                                          UpperBoxType({{-1.0_x, 1.0_x}}))));
+        const ValidatedIntegrationRequest request(
+            field, ExactBoxType{
+                       {0.0_x, 0.0_x}
+        },
+            StepSizeType(0.5_x), StepSizeType(0.03125_x), ExactBoxType{{0.125_x, 0.25_x}}, UpperBoxType{{-1.0_x, 1.0_x}});
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, high.step(request));
+
+        TaylorMultifunctionIntegrator first_order;
+        first_order.set_directional_continuation(true);
+        const auto step = first_order.step(request);
+        const auto* directional = step.directional_continuation();
+        ARIADNE_TESTING_PROVE(directional != nullptr);
+        if (directional != nullptr) {
+            const auto value = cast_singleton(directional->evolve_model.range());
+            ARIADNE_TESTING_PROVE(value.lower_raw() == FloatDP(-0.03125_x, dp));
+            ARIADNE_TESTING_PROVE(value.upper_raw() == FloatDP(0.03125_x, dp));
+        }
     }
 
     Void test_equation_then_timed_inclusion_preserves_constant_parameter() {
@@ -2257,6 +2378,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_equation_solvers_and_clone);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_graded_gronwall_configuration_and_coupling);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_structured_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_structured_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_timed_structured_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_preconditioned_stationary_inclusions);

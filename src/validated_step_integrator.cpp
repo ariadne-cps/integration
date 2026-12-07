@@ -217,6 +217,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
+                                                                                             _directional_continuation(previous._directional_continuation),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -232,6 +233,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
+                                                                                             _directional_continuation(previous._directional_continuation),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     this->validate();
@@ -314,6 +316,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     const StepSizeType& duration, const UpperBoxType& physical_bound) {
     auto request = with_conditioning(field, previous.evolve_model(), clock, parameters, duration, physical_bound);
     request._affine_continuation = previous._affine_continuation;
+    request._directional_continuation = previous._directional_continuation;
     return request;
 }
 

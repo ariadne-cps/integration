@@ -46,6 +46,8 @@ class SymbolicTaylorFlowStep;
 //! \details Each map encloses the same trajectory and uses the same arguments
 //! as the corresponding physical map. Reach patches follow the physical
 //! partition. The endpoint is independently certified and used for continuation.
+//! For inclusions the certificate bounds the observable of admitted trajectories
+//! over the fresh input coordinates of each corresponding physical map.
 struct DirectionalContinuation {
     Matrix<FloatDPBounds> direction;
     List<ValidatedScalarMultivariateFunctionPatch> reach_models;

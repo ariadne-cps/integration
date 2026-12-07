@@ -296,6 +296,40 @@ inline BoxDomainType directional_parameter_domain(const BoxDomainType& reach_dom
     return product(reach_domain[range(0u, time_index)], reach_domain[range(time_index + 1u, reach_domain.size())]);
 }
 
+// Integrate a bound on the physical directional derivative over the ordered
+// time partition. Each reach patch uses the same non-time arguments.
+template<class ProjectDerivative>
+std::optional<DirectionalFlowIncrements> integrate_directional_reach_slabs(
+    const ValidatedIntegrationStep& step, const BoxDomainType& slab_parameters,
+    const ProjectDerivative& project_derivative) {
+    using X = FloatDPBounds;
+    const SizeType time_index = *step.reach_time_index();
+    const auto offset = step.reach_time_offset();
+    std::vector<DirectionalDerivativeSlab> slabs;
+    slabs.reserve(step.reach_models().size());
+    for (const auto& model: step.reach_models()) {
+        const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(model.raw_pointer());
+        if (native == nullptr || native->argument_size() != slab_parameters.dimension() + 1u) {
+            return std::nullopt;
+        }
+        const auto domain = native->domain();
+        if (!(directional_parameter_domain(domain, time_index) == slab_parameters)) {
+            return std::nullopt;
+        }
+        const StepSizeType left(domain[time_index].lower_bound());
+        const StepSizeType right(domain[time_index].upper_bound());
+        X derivative(0u, dp);
+        if (right > left) {
+            derivative = project_derivative(UpperBoxType(native->range()), left + offset, right + offset);
+            if (!finite_interval(derivative)) {
+                return std::nullopt;
+            }
+        }
+        slabs.push_back({left, right, derivative});
+    }
+    return integrate_directional_slabs(slabs, step.initial_time() - offset, step.final_time() - offset);
+}
+
 //! \brief Arguments of the physical equation over a certified reach slab.
 inline BoxDomainType directional_field_domain(const ValidatedIntegrationStep& step,
                                               const ExactBoxType& physical,
@@ -312,26 +346,31 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP conditioned_directional_
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& physical,
     const StepSizeType& start, const StepSizeType& end,
     const ValidatedVectorMultivariateTaylorFunctionModelDP& conditioning,
-    const Sweeper<FloatDP>& sweeper) {
+    const Sweeper<FloatDP>& sweeper, const BoxDomainType& inputs = BoxDomainType(0u)) {
     using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
     using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
     const SizeType n = physical.dimension();
     const SizeType count = conditioning.result_size();
-    if (count == 0u || (field.argument_size() != n + count && field.argument_size() != n + count - 1u)) {
+    const SizeType timed_arity = n + count + inputs.dimension();
+    if (count == 0u || (field.argument_size() != timed_arity && field.argument_size() != timed_arity - 1u)) {
         throw std::invalid_argument("Invalid clocked field for directional certification");
     }
     const auto leading = product(physical, outward_time_domain(start, end));
-    const auto domain = product(leading, conditioning.domain());
+    const auto parameter_axes = product(leading, conditioning.domain());
+    const auto domain = product(parameter_axes, inputs);
     P result = P::projection(domain, range(0u, n), sweeper);
-    if (field.argument_size() == n + count) {
-        auto clock = embed(leading, conditioning.get(0u), BoxDomainType(0u));
+    if (field.argument_size() == timed_arity) {
+        auto clock = embed(leading, conditioning.get(0u), inputs);
         clock.set_properties(sweeper);
         result = join(result, clock + S::coordinate(domain, n, sweeper));
     }
     for (SizeType i = 1u; i != count; ++i) {
-        auto parameter = embed(leading, conditioning.get(i), BoxDomainType(0u));
+        auto parameter = embed(leading, conditioning.get(i), inputs);
         parameter.set_properties(sweeper);
         result = join(result, parameter);
+    }
+    if (inputs.dimension() != 0u) {
+        result = join(result, P::projection(domain, range(parameter_axes.dimension(), domain.dimension()), sweeper));
     }
     return result;
 }
@@ -384,39 +423,15 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
             return std::nullopt;
         }
     }
-    std::vector<DirectionalDerivativeSlab> slabs;
-    slabs.reserve(step.reach_models().size());
     const Sweeper<FloatDP> field_sweeper = GradedSweeper<FloatDP>(dp, field_degree);
-    const auto offset = step.reach_time_offset();
-    for (const auto& model: step.reach_models()) {
-        const auto* native = dynamic_cast<const P*>(model.raw_pointer());
-        if (native == nullptr || native->argument_size() != endpoint->argument_size() + 1u ||
-            native->result_size() != n) {
-            return std::nullopt;
-        }
-        const auto domain = native->domain();
-        if (not(directional_parameter_domain(domain, time_index) == initial_domain)) {
-            return std::nullopt;
-        }
-        const StepSizeType left(domain[time_index].lower_bound());
-        const StepSizeType right(domain[time_index].upper_bound());
-        X derivative(zero);
-        if (right > left) {
-            const auto physical_box = cast_exact_box(UpperBoxType(native->range()));
-            const auto coordinates = conditioning != nullptr
-                                       ? conditioned_directional_arguments(field, physical_box, left + offset, right + offset,
-                                                                           *conditioning, field_sweeper)
-                                       : P::identity(directional_field_domain(step, physical_box, left + offset, right + offset), field_sweeper);
-            const auto evaluated = compose(field, coordinates);
-            const auto projected = coefficient_matrix_product(direction, evaluated);
-            derivative = cast_singleton(projected.range()[0u]);
-            if (!finite_interval(derivative)) {
-                return std::nullopt;
-            }
-        }
-        slabs.push_back({left, right, derivative});
-    }
-    return integrate_directional_slabs(slabs, step.initial_time() - offset, step.final_time() - offset);
+    const auto project_derivative = [&](const UpperBoxType& box, const StepSizeType& start, const StepSizeType& end) {
+        const auto physical = cast_exact_box(box);
+        const auto coordinates = conditioning != nullptr
+                                   ? conditioned_directional_arguments(field, physical, start, end, *conditioning, field_sweeper)
+                                   : P::identity(directional_field_domain(step, physical, start, end), field_sweeper);
+        return cast_singleton(coefficient_matrix_product(direction, compose(field, coordinates)).range()[0u]);
+    };
+    return integrate_directional_reach_slabs(step, initial_domain, project_derivative);
 }
 
 //! \brief Independently bound directional error on an already certified local flow.

@@ -383,8 +383,8 @@ for its mean-velocity enclosure.
 | Autonomous equation with native DP Taylor maps | All eight combinations | Keep the configuration and two-step correlation regressions. |
 | Native equation with explicit time or fixed parameters | Prescribed and adaptive steps, with directional, QR and both remainder representations | Keep the absolute-time and fixed-parameter regressions across accepted durations. |
 | Equation with caller-supplied clock and parameter maps | Adaptive steps with all eight combinations on native DP Taylor maps | Keep the two-step correlation regressions and verify additional patch types as their validated operations become available. |
-| Autonomous and timed structured inclusion, including correlated conditioning where available | Structured interval steps, with affine continuation on the supported paths | Certify projected admissible velocities and carry the old symbolic remainder jointly with the fresh input coordinates in reach and endpoint maps. |
-| General certified slab coverage and chart changes | Directional proof accepts chronological slabs, including overlaps and point sections, on a shared chart and reuses the scalar endpoint there | Generalize to distinct certified charts. Define how a caller can supply a certified scalar endpoint after a common reparameterization and when to refactor the affine frame. |
+| Autonomous and timed structured inclusion, including correlated conditioning where available | Structured interval steps with directional certification and optional affine preconditioning on the supported paths | Carry the old symbolic remainder jointly with the fresh input coordinates in reach and endpoint maps. |
+| Reparameterization between integration steps | A new request can carry a reparameterized symbolic endpoint. The directional proof uses one parameterization for the reach slabs of a step. | Define how to transport a certified scalar endpoint through the same reparameterization and when to refactor the affine frame. |
 | Caller-selected directional observable | A state Jacobian proposes a near-null row. A failed proposal leaves the physical certificate available. | Accept an explicit physical row for cases where the heuristic supplies none and run the same validated proof. |
 | Rectangular or rank-deficient state map | Affine centring with identity orientation as the QR fallback | Select an orientation from the span of the validated linear part, complete it to a state-space frame and certify its inverse. |
 | Compatible function factories and patch types beyond native DP Taylor maps | Common step carries the structured results supported by the solver | Identify the projection, linearisation, error and composition capabilities used by each continuation. Reuse existing validated operations and add tests for each supported patch family. |
@@ -413,12 +413,18 @@ their common domain. In the directional proof, the clock and parameters
 are composed over that same domain before taking the projected derivative
 range on each slab. This retains cancellations between their maps.
 
-Extend the same directional increment proof to inclusions using certified
-support in the chosen physical direction. A coordinate interval extension
-can supply a conservative support bound when the field exposes no tighter
-projection. For symbolic inclusion composition, distinguish old parameters
-from fresh input axes and reduce the generator budget after reconstruction in
-physical coordinates.
+For structured inclusions, certify the range of the projected admissible
+velocities over each slab. Structured field data preserves shared free
+inputs through the projection. A box extension supplies a conservative
+bound when only component intervals are available. The carried scalar
+map uses the incoming parameter coordinates. The reach and endpoint maps
+extend those coordinates independently with their own fresh inputs.
+The proof bounds every admissible selection over time and the scalar
+certificate remains valid across those new coordinates.
+
+For symbolic inclusion composition, distinguish old parameters from fresh
+input axes and reduce the generator budget after reconstruction in physical
+coordinates.
 
 Close each row against the requests actually accepted by the common solvers.
 Check both native inclusion integrators, adaptive and prescribed equations
