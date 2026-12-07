@@ -10,6 +10,7 @@
 #ifndef ARIADNE_BENCHMARK_CARRIED_AFFINE_COMPARISON_HPP
 #define ARIADNE_BENCHMARK_CARRIED_AFFINE_COMPARISON_HPP
 
+#include <algorithm>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -206,7 +207,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             SizeType degree = 0u;
             for (SizeType i = 0u; i != endpoint.result_size(); ++i) {
                 terms += static_cast<SizeType>(endpoint.model(i).number_of_terms());
-                degree = max(degree, static_cast<SizeType>(endpoint.model(i).degree()));
+                degree = std::max(degree, static_cast<SizeType>(endpoint.model(i).degree()));
             }
             std::cerr << label << " endpoint step=" << result.steps + 1u
                       << " total-terms=" << terms << " max-total-degree=" << degree
