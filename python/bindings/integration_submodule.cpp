@@ -55,8 +55,7 @@ Void export_integrators(pybind11::module& module) {
     flow_model_class.def("__str__", &__cstr__<FlowModelType>);
 
     pybind11::enum_<ReconditioningStrategy>(module, "ReconditioningStrategy")
-        .value("KUHN", ReconditioningStrategy::KUHN)
-        .value("UNIFORM_ERROR", ReconditioningStrategy::UNIFORM_ERROR);
+        .value("KUHN", ReconditioningStrategy::KUHN);
     pybind11::class_<IntegratorInterface> integrator_interface_class(module, "IntegratorInterface");
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);

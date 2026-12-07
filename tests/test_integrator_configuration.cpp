@@ -78,12 +78,9 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         const ValidatedIntegrationRequest request(field, domain, StepSizeType(0.03125_x), bound);
         const auto ordinary = interface.step(request);
 
-        solver.set_reconditioning_strategy(ReconditioningStrategy::UNIFORM_ERROR);
-        std::unique_ptr<IntegratorInterface> copy(interface.clone());
-        ARIADNE_TESTING_PROVE(interface.reconditioning_strategy() == ReconditioningStrategy::UNIFORM_ERROR);
         solver.set_reconditioning_strategy(ReconditioningStrategy::KUHN);
-        ARIADNE_TESTING_PROVE(interface.reconditioning_strategy() == ReconditioningStrategy::KUHN);
-        ARIADNE_TESTING_PROVE(copy->reconditioning_strategy() == ReconditioningStrategy::UNIFORM_ERROR);
+        std::unique_ptr<IntegratorInterface> copy(interface.clone());
+        ARIADNE_TESTING_PROVE(copy->reconditioning_strategy() == ReconditioningStrategy::KUHN);
 
         const auto selected = copy->step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(selected.time_step(), ordinary.time_step());

@@ -394,20 +394,24 @@ separate configuration and operation as described above.
 
 ### Configured reconditioning strategy
 
-Select `ReconditioningStrategy::KUHN` (the default) or
-`ReconditioningStrategy::UNIFORM_ERROR` through
-`IntegratorBase::set_reconditioning_strategy` in C++ or
-`set_reconditioning_strategy` with the corresponding enum in Python.
-Kuhn reduces eligible parameter axes and exposes remaining uniform errors.
-Uniform-error exposure extends the shared parameter domain without
-discarding existing axes. The solver's clone retains the selection.
-An enclosure client can read it through `IntegratorInterface`.
+`ReconditioningStrategy::KUHN` is the current default strategy, exposed
+by `set_reconditioning_strategy` in C++ and Python. It selects the complete
+operation in `Enclosure::recondition`, with Kuhn reduction followed by the
+exposure of remaining uniform errors. The solver's clone retains the
+selection, which enclosure clients can read through `IntegratorInterface`.
+
+The reconditioning operation removes selected Taylor expansion terms and
+conservatively accounts for their contribution in the uniform error. It
+can expose that error as new parameters, subject to an optional limit
+supplied by the caller. Any contribution left outside the budget remains
+in a validated remainder. The budget applies to the complete enclosure.
 
 Integration's `step` certifies the numerical step. Evolution owns the
 trigger and the operation on the complete enclosure. Its common-step
-migration connects this selector to that operation. The same parameter-domain
-change applies to the state and its remainder, clock, fixed parameter maps,
-dwell time, constraints and any carried directional data.
+migration connects the selector and the optional budget to that operation.
+The same parameter-domain change applies to the state and its remainder,
+clock, fixed parameters, dwell time, constraints and any carried
+directional data.
 
 ### Configured directional continuation
 

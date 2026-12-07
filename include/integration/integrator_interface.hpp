@@ -83,12 +83,11 @@ template<class P>
 class FunctionPatchFactory;
 using ValidatedFunctionPatchFactory = FunctionPatchFactory<ValidatedTag>;
 
-//! \brief Algorithm selected for explicit reconditioning of a complete enclosure.
-//! \details KUHN reduces eligible coordinates and exposes remaining uniform
-//! errors. UNIFORM_ERROR exposes uniform errors without reducing coordinates.
-//! The enclosure owner decides when to apply the selected strategy.
-enum class ReconditioningStrategy { KUHN,
-                                    UNIFORM_ERROR };
+//! \brief Strategy for explicit reconditioning of a complete enclosure.
+//! \details KUHN combines reduction of eligible Taylor terms with exposure
+//! of uniform error as new parameters. The enclosure owner decides when to
+//! apply the complete operation and may supply a limit on new parameters.
+enum class ReconditioningStrategy { KUHN };
 inline constexpr ReconditioningStrategy DEFAULT_RECONDITIONING_STRATEGY = ReconditioningStrategy::KUHN;
 
 //! \ingroup DifferentialEquationSubModule
