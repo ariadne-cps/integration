@@ -135,7 +135,7 @@ ExactBoxType field_box(const ExactBoxType& state, const EquationCoordinates& coo
     if (!coordinates.timed) {
         return state;
     }
-    return product(state, to_time_bounds(coordinates.initial_time + left, coordinates.initial_time + right), coordinates.parameters);
+    return product(state, IntegrationDetail::outward_time_domain(coordinates.initial_time + left, coordinates.initial_time + right), coordinates.parameters);
 }
 
 //! \brief Compose the physical field with a state patch and absolute clock.
@@ -844,6 +844,12 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_unconditioned_step(const 
         }
     }
     StepSizeType duration = request.time_step();
+    if (request.step_size_is_maximum() && request.has_explicit_time()) {
+        duration = StepSizeType(FloatDP(duration, FloatDP::ROUND_DOWNWARD, dp));
+        if (!(duration > StepSizeType(0u))) {
+            throw FlowTimeStepException("The timed step has no positive representable duration");
+        }
+    }
     const StepSizeType retry_limit(_minimum_step.value());
     for (unsigned retry = 0u;; ++retry) {
         try {

@@ -437,6 +437,17 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+
+        const StepSizeType small_cap = StepSizeType(0.015625_x) + StepSizeType(1, 70u);
+        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-6));
+        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-6));
+        for (auto* solver: {static_cast<IntegratorBase*>(&posterior), static_cast<IntegratorBase*>(&exponential)}) {
+            solver->set_directional_continuation(true);
+            const auto result = solver->step(
+                ValidatedIntegrationRequest(field, initial, start, suggest(small_cap), parameters));
+            ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u) && result.time_step() < small_cap);
+            ARIADNE_TESTING_PROVE(result.directional_continuation() != nullptr);
+        }
     }
 
     Void test_directional_increment_with_time_offset() {

@@ -194,9 +194,7 @@ inline BoxDomainType directional_field_domain(const ValidatedIntegrationStep& st
     if (!step.has_explicit_time()) {
         return physical;
     }
-    const IntervalDomainType absolute_time(FloatDP(start, FloatDP::ROUND_DOWNWARD, dp),
-                                           FloatDP(end, FloatDP::ROUND_UPWARD, dp));
-    return product(product(physical, absolute_time), step.constant_parameter_domain());
+    return product(product(physical, outward_time_domain(start, end)), step.constant_parameter_domain());
 }
 
 //! \details Integrate l*f separately on each physical slab. Apply the row

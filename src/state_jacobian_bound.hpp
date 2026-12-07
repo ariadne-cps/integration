@@ -39,6 +39,12 @@ namespace IntegrationDetail {
 
 using BoundsScalar = FloatDPBounds;
 
+//! \brief Binary64 evaluation domain enclosing both exact clock endpoints.
+inline IntervalDomainType outward_time_domain(const Dyadic& start, const Dyadic& end) {
+    return IntervalDomainType(FloatDP(start, FloatDP::ROUND_DOWNWARD, dp),
+                              FloatDP(end, FloatDP::ROUND_UPWARD, dp));
+}
+
 //! \brief Check that both bounds are finite and ordered.
 inline bool finite_interval(const BoundsScalar& value) {
     return is_finite(value.lower_raw()) && is_finite(value.upper_raw()) &&

@@ -243,7 +243,7 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
 
     const ExactBoxType state_box = expanded_candidate(candidate, trial_radius);
     const ExactBoxType jacobian_box = timed
-                                        ? product(state_box, to_time_bounds(initial_time, initial_time + duration), parameters)
+                                        ? product(state_box, IntegrationDetail::outward_time_domain(initial_time, initial_time + duration), parameters)
                                         : state_box;
     const auto eta = residual_lipschitz(field, jacobian_box, zero_linear);
     if (!eta.has_value()) {
@@ -295,6 +295,12 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const Va
         }
     }
     StepSizeType duration = request.time_step();
+    if (request.step_size_is_maximum() && request.has_explicit_time()) {
+        duration = StepSizeType(FloatDP(duration, FloatDP::ROUND_DOWNWARD, dp));
+        if (!(duration > StepSizeType(0u))) {
+            throw FlowTimeStepException("The timed step has no positive representable duration");
+        }
+    }
     const StepSizeType retry_limit(_minimum_step.value());
     for (unsigned retry = 0u;; ++retry) {
         try {

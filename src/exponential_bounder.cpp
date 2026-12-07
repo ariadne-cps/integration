@@ -144,7 +144,7 @@ std::optional<UpperBoxType> certify_bound(
     if (!is_finite(semigroup.raw()) || !is_finite(integral.raw())) {
         return std::nullopt;
     }
-    const IntervalDomainType physical_time = to_time_bounds(initial_time, initial_time + duration);
+    const IntervalDomainType physical_time = IntegrationDetail::outward_time_domain(initial_time, initial_time + duration);
     const auto centre_arguments = argument_box(centre, parameters, timed, physical_time);
     if (!finite_domain(centre_arguments)) {
         return std::nullopt;
@@ -274,7 +274,7 @@ Pair<StepSizeType, UpperBoxType> ExponentialBounder::_compute(
         throw BoundingNotFoundException("Nonfinite exponential initial radius");
     }
     const auto initial_arguments = argument_box(state_domain, parameter_domain, has_explicit_time,
-                                                to_time_bounds(initial_time, initial_time));
+                                                IntegrationDetail::outward_time_domain(initial_time, initial_time));
     const auto linear = exponential_linear_part(f, initial_arguments);
     const auto logarithmic_norm = log_norm(linear);
     if (!is_finite(logarithmic_norm.raw())) {
