@@ -640,91 +640,158 @@ checked between accepted steps, not inside a solver call. A single call
 may exceed it. Time-limited prefixes are not full-horizon results and
 must not be treated as equal-horizon speedups. One measured trajectory
 per case is a screening, not a statistically robust performance study.
-### User measurements, 2026-12-07
+### Corrected Release screening, 2026-12-07
 
-Measured on commit be4e063, one trajectory per configuration, with
-symbolic budget 32, no additional tuning. ROBE25-3 and CVDP use the
-commands above. For LALO20-W001 the initial run encountered a roughly
-90--102 second third step, despite a 10 second budget. The shortened
-screening used --horizon 1/32 --max-step 1/64 --max-steps 2.
-The time limit is checked between complete calls, not within a call.
-A completed horizon can therefore also exceed the budget.
+The original screening recorded in bf4449b used a non-Release build
+(as identified by the user after recompilation). It is superseded
+for all performance conclusions and time-budget-limited horizons.
+The CVDP QR DIRECT reference confirmed the diagnosis: the original
+generic reference at 0627418 took 1.871971877 s; the subsequent slow
+build took 19.071868334 s; after recompilation the current reference
+took 1.863932082 s. All three have 13 accepted steps, 14 Gronwall
+candidates, one rejection, endpoint remainder 2.5478510121e-6 and
+maximum endpoint width .52544450092 at T=1/8. The historical versus
+recompiled centre proposal times are .953683501/.948677541 s and
+Gronwall certificate times .633626334/.630223209 s. No evidence of
+a regression in this tested numerical path remains. Source inspection
+found no changed ordinary QR factorization, transformed field,
+ordinary composition or production DIRECT Gronwall arithmetic.
+The exact compiler flags were not independently inspected.
 
-Each row below represents two configurations (directional disabled /
-enabled). Remainder is the maximum component uniform error of the
-materialized endpoint; it is not the width of the full reachable set.
-For different reached times, compare progress, not endpoint accuracy.
+The user reran all 48 configurations in Release using the three
+commands above, with T=1/8 for every problem (including LALO), a
+10-second between-step budget, one measured trajectory per case,
+and symbolic generator budget 32. No numerical tuning or changes
+to production code were made. The benchmark revision is inferred
+from the current branch and earlier comparison commit; the logs
+do not print a revision or compiler flags. Each row represents
+two configurations (directional disabled / enabled). Endpoint
+remainder is the maximum component uniform error of the materialized
+endpoint, not the width of the full state set. Different reached
+times cannot be used for equal-horizon endpoint accuracy comparisons.
 
 | System | Family | QR | Remainder policy | Reached T (off/on) | Steps (off/on) | Time in seconds (off/on) | Endpoint remainder (off/on) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ROBE25-3 | Graded | no | interval | .0384934/.0379897 | 324/320 | 10.0039/10.0023 | 1.842e-7/1.806e-7 |
-| ROBE25-3 | Graded | no | symbolic | .0372345/.0364792 | 314/308 | 10.0267/10.0251 | 2.490e-9/2.478e-9 |
-| ROBE25-3 | Graded | yes | interval | .00911297/.00911297 | 90/90 | 10.0067/10.0518 | 2.031e-9/2.031e-9 |
-| ROBE25-3 | Graded | yes | symbolic | .00886260/.00886260 | 88/88 | 10.0326/10.0826 | 2.027e-9/2.027e-9 |
-| ROBE25-3 | Exponential | no | interval | .053125/.053125 | 77/77 | 10.1052/10.1613 | 1.465e-9/1.465e-9 |
-| ROBE25-3 | Exponential | no | symbolic | .041125/.041125 | 74/74 | 10.1566/10.2213 | 1.465e-9/1.465e-9 |
-| ROBE25-3 | Exponential | yes | interval | .00040625/.00040625 | 32/32 | 10.0462/10.0643 | 6.125e-11/6.125e-11 |
-| ROBE25-3 | Exponential | yes | symbolic | .000398437/.000398437 | 31/31 | 10.4660/10.4515 | 6.064e-11/6.064e-11 |
-| LALO20-W001 | Graded | no | interval | .03125/.03125 | 2/2 | .466118/.464009 | 1.019e-8/1.019e-8 |
-| LALO20-W001 | Graded | no | symbolic | .03125/.03125 | 2/2 | .427492/.427287 | 1.001e-8/1.001e-8 |
-| LALO20-W001 | Graded | yes | interval | .03125/.03125 | 2/2 | 23.1617/23.1969 | 1.282e-8/1.282e-8 |
-| LALO20-W001 | Graded | yes | symbolic | .03125/.03125 | 2/2 | 28.2083/28.2366 | 1.111e-8/1.111e-8 |
-| LALO20-W001 | Exponential | no | interval | .015625/.015625 | 1/1 | 12.0221/12.0035 | 3.430e-8/3.430e-8 |
-| LALO20-W001 | Exponential | no | symbolic | .015625/.015625 | 1/1 | 12.1109/12.0830 | 3.430e-8/3.430e-8 |
-| LALO20-W001 | Exponential | yes | interval | .015625/.015625 | 1/1 | 83.6083/83.7896 | 3.445e-8/3.445e-8 |
-| LALO20-W001 | Exponential | yes | symbolic | .015625/.015625 | 1/1 | 87.3601/86.8274 | 3.430e-8/3.430e-8 |
-| CVDP | Graded | no | interval | .125/.125 | 11/11 | 5.11703/5.13324 | 9.333e-7/9.333e-7 |
-| CVDP | Graded | no | symbolic | .125/.125 | 11/11 | 5.64818/5.64682 | 5.451e-7/5.451e-7 |
-| CVDP | Graded | yes | interval | .08125/.08125 | 7/7 | 10.3858/10.3648 | 1.174e-6/1.174e-6 |
-| CVDP | Graded | yes | symbolic | .07125/.07125 | 6/6 | 12.4699/12.6184 | 4.978e-7/4.978e-7 |
-| CVDP | Exponential | no | interval | .025/.025 | 5/5 | 12.9895/12.9811 | 2.789e-8/2.789e-8 |
-| CVDP | Exponential | no | symbolic | .025/.025 | 5/5 | 13.0582/13.0614 | 2.785e-8/2.785e-8 |
-| CVDP | Exponential | yes | interval | .01/.01 | 2/2 | 11.9898/11.9891 | 1.813e-8/1.813e-8 |
-| CVDP | Exponential | yes | symbolic | .01/.01 | 2/2 | 19.6334/19.5780 | 1.110e-8/1.110e-8 |
+| ROBE25-3 | Graded | no | interval | .125/.125 | 1006/1006 | 2.736247/2.773629 | 2.4026038146e-6/2.4026038146e-6 |
+| ROBE25-3 | Graded | no | symbolic | .125/.125 | 1006/1006 | 2.880616/2.960624 | 3.9534265930e-9/3.9534265930e-9 |
+| ROBE25-3 | Graded | yes | interval | .125/.125 | 1006/1006 | 8.332480/8.461944 | 3.9534044041e-9/3.9534044041e-9 |
+| ROBE25-3 | Graded | yes | symbolic | .125/.125 | 1006/1006 | 8.788710/8.929472 | 3.9534112373e-9/3.9534112373e-9 |
+| ROBE25-3 | Exponential | no | interval | .125/.125 | 95/95 | 1.635347/1.638439 | 1.4517812565e-9/1.4517812565e-9 |
+| ROBE25-3 | Exponential | no | symbolic | .125/.125 | 95/95 | 1.842307/1.855636 | 1.4465545220e-9/1.4465545220e-9 |
+| ROBE25-3 | Exponential | yes | interval | .003546874756/.003531249757 | 350/349 | 10.022387/10.017009 | 9.1168866076e-11/9.1168587870e-11 |
+| ROBE25-3 | Exponential | yes | symbolic | .003109374786/.003093749787 | 322/321 | 10.024717/10.015441 | 9.1110538602e-11/9.1110751105e-11 |
+| LALO20-W001 | Graded | no | interval | .073587127159/.073587127159 | 3/3 | 18.255340/18.558757 | 1.0082567664e-7/1.0082567664e-7 |
+| LALO20-W001 | Graded | no | symbolic | .073587127159/.073587127159 | 3/3 | 20.186044/20.229599 | 9.3698078518e-8/9.3698078518e-8 |
+| LALO20-W001 | Graded | yes | interval | .125/.125 | 6/6 | 9.817344/9.774964 | 4.2875760608e-7/4.2875760608e-7 |
+| LALO20-W001 | Graded | yes | symbolic | .073587127159/.073587127159 | 3/3 | 213.520973/214.231172 | 1.2532465954e-7/1.2532465954e-7 |
+| LALO20-W001 | Exponential | no | interval | .03125/.03125 | 2/2 | 133.313560/133.262212 | 6.3493776367e-8/6.3493776367e-8 |
+| LALO20-W001 | Exponential | no | symbolic | .03125/.03125 | 2/2 | 134.489168/133.822393 | 6.3493776792e-8/6.3493776792e-8 |
+| LALO20-W001 | Exponential | yes | interval | .015625/.015625 | 1/1 | 61.917755/62.319314 | 3.4451135615e-8/3.4451135615e-8 |
+| LALO20-W001 | Exponential | yes | symbolic | .015625/.015625 | 1/1 | 62.614263/64.447635 | 3.4295639773e-8/3.4295639773e-8 |
+| CVDP | Graded | no | interval | .125/.125 | 11/11 | .512269/.496978 | 9.3330506159e-7/9.3330506159e-7 |
+| CVDP | Graded | no | symbolic | .125/.125 | 11/11 | .545189/.540030 | 5.4507199976e-7/5.4507199976e-7 |
+| CVDP | Graded | yes | interval | .125/.125 | 13/13 | 1.925233/1.917540 | 2.5478510121e-6/2.5478510121e-6 |
+| CVDP | Graded | yes | symbolic | .125/.125 | 13/13 | 2.608010/2.581022 | 1.0033915556e-6/1.0033915556e-6 |
+| CVDP | Exponential | no | interval | .125/.125 | 26/26 | 6.768177/6.789583 | 1.2298473453e-7/1.2298473453e-7 |
+| CVDP | Exponential | no | symbolic | .125/.125 | 26/26 | 6.994721/6.886454 | 1.1566916602e-7/1.1566916602e-7 |
+| CVDP | Exponential | yes | interval | .07/.07 | 14/14 | 10.414377/10.519033 | 4.5952335702e-7/4.5952335702e-7 |
+| CVDP | Exponential | yes | symbolic | .04/.04 | 8/8 | 10.024254/10.050031 | 4.6656608799e-8/4.6656608799e-8 |
 
-Only the eight LALO Graded trajectories and four CVDP Graded
-trajectories without QR completed their respective target horizon.
-All ROBE trajectories, all Exponential LALO/CVDP trajectories and
-the QR Graded CVDP trajectories stopped at the time limit.
-ROBE detected the exact mass direction (1,1,1) and certified it on
-every accepted step in all eight enabled cases. The final direct
-projection versus independently certified mass widths were:
+26 of 48 trajectories complete the target (ROBE 12, LALO 2,
+CVDP 12); the remaining 22 are time-limited, not numerical
+verification failures. All complete ROBE runs verify mass and
+both complete LALO runs verify x4 < 4.5 on [0,1/8], not on the
+ARCH horizon 20. LALO reach upper is 2.4107671611 for both
+complete configurations, endpoint x4 width .022771574780.
+The 26 Exponential CVDP steps without QR include the final
+1.9081958236e-17 exact-clock closing step. All symbolic cases
+retain 32 generators except the one-step LALO Exponential QR
+cases (25). All LALO and CVDP enabled cases have zero certified
+directional steps. No observed change in physical endpoint
+quality with DIR on/off for identical accepted trajectories.
 
-| Family | QR | Policy | Direct width | Certified width |
-| --- | --- | --- | --- | --- |
-| Graded | no | interval | 3.67455e-7 | 1.42109e-13 |
-| Graded | no | symbolic | 5.12050e-9 | 1.36779e-13 |
-| Graded | yes | interval | 4.11771e-9 | 3.99680e-14 |
-| Graded | yes | symbolic | 4.10862e-9 | 3.90799e-14 |
-| Exponential | no | interval | 2.96731e-9 | 3.41949e-14 |
-| Exponential | no | symbolic | 2.95807e-9 | 3.28626e-14 |
-| Exponential | yes | interval | 1.76552e-10 | 1.42109e-14 |
-| Exponential | yes | symbolic | 1.76400e-10 | 1.37668e-14 |
+ROBE DIR certifies the exact mass row (1,1,1) at every accepted
+step in all eight enabled cases. The final direct joint projection
+versus independently certified mass widths are:
 
-The full-horizon mass verification flag remains false for all ROBE
-runs because of the time limit, not necessarily a failure of the
-mass bound. No directional certificates were obtained in any enabled
-LALO or CVDP run. This demonstrates a limitation of the current
-near-null heuristic on these examples, not of directional certificates
-in general; the exact reasons for candidate absence or proof failure
-have not been isolated. All eight LALO Graded runs proved the safety
-bound on the shortened horizon, not the ARCH horizon 20. The other
-LALO runs established the reported reach upper bounds on their
-shorter prefixes, not full-horizon verification.
+| Family | QR | Policy | Reached T | Direct width | Certified width |
+| --- | --- | --- | --- | --- | --- |
+| Graded | no | interval | .125 | 4.9188669360e-6 | 4.4675374511e-13 |
+| Graded | no | symbolic | .125 | 8.4750804152e-9 | 4.4675374511e-13 |
+| Graded | yes | interval | .125 | 8.4746879514e-9 | 4.4675374511e-13 |
+| Graded | yes | symbolic | .125 | 8.4748164042e-9 | 4.4675374511e-13 |
+| Exponential | no | interval | .125 | 2.9844121618e-9 | 4.2188474936e-14 |
+| Exponential | no | symbolic | .125 | 2.9721283212e-9 | 4.2188474936e-14 |
+| Exponential | yes | interval | .003531249757 | 1.8250290168e-10 | 1.5498713424e-13 |
+| Exponential | yes | symbolic | .003093749787 | 1.8238766053e-10 | 1.4255263636e-13 |
 
-In this screening QR is expensive for both families. LALO's first
-Exponential step alone costs about 69 times the corresponding
-ordinary Graded step without QR. Graded QR's second LALO step costs
-about 22--27 seconds. Polynomial densification and composition
-are plausible contributors, but the stage-specific costs are not
-established. CVDP Graded symbolic without QR reduces the remainder
-by 41.6% at 10.4% more cost over the same eleven steps. Exponential QR
-symbolic reduces it by 38.8% at 63.8% more cost over the same two steps.
-These gains concern numerical remainder, not necessarily total set
-width. One sample, short horizons, different reached prefixes and
-different fixed numerical settings across families prevent universal
-rankings or long-term wrapping conclusions. Do not repeat this
-screening merely for documentation.
+The last two rows concern only the accepted prefix. Full-horizon
+mass verification is false there because of the time limit.
+The other six certify the full horizon. For complete ROBE pairs
+measured DIR overhead is 0.19--2.78%; one sample is insufficient
+to separate very small overhead from timing variability.
+
+#### Interpretation of corrected screening
+
+ROBE: Graded symbolic without QR reduces the remainder by about
+608 times at 5.3% measured additional cost. QR interval gives
+essentially the same remainder but costs 3.05 times as much as
+ordinary Graded interval. Combining QR and symbolic brings no
+material benefit here. This exact initial state is rank deficient:
+the affine path can use an identity orientation fallback, so the
+improvement cannot be attributed to QR rotation alone. The most
+efficient full-horizon candidate with DIR is Exponential interval
+without QR: 1.638 s, 95 steps, 182 slabs, remainder 1.4518e-9,
+certified mass width 4.2188e-14. Symbolic lowers that remainder
+by only .36% with about 13% additional cost. Exponential QR
+reaches less than 3% of the target in the budget; its shorter
+prefix is not a valid comparison of endpoint accuracy.
+
+LALO: Graded QR interval is the only strategy to complete T=1/8
+in the budget, with or without DIR. The current native transformed
+function configuration takes 9.817 s versus the historical
+original-Procedure physical bounding/endpoint configuration's
+2.393 s (both six steps). The different numerical settings prevent
+attributing this difference to a regression. The earlier reference
+configuration remains relevant. Graded without QR has a third-step
+cost of about 18.1 s (interval) or 20.1 s (symbolic); QR symbolic
+has a third-step cost about 209.5 s, and Exponential without QR
+has a second-step cost about 124.6 s. These large overruns persist
+in Release because the time budget is checked only between steps.
+They are evidence of a computational bottleneck, not proof that
+composition or symbolic arithmetic alone causes it. The native
+Graded symbolic/no-QR remainder improves 7.1% over the same
+three steps with 10.6% more measured time; Exponential symbolic
+changes the remainder negligibly on the matched two-step prefix
+without QR, and by .45% on the matched one-step QR prefix.
+Do not rerun this expensive full screening just to diagnose it.
+
+CVDP: Graded symbolic without QR reaches the target in .545 s
+with 41.6% lower remainder at 6.4% extra cost relative to
+Graded interval without QR. Graded QR interval costs 3.76 times
+more and has a 2.73 times larger remainder than Graded interval
+without QR. With QR, symbolic reduces the remainder by 60.6%
+at 35.5% extra cost, but both QR Graded configurations are
+dominated by the no-QR Graded symbolic configuration on these
+two metrics. Exponential without QR achieves a substantially
+smaller remainder, but is much slower; symbolic adds 3.3%
+cost for a 5.9% reduction. The endpoint widths of all complete
+CVDP trajectories are close to .52544. The current QR DIRECT
+reference agrees with the historical one after recompilation;
+the earlier non-Release timing is not evidence of regression.
+
+The three problems support independent numerical solver, affine
+preconditioning, remainder representation and directional
+selection rather than a universal combination. Short horizons
+and one sample cannot establish long-term wrapping behaviour,
+universal rankings or statistically robust speedups. Keep the
+agreed directional roadmap below. For any further performance
+investigation use a targeted profile of the problematic step,
+not another full 48-case screening. A hard wall-clock budget
+would require isolated process termination or cooperative
+cancellation; the present between-step limit is not such a
+budget. No production code, defaults, dependencies or regression
+tests changed by this correction.
 
 ## Direction selection for certified linear observables
 
