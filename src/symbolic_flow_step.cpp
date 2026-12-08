@@ -30,11 +30,13 @@
 
 #include <limits>
 #include <memory>
+#include <sstream>
 
 #include "integration/integrator_base.hpp"
 #include "affine_step_profile.hpp"
 #include "sweeping_step_profile.hpp"
 #include "early_cutoff_experiment.hpp"
+#include "symbolic_flow_arguments.hpp"
 
 namespace Ariadne {
 namespace {
@@ -57,8 +59,8 @@ const P& taylor_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
 
 //! \brief Lift the carried state into the local flow's argument coordinates.
 //! \details Use ordinary polynomial embedding and coordinate construction;
-//! only the output-space remainder needs to be padded. A zero row in the
-//! embedding matrix means there is no unknown carried error in that coordinate.
+//! only the output-space remainder needs to be padded, without changing
+//! the old residual radii or generator ordering.
 SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
                                    const ExactBoxType& parameters,
                                    const std::optional<IntervalDomainType>& time,
@@ -100,13 +102,7 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
             polynomial = join(polynomial, S::coordinate(argument_domain, n + parameter++, properties));
         }
     }
-    Matrix<Raw> lift(n + np + (time ? 1u : 0u), n, Raw(0u, dp));
-    for (SizeType i = 0u; i != n; ++i) {
-        lift[i][i] = Raw(1u, dp);
-    }
-    return SymbolicTaylorState(std::move(polynomial),
-                               previous.symbolic_remainder().linear_image(lift),
-                               previous.remainder_policy());
+    return IntegrationDetail::pad_symbolic_flow_arguments(std::move(polynomial), previous);
 }
 
 SymbolicTaylorState translate_symbolic_mapping(const SymbolicTaylorState& state,
@@ -258,6 +254,39 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state) {
 
 namespace {
 
+//! \brief Enrich a failed inclusion check without changing its acceptance rule.
+template<class Composition>
+SymbolicTaylorState compose_with_domain_context(const Composition& compose_map,
+                                                const P& outer,
+                                                const SymbolicTaylorState& inner,
+                                                const SymbolicTaylorState& previous,
+                                                const char* stage) {
+    try {
+        return compose_map(outer, inner);
+    } catch (const DomainException& failure) {
+        const auto segment = symbolic_flow_domain(inner);
+        const auto before = symbolic_flow_domain(previous);
+        const auto domain = outer.domain();
+        std::ostringstream message;
+        message << failure.what() << " | stage=" << stage;
+        for (SizeType i = 0u; i != segment.dimension(); ++i) {
+            const auto& si = segment[i];
+            const auto& di = domain[i];
+            if (Dyadic(si.lower_bound()) < Dyadic(di.lower_bound()) ||
+                Dyadic(si.upper_bound()) > Dyadic(di.upper_bound())) {
+                message << " | coordinate=" << i
+                        << " segment=[" << Dyadic(si.lower_bound()) << "," << Dyadic(si.upper_bound()) << "]"
+                        << " outer=[" << Dyadic(di.lower_bound()) << "," << Dyadic(di.upper_bound()) << "]";
+                if (i < before.dimension()) {
+                    message << " before-lift=[" << Dyadic(before[i].lower_bound())
+                            << "," << Dyadic(before[i].upper_bound()) << "]";
+                }
+            }
+        }
+        throw DomainException(message.str());
+    }
+}
+
 template<class Composition>
 auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                            const SymbolicTaylorState& previous,
@@ -301,13 +330,13 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
         // These are restrictions of one local flow, not successive ODE steps.
         // Each patch starts from the same carried symbolic state.
         const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index], local_time_index, conditioning_patch);
-        reaches.push_back(compose_map(reach, reach_arguments));
+        reaches.push_back(compose_with_domain_context(compose_map, reach, reach_arguments, previous, "reach"));
     }
     // Keep the tighter endpoint error and linear image instead of reusing
     // any of the necessarily time-uniform propagated tube remainders.
     const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
     const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n, conditioning_patch);
-    return std::pair(std::move(reaches), compose_map(endpoint, endpoint_arguments));
+    return std::pair(std::move(reaches), compose_with_domain_context(compose_map, endpoint, endpoint_arguments, previous, "endpoint"));
 }
 
 } // namespace

@@ -26,6 +26,7 @@
  */
 #include "../src/sweeping_step_profile.hpp"
 #include "../src/early_cutoff_experiment.hpp"
+#include "../src/symbolic_flow_arguments.hpp"
 #include "integration/affine_exponential_step.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
@@ -59,6 +60,52 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                    SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius),
                                                                   Vector<FloatDP>(2u, zero)),
                                    SymbolicRemainderPolicy(32u));
+    }
+
+    //! \brief Appending time preserves the exact stored state enclosure and generator budget.
+    void test_structural_argument_padding() {
+        const auto initial = initial_state();
+        const auto sweeper = initial.properties();
+        const FloatDP zero(0u, dp);
+        const FloatDP residual_radius(0.0009765625_x, dp);
+        const FloatDP generator_radius(0.03125_x, dp);
+        const auto polynomial = initial.polynomial_part();
+        const SymbolicTaylorState carried(polynomial,
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
+                Matrix<FloatDP>(2u, 1u, generator_radius),
+                Vector<FloatDP>(2u, residual_radius)),
+            SymbolicRemainderPolicy(1u));
+        const IntervalDomainType time(0u, 0.125_x);
+        auto extended = embed(carried.polynomial_part(), time);
+        using Scalar = ValidatedScalarMultivariateTaylorFunctionModelDP;
+        extended = join(extended, Scalar::coordinate(extended.domain(), 2u, sweeper));
+        extended.model(2u).set_error(P::ErrorType(residual_radius));
+        const auto lifted = IntegrationDetail::pad_symbolic_flow_arguments(extended, carried);
+        const auto& remainder = lifted.symbolic_remainder();
+        ARIADNE_TESTING_EXPECT_EQUAL(remainder.number_of_generators(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(remainder.error()[2u], residual_radius);
+        ARIADNE_TESTING_EXPECT_EQUAL(remainder.generators()[2u][0u], zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(lifted.polynomial_part().model(2u).error().raw(), zero);
+        const auto original_domain = symbolic_flow_domain(carried);
+        const auto lifted_domain = symbolic_flow_domain(lifted);
+        for (SizeType i = 0u; i != 2u; ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(remainder.centre()[i], carried.symbolic_remainder().centre()[i]);
+            ARIADNE_TESTING_EXPECT_EQUAL(remainder.error()[i], residual_radius);
+            ARIADNE_TESTING_EXPECT_EQUAL(remainder.generators()[i][0u], generator_radius);
+            ARIADNE_TESTING_PROVE(lifted_domain[i] == original_domain[i]);
+        }
+
+        // Compose a local identity flow on the tight certified state domain.
+        // Unlike the direct helper exercise, time now has exactly zero error.
+        const BoxDomainType local_domain{original_domain[0u], original_domain[1u], time};
+        const P coordinates = P::identity(local_domain, sweeper);
+        const P patch({coordinates[0u], coordinates[1u]});
+        const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
+        const auto local = validated_integration_step(flow,
+            Interval<StepSizeType>(StepSizeType(0u), StepSizeType(0.125_x)), StepSizeType(0u));
+        const auto result = compose_symbolic_flow_step(local, carried);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == carried.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_model().argument_size(), 3u);
     }
 
     //! \brief Exact flow maps retain shared error and original parameters across steps.
@@ -833,6 +880,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);

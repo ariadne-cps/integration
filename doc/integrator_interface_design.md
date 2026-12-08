@@ -1539,3 +1539,22 @@ The initial screening should compare budgets relative to the existing
 1e-7 solver tolerance, with fixed symbolic generator count, horizon
 and degree. These are diagnostic experiments, not final user-facing
 tuning parameters. Full build, tests and numerical results pending.
+
+### Error-budget screening: composition domain failure
+
+All eight W01 T=4 ordinary symbolic error-budget experiments terminated
+with composition-domain (segment outside outer domain), including both
+solvers and budgets 1e-10 through 1e-7. The reached times range from
+approximately 0.03518 to 0.08254. No valid full-horizon comparison is
+possible. The prior generic identity/zero-row linear_image for argument
+lifting promoted residual radii into generators, reordering outward sums
+and potentially reducing the generator set again. Replace it with direct
+structural padding of the existing centre, generator columns and residual
+radii. Transfer any scalar errors of the extended polynomial to the
+corresponding residual radii without reordering old columns or allocating
+a new generator. Preserve the strict segment inclusion check. On failure,
+report reach/endpoint stage, offending coordinates, exact segment/outer
+endpoints and the original segment before lifting. The regression checks
+tight domain preservation with a saturated generator budget and nonzero
+residual radii. This addresses a concrete enclosure-representation issue;
+whether it explains all observed failures is pending a rerun.
