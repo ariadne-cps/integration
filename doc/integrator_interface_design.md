@@ -1907,3 +1907,60 @@ numerical timer. The exact-flow regression checks baseline telemetry;
 a synthetic accounting test distinguishes the four outcomes without
 changing the actual mathematical retry tests in Function. No additional
 gitlink or numerical algorithm changes. User applies formatting.
+
+
+### Calibrated retry short-horizon campaign, 2026-12-08
+
+Parsed all eight logs in calibrated_budget_results.tar.gz and matched
+the original eight W01 logs in endpoint_budget_results.tar.gz.
+Function c028125, Integration 17df6b9, local error-budget 1e-9,
+carried graded threshold 1e-9, degree six, symbolic generator cap 32,
+early cutoff on, target T=4. Single profiled runs. All seven completed
+trajectories certify safety. The strict Picard case remains incomplete.
+
+| Solver | Target | T | Seconds old/new | Max carried terms old/new | Steps new | Final endpoint remainder new | x4 width new |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Picard | 5e-7 | 4 | 17.4402 / 13.3897 | 6915 / 4083 | 173 | 4.4271500462e-4 | 0.65428056063 |
+| Picard | 3e-7 | 4 | 28.8699 / 16.1137 | 10622 / 4828 | 173 | 3.2843276606e-4 | 0.65406949246 |
+| Picard | 2e-7 | 4 | 36.5135 / 18.2493 | 10622 / 5906 | 173 | 2.5368817686e-4 | 0.65392418442 |
+| Picard | 1e-7 | 3.68813124 | 40.7756 / 20.1394 | 12012 / 7234 | 163 | 1.3559577558e-4 | 0.62140644593 |
+| Series | 5e-7 | 4 | 19.2484 / 17.1208 | 5376 / 3458 | 227 | 5.1932837196e-4 | 0.65441967511 |
+| Series | 3e-7 | 4 | 31.6057 / 19.5565 | 9344 / 4093 | 227 | 4.0361583366e-4 | 0.65420966325 |
+| Series | 2e-7 | 4 | 42.0139 / 21.1070 | 10579 / 5131 | 217 | 3.0398674110e-4 | 0.65402258481 |
+| Series | 1e-7 | 4 | 50.7258 / 25.2185 | 12012 / 7130 | 217 | 1.9761830420e-4 | 0.65381717214 |
+
+Picard 1e-7 old reached only T=3.59008156, so its time and endpoint
+metrics are not a same-horizon comparison. Total new numerical time
+150.8949 s. The new endpoint remainder is larger than in the old
+controller at the same target, as expected from retaining fewer terms;
+the completed x4 widths differ by less than 0.0004 in absolute value.
+At T=4 the physical improvement relative to baseline BT is still small.
+
+| Solver | Target | Calibrated attempts | Calibrated accepts | Fallback attempts | Fallback accepts | Median accepted calibrated error / target |
+|---|---:|---:|---:|---:|---:|---:|
+| Picard | 5e-7 | 117 | 117 | 0 | 0 | 0.67234 |
+| Picard | 3e-7 | 427 | 427 | 0 | 0 | 0.68740 |
+| Picard | 2e-7 | 655 | 641 | 14 | 14 | 0.70327 |
+| Picard | 1e-7 | 896 | 839 | 57 | 56 | 0.72855 |
+| Series | 5e-7 | 84 | 84 | 0 | 0 | 0.63756 |
+| Series | 3e-7 | 452 | 452 | 0 | 0 | 0.68509 |
+| Series | 2e-7 | 760 | 759 | 1 | 1 | 0.72190 |
+| Series | 1e-7 | 1176 | 1135 | 41 | 41 | 0.74871 |
+
+Total 10994 attempted outputs, 4567 requiring retries, 4680 additional
+evaluations; 4454 calibrated successes (97.53%), 112 fallback successes
+out of 113. Median calibrated acceptance is 64-75% of the target, rather
+than orders of magnitude below it. The remaining Picard failure is
+output index 3 (x4), attempted step 164 at T=3.688131240467358,
+proposal h=0.0338474153165354. Horner bounds baseline 7.7320088905e-7,
+calibrated 1.6022593900e-7 (threshold 6.4666247424e-11), fallback
+1.0192628131e-7. Term counts 1415, 1662, 1716. The fallback exceeds the
+budget by 1.93%; no accepted map for that request. This does not isolate
+the mandatory degree tail from other propagated arithmetic error.
+
+Before further retry tuning, repeat selected T=20 experiments comparing
+calibrated 2e-7 with static BT10 and the previous long-horizon logs.
+Series 1e-7 may also be informative; Picard 1e-7 already fails before
+T=4. A later solver-level response to a composition-budget failure may
+require step reduction or a degree-policy change, but neither is
+implemented here. No new algorithm or dependency changes in this entry.
