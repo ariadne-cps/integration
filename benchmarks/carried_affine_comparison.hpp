@@ -517,6 +517,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                 << " early_charge=" << number(early.charge.raw().get_d())
                                 << " early_seed_terms=" << early.terms
                                 << " early_pairs=" << early.pairs
+                                << " budget_sweeps=" << data.budget_sweeps
+                                << " mandatory_budget_exceeded=" << data.mandatory_budget_exceeded
                                 << " precision_mismatches=" << data.precision_mismatches << std::endl;
                         }
                         for (std::size_t i = 0u; i != affine_profile.event_count; ++i) {

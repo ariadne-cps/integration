@@ -1512,3 +1512,30 @@ by subtracting that sum from an endpoint remainder. A local
 acceptance tolerance is not a guaranteed global accuracy target.
 Design a budget-based sweeper and correlated vector sweeping only
 after these observations; no new numerical user knobs at this stage.
+
+## 2026-12-08 — Sweeping diagnostics and experimental absolute budgets
+
+The native-precision Algebra diagnostics distinguish degree, magnitude,
+other and early-cutoff charges. Integration records disjoint local-flow,
+reach, endpoint, interval-composition, assembly and other stages when
+profiling is enabled. These are intermediate workload sums, not a
+decomposition of the endpoint error. Do not infer the propagated error
+from their ratios. The early-cutoff ablation is available only for
+ordinary symbolic TaylorPicard/GradedTaylorSeries LALO20 runs: on
+(default), local-off, off. The LALO20 W01 T=4 screening motivated retaining
+the production early cutoff; the optimization trades a conservative
+absolute omitted-pair bound against full aggregation and cancellation.
+
+The new experimental unified-error-budget selector shares an
+ErrorBudgetSweeper with the local integrator and the carried polynomial,
+using the existing degree-six cap. The explicit --sweep-budget is an
+absolute charge budget per ordinary sweep (including the early product
+tail where applicable), not a step or trajectory tolerance. Mandatory
+degree removal overrides the budget, suppresses optional magnitude
+removals and increments mandatory_budget_exceeded. The error enclosure
+remains valid; no adaptive controller is implied. Log budget_sweeps and
+mandatory_budget_exceeded in each stage. Keep all existing defaults.
+The initial screening should compare budgets relative to the existing
+1e-7 solver tolerance, with fixed symbolic generator count, horizon
+and degree. These are diagnostic experiments, not final user-facing
+tuning parameters. Full build, tests and numerical results pending.
