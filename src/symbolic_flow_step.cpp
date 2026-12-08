@@ -33,6 +33,7 @@
 #include <sstream>
 
 #include "affine_step_profile.hpp"
+#include "coordinated_symbolic_composition.hpp"
 #include "early_cutoff_experiment.hpp"
 #include "endpoint_composition_budget_experiment.hpp"
 #include "integration/integrator_base.hpp"
@@ -353,6 +354,30 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
     auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
                                                      AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
+}
+
+SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
+    const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
+    const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record) {
+    record = CoordinatedAccuracyStepRecord{};
+    validate_composition_accuracy_targets(previous.result_size(), targets.reach);
+    validate_composition_accuracy_targets(previous.result_size(), targets.endpoint);
+    // Never silently combine the old endpoint-only experiment with the
+    // coordinated controller; their contracts are different.
+    if (ScopedEndpointCompositionBudget::current() != nullptr) {
+        throw std::invalid_argument("Coordinated accuracy conflicts with the endpoint-only budget experiment");
+    }
+    const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
+        record.reaches.emplace_back();
+        return compose_with_allocated_accuracy(outer, inner, targets.reach, record.reaches.back());
+    };
+    const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
+        record.endpoint.emplace();
+        return compose_with_allocated_accuracy(outer, inner, targets.endpoint, *record.endpoint);
+    };
+    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
+                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT, nullptr);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, false);
 }
 
 SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrationStep& local,

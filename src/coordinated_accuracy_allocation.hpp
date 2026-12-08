@@ -49,13 +49,10 @@ struct CompositionAccuracyAllocation {
     std::vector<FloatDP> horner_targets;
 };
 
-//! \brief Reserve the actual certified local radius before assigning Horner allowances.
-//! \details Round the residual downward. An exact zero residual is admissible:
-//! the composition must then independently certify zero new Horner error.
-template<class Patch>
-CompositionAccuracyAllocation allocate_composition_accuracy(
-    const Patch& outer, const std::vector<FloatDP>& total_targets) {
-    if (total_targets.size() != outer.result_size()) {
+//! \brief Validate a complete target vector before any numerical work.
+inline void validate_composition_accuracy_targets(
+    std::size_t outputs, const std::vector<FloatDP>& total_targets) {
+    if (total_targets.size() != outputs) {
         throw std::invalid_argument("Invalid number of scalar accuracy budgets");
     }
     const FloatDP zero(0u, dp);
@@ -64,6 +61,16 @@ CompositionAccuracyAllocation allocate_composition_accuracy(
             throw std::invalid_argument("Invalid scalar accuracy budget");
         }
     }
+}
+
+//! \brief Reserve the actual certified local radius before assigning Horner allowances.
+//! \details Round the residual downward. An exact zero residual is admissible:
+//! the composition must then independently certify zero new Horner error.
+template<class Patch>
+CompositionAccuracyAllocation allocate_composition_accuracy(
+    const Patch& outer, const std::vector<FloatDP>& total_targets) {
+    validate_composition_accuracy_targets(outer.result_size(), total_targets);
+    const FloatDP zero(0u, dp);
     CompositionAccuracyAllocation allocation;
     allocation.total_targets = total_targets;
     allocation.local_errors.reserve(total_targets.size());

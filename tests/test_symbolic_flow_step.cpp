@@ -25,6 +25,7 @@
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
 #include "../src/coordinated_accuracy_allocation.hpp"
+#include "../src/coordinated_symbolic_composition.hpp"
 #include "../src/early_cutoff_experiment.hpp"
 #include "../src/endpoint_composition_budget_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
@@ -584,6 +585,97 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(common.reach_sections(start + middle).size(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(common.final_time(), start + duration);
         ARIADNE_TESTING_EXPECT_EXCEPTION(propagated.reach_sections(start - middle));
+    }
+
+    //! \brief Certify independent reach slabs and an independent physical endpoint.
+    void test_coordinated_symbolic_composition() {
+        check_coordinated_symbolic_composition(false);
+        check_coordinated_symbolic_composition(true);
+    }
+
+    void check_coordinated_symbolic_composition(bool unified) {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), threshold(0.0009765625_x, dp);
+        const FloatDP first_radius(0.015625_x, dp), second_radius(0.03125_x, dp);
+        const FloatDP end_radius(0.00390625_x, dp);
+        const auto initial = initial_state();
+        auto polynomial = initial.polynomial_part();
+        if (unified) {
+            polynomial.set_properties(GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold));
+        } else {
+            polynomial.set_properties(GradedThresholdSweeper<FloatDP>(dp, 6u, threshold));
+        }
+        const SymbolicTaylorState carried(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const auto exact = initial.properties();
+        const ExactBoxType state_domain{{-1, 1}, {-1, 1}};
+        const StepSizeType start(0.5_x), duration(0.125_x), middle(0.0625_x);
+        const P coordinates = P::identity(state_domain, exact);
+        P endpoint({coordinates[0u] + X(duration, dp), coordinates[1u] - X(duration, dp)});
+        endpoint.model(0u).set_error(P::ErrorType(end_radius));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        for (const auto& times: {IntervalDomainType(StepSizeType(0u), middle),
+                                 IntervalDomainType(middle, duration)}) {
+            const P local_coordinates = P::identity(product(state_domain, times), exact);
+            const auto time = local_coordinates[2u];
+            P patch({local_coordinates[0u] + time, local_coordinates[1u] - time});
+            patch.model(0u).set_error(P::ErrorType(reaches.size() == 0u ? first_radius : second_radius));
+            reaches.append(ValidatedVectorMultivariateFunctionPatch(patch));
+        }
+        const UpperBoxType reach_box = hull(UpperBoxType(reaches[0u].range()), UpperBoxType(reaches[1u].range()));
+        const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
+        const ValidatedIntegrationStep local(duration, reach_box, UpperBoxType(end_patch.range()),
+                                             {}, reaches, end_patch, start, 2u, false, ExactBoxType(0u), start);
+        const CoordinatedAccuracyTargets targets{{second_radius, zero}, {end_radius, zero}};
+        CoordinatedAccuracyStepRecord record;
+        const auto result = CoordinatedSymbolicComposition::compose(local, carried, targets, record);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
+        ARIADNE_TESTING_PROVE(record.endpoint.has_value());
+        ARIADNE_TESTING_PROVE(record.reaches.at(0u).allocation.local_errors.at(0u) == first_radius);
+        ARIADNE_TESTING_PROVE(record.reaches.at(0u).allocation.horner_targets.at(0u) == first_radius);
+        ARIADNE_TESTING_PROVE(record.reaches.at(1u).allocation.local_errors.at(0u) == second_radius);
+        ARIADNE_TESTING_PROVE(record.reaches.at(1u).allocation.horner_targets.at(0u) == zero);
+        ARIADNE_TESTING_PROVE(record.endpoint.value().allocation.local_errors.at(0u) == end_radius);
+        ARIADNE_TESTING_PROVE(record.endpoint.value().allocation.horner_targets.at(0u) == zero);
+        ARIADNE_TESTING_PROVE(record.endpoint.value().certified_scalar_errors.at(0u) == end_radius);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.final_time(), start + duration);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == carried.domain());
+        const Vector<X> centre(2u, X(0u, dp));
+        const auto boundary = result.reach_sections(start + middle);
+        ARIADNE_TESTING_EXPECT_EQUAL(boundary.size(), 2u);
+        for (const auto& section: boundary) {
+            const auto value = section(centre);
+            ARIADNE_TESTING_PROVE(value[0u].lower_raw() <= FloatDP(0.03125_x, dp));
+            ARIADNE_TESTING_PROVE(value[0u].upper_raw() >= FloatDP(0.09375_x, dp));
+        }
+        const auto late = result.reach_section(start + StepSizeType(0.09375_x))(centre);
+        ARIADNE_TESTING_PROVE(late[0u].lower_raw() <= FloatDP(0.0625_x, dp));
+        ARIADNE_TESTING_PROVE(late[0u].upper_raw() >= FloatDP(0.125_x, dp));
+        const auto end = result.evolve_model()(centre);
+        ARIADNE_TESTING_PROVE(end[0u].lower_raw() == FloatDP(0.08984375_x, dp));
+        ARIADNE_TESTING_PROVE(end[0u].upper_raw() == FloatDP(0.16015625_x, dp));
+
+        // A later reach slab may exhaust its allowance without attempting
+        // the endpoint. The same record is reset for each new candidate.
+        ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
+            local, carried, CoordinatedAccuracyTargets{{first_radius, zero}, targets.endpoint}, record));
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
+        ARIADNE_TESTING_PROVE(!record.endpoint.has_value());
+        ARIADNE_TESTING_PROVE(!record.reaches.at(0u).certified_scalar_errors.empty());
+        ARIADNE_TESTING_PROVE(record.reaches.at(1u).composition.attempts.empty());
+        ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
+            local, carried, CoordinatedAccuracyTargets{targets.reach, {zero, zero}}, record));
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
+        ARIADNE_TESTING_PROVE(record.endpoint.has_value());
+        ARIADNE_TESTING_PROVE(record.endpoint.value().composition.attempts.empty());
+        ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
+            local, carried, CoordinatedAccuracyTargets{targets.reach, {zero}}, record));
+        ARIADNE_TESTING_PROVE(record.reaches.empty() && !record.endpoint.has_value());
+        {
+            ScopedEndpointCompositionBudget old_experiment(threshold);
+            ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(local, carried, targets, record));
+            ARIADNE_TESTING_PROVE(record.reaches.empty() && !record.endpoint.has_value());
+        }
     }
 
     //! \brief Continue actual certified affine exponential steps with a correlated initial remainder.
@@ -1284,6 +1376,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_symbolic_continuation);

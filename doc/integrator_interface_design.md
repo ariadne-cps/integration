@@ -2583,3 +2583,30 @@ step path, prediction, retry, benchmark CLI or public API in this commit.
 Next wire the helper into an opt-in coordinated step with independent
 reach/endpoint records, then implement transactional bounded retry.
 CI pending; no further gitlink changes.
+
+
+### Activity 8d: explicit independent reach and endpoint composition, 2026-12-08
+
+Keep the coordinated candidate composition explicit and internal. Reuse
+compose_symbolic_maps in symbolic_flow_step.cpp for certified domain
+checks, argument lifting, all reach slabs and the separate endpoint.
+CoordinatedAccuracyTargets carries two physical per-component total
+scalar budget vectors; validate both before starting numerical work.
+Each reach slab allocates against its own local outer radius, with the
+same reach target vector and immutable previous state. Endpoint uses its
+own vector and actual independent local endpoint radius. No sum of the
+reach and endpoint allowances is taken. Retain ordered candidate-local
+reports including the attempted branch on failure, and reset reports at
+candidate entry. A failed reach never attempts the endpoint; failure of
+either branch returns no SymbolicTaylorFlowStep. No new thread-local
+state or public controller settings. Reject concurrent use of the older
+endpoint-only experiment rather than silently selecting a contract.
+Neither affine output transformations nor external conditioning is
+implemented by this explicit entry point. Tests exercise two exact
+slabs of the same analytic translation, unequal local radii, zero
+residual, independent endpoint budget, preserved history, reach and
+endpoint rejection and report reset, and both carried sweeper types.
+The ordinary public symbolic step is unchanged; 8e will integrate the
+bounded step retry and accepted history before exposing benchmark options.
+User defers apply-format until Integration is ready to hand off to Evolution.
+No gitlink changes. Numerical CI pending.

@@ -34,6 +34,10 @@
 
 namespace Ariadne {
 
+namespace IntegrationDetail {
+struct CoordinatedSymbolicComposition;
+}
+
 //! \brief Native symbolic state in local coordinates and its physical generator policy.
 struct SymbolicPreconditionedMapping {
     SymbolicTaylorState local;
@@ -57,6 +61,7 @@ class SymbolicTaylorFlowStep {
     SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
                            const ValidatedIntegrationStep& local, bool externally_conditioned);
 
+    friend struct IntegrationDetail::CoordinatedSymbolicComposition;
     friend SymbolicTaylorFlowStep compose_symbolic_flow_step(
         const ValidatedIntegrationStep&, const SymbolicTaylorState&, const ValidatedVectorMultivariateFunctionPatch*);
     friend SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(
