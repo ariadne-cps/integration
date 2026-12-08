@@ -1804,3 +1804,13 @@ rejection. Remove the shim when the dependency is deliberately advanced.
 No new production settings. Compilation and CI pending, including the
 combined checkout. First test B/T with target 1e-7; early failure is a
 useful result rather than a reason to silently increase the target.
+
+
+### Pin the required endpoint composition primitive
+
+Advance only ss/fun from 6c9cde5 to baa7555, the Function revision
+required by the endpoint composition experiment. The previous frozen
+pin prevented the benchmark from enabling the controller. All other
+gitlinks, including transitive pins within Function, remain unchanged
+by this Integration change. The compatibility check is retained for
+now; the normal recursive checkout now includes the primitive.
