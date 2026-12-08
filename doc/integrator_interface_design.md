@@ -2397,6 +2397,33 @@ been established; do not remove legacy paths prematurely.
   independent re-certification and transactional publication of
   accepted history; separate policy from diagnostics. Define cloning,
   reset, subdivision, reconditioning and context-change semantics.
+  Complete the autonomous controller and its experimental validation
+  (activity 8), then consolidate Algebra and Function (9--10) before
+  extending the production controller. The following subactivities are
+  Integration prerequisites to final API stabilization and Evolution adoption:
+  - [ ] 11a. Ordinary timed equations and fixed parameters: preserve
+    time-coordinate placement, parameter correlations and independent
+    reach/endpoint certificates. Validate multi-slab and exact-duration
+    semantics and prediction reset rules.
+  - [ ] 11b. Affine/QR preconditioning: certify new numerical errors in
+    physical output coordinates, including transformation arithmetic.
+    For a local scalar error vector e, an outward bound |A|e is a
+    starting point, not a complete physical certificate. Account for
+    output mapping errors and distinguish transported history. Reset or
+    safely transform prediction history when the frame changes.
+  - [ ] 11c. External conditioning: retain correlated clock, parameter
+    and state maps in ordinary and supported affine paths. Distinguish
+    new conditioning arithmetic from inherited uncertainty; avoid double
+    charging, preserve elapsed/absolute time semantics and reject
+    unsupported configurations explicitly.
+  - [ ] 11d. Supported differential inclusions: distinguish intrinsic
+    set-valued uncertainty from controllable numerical error. First
+    establish meaningful certified numerical budgets for each supported
+    inclusion backend; preserve prescribed-duration semantics and do
+    not silently impose equation-specific retries or accuracy contracts.
+  Validate each extension with analytic/regression tests and representative
+  performance comparisons before activity 12. Unsupported configurations
+  must fail explicitly; no global trajectory error guarantee is implied.
 - [ ] 12. Public configuration and bindings: expose coherent accuracy
   tolerances, structural limits and adaptive strategy, with optional
   advanced controls. Define units, scope and failure contracts.
@@ -2438,9 +2465,9 @@ been established; do not remove legacy paths prematurely.
   and the independent endpoint only after success. Preserve
   horizon clipping and coordinate metadata. Evolution must not
   independently implement Integration's numerical retry algorithm.
-- [ ] 17. Extend to supported timed/conditioned, QR and hybrid equation
-  paths only after their physical certificates are implemented and
-  validated. Hybrid event analysis currently requires one structured
+- [ ] 17. Adopt the supported timed/conditioned and QR equation
+  paths whose physical certificates have already been implemented and
+  validated in activities 11a--11c, and assess hybrid equation paths. Hybrid event analysis currently requires one structured
   reach patch; multiple-slab guard/event analysis is separate work.
   Handle guards, shortened physical continuation, branching and
   resets without invalidating the numerical contract. Inclusion,
@@ -2675,3 +2702,19 @@ residual-driven proposals, fallback, multi-slab minimum, actual branch
 suggestion routing, and preserved history after a failed fixed-duration
 request. Prediction is off by default; no new thread-local state or
 gitlink update. Format deferred, numerical CI pending.
+
+
+### Production extension ordering, 2026-12-08
+
+Decision: finish and validate activity 8 for autonomous physical symbolic
+equations, consolidate the sweeping and composition interfaces in 9--10,
+then extend the explicit production controller within activity 11 in the
+order timed/fixed-parameter equations, affine/QR, external conditioning,
+and supported differential inclusions. Complete their numerical contracts
+and tests before API/binding stabilization (12), cleanup (13--14), and
+Evolution adoption (15--18). Integration owns numerical certification;
+Evolution owns continuation lifecycle and event/branch semantics. Inclusion
+support in Integration does not automatically authorize a change to
+Evolution's inclusion or LOWER semantics. Defer Integration apply-format
+until the handoff to Evolution, as agreed. This entry changes the roadmap
+only, not the numerical implementation or defaults.
