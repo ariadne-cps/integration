@@ -1814,3 +1814,78 @@ pin prevented the benchmark from enabling the controller. All other
 gitlinks, including transitive pins within Function, remain unchanged
 by this Integration change. The compatibility check is retained for
 now; the normal recursive checkout now includes the primitive.
+
+
+### Long-horizon endpoint budget campaign, 2026-12-08
+
+Read all 20 logs in endpoint_long_results.tar.gz. W005 (instance 2)
+and W01 (instance 3), local error-budget 1e-9, degree six, ordinary
+symbolic continuation, generator cap 32, early cutoff on, target T=20,
+one profiled sample and a 120 s between-step computational limit.
+BT and BT10 use carried graded thresholds 1e-9 and 1e-10; BB uses
+carried error-budget 1e-9. A5/A2 use BT with endpoint-only Horner
+targets 5e-7/2e-7. The unchanged local factory and actual carried
+properties are printed in the logs. All 17 completed trajectories
+certify safety; three W01 runs hit the time limit. There are no
+composition-budget failures in this campaign. Total numerical time
+1187.1029 s; logging and setup are excluded.
+
+| Instance | Solver | Mode | T | Seconds | Steps | Max carried terms | Endpoint remainder | Endpoint x4 width |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| W005 | Picard | BT | 20 | 15.6813 | 549 | 1621 | 3.7944971750e-4 | 0.014446740156 |
+| W005 | Picard | BT10 | 20 | 31.1711 | 559 | 2965 | 1.2062899166e-4 | 0.013945152620 |
+| W005 | Picard | BB | 20 | 33.0486 | 556 | 3613 | 1.2977232501e-4 | 0.013963843725 |
+| W005 | Picard | A5 | 20 | 15.6599 | 549 | 1621 | 3.7944971739e-4 | 0.014446740156 |
+| W005 | Picard | A2 | 20 | 49.7727 | 542 | 9038 | 2.3118769152e-4 | 0.014155876084 |
+| W005 | Series | BT | 20 | 23.4643 | 657 | 1474 | 5.0510293124e-4 | 0.014697260557 |
+| W005 | Series | BT10 | 20 | 39.1025 | 646 | 2716 | 1.5231790936e-4 | 0.014008089122 |
+| W005 | Series | BB | 20 | 41.4053 | 654 | 3126 | 1.6139065091e-4 | 0.014026680014 |
+| W005 | Series | A5 | 20 | 23.3992 | 657 | 1474 | 5.0510293107e-4 | 0.014697260557 |
+| W005 | Series | A2 | 20 | 43.9544 | 657 | 6041 | 4.1257766305e-4 | 0.014512924879 |
+| W01 | Picard | BT | 20 | 42.7869 | 604 | 3874 | 1.5069068673e-3 | 0.033287799499 |
+| W01 | Picard | BT10 | 20 | 78.5492 | 570 | 7426 | 4.0924780923e-4 | 0.031142211472 |
+| W01 | Picard | BB | 20 | 100.81 | 572 | 9124 | 2.8898199217e-4 | 0.030907343388 |
+| W01 | Picard | A5 | 20 | 71.5793 | 599 | 9606 | 1.0681562992e-3 | 0.032424226769 |
+| W01 | Picard | A2 | 19.51536 | 120.091 | 549 | 12012 | 2.1890814609e-4 | 0.041140170666 |
+| W01 | Series | BT | 20 | 54.6771 | 770 | 3425 | 1.9788447893e-3 | 0.034224739415 |
+| W01 | Series | BT10 | 20 | 96.3305 | 763 | 6863 | 5.2368402469e-4 | 0.031368458470 |
+| W01 | Series | BB | 19.89085 | 120.007 | 737 | 8674 | 3.7004519028e-4 | 0.033257467735 |
+| W01 | Series | A5 | 20 | 65.5436 | 799 | 5451 | 1.7669231365e-3 | 0.033793903401 |
+| W01 | Series | A2 | 13.87832 | 120.069 | 582 | 12012 | 3.9344130579e-4 | 0.103991233920 |
+
+Incomplete endpoint widths/remainders refer to the reached time, not
+T=20. Safety is not proved for the full horizon in these three runs,
+despite reach upper bounds below 5 on their computed prefixes.
+The static BT10 improves W01 x4 endpoint width by 6.45% (Picard)
+and 8.35% (Series) relative to BT, versus only 2.59% and 1.26%
+for A5. W005 BT10 is faster and narrower than BB and A2.
+A5 has zero retries on W005 and matches BT width at the reported
+precision. Static comparisons affect both reach and endpoint, unlike
+the experimental controller, so do not attribute all differences
+solely to endpoint allocation.
+
+| Instance | Solver | Mode | Scalar outputs attempted | Retries | Median initial Horner of retried outputs | Median retry Horner | Maximum retry Horner |
+|---|---|---|---:|---:|---:|---:|---:|
+| W005 | Picard | A2 | 3794 | 1422 | 3.08289e-7 | 6.91802e-11 | 1.84687e-9 |
+| W005 | Series | A2 | 4599 | 958 | 2.82605e-7 | 1.37660e-10 | 7.12986e-10 |
+| W01 | Picard | A5 | 4193 | 1091 | 7.26284e-7 | 1.79040e-8 | 1.48608e-7 |
+| W01 | Series | A5 | 5593 | 502 | 6.81237e-7 | 2.75180e-8 | 7.41163e-8 |
+| W01 | Picard | A2 | 3843 | 3408 | 6.13440e-7 | 2.82627e-9 | 1.71759e-7 |
+| W01 | Series | A2 | 4074 | 3303 | 5.87719e-7 | 5.79906e-9 | 1.20317e-7 |
+
+All 10684 retries succeed; the median post-retry bounds often lie
+orders of magnitude below their target. This identifies the
+degree-only retry as excessively conservative in retaining terms.
+The high retained term counts also increase later reach evaluation
+cost; a single-step controller must account for carried complexity.
+Next improve the Function prototype with an intermediate nonzero
+threshold, guided heuristically by observed certified Horner error
+relative to target, and a bounded degree-only fallback. Recompute
+normalization from the immutable polynomial at each trial policy;
+certify actual physical Horner error, never assume its dependence
+on threshold is linear or monotonic. Record attempted thresholds,
+radii and terms. Consider per-output reuse of prior successful
+thresholds only after measuring the intermediate-retry behavior.
+Keep static BT10 as the efficiency/accuracy comparator. Avoid new
+sweeper or global trajectory policy until this experiment is tested.
+No code or gitlink changes in this journal entry.
