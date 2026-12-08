@@ -22,6 +22,7 @@
 
 #include "../src/affine_step_profile.hpp"
 #include "../src/sweeping_step_profile.hpp"
+#include "../src/early_cutoff_experiment.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/validated_integration_request.hpp"
@@ -280,7 +281,8 @@ template<class Options>
 void compare(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
              const Patch& initial, const Options& options, const Bench::Runner& runner,
              double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
-             const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false) {
+             const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
+             IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -460,7 +462,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 affine_profile = IntegrationDetail::AffineStepProfile{};
                 sweeping_profile = IntegrationDetail::SweepingStepProfile{};
                 std::cerr << label << " round=" << round+1u
-                          << " horizon=" << options.horizon << " starting" << std::endl; }, [&] {
+                          << " horizon=" << options.horizon << " early-cutoff=" << IntegrationDetail::early_cutoff_experiment_name(early_cutoff)
+                          << " starting" << std::endl; }, [&] {
+                const IntegrationDetail::ScopedEarlyCutoffExperiment cutoff_scope(early_cutoff);
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,

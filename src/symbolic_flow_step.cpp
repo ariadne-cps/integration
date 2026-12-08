@@ -34,6 +34,7 @@
 #include "integration/integrator_base.hpp"
 #include "affine_step_profile.hpp"
 #include "sweeping_step_profile.hpp"
+#include "early_cutoff_experiment.hpp"
 
 namespace Ariadne {
 namespace {
@@ -408,7 +409,10 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     numerical._symbolic_initial_mapping.reset();
     numerical.validate();
 
-    const auto local = this->_unconditioned_step(numerical);
+    const auto local = [&] {
+        const IntegrationDetail::ScopedLocalEarlyCutoff cutoff;
+        return this->_unconditioned_step(numerical);
+    }();
     auto result = [&] {
         IntegrationDetail::AffineProfileTimer composition_timer(IntegrationDetail::AffineProfileStage::Composition);
         auto symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous));
