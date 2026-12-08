@@ -159,10 +159,20 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief The budget is scoped, endpoint-only and preserves the reach enclosure.
     void test_endpoint_composition_budget() {
+        check_endpoint_composition_budget(false);
+        check_endpoint_composition_budget(true);
+    }
+
+    void check_endpoint_composition_budget(bool unified) {
         using namespace IntegrationDetail;
         const auto initial = initial_state();
         auto polynomial = initial.polynomial_part();
-        polynomial.set_properties(GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(0.0009765625_x, dp)));
+        const FloatDP threshold(0.0009765625_x, dp);
+        if (unified) {
+            polynomial.set_properties(GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold));
+        } else {
+            polynomial.set_properties(GradedThresholdSweeper<FloatDP>(dp, 6u, threshold));
+        }
         const SymbolicTaylorState state(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
         const BoxDomainType local_domain{{-1, 1}, {-1, 1}, {0, 0.125_x}};
         const P coordinates = P::identity(local_domain, TrivialSweeper<FloatDP>(dp));
@@ -297,6 +307,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     //! quadratic tail h/64 on [-1/8,1/8]^2. The budget 3/2048 lies
     //! between that tail for h=1/8 and h=1/16.
     void test_endpoint_temporal_retry() {
+        check_endpoint_temporal_retry(false);
+        check_endpoint_temporal_retry(true);
+    }
+
+    void check_endpoint_temporal_retry(bool unified) {
         using namespace IntegrationDetail;
         class ExactQuadraticFlowSolver : public TaylorSeriesIntegrator {
           public:
@@ -319,7 +334,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
         const FloatDP threshold(0.00000095367431640625_x, dp);
         const FloatDP budget(0.00146484375_x, dp);
-        const P polynomial = P::identity(domain, GradedThresholdSweeper<FloatDP>(dp, 1u, threshold));
+        const Sweeper<FloatDP> properties = unified
+                                               ? Sweeper<FloatDP>(GradedPolicySweeper<FloatDP>(dp, 1u, GradedSweepMode::Threshold, threshold))
+                                               : Sweeper<FloatDP>(GradedThresholdSweeper<FloatDP>(dp, 1u, threshold));
+        const P polynomial = P::identity(domain, properties);
         const auto state = make_taylor_function_with_remainder(polynomial, policy);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction field = {sqr(y), EffectiveScalarMultivariateFunction::constant(2u, 0)};
@@ -354,7 +372,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(endpoint[0u].lower_raw() <= expected && endpoint[0u].upper_raw() >= expected);
             ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
             ARIADNE_TESTING_PROVE(request.time_step() == h);
-            experiment.accept_step(threshold);
+            experiment.accept_step(result.symbolic_continuation()->evolve_model().properties());
             ARIADNE_TESTING_EXPECT_EQUAL(experiment.suggestions().size(), 2u);
         }
         {

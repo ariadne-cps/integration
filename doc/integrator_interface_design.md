@@ -2461,3 +2461,27 @@ manages reachable-set/orbit lifecycle, branching, events and time.
 The local-to-carried bridge and lifecycle are genuine integration work,
 not merely a dependency bump. Completion of activities 1--14 does not
 by itself certify a full Evolution orbit or a hybrid trajectory.
+
+
+### Activity 6: Integration unified policy migration, 2026-12-08
+
+Integration 3a93923 pins Function 5dd1914 with all six CI workflows
+successful. Add LALO20 --sweeper-implementation legacy|unified,
+legacy by default until the equivalence campaign. Select only the
+implementation of explicit graded carried and independent local policies
+(degree-only, threshold, error-budget); retain the same degree, threshold,
+budget and numerical settings. Historical unified-* carried selectors
+still mean use the same policy for local and carried, independently of
+this new selector. The threshold-only Picard selector and implicit
+native local policies are unchanged (no mandatory degree cap inferred).
+The benchmark header identifies the chosen implementation. Publish
+accepted predictor history through the actual carried policy, recognizing
+both legacy and unified Threshold mode; unsupported policies clear
+history. No change to prediction, calibration or temporal retry. Run the
+existing endpoint composition and analytic temporal retry scenarios for
+both implementations, including history extraction from the actual
+accepted result. Activity 6 source changes implemented; CI pending.
+Activity 7 will compare identical settings under both implementations
+and the archived reference; keep legacy as default and retain all
+previous selectors until that comparison is complete. No additional
+gitlink or production API changes.

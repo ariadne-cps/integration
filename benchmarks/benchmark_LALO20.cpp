@@ -78,6 +78,7 @@ struct Options {
     unsigned generator_budget = 32u;
     std::string policy = "interval";
     std::string carried_sweeper = "graded6";
+    bool unified_implementation = false;
     std::optional<double> sweep_budget;
     std::string local_sweeper;
     std::optional<double> local_sweep_budget;
@@ -112,10 +113,28 @@ ValidatedVectorMultivariateFunction laub_loomis() {
     return field;
 }
 
+//! \brief Construct the same explicit graded policy using either implementation.
+Sweeper<FloatDP> graded_policy(bool unified, DegreeType degree, GradedSweepMode mode,
+                              const FloatDP& parameter) {
+    if (unified) {
+        return GradedPolicySweeper<FloatDP>(dp, degree, mode, parameter);
+    }
+    switch (mode) {
+        case GradedSweepMode::DegreeOnly:
+            return GradedSweeper<FloatDP>(dp, degree);
+        case GradedSweepMode::Threshold:
+            return GradedThresholdSweeper<FloatDP>(dp, degree, parameter);
+        case GradedSweepMode::ErrorBudget:
+            return ErrorBudgetSweeper<FloatDP>(dp, degree, parameter);
+        default:
+            throw std::invalid_argument("Unknown graded sweep mode");
+    }
+}
+
 //! \brief Full independent ARCH box, not a diagonal or singleton subset.
 //! \details Centres and half-widths are exact hundredths, enclosed by DP bounds.
 P initial_state(unsigned instance, const std::string& carried_sweeper,
-                const std::optional<double>& sweep_budget) {
+                const std::optional<double>& sweep_budget, bool unified_implementation) {
     const unsigned half_width = instance == 1u ? 1u : (instance == 2u ? 5u : 10u);
     const auto interval = [&](unsigned centre) {
         const X lower = X(centre - half_width, dp) / X(100u, dp);
@@ -125,10 +144,12 @@ P initial_state(unsigned instance, const std::string& carried_sweeper,
     const ExactBoxType domain{interval(120u), interval(105u), interval(150u), interval(240u),
                               interval(100u), interval(10u), interval(45u)};
     if (carried_sweeper == "unified-error-budget" || carried_sweeper == "error-budget") {
-        return P::identity(domain, ErrorBudgetSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(sweep_budget.value()), dp)));
+        return P::identity(domain, graded_policy(unified_implementation, 6u, GradedSweepMode::ErrorBudget,
+                                                  FloatDP(ExactDouble(sweep_budget.value()), dp)));
     }
     if (carried_sweeper == "graded6") {
-        return P::identity(domain, GradedSweeper<FloatDP>(dp, 6u));
+        return P::identity(domain, graded_policy(unified_implementation, 6u, GradedSweepMode::DegreeOnly,
+                                                  FloatDP(0u, dp)));
     }
     if (carried_sweeper == "threshold-picard" || carried_sweeper == "unified-threshold") {
         const TaylorPicardIntegrator reference{StepMaximumError(tolerance_value)};
@@ -139,7 +160,8 @@ P initial_state(unsigned instance, const std::string& carried_sweeper,
                            : (carried_sweeper == "graded-threshold-1e-10" || carried_sweeper == "unified-graded-threshold-1e-10") ? 1e-10
                            : (carried_sweeper == "graded-threshold-1e-9" || carried_sweeper == "unified-graded-threshold-1e-9")   ? 1e-9
                                                                                                                                   : tolerance_value / 8.0;
-    return P::identity(domain, GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(threshold), dp)));
+    return P::identity(domain, graded_policy(unified_implementation, 6u, GradedSweepMode::Threshold,
+                                              FloatDP(ExactDouble(threshold), dp)));
 }
 
 const char* instance_name(unsigned instance) {
@@ -191,6 +213,14 @@ int main(int argc, const char* argv[]) {
                                                                                                 throw std::invalid_argument("Unknown LALO20 carried sweeper");
                                                                                             }
                                                                                             return [&options, selected] { options.carried_sweeper = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "sweeper-implementation", "Explicit graded sweeper implementation: legacy (default) or unified; does not couple local and carried policies",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "legacy" && selected != "unified") {
+                                                                                                throw std::invalid_argument("Unknown graded sweeper implementation");
+                                                                                            }
+                                                                                            return [&options, selected] { options.unified_implementation = selected == "unified"; };
                                                                                         }),
                                                             make_valued_argument_parser("", "sweep-budget", "Finite nonnegative absolute per-sweep charge budget (error-budget or unified-error-budget only)",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -375,12 +405,12 @@ int main(int argc, const char* argv[]) {
         }
         std::optional<Sweeper<FloatDP>> local_properties;
         if (options.local_sweeper == "error-budget") {
-            local_properties = Sweeper<FloatDP>(ErrorBudgetSweeper<FloatDP>(
-                dp, 6u, FloatDP(ExactDouble(options.local_sweep_budget.value()), dp)));
+            local_properties = graded_policy(options.unified_implementation, 6u, GradedSweepMode::ErrorBudget,
+                                             FloatDP(ExactDouble(options.local_sweep_budget.value()), dp));
         } else if (independent_local) {
             const double threshold = options.local_sweeper == "graded-threshold-1e-9" ? 1e-9 : tolerance_value / 8.0;
-            local_properties = Sweeper<FloatDP>(GradedThresholdSweeper<FloatDP>(
-                dp, 6u, FloatDP(ExactDouble(threshold), dp)));
+            local_properties = graded_policy(options.unified_implementation, 6u, GradedSweepMode::Threshold,
+                                             FloatDP(ExactDouble(threshold), dp));
         }
         if (unified_sweeper && options.integrator != "taylor-picard" &&
             options.integrator != "graded-taylor-series" && options.integrator != "graded-taylor-series-qr") {
@@ -413,7 +443,9 @@ int main(int argc, const char* argv[]) {
         timings.set_parameter_header("DP | TaylorPicard default orders; GradedPicard order 8; GradedSeries 5/5; Exponential 6/8 residual 3 | tolerance=" +
                                      AffineBenchmark::number(tolerance_value) + " | horizon=" + AffineBenchmark::number(options.horizon.get_d()) +
                                      " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
-                                     " | carried sweeper=" + options.carried_sweeper + " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
+                                     " | carried sweeper=" + options.carried_sweeper +
+                                     " | sweeper implementation=" + (options.unified_implementation ? "unified" : "legacy") +
+                                     " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | early cutoff=" + IntegrationDetail::early_cutoff_experiment_name(options.early_cutoff) +
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
@@ -429,7 +461,7 @@ int main(int argc, const char* argv[]) {
             }
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
-                                     initial_state(instance, options.carried_sweeper, options.sweep_budget), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
+                                     initial_state(instance, options.carried_sweeper, options.sweep_budget, options.unified_implementation), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
                                      local_properties ? &*local_properties : nullptr, options.endpoint_composition_budget,
                                      options.endpoint_threshold_prediction, options.endpoint_step_retries);
         }

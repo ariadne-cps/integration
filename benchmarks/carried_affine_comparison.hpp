@@ -217,11 +217,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 Bench::keep_alive(new_step->evolve_model());
                 if (auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current()) {
                     if (const auto* symbolic_step = new_step->symbolic_continuation()) {
-                        const auto properties = symbolic_step->evolve_model().properties();
-                        const auto* graded = dynamic_cast<const GradedThresholdSweeper<FloatDP>*>(properties.raw_const_pointer());
-                        if (graded != nullptr) {
-                            experiment->accept_step(graded->sweep_threshold());
-                        }
+                        experiment->accept_step(symbolic_step->evolve_model().properties());
                     }
                 }
                 previous = *new_step;

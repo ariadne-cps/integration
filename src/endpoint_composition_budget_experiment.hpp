@@ -104,6 +104,21 @@ class ScopedEndpointCompositionBudget {
     //! \brief Suggestions are read-only during a candidate step.
     const std::vector<FloatDP>& suggestions() const { return _suggestions; }
 
+    //! \brief Extract the carried threshold from either supported policy.
+    //! \details Unsupported policies cannot provide threshold prediction history.
+    void accept_step(const Sweeper<FloatDP>& properties) {
+        if (!_predict) { return; }
+        const auto* sweeper = properties.raw_const_pointer();
+        if (const auto* legacy = dynamic_cast<const GradedThresholdSweeper<FloatDP>*>(sweeper)) {
+            accept_step(legacy->sweep_threshold());
+        } else if (const auto* unified = dynamic_cast<const GradedPolicySweeper<FloatDP>*>(sweeper);
+                   unified != nullptr && unified->mode() == GradedSweepMode::Threshold) {
+            accept_step(unified->parameter());
+        } else {
+            _suggestions.clear();
+        }
+    }
+
     //! \brief Publish threshold history only after an accepted public step.
     //! \details The benchmark holds the field, carried degree and threshold,
     //! output ordering and physical frame fixed within a trajectory scope.
