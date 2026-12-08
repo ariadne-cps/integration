@@ -82,6 +82,7 @@ struct Options {
     std::string local_sweeper;
     std::optional<double> local_sweep_budget;
     std::optional<FloatDP> endpoint_composition_budget;
+    bool endpoint_threshold_prediction = false;
     IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On;
     unsigned progress = 0u;
     bool profile_enabled = false;
@@ -229,6 +230,14 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.endpoint_composition_budget = FloatDP(ExactDouble(selected), dp); };
                                                                                         }),
+                                                            make_valued_argument_parser("", "endpoint-threshold-prediction", "Experimental endpoint threshold memory: on or off (default)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "on" && selected != "off") {
+                                                                                                throw std::invalid_argument("Endpoint threshold prediction must be on or off");
+                                                                                            }
+                                                                                            return [&options, selected] { options.endpoint_threshold_prediction = selected == "on"; };
+                                                                                        }),
                                                             make_valued_argument_parser("", "early-cutoff", "Experimental: on (default), local-off, off; symbolic ordinary Picard/Series only",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             using Mode = IntegrationDetail::EarlyCutoffExperiment;
@@ -373,6 +382,9 @@ int main(int argc, const char* argv[]) {
              (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series"))) {
             throw std::invalid_argument("Early-cutoff ablation requires an explicit ordinary TaylorPicard or GradedTaylorSeries symbolic configuration");
         }
+        if (options.endpoint_threshold_prediction && !options.endpoint_composition_budget) {
+            throw std::invalid_argument("Endpoint threshold prediction requires --endpoint-composition-budget");
+        }
         if (options.endpoint_composition_budget) {
             if (options.policy != "symbolic" ||
                 (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series") ||
@@ -394,7 +406,8 @@ int main(int argc, const char* argv[]) {
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
                                      (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : "") +
-                                     (options.endpoint_composition_budget ? " | endpoint composition budget=" + AffineBenchmark::number(options.endpoint_composition_budget->get_d()) : ""));
+                                     (options.endpoint_composition_budget ? " | endpoint composition budget=" + AffineBenchmark::number(options.endpoint_composition_budget->get_d()) +
+                                      " | endpoint threshold prediction=" + (options.endpoint_threshold_prediction ? "on" : "off") : ""));
         auto quality = AffineBenchmark::quality_table();
         const auto field = laub_loomis();
         for (unsigned instance = 1u; instance <= 3u; ++instance) {
@@ -404,7 +417,8 @@ int main(int argc, const char* argv[]) {
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
                                      initial_state(instance, options.carried_sweeper, options.sweep_budget), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
-                                     local_properties ? &*local_properties : nullptr, options.endpoint_composition_budget);
+                                     local_properties ? &*local_properties : nullptr, options.endpoint_composition_budget,
+                                     options.endpoint_threshold_prediction);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

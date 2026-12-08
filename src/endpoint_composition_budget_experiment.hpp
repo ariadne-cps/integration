@@ -35,6 +35,8 @@ class ScopedEndpointCompositionBudget {
     inline static thread_local ScopedEndpointCompositionBudget* _active = nullptr;
     ScopedEndpointCompositionBudget* _previous;
     std::optional<FloatDP> _target;
+    bool _predict;
+    std::vector<FloatDP> _suggestions;
 
   public:
     std::vector<EndpointCompositionBudgetRecord> records;
@@ -43,13 +45,18 @@ class ScopedEndpointCompositionBudget {
     std::size_t failures = 0u;
     std::size_t retry_evaluations = 0u;
     std::size_t baseline_accepts = 0u;
+    std::size_t predicted_attempts = 0u;
+    std::size_t predicted_accepts = 0u;
     std::size_t calibrated_attempts = 0u;
     std::size_t calibrated_accepts = 0u;
     std::size_t fallback_attempts = 0u;
     std::size_t fallback_accepts = 0u;
 
-    explicit ScopedEndpointCompositionBudget(std::optional<FloatDP> target)
-        : _previous(_active), _target(std::move(target)) {
+    explicit ScopedEndpointCompositionBudget(std::optional<FloatDP> target, bool predict = false)
+        : _previous(_active), _target(std::move(target)), _predict(predict) {
+        if (_predict && !_target) {
+            throw std::invalid_argument("Endpoint threshold prediction requires a composition budget");
+        }
         if (_target && (!is_finite(*_target) || *_target < FloatDP(0u, dp))) {
             throw std::invalid_argument("Invalid experimental endpoint composition budget");
         }
@@ -61,19 +68,78 @@ class ScopedEndpointCompositionBudget {
     static ScopedEndpointCompositionBudget* current() { return _active; }
     const FloatDP& target() const { return _target.value(); }
 
+    //! \brief Suggestions are read-only during a candidate step.
+    const std::vector<FloatDP>& suggestions() const { return _suggestions; }
+
+    //! \brief Publish threshold history only after an accepted public step.
+    //! \details The benchmark holds the field, carried degree and threshold,
+    //! output ordering and physical frame fixed within a trajectory scope.
+    //! Ambiguous multiple endpoint records reset prediction. A rejected
+    //! request never calls this method; no candidate record modifies history.
+    void accept_step(const FloatDP& carried_threshold) {
+        if (!_predict) { return; }
+        if (records.size() != 1u || records.front().failed_output) {
+            _suggestions.clear();
+            return;
+        }
+        const auto& report = records.front();
+        const FloatDP zero(0u, dp), half(0.5_x, dp), two(2u, dp);
+        const FloatDPBounds goal = FloatDPBounds(target()) * FloatDPBounds(0.7_x, dp);
+        std::vector<FloatDP> next;
+        next.reserve(report.attempts.size());
+        for (std::size_t i = 0u; i != report.attempts.size(); ++i) {
+            const auto& thresholds = report.thresholds.at(i);
+            const auto& attempts = report.attempts[i];
+            const auto& actual = thresholds.back();
+            const auto& error = attempts.back().raw();
+            if (!is_finite(error) || error > target()) {
+                throw std::logic_error("Cannot predict from an uncertified endpoint output");
+            }
+            if (actual == zero) {
+                FloatDP proposal(zero);
+                for (auto k = thresholds.rbegin(); k != thresholds.rend(); ++k) {
+                    if (*k > zero) {
+                        proposal = (FloatDPBounds(*k) * FloatDPBounds(half)).lower_raw();
+                        break;
+                    }
+                }
+                next.push_back(proposal);
+            } else if (actual >= carried_threshold) {
+                next.push_back(zero);
+            } else {
+                FloatDP factor(two);
+                if (error > zero) {
+                    const auto ratio = goal / FloatDPBounds(error);
+                    factor = ratio.lower_raw();
+                    if (factor < half) { factor = half; }
+                    if (!is_finite(factor) || factor > two) { factor = two; }
+                }
+                const auto proposal = (FloatDPBounds(actual) * FloatDPBounds(factor)).lower_raw();
+                next.push_back(proposal >= carried_threshold ? zero : proposal);
+            }
+        }
+        _suggestions = std::move(next);
+    }
+
     void record(EndpointCompositionBudgetRecord entry) {
         for (std::size_t i = 0u; i != entry.attempts.size(); ++i) {
             const auto& attempts = entry.attempts[i];
             const auto& thresholds = entry.thresholds.at(i);
             if (attempts.empty() || thresholds.size() != attempts.size() ||
-                entry.terms.at(i).size() != attempts.size()) {
+                entry.terms.at(i).size() != attempts.size() ||
+                entry.suggested_start.size() != entry.attempts.size()) {
                 throw std::logic_error("Incomplete endpoint composition budget report");
             }
             ++outputs;
             if (attempts.size() > 1u) { ++retries; }
             retry_evaluations += attempts.size() - 1u;
             const auto accepted = !entry.failed_output || *entry.failed_output != i;
-            if (attempts.size() == 1u && accepted) { ++baseline_accepts; }
+            if (entry.suggested_start[i]) {
+                ++predicted_attempts;
+                if (attempts.size() == 1u && accepted) { ++predicted_accepts; }
+            } else if (attempts.size() == 1u && accepted) {
+                ++baseline_accepts;
+            }
             for (std::size_t a = 1u; a != attempts.size(); ++a) {
                 const bool final_accept = accepted && a + 1u == attempts.size();
                 if (thresholds[a] == FloatDP(0u, dp)) {
@@ -100,7 +166,8 @@ State compose_experimental_endpoint(const Patch& outer, const State& inner) {
     }
     EndpointCompositionBudgetRecord report;
     try {
-        auto result = compose_with_budget(outer, inner, experiment->target(), report);
+        auto result = compose_with_budget(outer, inner, experiment->target(), report,
+                                          experiment->suggestions());
         experiment->record(std::move(report));
         return result;
     } catch (const std::runtime_error& error) {

@@ -2073,3 +2073,24 @@ when its context changes. Do not put mutable trajectory history
 inside the Algebra sweeper or Function mathematical object.
 Compare with the current calibrated controller and static BT10.
 No numerical changes or gitlink updates in this journal entry.
+
+
+### Accepted-step threshold predictor, 2026-12-08
+
+Integration 1ceaafd pins Function db3ae21. Add opt-in LALO20
+--endpoint-threshold-prediction on (default off), requiring the existing
+endpoint composition budget. Each trajectory scope owns per-output
+suggestions; no mutable policy or Function history. After a successful
+public step, use the accepted positive threshold multiplied by 0.7 B/e,
+clamped to [0.5,2], with zero error allowing a doubling. At the ordinary
+threshold or above it, suggest zero (ordinary start). After degree-only
+acceptance, suggest half of the last positive threshold if representable.
+A missing or ambiguous report resets history. A rejected request never
+publishes its partial report into the history. This benchmark uses fixed
+output order, carried policy and physical frame. All proposed thresholds
+are independently certified by Function with bounded retries. Count
+predicted starts and their first-attempt successes separately; preserve
+retry-evaluations and output counts. Tests exercise transactional history,
+threshold increase and decrease, fallback and reset, plus accounting.
+No further gitlink changes, no production settings, no temporal rejection
+policy in this change. CI and numerical comparison pending.

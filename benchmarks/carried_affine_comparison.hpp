@@ -215,6 +215,15 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 patches = new_step->reach_models().size();
                 Bench::keep_alive(new_step->reach_models());
                 Bench::keep_alive(new_step->evolve_model());
+                if (auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current()) {
+                    if (const auto* symbolic_step = new_step->symbolic_continuation()) {
+                        const auto properties = symbolic_step->evolve_model().properties();
+                        const auto* graded = dynamic_cast<const GradedThresholdSweeper<FloatDP>*>(properties.raw_const_pointer());
+                        if (graded != nullptr) {
+                            experiment->accept_step(graded->sweep_threshold());
+                        }
+                    }
+                }
                 previous = *new_step;
             } catch (const IntegrationDetail::EndpointCompositionBudgetExceeded& error) {
                 result.status = "composition-budget";
@@ -247,7 +256,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                                       << " target=" << number(experiment->target().get_d())
                                       << " horner-error=" << number(bound.get_d())
                                       << " within-budget=" << (is_finite(bound) && bound <= experiment->target())
-                                      << " kind=" << (a == 0u ? "baseline" :
+                                      << " kind=" << (a == 0u ? (record.suggested_start[i] ? "predicted" : "baseline") :
                                           (record.thresholds[i][a] == FloatDP(0u, dp) ? "fallback" : "calibrated"))
                                       << " threshold=" << Dyadic(record.thresholds[i][a])
                                       << " terms=" << record.terms[i][a]
@@ -372,7 +381,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
              IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On,
              const Sweeper<FloatDP>* local_sweeper_override = nullptr,
-             std::optional<FloatDP> endpoint_composition_budget = std::nullopt) {
+             std::optional<FloatDP> endpoint_composition_budget = std::nullopt,
+             bool endpoint_threshold_prediction = false) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -571,7 +581,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                           << " horizon=" << options.horizon << " early-cutoff=" << IntegrationDetail::early_cutoff_experiment_name(early_cutoff)
                           << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedEarlyCutoffExperiment cutoff_scope(early_cutoff);
-                IntegrationDetail::ScopedEndpointCompositionBudget endpoint_scope(endpoint_composition_budget);
+                IntegrationDetail::ScopedEndpointCompositionBudget endpoint_scope(endpoint_composition_budget, endpoint_threshold_prediction);
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
@@ -584,6 +594,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                               << " failures=" << endpoint_scope.failures
                               << " retry-evaluations=" << endpoint_scope.retry_evaluations
                               << " baseline-accepts=" << endpoint_scope.baseline_accepts
+                              << " prediction=" << (endpoint_threshold_prediction ? "on" : "off")
+                              << " predicted-attempts=" << endpoint_scope.predicted_attempts
+                              << " predicted-accepts=" << endpoint_scope.predicted_accepts
                               << " calibrated-attempts=" << endpoint_scope.calibrated_attempts
                               << " calibrated-accepts=" << endpoint_scope.calibrated_accepts
                               << " fallback-attempts=" << endpoint_scope.fallback_attempts

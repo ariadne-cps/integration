@@ -227,6 +227,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         report.thresholds = {{half}, {half, quarter}, {half, quarter, zero}, {half, quarter, zero}};
         report.terms = {{1u}, {1u, 2u}, {1u, 2u, 3u}, {1u, 2u, 3u}};
         report.failed_output = 3u;
+        report.suggested_start = {false, false, false, false};
         experiment.record(std::move(report));
         ARIADNE_TESTING_EXPECT_EQUAL(experiment.outputs, 4u);
         ARIADNE_TESTING_EXPECT_EQUAL(experiment.retries, 3u);
@@ -237,6 +238,58 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(experiment.fallback_attempts, 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(experiment.fallback_accepts, 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(experiment.failures, 1u);
+    }
+
+    //! \brief Prediction is scoped and only publishes accepted history.
+    void test_endpoint_threshold_prediction() {
+        using namespace IntegrationDetail;
+        using E = FloatError<FloatDP::PrecisionType>;
+        const FloatDP zero(0u, dp), one(1u, dp), half(0.5_x, dp), quarter(0.25_x, dp);
+        const FloatDP eighth(0.125_x, dp);
+        ScopedEndpointCompositionBudget experiment(half, true);
+        EndpointCompositionBudgetRecord first;
+        first.attempts = {{E(quarter)}, {E(one), E(eighth)}, {E(one), E(one), E(quarter)}};
+        first.thresholds = {{one}, {one, quarter}, {one, quarter, zero}};
+        first.terms = {{1u}, {1u, 2u}, {1u, 2u, 3u}};
+        first.suggested_start = {false, false, false};
+        experiment.record(std::move(first));
+        ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
+        experiment.accept_step(one);
+        ARIADNE_TESTING_EXPECT_EQUAL(experiment.suggestions().size(), 3u);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().at(0u) == zero);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().at(1u) == half);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().at(2u) == eighth);
+        const auto saved = experiment.suggestions();
+        experiment.records.clear();
+
+        EndpointCompositionBudgetRecord rejected;
+        rejected.attempts = {{E(one), E(one)}};
+        rejected.thresholds = {{half, zero}};
+        rejected.terms = {{2u, 3u}};
+        rejected.suggested_start = {true};
+        rejected.failed_output = 0u;
+        experiment.record(std::move(rejected));
+        for (std::size_t i = 0u; i != saved.size(); ++i) {
+            ARIADNE_TESTING_PROVE(experiment.suggestions().at(i) == saved[i]);
+        }
+        experiment.records.clear();
+
+        EndpointCompositionBudgetRecord second;
+        second.attempts = {{E(quarter)}, {E(half)}, {E(zero)}};
+        second.thresholds = {{one}, {half}, {eighth}};
+        second.terms = {{1u}, {2u}, {2u}};
+        second.suggested_start = {false, true, true};
+        experiment.record(std::move(second));
+        experiment.accept_step(one);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().at(0u) == zero);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().at(1u) < half);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().at(1u) >= quarter);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().at(2u) == quarter);
+        ARIADNE_TESTING_EXPECT_EQUAL(experiment.predicted_attempts, 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(experiment.predicted_accepts, 2u);
+        experiment.records.clear();
+        experiment.accept_step(one);
+        ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
     }
 
     //! \brief Compose two exact local time slabs of the same flow, with overlap at their boundary.
@@ -991,6 +1044,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget_accounting);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
