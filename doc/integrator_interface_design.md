@@ -2094,3 +2094,137 @@ retry-evaluations and output counts. Tests exercise transactional history,
 threshold increase and decrease, fallback and reset, plus accounting.
 No further gitlink changes, no production settings, no temporal rejection
 policy in this change. CI and numerical comparison pending.
+
+
+### Final paired threshold campaign, 2026-12-08
+
+Parsed all 142 logs, commands and status records from
+final_threshold_results.tar.gz, recorded Integration ca2e378
+(the validated rational goal and MSVC shadowing fix), arm64 Darwin.
+The metadata's git ls-tree output for ss/fun is empty, probably
+because the command was run from the build directory; the repository
+revision pins Function db3ae21. Executable checksum recorded.
+All 142 process exit codes are zero; 133 trajectories complete
+their requested horizon and certify safety, 9 stop with
+composition-budget, none with time-limit. Numerical time 4905.6842 s
+and summed per-process integer wall times 6108 s. The safety upper
+ranges among completed trajectories are W001 4.253356--4.253638,
+W005 4.381655--4.382265, W01 4.257289--4.570549 (limits 4.5,4.5,5).
+These are one profiled trajectory per log; 24 extra logs are
+replicates, not distinct configurations.
+
+All individual attempt records match summary counters. Totals
+including incomplete and replicated runs:
+
+| Metric | Prediction off | Prediction on |
+|---|---:|---:|
+| Outputs attempted | 200100 | 192006 |
+| Scalar evaluations | 267548 | 192735 |
+| Extra evaluations | 67448 | 729 |
+| Outputs needing retries | 65300 | 723 |
+| Baseline accepts | 134800 | 126142 |
+| Predicted starts | 0 | 65439 |
+| Predicted accepts | 0 | 65141 |
+| Calibrated attempts | 65300 | 723 |
+| Calibrated accepts | 63152 | 717 |
+| Degree-only attempts | 2148 | 6 |
+| Degree-only accepts | 2145 | 0 |
+| Failed output | 3 | 6 |
+
+The equal-horizon comparison is 52 of 58 on/off pairs. Exclude
+all incomplete pairs from performance and final-width comparisons.
+Extra evaluations 52477 -> 644 (-98.77%); total evaluations
+236038 -> 184478 (-21.84%); total numerical time 1673.0870 ->
+1541.4955 s (-7.87%). Of these, 30 pairs have off-policy retry
+activity; all reduce retry evaluations and aggregate time drops
+9.71%. The other 22 pairs have no retries and aggregate time rises
+0.034%; the six negative controls with target 1e-5 show -0.092%,
+both compatible with timing noise. Across completed pairs, final
+width changes range -0.536% to +0.178%, endpoint remainder changes
+-5.39% to +3.30%; 19 improve, 22 unchanged and 11 worsen in each
+metric. Do not equate final Horner accuracy with a trajectory bound.
+65,141/65,439 (99.54%) predicted starts meet the budget immediately.
+Accepted predicted error/target median .699853; p10 .669166, p90
+.722471, p1 .556324, p99 .905279. No evidence that further tuning
+the 0.7 goal is needed. No accepted over-budget output in telemetry.
+
+W01, T=20, median [min,max] seconds for the three repetitions:
+
+| Solver | Mode | Off or static | On |
+|---|---|---|---|
+| Picard | BT | 42.770 [42.708,44.672] | - |
+| Picard | BT10 | 78.205 [78.193,82.301] | - |
+| Picard | 2e-7 | 69.353 [69.320,69.391] | 59.909 [59.851,60.012] |
+| Picard | 1.5e-7 | 76.489 [76.473,76.510] | incomplete T=4.822020, all three |
+| Series | BT | 54.669 [54.592,54.785] | - |
+| Series | BT10 | 96.155 [95.820,96.467] | - |
+| Series | 2e-7 | 78.991 [78.872,79.860] | 71.010 [70.976,71.240] |
+| Series | 1.5e-7 | 87.302 [87.165,88.893] | 76.085 [75.927,76.180] |
+
+Identical numerical summaries across repetitions for each policy.
+Completed reductions 13.62%, 10.10%, 12.85% respectively for
+Picard 2e-7, Series 2e-7 and Series 1.5e-7. Combined composition
+median time respectively 64.469 -> 54.985, 64.821 -> 56.604,
+73.210 -> 61.892 s, explaining essentially the time reductions.
+Profile does not isolate reach/endpoint wall-clock time.
+
+W01 T=20 first repetition, seconds / final physical x4 width /
+maximum carried terms. Incomplete cases excluded:
+
+| Mode | Picard off/static | Picard on | Series off/static | Series on |
+|---|---|---|---|---|
+| BT | 44.672/.033287799/3874 | - | 54.592/.034224739/3425 | - |
+| 5e-7 | 47.240/.033137208/4478 | 45.926/.033158065/4618 | 57.123/.034053786/3757 | 56.436/.034050173/3757 |
+| 4e-7 | 53.990/.032637422/5067 | 49.092/.032628900/5140 | 61.875/.033810504/4190 | 58.978/.033629408/4187 |
+| 3e-7 | 59.437/.032231535/5749 | 53.087/.032246595/5684 | 70.395/.032958151/4762 | 63.786/.032992307/4767 |
+| 2e-7 | 69.391/.031783584/6879 | 59.909/.031787668/6756 | 78.872/.032400308/6207 | 70.976/.032388611/5618 |
+| 1.5e-7 | 76.510/.031475859/7607 | incomplete | 87.302/.031985695/6709 | 75.927/.031968415/6336 |
+| BT10 | 82.301/.031142211/7426 | - | 96.155/.031368458/6863 | - |
+| BB | 102.952/.030907343/9124 | - | 120.239/.031065108/8674 | - |
+
+BT10 and BB retain tighter final widths and are valid static
+references; BB now completes both solvers within the 180 s cap.
+W005 target 1e-7 with prediction completes both solvers: Picard
+23.648 -> 20.703 s, Series 31.286 -> 27.816 s. W001 nearly all
+targets inactive; tighter static BT10 gives a larger accuracy gain.
+Polynomial peak counts alone do not measure complexity: for
+W01 Picard 2e-7 median terms 4824 -> 4832, peak 6879 -> 6756;
+Series 2e-7 median 4179 -> 4206, peak 6207 -> 5618. Median term
+counts across consecutive quarters of accepted step indices
+(not equal intervals of physical time) for Picard BT
+2212/3806/3542/2483, 2e-7 predicted 2819/6450/6191/3925.
+For Series BT 2128/3370/3230/2314, 2e-7 predicted
+2644/5504/5246/3286.
+
+All nine unsuccessful trajectories fail at output index 3
+and 1716 terms after degree-only fallback. Distinct T=20 failures:
+
+| Solver | Target | Prediction | Attempted step | Start T | Final error/target |
+|---|---|---|---:|---:|---:|
+| Picard | 1e-7 | off | 164 | 3.688131240467358 | 1.0192628131 |
+| Picard | 1e-7 | on | 162 | 3.620436409834287 | 1.0018117447 |
+| Picard | 1.5e-7 | on | 200 | 4.822019653571293 | 1.0022056393 |
+| Series | 1e-7 | off | 251 | 4.727023784036257 | 1.0020615999 |
+| Series | 1e-7 | on | 246 | 4.608163176065982 | 1.0172180808 |
+
+The first two also occur at T=4; the new Picard 1.5e-7
+failure reproduces in all three repetitions (off completes).
+At that failure the predicted and calibrated thresholds are
+7.459220198989170e-14 and 3.717894013588910e-14; errors
+1.5047269042e-7, 1.5040130331e-7, 1.5033084590e-7 and terms
+1715,1716,1716. The fallback exceeds the budget by 0.22056%.
+No false acceptance; the changed carried trajectory can change
+the future attainable radius. Degree saturation does not prove
+that the remaining error arises solely from the mandatory tail.
+
+Close predictor calibration experiments, retain optional mode.
+Do not declare universal dominance or enable it by default.
+W01 2e-7 is a useful shared experimental reference, not a
+general-purpose budget. Next investigate bounded temporal
+rejection/retry from the unchanged accepted state, keeping both
+controllers and testing whether smaller local steps actually
+reduce the bound. Do not relax the budget or silently shorten an
+exact request; do not assume monotonically improved error.
+The final campaign does not test temporal retry. CI for ca2e378
+verified successful on Ubuntu, macOS, Windows, Coverage and
+Sanitizers. No code or dependency changes in this entry.
