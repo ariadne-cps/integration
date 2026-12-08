@@ -114,18 +114,18 @@ ValidatedVectorMultivariateFunction laub_loomis() {
 }
 
 //! \brief Construct the same explicit graded policy using either implementation.
-Sweeper<FloatDP> graded_policy(bool unified, DegreeType degree, GradedSweepMode mode,
+Sweeper<FloatDP> graded_policy(bool unified, DegreeType maximum_degree, GradedSweepMode mode,
                               const FloatDP& parameter) {
     if (unified) {
-        return GradedPolicySweeper<FloatDP>(dp, degree, mode, parameter);
+        return GradedPolicySweeper<FloatDP>(dp, maximum_degree, mode, parameter);
     }
     switch (mode) {
         case GradedSweepMode::DegreeOnly:
-            return GradedSweeper<FloatDP>(dp, degree);
+            return GradedSweeper<FloatDP>(dp, maximum_degree);
         case GradedSweepMode::Threshold:
-            return GradedThresholdSweeper<FloatDP>(dp, degree, parameter);
+            return GradedThresholdSweeper<FloatDP>(dp, maximum_degree, parameter);
         case GradedSweepMode::ErrorBudget:
-            return ErrorBudgetSweeper<FloatDP>(dp, degree, parameter);
+            return ErrorBudgetSweeper<FloatDP>(dp, maximum_degree, parameter);
         default:
             throw std::invalid_argument("Unknown graded sweep mode");
     }
