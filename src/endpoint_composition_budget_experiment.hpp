@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "function/taylor_remainder_policy.hpp"
+#include "integration/integrator_interface.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
@@ -29,6 +30,13 @@ class EndpointCompositionBudgetExceeded : public std::runtime_error {
 //! \brief Physical-output attempts belonging to one endpoint composition.
 using EndpointCompositionBudgetRecord = TaylorRemainderDetail::CompositionBudgetReport<FloatDP::PrecisionType>;
 
+//! \brief Failed local durations retained separately from the final candidate.
+struct RejectedEndpointBudgetStep {
+    StepSizeType duration;
+    StepSizeType next_cap;
+    std::vector<EndpointCompositionBudgetRecord> records;
+};
+
 //! \brief Install a trajectory-local target and retain diagnostic attempts.
 //! \details No state in the solver, carried model or production settings.
 class ScopedEndpointCompositionBudget {
@@ -36,10 +44,15 @@ class ScopedEndpointCompositionBudget {
     ScopedEndpointCompositionBudget* _previous;
     std::optional<FloatDP> _target;
     bool _predict;
+    unsigned _step_retry_limit;
     std::vector<FloatDP> _suggestions;
 
   public:
     std::vector<EndpointCompositionBudgetRecord> records;
+    std::vector<RejectedEndpointBudgetStep> rejected_steps;
+    std::optional<StepSizeType> local_duration;
+    std::size_t temporal_retries = 0u;
+    std::size_t recovered_steps = 0u;
     std::size_t outputs = 0u;
     std::size_t retries = 0u;
     std::size_t failures = 0u;
@@ -52,8 +65,12 @@ class ScopedEndpointCompositionBudget {
     std::size_t fallback_attempts = 0u;
     std::size_t fallback_accepts = 0u;
 
-    explicit ScopedEndpointCompositionBudget(std::optional<FloatDP> target, bool predict = false)
-        : _previous(_active), _target(std::move(target)), _predict(predict) {
+    explicit ScopedEndpointCompositionBudget(std::optional<FloatDP> target, bool predict = false,
+                                             unsigned step_retry_limit = 0u)
+        : _previous(_active), _target(std::move(target)), _predict(predict), _step_retry_limit(step_retry_limit) {
+        if (_step_retry_limit > 16u || (_step_retry_limit != 0u && !_target)) {
+            throw std::invalid_argument("Endpoint step retries require a budget and a limit of 0..16");
+        }
         if (_predict && !_target) {
             throw std::invalid_argument("Endpoint threshold prediction requires a composition budget");
         }
@@ -67,6 +84,22 @@ class ScopedEndpointCompositionBudget {
     ScopedEndpointCompositionBudget& operator=(const ScopedEndpointCompositionBudget&) = delete;
     static ScopedEndpointCompositionBudget* current() { return _active; }
     const FloatDP& target() const { return _target.value(); }
+
+    unsigned step_retry_limit() const { return _step_retry_limit; }
+
+    //! \brief Archive a rejected candidate without publishing its threshold history.
+    void reject_step(const StepSizeType& duration, const StepSizeType& next_cap) {
+        rejected_steps.push_back({duration, next_cap, std::move(records)});
+        records.clear();
+        ++temporal_retries;
+    }
+
+    //! \brief Clear per-request telemetry, preserving accepted history and totals.
+    void clear_step_records() {
+        records.clear();
+        rejected_steps.clear();
+        local_duration.reset();
+    }
 
     //! \brief Suggestions are read-only during a candidate step.
     const std::vector<FloatDP>& suggestions() const { return _suggestions; }

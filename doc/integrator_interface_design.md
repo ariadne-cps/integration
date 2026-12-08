@@ -2228,3 +2228,26 @@ exact request; do not assume monotonically improved error.
 The final campaign does not test temporal retry. CI for ca2e378
 verified successful on Ubuntu, macOS, Windows, Coverage and
 Sanitizers. No code or dependency changes in this entry.
+
+
+### Bounded endpoint temporal rejection, 2026-12-08
+
+Opt-in --endpoint-step-retries N (0..16, default zero), requiring the
+existing physical endpoint budget. Implement in IntegratorBase::_symbolic_step,
+not the benchmark trajectory loop. Only suggested ordinary symbolic requests
+may retry. Catch only EndpointCompositionBudgetExceeded during composition;
+halve the actual failed local duration (round down to DP), require strict
+reduction, positivity and DEFAULT_MINIMUM_STEP_SIZE. Rebuild local flow and
+both carried maps from the same immutable previous state; no change to the
+budget, degree, caller request or accepted predictor history. A prescribed
+request still throws on failure. External conditioning/QR are not extended.
+The benchmark publishes predictor history only after public step success;
+rejected reports are archived separately, so a recovered step uses just its
+final report. Count all evaluations and temporal retries/recoveries. Logs
+include temporal-attempt and local-h, explicit rejected duration/next cap;
+rejected candidate pointwise reach samples are discarded (aggregate profile
+costs remain). Analytic quadratic-flow test exercises actual mandatory degree
+tail, successful halving, disabled/exact request rejection, exhaustion,
+physical enclosure and history publication. CI pending. No gitlink changes.
+Do not assume halving necessarily reduces the attainable error or resolves
+the entire LALO20 trajectory. First target the five known failing scenarios.

@@ -445,21 +445,62 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     numerical._symbolic_initial_mapping.reset();
     numerical.validate();
 
-    const auto local = [&] {
-        const IntegrationDetail::ScopedLocalEarlyCutoff cutoff;
-        return this->_unconditioned_step(numerical);
-    }();
-    auto result = [&] {
-        IntegrationDetail::AffineProfileTimer composition_timer(IntegrationDetail::AffineProfileStage::Composition);
-        auto symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous));
-        composition_timer.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);
-        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
-        return retain_symbolic_continuation(std::move(symbolic_flow));
-    }();
-    if (this->directional_continuation_enabled()) {
-        this->_attach_directional_continuation(request, result, &previous);
+    auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current();
+    const unsigned retry_limit = experiment != nullptr && request.step_size_is_maximum() &&
+                                 !request.has_external_conditioning()
+                                     ? experiment->step_retry_limit() : 0u;
+    const StepSizeType minimum(DEFAULT_MINIMUM_STEP_SIZE.value());
+    unsigned retries = 0u;
+    for (;;) {
+        const auto local = [&] {
+            const IntegrationDetail::ScopedLocalEarlyCutoff cutoff;
+            return this->_unconditioned_step(numerical);
+        }();
+        if (experiment != nullptr) {
+            experiment->local_duration = local.time_step();
+        }
+        // Both reach and endpoint are rebuilt from the same immutable
+        // previous state. Only the typed endpoint-budget exception permits
+        // this extra retry; ordinary local solver failures keep their semantics.
+        std::shared_ptr<const SymbolicTaylorFlowStep> symbolic_flow;
+        try {
+            IntegrationDetail::AffineProfileTimer composition_timer(IntegrationDetail::AffineProfileStage::Composition);
+            symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous));
+        } catch (const IntegrationDetail::EndpointCompositionBudgetExceeded&) {
+            if (retries == retry_limit) {
+                throw;
+            }
+            const auto failed_duration = local.time_step();
+            const StepSizeType smaller(FloatDP(hlf(failed_duration), FloatDP::ROUND_DOWNWARD, dp));
+            if (!(smaller > StepSizeType(0u)) || !(smaller < failed_duration) ||
+                !(smaller < numerical.time_step()) || smaller < minimum) {
+                throw;
+            }
+            experiment->reject_step(failed_duration, smaller);
+            ++retries;
+            // Keep aggregate profiling costs, but never label a rejected
+            // candidate's pointwise reach samples as the accepted step.
+            if (auto* profile = IntegrationDetail::ScopedSweepingStepProfile::current()) {
+                profile->composition(IntegrationDetail::SweepingStage::Reach).symbolic_samples.clear();
+                profile->composition(IntegrationDetail::SweepingStage::Endpoint).symbolic_samples.clear();
+            }
+            numerical._time_step = smaller;
+            numerical.validate();
+            continue;
+        }
+        auto result = [&] {
+            IntegrationDetail::AffineProfileTimer assembly_timer(IntegrationDetail::AffineProfileStage::FlowAssembly);
+            const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
+            return retain_symbolic_continuation(std::move(symbolic_flow));
+        }();
+        if (this->directional_continuation_enabled()) {
+            this->_attach_directional_continuation(request, result, &previous);
+        }
+        if (retries != 0u) {
+            ++experiment->recovered_steps;
+        }
+        return result;
     }
-    return result;
 }
 
 } // namespace Ariadne

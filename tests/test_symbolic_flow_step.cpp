@@ -292,6 +292,94 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
     }
 
+    //! \brief Exercise the public symbolic step with an analytic local backend.
+    //! \details x'=y^2,y'=0. A degree-one carried polynomial has a mandatory
+    //! quadratic tail h/64 on [-1/8,1/8]^2. The budget 3/2048 lies
+    //! between that tail for h=1/8 and h=1/16.
+    void test_endpoint_temporal_retry() {
+        using namespace IntegrationDetail;
+        class ExactQuadraticFlowSolver : public TaylorSeriesIntegrator {
+          public:
+            ExactQuadraticFlowSolver() : TaylorSeriesIntegrator(StepMaximumError(1e-6), Order(8u)) {}
+            ExactQuadraticFlowSolver* clone() const override { return new ExactQuadraticFlowSolver(*this); }
+          protected:
+            ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
+                const auto duration = request.time_step();
+                const auto domain = product(request.initial(), IntervalDomainType(0u, duration));
+                const auto coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+                const P patch({coordinates[0u] + coordinates[2u] * sqr(coordinates[1u]), coordinates[1u]});
+                const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
+                return validated_integration_step(flow, Interval<StepSizeType>(StepSizeType(0u), duration),
+                                                  request.initial_time());
+            }
+        };
+        ExactQuadraticFlowSolver solver;
+        const SymbolicRemainderPolicy policy(8u);
+        solver.set_remainder_policy(policy);
+        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const FloatDP threshold(0.00000095367431640625_x, dp);
+        const FloatDP budget(0.00146484375_x, dp);
+        const P polynomial = P::identity(domain, GradedThresholdSweeper<FloatDP>(dp, 1u, threshold));
+        const auto state = make_taylor_function_with_remainder(polynomial, policy);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction field = {sqr(y), EffectiveScalarMultivariateFunction::constant(2u, 0)};
+        const StepSizeType h(0.125_x), start(2u);
+        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const ValidatedIntegrationRequest request(field, state, suggest(h), start);
+        {
+            ScopedEndpointCompositionBudget experiment(budget);
+            bool failed = false;
+            try { (void)solver.step(request); }
+            catch (const EndpointCompositionBudgetExceeded&) { failed = true; }
+            ARIADNE_TESTING_PROVE(failed);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 0u);
+        }
+        {
+            ScopedEndpointCompositionBudget experiment(budget, true, 2u);
+            const auto result = solver.step(request);
+            ARIADNE_TESTING_PROVE(result.time_step() == hlf(h));
+            ARIADNE_TESTING_PROVE(result.initial_time() == start);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.recovered_steps, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.rejected_steps.size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.records.size(), 1u);
+            ARIADNE_TESTING_PROVE(experiment.rejected_steps.at(0u).duration == h);
+            ARIADNE_TESTING_PROVE(experiment.rejected_steps.at(0u).next_cap == hlf(h));
+            ARIADNE_TESTING_PROVE(experiment.rejected_steps.at(0u).records.at(0u).failed_output.has_value());
+            ARIADNE_TESTING_PROVE(!experiment.records.at(0u).failed_output.has_value());
+            ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
+            const Vector<X> point({X(0u, dp), X(0.125_x, dp)});
+            const auto endpoint = result.evolve_model()(point);
+            const FloatDP expected(0.0009765625_x, dp);
+            ARIADNE_TESTING_PROVE(endpoint[0u].lower_raw() <= expected && endpoint[0u].upper_raw() >= expected);
+            ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
+            ARIADNE_TESTING_PROVE(request.time_step() == h);
+            experiment.accept_step(threshold);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.suggestions().size(), 2u);
+        }
+        {
+            // Fixed-duration request: even an enabled retry must not shorten it.
+            ScopedEndpointCompositionBudget experiment(budget, false, 2u);
+            bool failed = false;
+            try { (void)solver.step(ValidatedIntegrationRequest(field, state, h, bound, start)); }
+            catch (const EndpointCompositionBudgetExceeded&) { failed = true; }
+            ARIADNE_TESTING_PROVE(failed);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 0u);
+        }
+        {
+            // Both the original and the one allowed half-step are over budget.
+            ScopedEndpointCompositionBudget experiment(FloatDP(0.000244140625_x, dp), true, 1u);
+            bool failed = false;
+            try { (void)solver.step(request); }
+            catch (const EndpointCompositionBudgetExceeded&) { failed = true; }
+            ARIADNE_TESTING_PROVE(failed);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(experiment.recovered_steps, 0u);
+            ARIADNE_TESTING_PROVE(experiment.records.at(0u).failed_output.has_value());
+            ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
+        }
+    }
+
     //! \brief Compose two exact local time slabs of the same flow, with overlap at their boundary.
     //! \details x'=1,y'=-1. Both slabs refer to the original initial state.
     //! A sequential restart at the second slab would shift the analytic value.
@@ -1045,6 +1133,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget_accounting);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_threshold_prediction);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);

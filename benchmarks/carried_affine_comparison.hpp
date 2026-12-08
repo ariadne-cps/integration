@@ -244,14 +244,18 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         });
         if (auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current()) {
             if (options.progress >= 2u || result.status != "ok") {
-                for (std::size_t k = 0u; k != experiment->records.size(); ++k) {
-                    const auto& record = experiment->records[k];
+                const auto report_attempts = [&](const auto& records, std::size_t temporal_attempt,
+                                                  const StepSizeType& duration, const StepSizeType& accepted_duration,
+                                                  const std::string& status) {
+                for (std::size_t k = 0u; k != records.size(); ++k) {
+                    const auto& record = records[k];
                     for (std::size_t i = 0u; i != record.attempts.size(); ++i) {
                         for (std::size_t a = 0u; a != record.attempts[i].size(); ++a) {
                             const auto& bound = record.attempts[i][a].raw();
                             std::cerr << label << " endpoint-budget-attempt step=" << result.steps + 1u
                                       << " T=" << result.elapsed << " proposal=" << proposal
-                                      << " accepted-h=" << accepted << " status=" << result.status
+                                      << " accepted-h=" << accepted_duration << " status=" << status
+                                      << " temporal-attempt=" << temporal_attempt << " local-h=" << duration
                                       << " composition=" << k << " output=" << i << " attempt=" << a
                                       << " target=" << number(experiment->target().get_d())
                                       << " horner-error=" << number(bound.get_d())
@@ -264,8 +268,18 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                         }
                     }
                 }
+                };
+                for (std::size_t k = 0u; k != experiment->rejected_steps.size(); ++k) {
+                    const auto& rejected = experiment->rejected_steps[k];
+                    std::cerr << label << " endpoint-step-reject step=" << result.steps + 1u
+                              << " T=" << result.elapsed << " temporal-attempt=" << k
+                              << " local-h=" << rejected.duration << " next-cap=" << rejected.next_cap << std::endl;
+                    report_attempts(rejected.records, k, rejected.duration, StepSizeType(0u), "rejected");
+                }
+                report_attempts(experiment->records, experiment->rejected_steps.size(),
+                                experiment->local_duration.value_or(accepted), accepted, result.status);
             }
-            experiment->records.clear();
+            experiment->clear_step_records();
         }
         if (options.profile_enabled && options.progress >= 2u && symbolic && !affine) {
             report_symbolic_samples(label, result.steps + 1u, result.elapsed, proposal, accepted, result.status);
@@ -382,7 +396,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On,
              const Sweeper<FloatDP>* local_sweeper_override = nullptr,
              std::optional<FloatDP> endpoint_composition_budget = std::nullopt,
-             bool endpoint_threshold_prediction = false) {
+             bool endpoint_threshold_prediction = false,
+             unsigned endpoint_step_retries = 0u) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -581,7 +596,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                           << " horizon=" << options.horizon << " early-cutoff=" << IntegrationDetail::early_cutoff_experiment_name(early_cutoff)
                           << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedEarlyCutoffExperiment cutoff_scope(early_cutoff);
-                IntegrationDetail::ScopedEndpointCompositionBudget endpoint_scope(endpoint_composition_budget, endpoint_threshold_prediction);
+                IntegrationDetail::ScopedEndpointCompositionBudget endpoint_scope(endpoint_composition_budget, endpoint_threshold_prediction,
+                                                                                      endpoint_step_retries);
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
@@ -595,6 +611,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                               << " retry-evaluations=" << endpoint_scope.retry_evaluations
                               << " baseline-accepts=" << endpoint_scope.baseline_accepts
                               << " prediction=" << (endpoint_threshold_prediction ? "on" : "off")
+                              << " temporal-retry-limit=" << endpoint_step_retries
+                              << " temporal-retries=" << endpoint_scope.temporal_retries
+                              << " recovered-steps=" << endpoint_scope.recovered_steps
                               << " predicted-attempts=" << endpoint_scope.predicted_attempts
                               << " predicted-accepts=" << endpoint_scope.predicted_accepts
                               << " calibrated-attempts=" << endpoint_scope.calibrated_attempts
