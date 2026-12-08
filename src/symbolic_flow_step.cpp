@@ -32,10 +32,10 @@
 #include <memory>
 #include <sstream>
 
-#include "integration/integrator_base.hpp"
 #include "affine_step_profile.hpp"
-#include "sweeping_step_profile.hpp"
 #include "early_cutoff_experiment.hpp"
+#include "integration/integrator_base.hpp"
+#include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
 
 namespace Ariadne {

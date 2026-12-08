@@ -19,7 +19,13 @@
 namespace Ariadne::IntegrationDetail {
 
 //! \brief Separate independent symbolic branches; ordinary interval flow is composed once.
-enum class SweepingStage : std::size_t { Other, LocalFlow, Reach, Endpoint, IntervalComposition, Assembly, Count };
+enum class SweepingStage : std::size_t { Other,
+                                         LocalFlow,
+                                         Reach,
+                                         Endpoint,
+                                         IntervalComposition,
+                                         Assembly,
+                                         Count };
 
 //! \brief Charges of intermediate operations, not a propagated endpoint error bound.
 struct SweepingStepProfile {
@@ -27,10 +33,14 @@ struct SweepingStepProfile {
     using Diagnostics = SweepingDetail::Diagnostics<PR>;
     using CompositionDiagnostics = TaylorCompositionDetail::Diagnostics<PR>;
     static constexpr std::size_t stage_count = static_cast<std::size_t>(SweepingStage::Count);
-    std::array<Diagnostics, stage_count> stages{{Diagnostics(dp), Diagnostics(dp), Diagnostics(dp),
-                                                Diagnostics(dp), Diagnostics(dp), Diagnostics(dp)}};
-    std::array<CompositionDiagnostics, stage_count> compositions{{CompositionDiagnostics(dp), CompositionDiagnostics(dp), CompositionDiagnostics(dp),
-                                                                  CompositionDiagnostics(dp), CompositionDiagnostics(dp), CompositionDiagnostics(dp)}};
+    std::array<Diagnostics, stage_count> stages{
+        {Diagnostics(dp), Diagnostics(dp), Diagnostics(dp),
+         Diagnostics(dp), Diagnostics(dp), Diagnostics(dp)}
+    };
+    std::array<CompositionDiagnostics, stage_count> compositions{
+        {CompositionDiagnostics(dp), CompositionDiagnostics(dp), CompositionDiagnostics(dp),
+         CompositionDiagnostics(dp), CompositionDiagnostics(dp), CompositionDiagnostics(dp)}
+    };
     std::array<std::size_t, stage_count> entries{};
 
     //! \brief Opt in to physical-coordinate samples for ordinary symbolic reach/endpoint.
@@ -91,13 +101,20 @@ class ScopedSweepingStage {
 //! \brief Stable log names for the disjoint stages.
 inline const char* sweeping_stage_name(SweepingStage stage) {
     switch (stage) {
-        case SweepingStage::Other: return "other";
-        case SweepingStage::LocalFlow: return "local-flow";
-        case SweepingStage::Reach: return "reach";
-        case SweepingStage::Endpoint: return "endpoint";
-        case SweepingStage::IntervalComposition: return "interval-composition";
-        case SweepingStage::Assembly: return "assembly";
-        default: return "unknown";
+        case SweepingStage::Other:
+            return "other";
+        case SweepingStage::LocalFlow:
+            return "local-flow";
+        case SweepingStage::Reach:
+            return "reach";
+        case SweepingStage::Endpoint:
+            return "endpoint";
+        case SweepingStage::IntervalComposition:
+            return "interval-composition";
+        case SweepingStage::Assembly:
+            return "assembly";
+        default:
+            return "unknown";
     }
 }
 

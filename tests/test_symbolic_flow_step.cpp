@@ -24,8 +24,8 @@
 /** @file test_symbolic_flow_step.cpp
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
-#include "../src/sweeping_step_profile.hpp"
 #include "../src/early_cutoff_experiment.hpp"
+#include "../src/sweeping_step_profile.hpp"
 #include "../src/symbolic_flow_arguments.hpp"
 #include "integration/affine_exponential_step.hpp"
 #include "integration/exponential_series_integrator.hpp"
@@ -71,10 +71,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP generator_radius(0.03125_x, dp);
         const auto polynomial = initial.polynomial_part();
         const SymbolicTaylorState carried(polynomial,
-            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
-                Matrix<FloatDP>(2u, 1u, generator_radius),
-                Vector<FloatDP>(2u, residual_radius)),
-            SymbolicRemainderPolicy(1u));
+                                          SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
+                                                                         Matrix<FloatDP>(2u, 1u, generator_radius),
+                                                                         Vector<FloatDP>(2u, residual_radius)),
+                                          SymbolicRemainderPolicy(1u));
         const IntervalDomainType time(0u, 0.125_x);
         auto extended = embed(carried.polynomial_part(), time);
         using Scalar = ValidatedScalarMultivariateTaylorFunctionModelDP;
@@ -102,7 +102,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const P patch({coordinates[0u], coordinates[1u]});
         const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
         const auto local = validated_integration_step(flow,
-            Interval<StepSizeType>(StepSizeType(0u), StepSizeType(0.125_x)), StepSizeType(0u));
+                                                      Interval<StepSizeType>(StepSizeType(0u), StepSizeType(0.125_x)), StepSizeType(0u));
         const auto result = compose_symbolic_flow_step(local, carried);
         ARIADNE_TESTING_PROVE(result.evolve_model().domain() == carried.domain());
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_model().argument_size(), 3u);

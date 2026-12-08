@@ -15,7 +15,9 @@
 namespace Ariadne::IntegrationDetail {
 
 //! \brief Experimental choice; production default is unchanged.
-enum class EarlyCutoffExperiment { On, LocalOff, Off };
+enum class EarlyCutoffExperiment { On,
+                                   LocalOff,
+                                   Off };
 
 //! \brief Install the experimental policy for a trajectory, independently of profiling.
 class ScopedEarlyCutoffExperiment {
@@ -47,10 +49,14 @@ class ScopedLocalEarlyCutoff {
 //! \brief Stable command-line and log labels.
 inline const char* early_cutoff_experiment_name(EarlyCutoffExperiment mode) {
     switch (mode) {
-        case EarlyCutoffExperiment::On: return "on";
-        case EarlyCutoffExperiment::LocalOff: return "local-off";
-        case EarlyCutoffExperiment::Off: return "off";
-        default: return "unknown";
+        case EarlyCutoffExperiment::On:
+            return "on";
+        case EarlyCutoffExperiment::LocalOff:
+            return "local-off";
+        case EarlyCutoffExperiment::Off:
+            return "off";
+        default:
+            return "unknown";
     }
 }
 

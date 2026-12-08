@@ -157,7 +157,8 @@ std::optional<DirectionalProof> certify_inclusion_direction(
         return product(prefix, data->inputs);
     };
     auto direction = specified != nullptr ? std::optional(*specified)
-                     : previous != nullptr ? std::optional(previous->direction) : std::nullopt;
+                   : previous != nullptr  ? std::optional(previous->direction)
+                                          : std::nullopt;
     if (!direction && data) {
         direction = IntegrationDetail::choose_near_null_direction(exponential_linear_part(
             data->field, structured_arguments(step.reach(), step.initial_time(), step.final_time())));

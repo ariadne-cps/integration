@@ -675,7 +675,7 @@ int main(int argc, const char* argv[]) {
                                                                                       [&options](const String& value) -> VoidFunction {
                                                                                           const std::string selected(value);
                                                                                           if (selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
-                                                                                                selected != "all" && selected != "affine-comparison" &&
+                                                                                              selected != "all" && selected != "affine-comparison" &&
                                                                                               selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
                                                                                               selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" && selected != "graded-gronwall" &&
                                                                                               selected != "graded-picard" && selected != "posterior-taylor" &&
@@ -713,11 +713,11 @@ int main(int argc, const char* argv[]) {
                                                                                           return [&options, selected] { options.maximum_steps = selected; };
                                                                                       }),
                                                           make_valued_argument_parser("", "time-budget", "Combined numerical seconds per trajectory; 0=unlimited (checked between steps)",
-                                                                                        [&options](const String& value) -> VoidFunction {
-                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                                                                                            return [&options, selected] { options.time_budget_seconds = selected; };
-                                                                                        }),
-                                                            make_valued_argument_parser("", "trajectory-samples", "Measured trajectories per case (default 1)",
+                                                                                      [&options](const String& value) -> VoidFunction {
+                                                                                          const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                          return [&options, selected] { options.time_budget_seconds = selected; };
+                                                                                      }),
+                                                          make_valued_argument_parser("", "trajectory-samples", "Measured trajectories per case (default 1)",
                                                                                       [&options](const String& value) -> VoidFunction {
                                                                                           const unsigned selected = Bench::parse_unsigned<unsigned>(value);
                                                                                           if (selected == 0u) {

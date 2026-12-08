@@ -225,7 +225,10 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const ValidatedVectorMultivariateFunction field = EffectiveVectorMultivariateFunction({-y, x});
-        const ExactBoxType domain{{0.5_x, 1.0_x}, {-0.25_x, 0.25_x}};
+        const ExactBoxType domain{
+            {  0.5_x,  1.0_x},
+            {-0.25_x, 0.25_x}
+        };
         const StepSizeType h(0.03125_x);
         const ValidatedFunctionPatchFactory carried_factory(
             make_taylor_function_patch_factory(GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(1.25e-8), dp))));

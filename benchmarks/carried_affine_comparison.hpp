@@ -13,22 +13,22 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <memory>
 
 #include "../src/affine_step_profile.hpp"
-#include "../src/sweeping_step_profile.hpp"
 #include "../src/early_cutoff_experiment.hpp"
+#include "../src/sweeping_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
-#include "integration/validated_integration_request.hpp"
-#include "integration/symbolic_flow_step.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/integrator.hpp"
+#include "integration/symbolic_flow_step.hpp"
+#include "integration/validated_integration_request.hpp"
 
 #include "ariadne-benchmarking.hpp"
 
@@ -109,7 +109,9 @@ inline void report_symbolic_samples(const std::string& label, SizeType step,
                                     const StepSizeType& start, const StepSizeType& proposal,
                                     const StepSizeType& accepted, const std::string& status) {
     auto* profile = IntegrationDetail::ScopedSweepingStepProfile::current();
-    if (profile == nullptr) { return; }
+    if (profile == nullptr) {
+        return;
+    }
     using IntegrationDetail::SweepingStage;
     for (const auto stage: {SweepingStage::Reach, SweepingStage::Endpoint}) {
         auto& samples = profile->composition(stage).symbolic_samples;
@@ -376,8 +378,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
     auto gronwall_series_degree15 = gronwall_series_physical;
     gronwall_series_degree15.set_gronwall_residual_evaluation_degree(15u);
     const GradedTaylorSeriesIntegrator* solvers[] = {&gronwall, &gronwall_patch, &series,
-                                            &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
-                                            &gronwall_series_physical, &gronwall_series_degree15};
+                                                     &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
+                                                     &gronwall_series_physical, &gronwall_series_degree15};
     const char* names[] = {"configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
                            "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical",
                            "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical", "configured-qr-gronwall-series-degree15"};
@@ -425,15 +427,16 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         };
         const auto carried_properties = native(initial).properties();
         const auto* local_properties = local_sweeper_override != nullptr
-            ? local_sweeper_override : (unified_sweeper ? &carried_properties : nullptr);
+                                         ? local_sweeper_override
+                                         : (unified_sweeper ? &carried_properties : nullptr);
         const TaylorPicardIntegrator picard = local_properties != nullptr
-            ? TaylorPicardIntegrator(error, *local_properties, DEFAULT_LIPSCHITZ_TOLERANCE,
-                                     MinimumTemporalOrder(0), MaximumTemporalOrder(12))
-            : TaylorPicardIntegrator(error);
+                                                ? TaylorPicardIntegrator(error, *local_properties, DEFAULT_LIPSCHITZ_TOLERANCE,
+                                                                         MinimumTemporalOrder(0), MaximumTemporalOrder(12))
+                                                : TaylorPicardIntegrator(error);
         const GradedTaylorPicardIntegrator graded_picard(error, order = 8);
         const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
-            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
-            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+                                                      4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
+                                                      ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
         // Match the native LALO series screening, without the affine frame.
         auto graded_series = series;
         if (local_properties != nullptr) {
@@ -455,8 +458,10 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         // Use the same numerical correction and native recurrence throughout
         // the factorial comparison. Original-Procedure and physical-patch
         // options only have meaning in an affine frame.
-        auto base = check_mass ? gronwall_series_degree15 : safety != nullptr ? series_physical_endpoint : gronwall;
-        const std::string method_name = check_mass ? "hybrid15" : safety != nullptr ? "series" : "gronwall";
+        auto base = check_mass ? gronwall_series_degree15 : safety != nullptr ? series_physical_endpoint
+                                                                              : gronwall;
+        const std::string method_name = check_mass ? "hybrid15" : safety != nullptr ? "series"
+                                                                                    : "gronwall";
         if (!reference_matrix) {
             base.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
             base.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
@@ -464,44 +469,51 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             base.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
         }
         const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
-            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
-            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+                                                      4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
+                                                      ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
         for (const bool exponential_family: {false, true}) {
-            if (reference_matrix && exponential_family) { continue; }
+            if (reference_matrix && exponential_family) {
+                continue;
+            }
             for (const bool affine: {false, true}) {
-                if (reference_matrix && !affine) { continue; }
+                if (reference_matrix && !affine) {
+                    continue;
+                }
                 for (const bool symbolic: {false, true}) {
                     for (const bool directional: {false, true}) {
                         std::unique_ptr<IntegratorBase> solver(exponential_family
-                            ? static_cast<IntegratorBase*>(exponential.clone())
-                            : static_cast<IntegratorBase*>(base.clone()));
+                                                                   ? static_cast<IntegratorBase*>(exponential.clone())
+                                                                   : static_cast<IntegratorBase*>(base.clone()));
                         if (affine) {
                             solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
                         } else {
                             solver->clear_affine_preconditioning();
                         }
-                        if (symbolic) { solver->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget)); }
+                        if (symbolic) {
+                            solver->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
+                        }
                         solver->set_dynamic_directional_continuation(directional);
                         const std::string name = (exponential_family ? "exponential-graded" : "graded-" + method_name) +
-                            (reference_matrix ? "/reference" : "/native") +
-                            (affine ? "/qr" : "/none") +
-                            (symbolic ? "/symbolic-" + std::to_string(options.generator_budget) : "/interval") +
-                            (directional ? "/directional" : "/ordinary");
+                                                 (reference_matrix ? "/reference" : "/native") +
+                                                 (affine ? "/qr" : "/none") +
+                                                 (symbolic ? "/symbolic-" + std::to_string(options.generator_budget) : "/interval") +
+                                                 (directional ? "/directional" : "/ordinary");
                         configurations.push_back(Configuration{std::move(solver), name, affine, symbolic, directional});
                     }
                 }
             }
         }
-    } else for (unsigned method = 0u; method != 10u; ++method) {
-        const std::string selector(selectors[method]);
-        const bool reference_method = selector == "affine-gronwall" ||
-                                      selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
-        if (options.integrator != "affine-comparison" && options.integrator != selector &&
-            !(options.integrator == "affine-reference-comparison" && reference_method)) {
-            continue;
+    } else
+        for (unsigned method = 0u; method != 10u; ++method) {
+            const std::string selector(selectors[method]);
+            const bool reference_method = selector == "affine-gronwall" ||
+                                          selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
+            if (options.integrator != "affine-comparison" && options.integrator != selector &&
+                !(options.integrator == "affine-reference-comparison" && reference_method)) {
+                continue;
+            }
+            configurations.push_back(Configuration{std::unique_ptr<IntegratorBase>(solvers[method]->clone()), names[method], true, false, false});
         }
-        configurations.push_back(Configuration{std::unique_ptr<IntegratorBase>(solvers[method]->clone()), names[method], true, false, false});
-    }
     for (const auto& configuration: configurations) {
         const std::string label = problem + "/" + configuration.name;
         if (options.profile_enabled && options.progress >= 2u) {
@@ -689,7 +701,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             certified_mass_width = interval_width(certified);
             const FloatDP limit = (X(1u, dp) / X(100000u, dp)).lower_raw();
             certified_mass_verified = result.status == "ok" && definitely(refines(X(1u, dp), certified)) &&
-                sub(up, certified.upper_raw(), certified.lower_raw()) < limit ? "yes" : "no";
+                                              sub(up, certified.upper_raw(), certified.lower_raw()) < limit
+                                        ? "yes"
+                                        : "no";
         }
         std::string reach_upper = "-", safety_verified = "-";
         if (safety != nullptr) {
@@ -697,7 +711,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             const auto coordinate_width = sub(up, coordinate_bounds.upper_raw(), coordinate_bounds.lower_raw());
             const bool safe = result.status == "ok" && result.elapsed == options.horizon &&
                               result.reach_coordinate_upper.has_value() && *result.reach_coordinate_upper < safety->limit;
-            if (result.reach_coordinate_upper) { reach_upper = number(result.reach_coordinate_upper->get_d()); }
+            if (result.reach_coordinate_upper) {
+                reach_upper = number(result.reach_coordinate_upper->get_d());
+            }
             safety_verified = safe ? "yes" : "not-proved";
             std::cerr << label << " reach-safety coordinate=" << safety->coordinate + 1u
                       << " upper=" << number(result.reach_coordinate_upper->get_d())

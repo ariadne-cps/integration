@@ -14,12 +14,12 @@
 #include <sstream>
 
 #include "affine_step_profile.hpp"
-#include "sweeping_step_profile.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/flow_composition_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
+#include "sweeping_step_profile.hpp"
 
 namespace Ariadne {
 

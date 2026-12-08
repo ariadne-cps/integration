@@ -280,8 +280,14 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction full_rank = {-x, -y};
         const EffectiveVectorMultivariateFunction conservative = {-x, x};
-        const ExactBoxType initial{{1.0_x, 1.125_x}, {0.0_x, 0.125_x}};
-        const UpperBoxType bound{{-2.0_x, 2.0_x}, {-2.0_x, 2.0_x}};
+        const ExactBoxType initial{
+            {1.0_x, 1.125_x},
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-2.0_x, 2.0_x},
+            {-2.0_x, 2.0_x}
+        };
         const StepSizeType h(0.125_x);
         TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
         Matrix<X> directions(3u, 2u, X(0u, dp));
@@ -294,7 +300,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const auto first = solver.step(ValidatedIntegrationRequest(full_rank, initial, h, bound));
         const auto& rows = first.directional_continuations();
         ARIADNE_TESTING_EXPECT_EQUAL(rows.size(), 2u);
-        if (rows.size() != 2u) { return; }
+        if (rows.size() != 2u) {
+            return;
+        }
         const Vector<X> point({X(1u, dp), X(0u, dp)});
         const auto expected = exp(X(-0.125_x, dp));
         ARIADNE_TESTING_PROVE(refines(expected, rows[0u].evolve_model(point)));
@@ -313,7 +321,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const auto second = solver.step(ValidatedIntegrationRequest(full_rank, first, h, bound));
         const auto& next = second.directional_continuations();
         ARIADNE_TESTING_EXPECT_EQUAL(next.size(), 2u);
-        if (next.size() != 2u) { return; }
+        if (next.size() != 2u) {
+            return;
+        }
         ARIADNE_TESTING_PROVE(refines(X(0u, dp), next[0u].evolve_model(point)));
         ARIADNE_TESTING_PROVE(refines(exp(X(-0.25_x, dp)), next[1u].evolve_model(point)));
 

@@ -27,8 +27,8 @@
 
 #include <array>
 #include <cmath>
-#include <optional>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -132,10 +132,10 @@ P initial_state(unsigned instance, const std::string& carried_sweeper,
         return P::identity(domain, reference.sweeper());
     }
     // Same total-degree cap as the baseline, with validated coefficient sweeping.
-    const double threshold = carried_sweeper == "unified-graded-threshold-series" ? tolerance_value / 1024.0
-                             : (carried_sweeper == "graded-threshold-1e-10" || carried_sweeper == "unified-graded-threshold-1e-10") ? 1e-10
-                             : (carried_sweeper == "graded-threshold-1e-9" || carried_sweeper == "unified-graded-threshold-1e-9") ? 1e-9
-                             : tolerance_value / 8.0;
+    const double threshold = carried_sweeper == "unified-graded-threshold-series"                                                 ? tolerance_value / 1024.0
+                           : (carried_sweeper == "graded-threshold-1e-10" || carried_sweeper == "unified-graded-threshold-1e-10") ? 1e-10
+                           : (carried_sweeper == "graded-threshold-1e-9" || carried_sweeper == "unified-graded-threshold-1e-9")   ? 1e-9
+                                                                                                                                  : tolerance_value / 8.0;
     return P::identity(domain, GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(threshold), dp)));
 }
 
@@ -225,7 +225,8 @@ int main(int argc, const char* argv[]) {
                                                                                             if (selected != "on" && selected != "local-off" && selected != "off") {
                                                                                                 throw std::invalid_argument("Unknown early-cutoff experiment");
                                                                                             }
-                                                                                            const auto mode = selected == "on" ? Mode::On : selected == "local-off" ? Mode::LocalOff : Mode::Off;
+                                                                                            const auto mode = selected == "on" ? Mode::On : selected == "local-off" ? Mode::LocalOff
+                                                                                                                                                                    : Mode::Off;
                                                                                             return [&options, mode] { options.early_cutoff = mode; };
                                                                                         }),
                                                             make_valued_argument_parser("", "generator-budget", "Symbolic generator cap (default 32)",
@@ -332,7 +333,7 @@ int main(int argc, const char* argv[]) {
             throw std::invalid_argument("Only local error-budget requires and accepts --local-sweep-budget");
         }
         if ((budget_sweeper || independent_local) && (options.policy != "symbolic" ||
-            (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series"))) {
+                                                      (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series"))) {
             throw std::invalid_argument("Independent/error-budget sweeper experiments require explicit ordinary TaylorPicard or GradedTaylorSeries with symbolic policy");
         }
         const bool unified_sweeper = options.carried_sweeper == "unified-error-budget" || options.carried_sweeper == "unified-threshold" ||
