@@ -2251,3 +2251,79 @@ tail, successful halving, disabled/exact request rejection, exhaustion,
 physical enclosure and history publication. CI pending. No gitlink changes.
 Do not assume halving necessarily reduces the attainable error or resolves
 the entire LALO20 trajectory. First target the five known failing scenarios.
+
+
+### Targeted temporal retry campaign, 2026-12-08
+
+Read all seven logs and revision/status records from
+temporal_retry_results.tar.gz, Integration 53a093e. W01, T=20,
+local error-budget 1e-9, carried graded-threshold degree six 1e-9,
+generator cap 32, early cutoff on, history growth interval four,
+temporal retry limit four, numerical time cap 180 s. All seven
+complete with certified safety (strict reach limit x4 < 5).
+Exact decimal last start plus accepted duration equals 20 in all
+seven logs. All process exits zero. Total numerical time 572.3263 s,
+4967 accepted steps. Table uses rounded combined_s in progress
+summary; one timing per configuration.
+
+| Solver | Target | Prediction | Seconds | Accepted steps | Recovered steps | Max terms | Endpoint remainder | Final x4 width | Reach upper |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Picard | 1e-7 | off | 98.3127 | 696 | 45 | 8607 | 5.13163360095e-4 | .031349637870 | 4.5682710307 |
+| Picard | 1e-7 | on | 83.6303 | 705 | 47 | 8067 | 5.21005525376e-4 | .031365071661 | 4.5682544692 |
+| Picard | 1.5e-7 | on | 68.2842 | 610 | 6 | 7420 | 5.88922920983e-4 | .031497814516 | 4.5686679730 |
+| Series | 1e-7 | off | 100.575 | 784 | 13 | 7474 | 6.45595082807e-4 | .031613670209 | 4.5682486778 |
+| Series | 1e-7 | on | 87.9359 | 792 | 17 | 7343 | 6.26399133147e-4 | .031574786210 | 4.5682247260 |
+| Picard | 2e-7 | on | 60.6423 | 603 | 0 | 6756 | 7.37657758552e-4 | .031787668496 | 4.5701205082 |
+| Series | 2e-7 | on | 72.9459 | 777 | 0 | 5618 | 1.04326575661e-3 | .032388611106 | 4.5693874765 |
+
+46,463 scalar attempt records match summary output and retry
+counts. All 128 terminal scalar failures are on output index 3,
+all trigger one temporal retry and all recover with exactly
+half the actual failed local duration. No second halving,
+exhausted retry limit or terminal trajectory failure. Across
+predicted starts 20,781/21,003 (98.94%) pass immediately.
+Each ratio below is accepted bound at the smaller step divided
+by the last (degree-only) failed bound at the larger step.
+These compare actual adaptive evaluations, not matched thresholds.
+
+| Solver | Target | Prediction | Rejection T range | Median bound ratio | Min--max ratio |
+|---|---|---|---|---:|---|
+| Picard | 1e-7 | off | 3.688131--10.152641 | .503007 | .499696--.985876 |
+| Picard | 1e-7 | on | 3.620436--10.223458 | .573602 | .502377--.695158 |
+| Picard | 1.5e-7 | on | 4.822020--5.245112 | .533400 | .501446--.650521 |
+| Series | 1e-7 | off | 4.727024--5.440187 | .957980 | .934341--.992071 |
+| Series | 1e-7 | on | 4.608163--5.559048 | .655922 | .500439--.692721 |
+
+Overall median ratio .583025, range .499696--.992071. All observed
+ratios < 1 but this is not a monotonicity theorem. Rejections are
+recurrent in the critical physical time windows, not a single
+exception, and no longer occur later in these runs. The 1e-7
+Picard cases recover 6.47%/6.67% of accepted steps; Series
+1.66%/2.15%. The 1.5e-7 Picard predictor case recovers .98%.
+Prediction at 1e-7 reduces time 14.93% Picard, 12.57% Series;
+extra scalar evaluations 5266 -> 169 and 5549 -> 61 (these
+include rejected candidates). Final x4 width changes +.0492%
+and -.1230% relative to off; different trajectories, not a
+fixed-map comparison. Do not equate retries with scalar evaluations.
+
+Directly compared the two 2e-7 negative controls against
+T20_i3_{solver}_2e-7_on_r1.log in final_threshold_results.tar.gz.
+All 4269 and 5464 individual scalar attempts respectively are
+identical after removing the new temporal-attempt and local-h
+fields. Every endpoint term/remainder record and reach safety
+record is identical. Thus the optional retry code preserves the
+observed numerical path when inactive. Timing is not identical.
+
+The tighter budget is now usable on W01. Static BT10 and BB
+remain competitive, and the 1e-7 budget is not universally optimal.
+Picard predicted 1.5e-7 is a particularly useful intermediate
+reference, with six recoveries and lower runtime than static
+BT10 (prior median 78.205 s), but slightly wider final enclosure.
+The retry experiment is sufficiently validated for the observed
+failure modes. Keep finite retry cap and exact-request semantics;
+do not infer universal recovery. Next consolidate sweeping policy
+in Algebra and work toward coordinated local/reach/endpoint
+error allocation, rather than tuning the predictor or repeating
+large LALO20 matrices. CI for 53a093e verified Ubuntu, macOS,
+Windows, Sanitizers, Coverage successful. No code or gitlink
+changes in this journal entry.
