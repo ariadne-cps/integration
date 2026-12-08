@@ -2652,3 +2652,26 @@ constraints, fixed-duration rejection, exhausted retry and inactive
 control, using both sweeper implementations. Threshold prediction is
 not yet added; it will be a separate transactional update. No gitlink
 or default change. Format deferred, numerical CI pending.
+
+
+### Activity 8e.2: transactional branch threshold prediction, 2026-12-08
+
+Opt-in prediction on the explicit CoordinatedAccuracyController uses
+only accepted componentwise Horner certificates and their residual
+allowances, not the total scalar target. Reuse the 0.7 goal and
+[0.5,2] factor bounds of the earlier experiment, and half the last
+positive threshold after degree-only fallback. Zero is the baseline
+sentinel, never a request to discard the hard degree cap. For each
+reach component take the smallest positive proposed threshold across
+all accepted slabs (zero represents the carried cap); the endpoint
+has an independent vector. Do not match slabs by index between steps.
+Pass these read-only suggestions into each candidate, including retries.
+Publish both next vectors only after _symbolic_step returns the complete
+accepted result. No rejected candidate updates history; provide an
+explicit reset for a changed continuation context. The caller owns one
+controller per uninterrupted trajectory. Function still independently
+certifies every trial and caps starting suggestions. Add tests for
+residual-driven proposals, fallback, multi-slab minimum, actual branch
+suggestion routing, and preserved history after a failed fixed-duration
+request. Prediction is off by default; no new thread-local state or
+gitlink update. Format deferred, numerical CI pending.

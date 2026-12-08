@@ -37,6 +37,13 @@ struct CoordinatedAccuracyStepRecord {
     std::optional<CompositionAccuracyRecord> endpoint;
 };
 
+//! \brief Read-only starting threshold proposals for each controlled branch.
+//! \details Empty means no history, zero requests the carried baseline.
+struct CoordinatedThresholdSuggestions {
+    std::vector<FloatDP> reach;
+    std::vector<FloatDP> endpoint;
+};
+
 //! \brief Compose an ordinary physical symbolic candidate with explicit targets.
 //! \details Reuse the common symbolic argument lifting, domain checks, and
 //! independent endpoint construction. No affine frame or external conditioning
@@ -45,7 +52,8 @@ struct CoordinatedAccuracyStepRecord {
 struct CoordinatedSymbolicComposition {
     static SymbolicTaylorFlowStep compose(
         const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
-        const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record);
+        const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
+        const CoordinatedThresholdSuggestions& suggestions = {});
 };
 
 } // namespace Ariadne::IntegrationDetail

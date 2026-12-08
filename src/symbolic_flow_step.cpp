@@ -365,7 +365,8 @@ SymbolicTaylorState compose_uncontrolled_accuracy(const P& outer, const Symbolic
 
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
     const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
-    const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record) {
+    const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
+    const CoordinatedThresholdSuggestions& suggestions) {
     record = CoordinatedAccuracyStepRecord{};
     if (targets.reach) {
         validate_composition_accuracy_targets(previous.result_size(), *targets.reach);
@@ -383,14 +384,14 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
             return compose_uncontrolled_accuracy(outer, inner);
         }
         record.reaches.emplace_back();
-        return compose_with_allocated_accuracy(outer, inner, *targets.reach, record.reaches.back());
+        return compose_with_allocated_accuracy(outer, inner, *targets.reach, record.reaches.back(), suggestions.reach);
     };
     const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
         if (!targets.endpoint) {
             return compose_uncontrolled_accuracy(outer, inner);
         }
         record.endpoint.emplace();
-        return compose_with_allocated_accuracy(outer, inner, *targets.endpoint, *record.endpoint);
+        return compose_with_allocated_accuracy(outer, inner, *targets.endpoint, *record.endpoint, suggestions.endpoint);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
                                                      AffineEndpointEvaluation::NATIVE_ENDPOINT, nullptr);
@@ -492,7 +493,26 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     if (_targets.endpoint) {
         validate_composition_accuracy_targets(request.initial().dimension(), *_targets.endpoint);
     }
-    return integrator._symbolic_step(request, *policy, this);
+    auto result = integrator._symbolic_step(request, *policy, this);
+    // Only the fully assembled successful step may publish new history.
+    // Retry attempts and failures leave the previous suggestions intact.
+    if (_predict) {
+        const auto properties = result.symbolic_continuation()->evolve_model().properties();
+        const auto* sweeper = properties.raw_const_pointer();
+        std::optional<FloatDP> carried_threshold;
+        if (const auto* legacy = dynamic_cast<const GradedThresholdSweeper<FloatDP>*>(sweeper)) {
+            carried_threshold = legacy->sweep_threshold();
+        } else if (const auto* unified = dynamic_cast<const GradedPolicySweeper<FloatDP>*>(sweeper);
+                   unified != nullptr && unified->mode() == GradedSweepMode::Threshold) {
+            carried_threshold = unified->parameter();
+        }
+        if (carried_threshold) {
+            _suggestions = predict_coordinated_thresholds(record, *carried_threshold);
+        } else {
+            reset_history();
+        }
+    }
+    return result;
 }
 
 ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,
@@ -540,7 +560,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
             symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(
                 coordinated != nullptr
                     ? IntegrationDetail::CoordinatedSymbolicComposition::compose(
-                          local, previous, coordinated->_targets, coordinated->record)
+                          local, previous, coordinated->_targets, coordinated->record, coordinated->_suggestions)
                     : compose_symbolic_flow_step(local, previous));
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
             if (coordinated == nullptr || retries == retry_limit) {

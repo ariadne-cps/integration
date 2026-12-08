@@ -535,7 +535,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         for (const auto& targets: {CoordinatedAccuracyTargets{std::nullopt, total_targets},
                                    CoordinatedAccuracyTargets{total_targets, std::nullopt},
                                    CoordinatedAccuracyTargets{total_targets, total_targets}}) {
-            CoordinatedAccuracyController controller(targets, 2u);
+            CoordinatedAccuracyController controller(targets, 2u, true);
             const auto accepted = controller.step(solver, request);
             ARIADNE_TESTING_PROVE(accepted.time_step() == hlf(h));
             ARIADNE_TESTING_PROVE(accepted.initial_time() == start);
@@ -560,8 +560,21 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(enclosed[0u].lower_raw() <= expected && enclosed[0u].upper_raw() >= expected);
             ARIADNE_TESTING_PROVE(request.time_step() == h);
             ARIADNE_TESTING_PROVE(accepted.evolve_model().domain() == domain);
+            const auto prior_suggestions = controller.suggestions();
+            ARIADNE_TESTING_EXPECT_EQUAL(prior_suggestions.reach.size(), targets.reach ? 2u : 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(prior_suggestions.endpoint.size(), targets.endpoint ? 2u : 0u);
             ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step(
                 solver, ValidatedIntegrationRequest(field, state, h, bound, start)));
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), prior_suggestions.reach.size());
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), prior_suggestions.endpoint.size());
+            for (std::size_t i = 0u; i != prior_suggestions.reach.size(); ++i) {
+                ARIADNE_TESTING_PROVE(controller.suggestions().reach.at(i) == prior_suggestions.reach.at(i));
+            }
+            for (std::size_t i = 0u; i != prior_suggestions.endpoint.size(); ++i) {
+                ARIADNE_TESTING_PROVE(controller.suggestions().endpoint.at(i) == prior_suggestions.endpoint.at(i));
+            }
+            controller.reset_history();
+            ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty() && controller.suggestions().endpoint.empty());
             ARIADNE_TESTING_PROVE(controller.rejected_steps.empty());
             ARIADNE_TESTING_PROVE(controller.local_duration.value() == h);
         }
@@ -575,6 +588,44 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto ordinary = disabled.step(solver, request);
         ARIADNE_TESTING_PROVE(ordinary.time_step() == h);
         ARIADNE_TESTING_PROVE(disabled.record.reaches.empty() && !disabled.record.endpoint.has_value());
+    }
+
+    //! \brief Separate residual allowances drive proposals, including the reach minimum.
+    void test_coordinated_threshold_prediction() {
+        using namespace IntegrationDetail;
+        using E = FloatError<FloatDP::PrecisionType>;
+        const FloatDP zero(0u, dp), cap(1u, dp), half(0.5_x, dp), quarter(0.25_x, dp);
+        const FloatDP eighth(0.125_x, dp), sixteenth(0.0625_x, dp);
+        const auto evidence = [&](const FloatDP& allowance, const FloatDP& error,
+                                  const std::vector<FloatDP>& thresholds) {
+            CompositionAccuracyRecord entry;
+            entry.allocation.horner_targets = {allowance};
+            entry.certified_scalar_errors = {error};
+            entry.composition.thresholds = {thresholds};
+            entry.composition.attempts = {std::vector<E>(thresholds.size(), E(error))};
+            return entry;
+        };
+        // At the carried cap the ordinary start is retained. For the same
+        // accepted threshold/error, a smaller residual forces a smaller proposal.
+        const auto ordinary = evidence(half, eighth, {cap});
+        const auto loose = evidence(half, sixteenth, {quarter});
+        const auto restrictive = evidence(eighth, eighth, {quarter});
+        ARIADNE_TESTING_PROVE(predict_composition_thresholds(ordinary, cap).at(0u) == zero);
+        ARIADNE_TESTING_PROVE(predict_composition_thresholds(loose, cap).at(0u) == half);
+        const auto proposal = predict_composition_thresholds(restrictive, cap).at(0u);
+        ARIADNE_TESTING_PROVE(proposal > eighth && proposal < quarter);
+        const auto fallback = evidence(eighth, eighth, {cap, quarter, zero});
+        ARIADNE_TESTING_PROVE(predict_composition_thresholds(fallback, cap).at(0u) == eighth);
+        CoordinatedAccuracyStepRecord accepted;
+        accepted.reaches = {ordinary, loose, restrictive};
+        accepted.endpoint = fallback;
+        const auto next = predict_coordinated_thresholds(accepted, cap);
+        ARIADNE_TESTING_PROVE(next.reach.at(0u) == proposal);
+        ARIADNE_TESTING_PROVE(next.endpoint.at(0u) == eighth);
+        accepted.reaches.clear();
+        ARIADNE_TESTING_PROVE(predict_coordinated_thresholds(accepted, cap).reach.empty());
+        accepted.endpoint->composition.failed_output = 0u;
+        ARIADNE_TESTING_EXPECT_EXCEPTION(predict_coordinated_thresholds(accepted, cap));
     }
 
     //! \brief Compose two exact local time slabs of the same flow, with overlap at their boundary.
@@ -703,6 +754,19 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto end = result.evolve_model()(centre);
         ARIADNE_TESTING_PROVE(end[0u].lower_raw() == FloatDP(0.08984375_x, dp));
         ARIADNE_TESTING_PROVE(end[0u].upper_raw() == FloatDP(0.16015625_x, dp));
+
+        // Explicit proposals are passed to Function independently for every
+        // controlled slab and the endpoint, without changing their budgets.
+        const FloatDP proposed = (X(threshold) / X(2u, dp)).lower_raw();
+        (void)CoordinatedSymbolicComposition::compose(
+            local, carried, targets, record,
+            CoordinatedThresholdSuggestions{{proposed, zero}, {zero, proposed}});
+        for (const auto& slab: record.reaches) {
+            ARIADNE_TESTING_PROVE(slab.composition.suggested_start.at(0u));
+            ARIADNE_TESTING_PROVE(!slab.composition.suggested_start.at(1u));
+        }
+        ARIADNE_TESTING_PROVE(!record.endpoint.value().composition.suggested_start.at(0u));
+        ARIADNE_TESTING_PROVE(record.endpoint.value().composition.suggested_start.at(1u));
 
         // Disabled branches use precisely the ordinary validated composition,
         // even when their local radii would violate the other branch's budget.
@@ -1464,6 +1528,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget_accounting);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
