@@ -33,6 +33,12 @@ struct SweepingStepProfile {
                                                                   CompositionDiagnostics(dp), CompositionDiagnostics(dp), CompositionDiagnostics(dp)}};
     std::array<std::size_t, stage_count> entries{};
 
+    //! \brief Opt in to physical-coordinate samples for ordinary symbolic reach/endpoint.
+    void enable_symbolic_samples() {
+        composition(SweepingStage::Reach).capture_symbolic = true;
+        composition(SweepingStage::Endpoint).capture_symbolic = true;
+    }
+
     //! \brief Access one disjoint stage.
     Diagnostics& stage(SweepingStage s) { return stages[static_cast<std::size_t>(s)]; }
     //! \brief Access composition diagnostics for the same disjoint stage.

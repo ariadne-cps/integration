@@ -632,6 +632,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         solver.set_remainder_policy(SymbolicRemainderPolicy(8u));
         const auto first = common.step(request);
         IntegrationDetail::SweepingStepProfile profile;
+        profile.enable_symbolic_samples();
         const auto diagnosed = [&] {
             const IntegrationDetail::ScopedSweepingStepProfile scope(&profile);
             return common.step(request);
@@ -646,6 +647,22 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(profile.composition(SweepingStage::Reach).compositions > 0u);
         ARIADNE_TESTING_PROVE(profile.composition(SweepingStage::Endpoint).compositions > 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(profile.composition(SweepingStage::IntervalComposition).compositions, 0u);
+        const auto& reach_samples = profile.composition(SweepingStage::Reach).symbolic_samples;
+        const auto& endpoint_samples = profile.composition(SweepingStage::Endpoint).symbolic_samples;
+        ARIADNE_TESTING_EXPECT_EQUAL(reach_samples.size(), first.reach_models().size());
+        ARIADNE_TESTING_EXPECT_EQUAL(endpoint_samples.size(), 1u);
+        ARIADNE_TESTING_PROVE(profile.composition(SweepingStage::LocalFlow).symbolic_samples.empty());
+        if (endpoint_samples.size() == 1u && first.symbolic_continuation() != nullptr) {
+            const auto& sample = endpoint_samples.front();
+            const auto& endpoint = first.symbolic_continuation()->evolve_model();
+            ARIADNE_TESTING_EXPECT_EQUAL(sample.scalars.size(), endpoint.result_size());
+            ARIADNE_TESTING_EXPECT_EQUAL(sample.terms.size(), endpoint.result_size());
+            if (sample.terms.size() == endpoint.result_size()) {
+                for (SizeType i = 0u; i != endpoint.result_size(); ++i) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(sample.terms[i], endpoint.polynomial_part().model(i).number_of_terms());
+                }
+            }
+        }
         for (const auto& composition: profile.compositions) {
             ARIADNE_TESTING_EXPECT_EQUAL(composition.precision_mismatches, 0u);
         }

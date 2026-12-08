@@ -1677,3 +1677,32 @@ tests. Profile maxima alone do not characterize the distribution or
 identify the largest-error component; before a controller is implemented,
 retain per-component, per-attempt bounds and derive a physical-unit
 allocation from the requested accuracy. No adaptive controller yet.
+
+
+### Pointwise symbolic continuation profile, 2026-12-08
+
+Pin Function 6c9cde5. The preceding aggregate measurements motivate a
+controller for the physical endpoint rather than another uniform-budget
+sweep. Before introducing a controller, capture the scalar boundaries
+and affine hulls at each ordinary symbolic reach/endpoint composition.
+Enable pointwise capture only for symbolic, non-affine benchmark cases
+with both --profile 1 and --progress 2. Aggregate profiles are unchanged
+when detailed progress is off. Emit symbolic-composition-detail records
+outside the numerical step timer and clear the completed samples after
+each public step request. Label by public step number, initial time,
+proposed duration, accepted duration (zero if the request failed),
+request status, stage and stage-local composition ordinal. A completed
+composition in a failed request is still a useful observation. These
+ordinals are not internal local-solver retry identifiers. Input indices
+refer to lifted arguments (reach includes the extra time argument);
+output indices refer to physical state coordinates. Emit the native
+DP bounds exactly as dyadics, including asymmetric remainder hulls.
+The transported hull excludes new scalar errors and generator reduction;
+the final hull includes them. Do not subtract these hulls to infer
+independent contributions. QR/mapped output and symbolic outer cases
+are outside this experiment. Detailed capture adds overhead within
+composition, so do not compare its timing directly with profile-off.
+The regression checks stage/sample counts, output term counts and the
+existing diagnosed/undiagnosed endpoint range equivalence. No solver
+policy, acceptance rule or production configuration changes. CI and
+new numerical results are pending.

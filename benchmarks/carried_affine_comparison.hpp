@@ -102,6 +102,60 @@ inline void observe_coordinate(Result& result, const ExactBoxType& bounds,
     }
 }
 
+//! \brief Print the completed composition records belonging to one public step request.
+//! \details Output is outside the numerical timer. Composition ordinals are
+//! stage-local, not claims about which internal retry produced an accepted map.
+inline void report_symbolic_samples(const std::string& label, SizeType step,
+                                    const StepSizeType& start, const StepSizeType& proposal,
+                                    const StepSizeType& accepted, const std::string& status) {
+    auto* profile = IntegrationDetail::ScopedSweepingStepProfile::current();
+    if (profile == nullptr) { return; }
+    using IntegrationDetail::SweepingStage;
+    for (const auto stage: {SweepingStage::Reach, SweepingStage::Endpoint}) {
+        auto& samples = profile->composition(stage).symbolic_samples;
+        for (std::size_t k = 0u; k != samples.size(); ++k) {
+            const auto& sample = samples[k];
+            const auto prefix = [&] {
+                std::ostringstream stream;
+                stream << label << " symbolic-composition-detail step=" << step
+                       << " T=" << start << " proposal=" << proposal << " accepted-h=" << accepted
+                       << " status=" << status
+                       << " stage=" << IntegrationDetail::sweeping_stage_name(stage)
+                       << " composition=" << k;
+                return stream.str();
+            }();
+            if (sample.scalars.size() != sample.terms.size() ||
+                sample.transported_bounds.size() != sample.terms.size() ||
+                sample.result_bounds.size() != sample.terms.size()) {
+                throw std::runtime_error("Incomplete symbolic composition component profile");
+            }
+            // Exact dyadic output preserves the native DP bounds, including
+            // asymmetric affine hulls. Input indices refer to lifted arguments.
+            for (std::size_t i = 0u; i != sample.input_bounds.size(); ++i) {
+                const auto& input = sample.input_bounds[i];
+                std::cerr << prefix << " input=" << i
+                          << " remainder-lo=" << Dyadic(input.first)
+                          << " remainder-hi=" << Dyadic(input.second) << std::endl;
+            }
+            for (std::size_t i = 0u; i != sample.terms.size(); ++i) {
+                const auto& scalar = sample.scalars[i];
+                const auto& transported = sample.transported_bounds[i];
+                const auto& final = sample.result_bounds[i];
+                std::cerr << prefix << " output=" << i
+                          << " outer-error=" << Dyadic(scalar.outer_error.raw())
+                          << " horner-error=" << Dyadic(scalar.evaluation_error.raw())
+                          << " scalar-error=" << Dyadic(scalar.result_error.raw())
+                          << " transported-lo=" << Dyadic(transported.first)
+                          << " transported-hi=" << Dyadic(transported.second)
+                          << " remainder-lo=" << Dyadic(final.first)
+                          << " remainder-hi=" << Dyadic(final.second)
+                          << " terms=" << sample.terms[i] << std::endl;
+            }
+        }
+        samples.clear();
+    }
+}
+
 //! \brief Harness for the configured public carried step.
 //! \details Construct every reach map and the independent endpoint.
 //! Timer includes first factorization, requests, internal retries and carried
@@ -173,6 +227,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 std::cerr << label << ": " << error.what() << std::endl;
             }
         });
+        if (options.profile_enabled && options.progress >= 2u && symbolic && !affine) {
+            report_symbolic_samples(label, result.steps + 1u, result.elapsed, proposal, accepted, result.status);
+        }
         if (result.status != "ok") {
             std::cerr << label << " failed at T=" << result.elapsed << " cap=" << proposal
                       << " status=" << result.status << std::endl;
@@ -464,6 +521,10 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 result = Result(initial);
                 affine_profile = IntegrationDetail::AffineStepProfile{};
                 sweeping_profile = IntegrationDetail::SweepingStepProfile{};
+                if (options.profile_enabled && options.progress >= 2u &&
+                    configuration.symbolic && !configuration.affine) {
+                    sweeping_profile.enable_symbolic_samples();
+                }
                 std::cerr << label << " round=" << round+1u
                           << " horizon=" << options.horizon << " early-cutoff=" << IntegrationDetail::early_cutoff_experiment_name(early_cutoff)
                           << " starting" << std::endl; }, [&] {
