@@ -33,6 +33,7 @@
 
 #include "integration/integrator_base.hpp"
 #include "affine_step_profile.hpp"
+#include "sweeping_step_profile.hpp"
 
 namespace Ariadne {
 namespace {
@@ -274,6 +275,7 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
     }
     std::optional<P> endpoint_section;
     if (endpoint_evaluation == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
         if (local.reach_models().size() != 1u || local.has_explicit_time() || np != 0u) {
             throw std::invalid_argument("Symbolic physical flow section requires one autonomous reach patch");
         }
@@ -289,6 +291,7 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
     std::vector<SymbolicTaylorState> reaches;
     reaches.reserve(local.reach_models().size());
     for (const auto& model: local.reach_models()) {
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Reach);
         const P& reach = taylor_patch(model);
         if (reach.result_size() != n || reach.argument_size() != n + 1u + np) {
             throw std::invalid_argument("Local Taylor reach patch has incompatible state, time or parameter dimensions");
@@ -301,6 +304,7 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
     }
     // Keep the tighter endpoint error and linear image instead of reusing
     // any of the necessarily time-uniform propagated tube remainders.
+    const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
     const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n, conditioning_patch);
     return std::pair(std::move(reaches), compose_map(endpoint, endpoint_arguments));
 }
@@ -409,6 +413,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
         IntegrationDetail::AffineProfileTimer composition_timer(IntegrationDetail::AffineProfileStage::Composition);
         auto symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(compose_symbolic_flow_step(local, previous));
         composition_timer.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
         return retain_symbolic_continuation(std::move(symbolic_flow));
     }();
     if (this->directional_continuation_enabled()) {

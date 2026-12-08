@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include "affine_step_profile.hpp"
+#include "sweeping_step_profile.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/flow_composition_profile.hpp"
@@ -1350,6 +1351,7 @@ PreconditionedFlowStep preconditioned_flow_step(
         try {
             const auto local = [&] {
                 AffineProfileTimer local_attempt(AffineProfileStage::LocalAttempt);
+                const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::LocalFlow);
                 return integrator.step(ValidatedIntegrationRequest(
                     transformed, previous.local_domain(), suggest(duration), initial_time));
             }();
@@ -1733,6 +1735,7 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
         try {
             const auto local = [&] {
                 AffineProfileTimer local_attempt(AffineProfileStage::LocalAttempt);
+                const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::LocalFlow);
                 return this->_affine_bounded_local_step(field, transformed,
                                                         previous, h, local_bound, physical_bound, physical_error, initial_time);
             }();
@@ -2002,6 +2005,7 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
     StepSizeType duration = request.time_step();
     const auto local = [&]() -> FlowStepModelType {
         IntegrationDetail::AffineProfileTimer local_attempt(IntegrationDetail::AffineProfileStage::LocalAttempt);
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::LocalFlow);
         if (explicit_time && request.step_size_is_maximum()) {
             return certify_timed_step(this->_default_affine_bounder(), *field, current, request.initial_time(),
                                       request.constant_parameter_domain(), duration, true, DEFAULT_MINIMUM_STEP_SIZE,
@@ -2037,6 +2041,7 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
     const Interval<StepSizeType> time_domain(first_time, last_time);
     if (!request.has_initial_mapping()) {
         IntegrationDetail::AffineProfileTimer assembly(IntegrationDetail::AffineProfileStage::FlowAssembly);
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
         return validated_integration_step(local, time_domain, request.initial_time(),
                                           std::nullopt, explicit_time, request.constant_parameter_domain());
     }
@@ -2044,21 +2049,25 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
     // Preserve the previous map and every existing uncertainty coordinate.
     IntegrationDetail::AffineProfileTimer composition(IntegrationDetail::AffineProfileStage::Composition);
     const auto& previous = request.initial_mapping();
-    const auto embedded = embed(previous, IntervalDomainType(time_domain));
     const SizeType time_index = previous.argument_size();
-    const auto time_function = factory(embedded).create(
-        ValidatedScalarMultivariateFunction::coordinate(time_index + 1u, time_index));
-    auto arguments = join(embedded, time_function);
-    for (SizeType i = 0u; i != np; ++i) {
-        // Fixed parameters are existing original-domain coordinates;
-        // do NOT introduce an independent value at every step.
-        const auto parameter = factory(embedded).create(
-            ValidatedScalarMultivariateFunction::coordinate(
-                time_index + 1u, n + i));
-        arguments = join(arguments, parameter);
-    }
-    const FlowStepModelType composed(compose(local, arguments));
+    const auto composed = [&] {
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::IntervalComposition);
+        const auto embedded = embed(previous, IntervalDomainType(time_domain));
+        const auto time_function = factory(embedded).create(
+            ValidatedScalarMultivariateFunction::coordinate(time_index + 1u, time_index));
+        auto arguments = join(embedded, time_function);
+        for (SizeType i = 0u; i != np; ++i) {
+            // Fixed parameters are existing original-domain coordinates;
+            // do NOT introduce an independent value at every step.
+            const auto parameter = factory(embedded).create(
+                ValidatedScalarMultivariateFunction::coordinate(
+                    time_index + 1u, n + i));
+            arguments = join(arguments, parameter);
+        }
+        return FlowStepModelType(compose(local, arguments));
+    }();
     composition.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);
+    const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
     return validated_integration_step(composed, time_domain,
                                       request.initial_time(), time_index,
                                       explicit_time, request.constant_parameter_domain());

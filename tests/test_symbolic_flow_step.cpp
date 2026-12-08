@@ -24,6 +24,7 @@
 /** @file test_symbolic_flow_step.cpp
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
+#include "../src/sweeping_step_profile.hpp"
 #include "integration/affine_exponential_step.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
@@ -557,6 +558,20 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
         solver.set_remainder_policy(SymbolicRemainderPolicy(8u));
         const auto first = common.step(request);
+        IntegrationDetail::SweepingStepProfile profile;
+        const auto diagnosed = [&] {
+            const IntegrationDetail::ScopedSweepingStepProfile scope(&profile);
+            return common.step(request);
+        }();
+        using IntegrationDetail::SweepingStage;
+        ARIADNE_TESTING_PROVE(profile.entries[static_cast<std::size_t>(SweepingStage::LocalFlow)] > 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.entries[static_cast<std::size_t>(SweepingStage::Reach)], first.reach_models().size());
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.entries[static_cast<std::size_t>(SweepingStage::Endpoint)], 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.entries[static_cast<std::size_t>(SweepingStage::IntervalComposition)], 0u);
+        ARIADNE_TESTING_PROVE(IntegrationDetail::ScopedSweepingStepProfile::current() == nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(diagnosed.time_step(), first.time_step());
+        ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(diagnosed.evolve_model().range())) ==
+                              cast_exact_box(UpperBoxType(first.evolve_model().range())));
         ARIADNE_TESTING_PROVE(first.symbolic_continuation() != nullptr);
         std::unique_ptr<IntegratorBase> continued(solver.clone());
         ARIADNE_TESTING_PROVE(std::holds_alternative<SymbolicRemainderPolicy>(continued->remainder_policy()));

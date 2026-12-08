@@ -21,6 +21,7 @@
 #include <memory>
 
 #include "../src/affine_step_profile.hpp"
+#include "../src/sweeping_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/validated_integration_request.hpp"
@@ -453,12 +454,15 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         Bench::Samples samples;
         unsigned round = 0u;
         IntegrationDetail::AffineStepProfile affine_profile;
+        IntegrationDetail::SweepingStepProfile sweeping_profile;
         (void)runner.run(label, options.samples, [&] {
                 result = Result(initial);
                 affine_profile = IntegrationDetail::AffineStepProfile{};
+                sweeping_profile = IntegrationDetail::SweepingStepProfile{};
                 std::cerr << label << " round=" << round+1u
                           << " horizon=" << options.horizon << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
+                const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
                                     configuration.affine, configuration.symbolic, configuration.directional); }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
@@ -487,6 +491,29 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                     static_cast<IntegrationDetail::AffineProfileStage>(i))
                                 << " calls=" << measurement.calls
                                 << " seconds=" << number(measurement.seconds) << std::endl;
+                        }
+                        for (std::size_t i = 0u; i != sweeping_profile.stage_count; ++i) {
+                            using SweepingDetail::Reason;
+                            const auto& data = sweeping_profile.stages[i];
+                            const auto& degree = data.bucket(Reason::Degree);
+                            const auto& magnitude = data.bucket(Reason::Magnitude);
+                            const auto& other = data.bucket(Reason::Other);
+                            const auto& early = data.bucket(Reason::EarlyCutoff);
+                            std::cerr << label << " sweeping-profile round=" << round-runner.warmups()+1u
+                                << " stage=" << IntegrationDetail::sweeping_stage_name(static_cast<IntegrationDetail::SweepingStage>(i))
+                                << " entries=" << sweeping_profile.entries[i]
+                                << " sweeps=" << data.sweeps
+                                << " sweep_charge=" << number(data.sweep_charge.raw().get_d())
+                                << " degree_charge=" << number(degree.charge.raw().get_d())
+                                << " degree_terms=" << degree.terms
+                                << " magnitude_charge=" << number(magnitude.charge.raw().get_d())
+                                << " magnitude_terms=" << magnitude.terms
+                                << " other_charge=" << number(other.charge.raw().get_d())
+                                << " other_terms=" << other.terms
+                                << " early_charge=" << number(early.charge.raw().get_d())
+                                << " early_seed_terms=" << early.terms
+                                << " early_pairs=" << early.pairs
+                                << " precision_mismatches=" << data.precision_mismatches << std::endl;
                         }
                         for (std::size_t i = 0u; i != affine_profile.event_count; ++i) {
                             if (affine_profile.events[i] == 0u) { continue; }
