@@ -50,8 +50,8 @@ inline const char* early_cutoff_experiment_name(EarlyCutoffExperiment mode) {
         case EarlyCutoffExperiment::On: return "on";
         case EarlyCutoffExperiment::LocalOff: return "local-off";
         case EarlyCutoffExperiment::Off: return "off";
+        default: return "unknown";
     }
-    return "unknown";
 }
 
 } // namespace Ariadne::IntegrationDetail

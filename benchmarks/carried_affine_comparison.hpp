@@ -499,7 +499,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                         for (std::size_t i = 0u; i != sweeping_profile.stage_count; ++i) {
                             using SweepingDetail::Reason;
                             const auto& data = sweeping_profile.stages[i];
-                            const auto& degree = data.bucket(Reason::Degree);
+                            const auto& degree_bucket = data.bucket(Reason::Degree);
                             const auto& magnitude = data.bucket(Reason::Magnitude);
                             const auto& other = data.bucket(Reason::Other);
                             const auto& early = data.bucket(Reason::EarlyCutoff);
@@ -508,8 +508,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                 << " entries=" << sweeping_profile.entries[i]
                                 << " sweeps=" << data.sweeps
                                 << " sweep_charge=" << number(data.sweep_charge.raw().get_d())
-                                << " degree_charge=" << number(degree.charge.raw().get_d())
-                                << " degree_terms=" << degree.terms
+                                << " degree_charge=" << number(degree_bucket.charge.raw().get_d())
+                                << " degree_terms=" << degree_bucket.terms
                                 << " magnitude_charge=" << number(magnitude.charge.raw().get_d())
                                 << " magnitude_terms=" << magnitude.terms
                                 << " other_charge=" << number(other.charge.raw().get_d())
