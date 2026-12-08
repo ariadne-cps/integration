@@ -22,6 +22,7 @@
 
 #include "../src/affine_step_profile.hpp"
 #include "../src/early_cutoff_experiment.hpp"
+#include "../src/endpoint_composition_budget_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
@@ -215,6 +216,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 Bench::keep_alive(new_step->reach_models());
                 Bench::keep_alive(new_step->evolve_model());
                 previous = *new_step;
+            } catch (const IntegrationDetail::EndpointCompositionBudgetExceeded& error) {
+                result.status = "composition-budget";
+                std::cerr << label << ": " << error.what() << std::endl;
             } catch (const IncompleteFlowException&) {
                 result.status = "incomplete";
             } catch (const FlowBoundsException&) {
@@ -229,6 +233,27 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 std::cerr << label << ": " << error.what() << std::endl;
             }
         });
+        if (auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current()) {
+            if (options.progress >= 2u || result.status != "ok") {
+                for (std::size_t k = 0u; k != experiment->records.size(); ++k) {
+                    const auto& record = experiment->records[k];
+                    for (std::size_t i = 0u; i != record.attempts.size(); ++i) {
+                        for (std::size_t a = 0u; a != record.attempts[i].size(); ++a) {
+                            const auto& bound = record.attempts[i][a].raw();
+                            std::cerr << label << " endpoint-budget-attempt step=" << result.steps + 1u
+                                      << " T=" << result.elapsed << " proposal=" << proposal
+                                      << " accepted-h=" << accepted << " status=" << result.status
+                                      << " composition=" << k << " output=" << i << " attempt=" << a
+                                      << " target=" << number(experiment->target().get_d())
+                                      << " horner-error=" << number(bound.get_d())
+                                      << " within-budget=" << (is_finite(bound) && bound <= experiment->target())
+                                      << std::endl;
+                        }
+                    }
+                }
+            }
+            experiment->records.clear();
+        }
         if (options.profile_enabled && options.progress >= 2u && symbolic && !affine) {
             report_symbolic_samples(label, result.steps + 1u, result.elapsed, proposal, accepted, result.status);
         }
@@ -342,7 +367,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
              const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
              IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On,
-             const Sweeper<FloatDP>* local_sweeper_override = nullptr) {
+             const Sweeper<FloatDP>* local_sweeper_override = nullptr,
+             std::optional<FloatDP> endpoint_composition_budget = std::nullopt) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -541,10 +567,18 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                           << " horizon=" << options.horizon << " early-cutoff=" << IntegrationDetail::early_cutoff_experiment_name(early_cutoff)
                           << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedEarlyCutoffExperiment cutoff_scope(early_cutoff);
+                IntegrationDetail::ScopedEndpointCompositionBudget endpoint_scope(endpoint_composition_budget);
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
-                                    configuration.affine, configuration.symbolic, configuration.directional); }, [&] {
+                                    configuration.affine, configuration.symbolic, configuration.directional);
+                if (endpoint_composition_budget) {
+                    std::cerr << label << " endpoint-budget-summary round=" << round+1u
+                              << " target=" << number(endpoint_composition_budget->get_d())
+                              << " outputs=" << endpoint_scope.outputs
+                              << " retries=" << endpoint_scope.retries
+                              << " failures=" << endpoint_scope.failures << std::endl;
+                } }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||

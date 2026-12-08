@@ -81,6 +81,7 @@ struct Options {
     std::optional<double> sweep_budget;
     std::string local_sweeper;
     std::optional<double> local_sweep_budget;
+    std::optional<FloatDP> endpoint_composition_budget;
     IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On;
     unsigned progress = 0u;
     bool profile_enabled = false;
@@ -217,6 +218,16 @@ int main(int argc, const char* argv[]) {
                                                                                                 throw std::invalid_argument("Local sweep budget must be finite and nonnegative");
                                                                                             }
                                                                                             return [&options, selected] { options.local_sweep_budget = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "endpoint-composition-budget", "Experimental absolute physical Horner budget per endpoint output",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string input(value);
+                                                                                            std::size_t consumed = 0u;
+                                                                                            const double selected = std::stod(input, &consumed);
+                                                                                            if (consumed != input.size() || !std::isfinite(selected) || selected < 0.0) {
+                                                                                                throw std::invalid_argument("Endpoint composition budget must be finite and nonnegative");
+                                                                                            }
+                                                                                            return [&options, selected] { options.endpoint_composition_budget = FloatDP(ExactDouble(selected), dp); };
                                                                                         }),
                                                             make_valued_argument_parser("", "early-cutoff", "Experimental: on (default), local-off, off; symbolic ordinary Picard/Series only",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -362,6 +373,18 @@ int main(int argc, const char* argv[]) {
              (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series"))) {
             throw std::invalid_argument("Early-cutoff ablation requires an explicit ordinary TaylorPicard or GradedTaylorSeries symbolic configuration");
         }
+        if (options.endpoint_composition_budget) {
+            if (options.policy != "symbolic" ||
+                (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series") ||
+                (options.carried_sweeper != "graded-threshold-1e-9" &&
+                 options.carried_sweeper != "graded-threshold-1e-10" &&
+                 options.carried_sweeper != "graded-threshold-picard")) {
+                throw std::invalid_argument("Endpoint composition budget requires ordinary symbolic Picard/Series and a carried graded-threshold sweeper");
+            }
+            if (!IntegrationDetail::endpoint_composition_budget_available<SymbolicTaylorState>) {
+                throw std::invalid_argument("Endpoint composition budget requires the experimental Function revision (baa7555 or later)");
+            }
+        }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());
         timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
@@ -373,7 +396,8 @@ int main(int argc, const char* argv[]) {
                                      " | early cutoff=" + IntegrationDetail::early_cutoff_experiment_name(options.early_cutoff) +
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
-                                     (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : ""));
+                                     (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : "") +
+                                     (options.endpoint_composition_budget ? " | endpoint composition budget=" + AffineBenchmark::number(options.endpoint_composition_budget->get_d()) : ""));
         auto quality = AffineBenchmark::quality_table();
         const auto field = laub_loomis();
         for (unsigned instance = 1u; instance <= 3u; ++instance) {
@@ -383,7 +407,7 @@ int main(int argc, const char* argv[]) {
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
                                      initial_state(instance, options.carried_sweeper, options.sweep_budget), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
-                                     local_properties ? &*local_properties : nullptr);
+                                     local_properties ? &*local_properties : nullptr, options.endpoint_composition_budget);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

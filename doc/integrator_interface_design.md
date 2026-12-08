@@ -1779,3 +1779,28 @@ outputs or new public production settings in the first experiment.
 This entry starts from Integration aa87f65 after apply-format. No
 source changes or dependency gitlink updates in this documentation
 commit; the controller remains a design proposal.
+
+
+### Endpoint composition budget experiment wiring, 2026-12-08
+
+Wire Function baa7555 only to the independently composed ordinary
+symbolic endpoint, not reach, local flow or QR. The internal RAII
+trajectory scope and LALO20-only --endpoint-composition-budget option
+require ordinary symbolic Picard/Series and a carried graded-threshold
+sweeper. Failed certification terminates the trajectory with status
+composition-budget at the previous accepted endpoint; no implicit step
+reduction, relaxation or fallback. Log per-output attempts at progress 2
+(and on failure) and summary counts independently of profiling. The
+numerical timer includes retries.
+
+Dependency updates are frozen. Keep all gitlinks unchanged. A temporary
+dependent-type availability check supports the pinned build and rejects
+the enabled experiment before benchmarking if Function lacks its
+primitive. For a combined local test, check out baa7555 in ss/fun without
+staging or committing the gitlink, then rebuild. The regression checks
+scope restoration, exact affine endpoint, unchanged reach range and
+shared remainder with the new Function; the pinned build checks explicit
+rejection. Remove the shim when the dependency is deliberately advanced.
+No new production settings. Compilation and CI pending, including the
+combined checkout. First test B/T with target 1e-7; early failure is a
+useful result rather than a reason to silently increase the target.

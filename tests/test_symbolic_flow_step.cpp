@@ -25,6 +25,7 @@
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
 #include "../src/early_cutoff_experiment.hpp"
+#include "../src/endpoint_composition_budget_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "../src/symbolic_flow_arguments.hpp"
 #include "integration/affine_exponential_step.hpp"
@@ -154,6 +155,50 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(common.reach_time_index().value(), 2u);
         ARIADNE_TESTING_PROVE(second.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
         ARIADNE_TESTING_EXPECT_EXCEPTION(second.reach_section(t0));
+    }
+
+    //! \brief The budget is scoped, endpoint-only and preserves the reach enclosure.
+    void test_endpoint_composition_budget() {
+        using namespace IntegrationDetail;
+        const auto initial = initial_state();
+        auto polynomial = initial.polynomial_part();
+        polynomial.set_properties(GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(0.0009765625_x, dp)));
+        const SymbolicTaylorState state(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const BoxDomainType local_domain{{-1, 1}, {-1, 1}, {0, 0.125_x}};
+        const P coordinates = P::identity(local_domain, TrivialSweeper<FloatDP>(dp));
+        const P patch({coordinates[0u] + coordinates[2u], coordinates[1u] - coordinates[2u]});
+        const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
+        const StepSizeType h(0.125_x), t0(0.5_x);
+        const auto local = validated_integration_step(flow, Interval<StepSizeType>(StepSizeType(0u), h), t0);
+        const auto ordinary = compose_symbolic_flow_step(local, state);
+        {
+            ScopedEndpointCompositionBudget experiment(FloatDP(0.0009765625_x, dp));
+            ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == &experiment);
+            {
+                const ScopedEndpointCompositionBudget disabled(std::nullopt);
+                ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == nullptr);
+            }
+            ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == &experiment);
+            if constexpr (endpoint_composition_budget_available<SymbolicTaylorState>) {
+                const auto budgeted = compose_symbolic_flow_step(local, state);
+                ARIADNE_TESTING_EXPECT_EQUAL(experiment.records.size(), 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(experiment.outputs, 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(experiment.retries, 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(experiment.failures, 0u);
+                ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(budgeted.reach_model().materialize().range())) ==
+                                      cast_exact_box(UpperBoxType(ordinary.reach_model().materialize().range())));
+                const Vector<X> centre(2u, X(0u, dp));
+                const auto endpoint = budgeted.evolve_model()(centre);
+                ARIADNE_TESTING_PROVE(endpoint[0u].lower_raw() == FloatDP(0.09375_x, dp));
+                ARIADNE_TESTING_PROVE(endpoint[0u].upper_raw() == FloatDP(0.15625_x, dp));
+                const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
+                ARIADNE_TESTING_PROVE(budgeted.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
+            } else {
+                ARIADNE_TESTING_EXPECT_EXCEPTION(compose_symbolic_flow_step(local, state));
+                ARIADNE_TESTING_PROVE(experiment.records.empty());
+            }
+        }
+        ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == nullptr);
     }
 
     //! \brief Compose two exact local time slabs of the same flow, with overlap at their boundary.
@@ -906,6 +951,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);

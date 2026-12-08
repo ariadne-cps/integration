@@ -34,6 +34,7 @@
 
 #include "affine_step_profile.hpp"
 #include "early_cutoff_experiment.hpp"
+#include "endpoint_composition_budget_experiment.hpp"
 #include "integration/integrator_base.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
@@ -287,10 +288,11 @@ SymbolicTaylorState compose_with_domain_context(const Composition& compose_map,
     }
 }
 
-template<class Composition>
+template<class Composition, class EndpointComposition>
 auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                            const SymbolicTaylorState& previous,
                            const Composition& compose_map,
+                           const EndpointComposition& compose_endpoint,
                            AffineEndpointEvaluation endpoint_evaluation,
                            const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     const SizeType n = previous.result_size();
@@ -336,7 +338,7 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
     // any of the necessarily time-uniform propagated tube remainders.
     const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
     const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n, conditioning_patch);
-    return std::pair(std::move(reaches), compose_with_domain_context(compose_map, endpoint, endpoint_arguments, previous, "endpoint"));
+    return std::pair(std::move(reaches), compose_with_domain_context(compose_endpoint, endpoint, endpoint_arguments, previous, "endpoint"));
 }
 
 } // namespace
@@ -344,7 +346,12 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                   const SymbolicTaylorState& previous,
                                                   const ValidatedVectorMultivariateFunctionPatch* conditioning) {
-    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, [](const P& outer, const SymbolicTaylorState& inner) { return compose(outer, inner); }, AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
+    const auto compose_reach = [](const P& outer, const SymbolicTaylorState& inner) { return compose(outer, inner); };
+    const auto compose_endpoint = [](const P& outer, const SymbolicTaylorState& inner) {
+        return IntegrationDetail::compose_experimental_endpoint(outer, inner);
+    };
+    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
+                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
@@ -361,7 +368,7 @@ SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrat
         return translate_symbolic_mapping(compose_linear_image(physical_output, outer, inner),
                                           previous.centre(), symbolic->physical_policy);
     };
-    auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_physical,
+    auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_physical, compose_physical,
                                                      endpoint_evaluation, conditioning);
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
