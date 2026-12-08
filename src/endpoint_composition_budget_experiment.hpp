@@ -18,19 +18,7 @@
 
 #include "function/taylor_remainder_policy.hpp"
 
-// Temporary compatibility with the pinned Function revision while dependency
-// updates are frozen. Completeness is tested only for a dependent report type.
-namespace Ariadne::TaylorRemainderDetail {
-template<class PR>
-struct CompositionBudgetReport;
-}
-
 namespace Ariadne::IntegrationDetail {
-
-//! \brief Whether the checked-out Function provides the experimental primitive.
-template<class State>
-inline constexpr bool endpoint_composition_budget_available =
-    requires { sizeof(TaylorRemainderDetail::CompositionBudgetReport<typename State::PR>); };
 
 //! \brief The bounded endpoint retry did not meet its requested accuracy.
 class EndpointCompositionBudgetExceeded : public std::runtime_error {
@@ -39,10 +27,7 @@ class EndpointCompositionBudgetExceeded : public std::runtime_error {
 };
 
 //! \brief Physical-output attempts belonging to one endpoint composition.
-struct EndpointCompositionBudgetRecord {
-    std::vector<std::vector<FloatError<FloatDP::PrecisionType>>> attempts;
-    std::optional<std::size_t> failed_output;
-};
+using EndpointCompositionBudgetRecord = TaylorRemainderDetail::CompositionBudgetReport<FloatDP::PrecisionType>;
 
 //! \brief Install a trajectory-local target and retain diagnostic attempts.
 //! \details No state in the solver, carried model or production settings.
@@ -56,6 +41,12 @@ class ScopedEndpointCompositionBudget {
     std::size_t outputs = 0u;
     std::size_t retries = 0u;
     std::size_t failures = 0u;
+    std::size_t retry_evaluations = 0u;
+    std::size_t baseline_accepts = 0u;
+    std::size_t calibrated_attempts = 0u;
+    std::size_t calibrated_accepts = 0u;
+    std::size_t fallback_attempts = 0u;
+    std::size_t fallback_accepts = 0u;
 
     explicit ScopedEndpointCompositionBudget(std::optional<FloatDP> target)
         : _previous(_active), _target(std::move(target)) {
@@ -71,9 +62,28 @@ class ScopedEndpointCompositionBudget {
     const FloatDP& target() const { return _target.value(); }
 
     void record(EndpointCompositionBudgetRecord entry) {
-        for (const auto& attempts: entry.attempts) {
+        for (std::size_t i = 0u; i != entry.attempts.size(); ++i) {
+            const auto& attempts = entry.attempts[i];
+            const auto& thresholds = entry.thresholds.at(i);
+            if (attempts.empty() || thresholds.size() != attempts.size() ||
+                entry.terms.at(i).size() != attempts.size()) {
+                throw std::logic_error("Incomplete endpoint composition budget report");
+            }
             ++outputs;
             if (attempts.size() > 1u) { ++retries; }
+            retry_evaluations += attempts.size() - 1u;
+            const auto accepted = !entry.failed_output || *entry.failed_output != i;
+            if (attempts.size() == 1u && accepted) { ++baseline_accepts; }
+            for (std::size_t a = 1u; a != attempts.size(); ++a) {
+                const bool final_accept = accepted && a + 1u == attempts.size();
+                if (thresholds[a] == FloatDP(0u, dp)) {
+                    ++fallback_attempts;
+                    if (final_accept) { ++fallback_accepts; }
+                } else {
+                    ++calibrated_attempts;
+                    if (final_accept) { ++calibrated_accepts; }
+                }
+            }
         }
         if (entry.failed_output) { ++failures; }
         records.push_back(std::move(entry));
@@ -81,28 +91,24 @@ class ScopedEndpointCompositionBudget {
 };
 
 //! \brief Budget only ordinary physical endpoint composition.
-//! \details Explicitly reject an enabled experiment if its primitive is absent.
+//! \details The pinned Function dependency provides the calibrated primitive.
 template<class Patch, class State>
 State compose_experimental_endpoint(const Patch& outer, const State& inner) {
     auto* experiment = ScopedEndpointCompositionBudget::current();
     if (experiment == nullptr) {
         return compose(outer, inner);
     }
-    if constexpr (endpoint_composition_budget_available<State>) {
-        TaylorRemainderDetail::CompositionBudgetReport<typename State::PR> report;
-        try {
-            auto result = compose_with_budget(outer, inner, experiment->target(), report);
-            experiment->record({std::move(report.attempts), report.failed_output});
-            return result;
-        } catch (const std::runtime_error& error) {
-            if (report.failed_output) {
-                experiment->record({std::move(report.attempts), report.failed_output});
-                throw EndpointCompositionBudgetExceeded(error.what());
-            }
-            throw;
+    EndpointCompositionBudgetRecord report;
+    try {
+        auto result = compose_with_budget(outer, inner, experiment->target(), report);
+        experiment->record(std::move(report));
+        return result;
+    } catch (const std::runtime_error& error) {
+        if (report.failed_output) {
+            experiment->record(std::move(report));
+            throw EndpointCompositionBudgetExceeded(error.what());
         }
-    } else {
-        throw std::invalid_argument("Endpoint composition budget requires the experimental Function revision");
+        throw;
     }
 }
 

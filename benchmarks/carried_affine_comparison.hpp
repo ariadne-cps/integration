@@ -247,6 +247,10 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                                       << " target=" << number(experiment->target().get_d())
                                       << " horner-error=" << number(bound.get_d())
                                       << " within-budget=" << (is_finite(bound) && bound <= experiment->target())
+                                      << " kind=" << (a == 0u ? "baseline" :
+                                          (record.thresholds[i][a] == FloatDP(0u, dp) ? "fallback" : "calibrated"))
+                                      << " threshold=" << Dyadic(record.thresholds[i][a])
+                                      << " terms=" << record.terms[i][a]
                                       << std::endl;
                         }
                     }
@@ -577,7 +581,13 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                               << " target=" << number(endpoint_composition_budget->get_d())
                               << " outputs=" << endpoint_scope.outputs
                               << " retries=" << endpoint_scope.retries
-                              << " failures=" << endpoint_scope.failures << std::endl;
+                              << " failures=" << endpoint_scope.failures
+                              << " retry-evaluations=" << endpoint_scope.retry_evaluations
+                              << " baseline-accepts=" << endpoint_scope.baseline_accepts
+                              << " calibrated-attempts=" << endpoint_scope.calibrated_attempts
+                              << " calibrated-accepts=" << endpoint_scope.calibrated_accepts
+                              << " fallback-attempts=" << endpoint_scope.fallback_attempts
+                              << " fallback-accepts=" << endpoint_scope.fallback_accepts << std::endl;
                 } }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||

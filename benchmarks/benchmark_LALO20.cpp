@@ -381,9 +381,6 @@ int main(int argc, const char* argv[]) {
                  options.carried_sweeper != "graded-threshold-picard")) {
                 throw std::invalid_argument("Endpoint composition budget requires ordinary symbolic Picard/Series and a carried graded-threshold sweeper");
             }
-            if (!IntegrationDetail::endpoint_composition_budget_available<SymbolicTaylorState>) {
-                throw std::invalid_argument("Endpoint composition budget requires the experimental Function revision (baa7555 or later)");
-            }
         }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());

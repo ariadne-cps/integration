@@ -1889,3 +1889,21 @@ thresholds only after measuring the intermediate-retry behavior.
 Keep static BT10 as the efficiency/accuracy comparator. Avoid new
 sweeper or global trajectory policy until this experiment is tested.
 No code or gitlink changes in this journal entry.
+
+
+### Calibrated endpoint retry telemetry, 2026-12-08
+
+Integration 490220d advances only ss/fun to Function c028125, which
+implements the positive intermediate threshold before degree-only
+fallback. Remove the obsolete availability shim. Consume the native
+Function report directly, preserving the existing per-attempt fields
+and summary outputs/retries/failures semantics. Append kind (baseline,
+calibrated, fallback), exact dyadic threshold and resulting scalar term
+count. Count retry evaluations separately from outputs needing retries;
+record attempted and accepted intermediate and fallback evaluations and
+baseline accepts. A final failed output counts as a failure, not an
+acceptance. Reports remain trajectory-scoped and logging outside the
+numerical timer. The exact-flow regression checks baseline telemetry;
+a synthetic accounting test distinguishes the four outcomes without
+changing the actual mathematical retry tests in Function. No additional
+gitlink or numerical algorithm changes. User applies formatting.
