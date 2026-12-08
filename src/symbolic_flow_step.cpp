@@ -447,8 +447,9 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
 
     auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current();
     const unsigned retry_limit = experiment != nullptr && request.step_size_is_maximum() &&
-                                 !request.has_external_conditioning()
-                                     ? experiment->step_retry_limit() : 0u;
+                                         !request.has_external_conditioning()
+                                   ? experiment->step_retry_limit()
+                                   : 0u;
     const StepSizeType minimum(DEFAULT_MINIMUM_STEP_SIZE.value());
     unsigned retries = 0u;
     for (;;) {

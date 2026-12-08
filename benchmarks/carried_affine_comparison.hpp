@@ -241,29 +241,28 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         if (auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current()) {
             if (options.progress >= 2u || result.status != "ok") {
                 const auto report_attempts = [&](const auto& records, std::size_t temporal_attempt,
-                                                  const StepSizeType& duration, const StepSizeType& accepted_duration,
-                                                  const std::string& status) {
-                for (std::size_t k = 0u; k != records.size(); ++k) {
-                    const auto& record = records[k];
-                    for (std::size_t i = 0u; i != record.attempts.size(); ++i) {
-                        for (std::size_t a = 0u; a != record.attempts[i].size(); ++a) {
-                            const auto& bound = record.attempts[i][a].raw();
-                            std::cerr << label << " endpoint-budget-attempt step=" << result.steps + 1u
-                                      << " T=" << result.elapsed << " proposal=" << proposal
-                                      << " accepted-h=" << accepted_duration << " status=" << status
-                                      << " temporal-attempt=" << temporal_attempt << " local-h=" << duration
-                                      << " composition=" << k << " output=" << i << " attempt=" << a
-                                      << " target=" << number(experiment->target().get_d())
-                                      << " horner-error=" << number(bound.get_d())
-                                      << " within-budget=" << (is_finite(bound) && bound <= experiment->target())
-                                      << " kind=" << (a == 0u ? (record.suggested_start[i] ? "predicted" : "baseline") :
-                                          (record.thresholds[i][a] == FloatDP(0u, dp) ? "fallback" : "calibrated"))
-                                      << " threshold=" << Dyadic(record.thresholds[i][a])
-                                      << " terms=" << record.terms[i][a]
-                                      << std::endl;
+                                                 const StepSizeType& duration, const StepSizeType& accepted_duration,
+                                                 const std::string& status) {
+                    for (std::size_t k = 0u; k != records.size(); ++k) {
+                        const auto& record = records[k];
+                        for (std::size_t i = 0u; i != record.attempts.size(); ++i) {
+                            for (std::size_t a = 0u; a != record.attempts[i].size(); ++a) {
+                                const auto& bound = record.attempts[i][a].raw();
+                                std::cerr << label << " endpoint-budget-attempt step=" << result.steps + 1u
+                                          << " T=" << result.elapsed << " proposal=" << proposal
+                                          << " accepted-h=" << accepted_duration << " status=" << status
+                                          << " temporal-attempt=" << temporal_attempt << " local-h=" << duration
+                                          << " composition=" << k << " output=" << i << " attempt=" << a
+                                          << " target=" << number(experiment->target().get_d())
+                                          << " horner-error=" << number(bound.get_d())
+                                          << " within-budget=" << (is_finite(bound) && bound <= experiment->target())
+                                          << " kind=" << (a == 0u ? (record.suggested_start[i] ? "predicted" : "baseline") : (record.thresholds[i][a] == FloatDP(0u, dp) ? "fallback" : "calibrated"))
+                                          << " threshold=" << Dyadic(record.thresholds[i][a])
+                                          << " terms=" << record.terms[i][a]
+                                          << std::endl;
+                            }
                         }
                     }
-                }
                 };
                 for (std::size_t k = 0u; k != experiment->rejected_steps.size(); ++k) {
                     const auto& rejected = experiment->rejected_steps[k];

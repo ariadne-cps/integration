@@ -115,7 +115,7 @@ ValidatedVectorMultivariateFunction laub_loomis() {
 
 //! \brief Construct the same explicit graded policy using either implementation.
 Sweeper<FloatDP> graded_policy(bool unified, DegreeType maximum_degree, GradedSweepMode mode,
-                              const FloatDP& parameter) {
+                               const FloatDP& parameter) {
     if (unified) {
         return GradedPolicySweeper<FloatDP>(dp, maximum_degree, mode, parameter);
     }
@@ -145,11 +145,11 @@ P initial_state(unsigned instance, const std::string& carried_sweeper,
                               interval(100u), interval(10u), interval(45u)};
     if (carried_sweeper == "unified-error-budget" || carried_sweeper == "error-budget") {
         return P::identity(domain, graded_policy(unified_implementation, 6u, GradedSweepMode::ErrorBudget,
-                                                  FloatDP(ExactDouble(sweep_budget.value()), dp)));
+                                                 FloatDP(ExactDouble(sweep_budget.value()), dp)));
     }
     if (carried_sweeper == "graded6") {
         return P::identity(domain, graded_policy(unified_implementation, 6u, GradedSweepMode::DegreeOnly,
-                                                  FloatDP(0u, dp)));
+                                                 FloatDP(0u, dp)));
     }
     if (carried_sweeper == "threshold-picard" || carried_sweeper == "unified-threshold") {
         const TaylorPicardIntegrator reference{StepMaximumError(tolerance_value)};
@@ -161,7 +161,7 @@ P initial_state(unsigned instance, const std::string& carried_sweeper,
                            : (carried_sweeper == "graded-threshold-1e-9" || carried_sweeper == "unified-graded-threshold-1e-9")   ? 1e-9
                                                                                                                                   : tolerance_value / 8.0;
     return P::identity(domain, graded_policy(unified_implementation, 6u, GradedSweepMode::Threshold,
-                                              FloatDP(ExactDouble(threshold), dp)));
+                                             FloatDP(ExactDouble(threshold), dp)));
 }
 
 const char* instance_name(unsigned instance) {
@@ -451,8 +451,9 @@ int main(int argc, const char* argv[]) {
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
                                      (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : "") +
                                      (options.endpoint_composition_budget ? " | endpoint composition budget=" + AffineBenchmark::number(options.endpoint_composition_budget->get_d()) +
-                                      " | endpoint threshold prediction=" + (options.endpoint_threshold_prediction ? "on" : "off") +
-                                      " | endpoint step retries=" + std::to_string(options.endpoint_step_retries) : ""));
+                                                                                " | endpoint threshold prediction=" + (options.endpoint_threshold_prediction ? "on" : "off") +
+                                                                                " | endpoint step retries=" + std::to_string(options.endpoint_step_retries)
+                                                                          : ""));
         auto quality = AffineBenchmark::quality_table();
         const auto field = laub_loomis();
         for (unsigned instance = 1u; instance <= 3u; ++instance) {

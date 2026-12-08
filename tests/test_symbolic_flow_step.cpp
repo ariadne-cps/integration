@@ -174,7 +174,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             polynomial.set_properties(GradedThresholdSweeper<FloatDP>(dp, 6u, threshold));
         }
         const SymbolicTaylorState state(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
-        const BoxDomainType local_domain{{-1, 1}, {-1, 1}, {0, 0.125_x}};
+        const BoxDomainType local_domain{
+            {-1,       1},
+            {-1,       1},
+            { 0, 0.125_x}
+        };
         const P coordinates = P::identity(local_domain, TrivialSweeper<FloatDP>(dp));
         const P patch({coordinates[0u] + coordinates[2u], coordinates[1u] - coordinates[2u]});
         const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
@@ -232,10 +236,24 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         EndpointCompositionBudgetRecord report;
         // Baseline acceptance, calibrated acceptance, fallback acceptance,
         // then failure after both retries.
-        report.attempts = {{E(quarter)}, {E(one), E(quarter)},
-                           {E(one), E(one), E(quarter)}, {E(one), E(one), E(one)}};
-        report.thresholds = {{half}, {half, quarter}, {half, quarter, zero}, {half, quarter, zero}};
-        report.terms = {{1u}, {1u, 2u}, {1u, 2u, 3u}, {1u, 2u, 3u}};
+        report.attempts = {
+            {E(quarter)},
+            {E(one), E(quarter)},
+            {E(one), E(one), E(quarter)},
+            {E(one), E(one), E(one)}
+        };
+        report.thresholds = {
+            {half},
+            {half, quarter},
+            {half, quarter, zero},
+            {half, quarter, zero}
+        };
+        report.terms = {
+            {1u},
+            {1u, 2u},
+            {1u, 2u, 3u},
+            {1u, 2u, 3u}
+        };
         report.failed_output = 3u;
         report.suggested_start = {false, false, false, false};
         experiment.record(std::move(report));
@@ -258,9 +276,21 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP eighth(0.125_x, dp);
         ScopedEndpointCompositionBudget experiment(half, true);
         EndpointCompositionBudgetRecord first;
-        first.attempts = {{E(quarter)}, {E(one), E(eighth)}, {E(one), E(one), E(quarter)}};
-        first.thresholds = {{one}, {one, quarter}, {one, quarter, zero}};
-        first.terms = {{1u}, {1u, 2u}, {1u, 2u, 3u}};
+        first.attempts = {
+            {E(quarter)},
+            {E(one), E(eighth)},
+            {E(one), E(one), E(quarter)}
+        };
+        first.thresholds = {
+            {one},
+            {one, quarter},
+            {one, quarter, zero}
+        };
+        first.terms = {
+            {1u},
+            {1u, 2u},
+            {1u, 2u, 3u}
+        };
         first.suggested_start = {false, false, false};
         experiment.record(std::move(first));
         ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
@@ -273,9 +303,15 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         experiment.records.clear();
 
         EndpointCompositionBudgetRecord rejected;
-        rejected.attempts = {{E(one), E(one)}};
-        rejected.thresholds = {{half, zero}};
-        rejected.terms = {{2u, 3u}};
+        rejected.attempts = {
+            {E(one), E(one)}
+        };
+        rejected.thresholds = {
+            {half, zero}
+        };
+        rejected.terms = {
+            {2u, 3u}
+        };
         rejected.suggested_start = {true};
         rejected.failed_output = 0u;
         experiment.record(std::move(rejected));
@@ -317,6 +353,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
           public:
             ExactQuadraticFlowSolver() : TaylorSeriesIntegrator(StepMaximumError(1e-6), Order(8u)) {}
             ExactQuadraticFlowSolver* clone() const override { return new ExactQuadraticFlowSolver(*this); }
+
           protected:
             ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
                 const auto duration = request.time_step();
@@ -331,24 +368,33 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ExactQuadraticFlowSolver solver;
         const SymbolicRemainderPolicy policy(8u);
         solver.set_remainder_policy(policy);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
         const FloatDP threshold(0.00000095367431640625_x, dp);
         const FloatDP budget(0.00146484375_x, dp);
         const Sweeper<FloatDP> properties = unified
-                                               ? Sweeper<FloatDP>(GradedPolicySweeper<FloatDP>(dp, 1u, GradedSweepMode::Threshold, threshold))
-                                               : Sweeper<FloatDP>(GradedThresholdSweeper<FloatDP>(dp, 1u, threshold));
+                                              ? Sweeper<FloatDP>(GradedPolicySweeper<FloatDP>(dp, 1u, GradedSweepMode::Threshold, threshold))
+                                              : Sweeper<FloatDP>(GradedThresholdSweeper<FloatDP>(dp, 1u, threshold));
         const P polynomial = P::identity(domain, properties);
         const auto state = make_taylor_function_with_remainder(polynomial, policy);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction field = {sqr(y), EffectiveScalarMultivariateFunction::constant(2u, 0)};
         const StepSizeType h(0.125_x), start(2u);
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         const ValidatedIntegrationRequest request(field, state, suggest(h), start);
         {
             ScopedEndpointCompositionBudget experiment(budget);
             bool failed = false;
-            try { (void)solver.step(request); }
-            catch (const EndpointCompositionBudgetExceeded&) { failed = true; }
+            try {
+                (void)solver.step(request);
+            } catch (const EndpointCompositionBudgetExceeded&) {
+                failed = true;
+            }
             ARIADNE_TESTING_PROVE(failed);
             ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 0u);
         }
@@ -379,8 +425,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             // Fixed-duration request: even an enabled retry must not shorten it.
             ScopedEndpointCompositionBudget experiment(budget, false, 2u);
             bool failed = false;
-            try { (void)solver.step(ValidatedIntegrationRequest(field, state, h, bound, start)); }
-            catch (const EndpointCompositionBudgetExceeded&) { failed = true; }
+            try {
+                (void)solver.step(ValidatedIntegrationRequest(field, state, h, bound, start));
+            } catch (const EndpointCompositionBudgetExceeded&) {
+                failed = true;
+            }
             ARIADNE_TESTING_PROVE(failed);
             ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 0u);
         }
@@ -388,8 +437,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             // Both the original and the one allowed half-step are over budget.
             ScopedEndpointCompositionBudget experiment(FloatDP(0.000244140625_x, dp), true, 1u);
             bool failed = false;
-            try { (void)solver.step(request); }
-            catch (const EndpointCompositionBudgetExceeded&) { failed = true; }
+            try {
+                (void)solver.step(request);
+            } catch (const EndpointCompositionBudgetExceeded&) {
+                failed = true;
+            }
             ARIADNE_TESTING_PROVE(failed);
             ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(experiment.recovered_steps, 0u);

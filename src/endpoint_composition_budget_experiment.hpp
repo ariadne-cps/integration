@@ -107,7 +107,9 @@ class ScopedEndpointCompositionBudget {
     //! \brief Extract the carried threshold from either supported policy.
     //! \details Unsupported policies cannot provide threshold prediction history.
     void accept_step(const Sweeper<FloatDP>& properties) {
-        if (!_predict) { return; }
+        if (!_predict) {
+            return;
+        }
         const auto* sweeper = properties.raw_const_pointer();
         if (const auto* legacy = dynamic_cast<const GradedThresholdSweeper<FloatDP>*>(sweeper)) {
             accept_step(legacy->sweep_threshold());
@@ -125,7 +127,9 @@ class ScopedEndpointCompositionBudget {
     //! Ambiguous multiple endpoint records reset prediction. A rejected
     //! request never calls this method; no candidate record modifies history.
     void accept_step(const FloatDP& carried_threshold) {
-        if (!_predict) { return; }
+        if (!_predict) {
+            return;
+        }
         if (records.size() != 1u || records.front().failed_output) {
             _suggestions.clear();
             return;
@@ -160,8 +164,12 @@ class ScopedEndpointCompositionBudget {
                 if (error > zero) {
                     const auto ratio = goal / FloatDPBounds(error);
                     factor = ratio.lower_raw();
-                    if (factor < half) { factor = half; }
-                    if (!is_finite(factor) || factor > maximum_factor) { factor = maximum_factor; }
+                    if (factor < half) {
+                        factor = half;
+                    }
+                    if (!is_finite(factor) || factor > maximum_factor) {
+                        factor = maximum_factor;
+                    }
                 }
                 const auto proposal = (FloatDPBounds(actual) * FloatDPBounds(factor)).lower_raw();
                 next.push_back(proposal >= carried_threshold ? zero : proposal);
@@ -180,12 +188,16 @@ class ScopedEndpointCompositionBudget {
                 throw std::logic_error("Incomplete endpoint composition budget report");
             }
             ++outputs;
-            if (attempts.size() > 1u) { ++retries; }
+            if (attempts.size() > 1u) {
+                ++retries;
+            }
             retry_evaluations += attempts.size() - 1u;
             const auto accepted = !entry.failed_output || *entry.failed_output != i;
             if (entry.suggested_start[i]) {
                 ++predicted_attempts;
-                if (attempts.size() == 1u && accepted) { ++predicted_accepts; }
+                if (attempts.size() == 1u && accepted) {
+                    ++predicted_accepts;
+                }
             } else if (attempts.size() == 1u && accepted) {
                 ++baseline_accepts;
             }
@@ -193,14 +205,20 @@ class ScopedEndpointCompositionBudget {
                 const bool final_accept = accepted && a + 1u == attempts.size();
                 if (thresholds[a] == FloatDP(0u, dp)) {
                     ++fallback_attempts;
-                    if (final_accept) { ++fallback_accepts; }
+                    if (final_accept) {
+                        ++fallback_accepts;
+                    }
                 } else {
                     ++calibrated_attempts;
-                    if (final_accept) { ++calibrated_accepts; }
+                    if (final_accept) {
+                        ++calibrated_accepts;
+                    }
                 }
             }
         }
-        if (entry.failed_output) { ++failures; }
+        if (entry.failed_output) {
+            ++failures;
+        }
         records.push_back(std::move(entry));
     }
 };
