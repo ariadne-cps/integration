@@ -2354,11 +2354,12 @@ been established; do not remove legacy paths prematurely.
 - [x] 5. Function: verify the DP/MP and product-oracle regressions and
   formatting. Function 5dd1914: all six CI workflows successful
   (Format, macOS, Ubuntu, Windows, Coverage, Sanitizers).
-- [ ] 6. Integration: pin the verified Function revision and migrate
+- [x] 6. Integration: pin the verified Function revision and migrate
   local and carried sweeper construction and threshold-history queries
   to the unified policy. Keep the legacy experimental reference
   selectable for comparison. No unrelated gitlink updates.
-- [ ] 7. End-to-end numerical equivalence: compare representative
+- [ ] 7. End-to-end numerical equivalence (numerical checks passed;
+  Threshold performance regression remains open): compare representative
   LALO20 trajectories with the existing reference logs at matching
   settings, including the recovered failure modes and inactive
   controls. Compare accepted time intervals, term counts, actual
@@ -2485,3 +2486,73 @@ Activity 7 will compare identical settings under both implementations
 and the archived reference; keep legacy as default and retain all
 previous selectors until that comparison is complete. No additional
 gitlink or production API changes.
+
+
+### Activity 7: paired LALO20 equivalence campaign, 2026-12-08
+
+Analyzed the actual unified_equivalence_results.tar.gz archive:
+Integration 82aaea4 (formatted), Function 462d2fc. All CI workflows
+for 82aaea4, including Format, successful. The two MSVC global
+degree-shadowing corrections are Function 462d2fc and Integration
+6595b36; Integration a2fe380 pins the former. Activity 6 complete.
+
+All 20 commands exit zero, all 20 trajectories reach the configured
+horizon and prove reach safety. W01, independent local ErrorBudget
+1e-9, degree six, generator cap 32, early cutoff on, history growth
+interval four. B/D uses T=1; other cases T=20. Adaptive cases use
+carried Threshold 1e-9, prediction on, temporal retry limit four.
+
+| Solver | Case | Steps | Max endpoint terms | Legacy s | Unified s | Change |
+|---|---|---:|---:|---:|---:|---:|
+| Picard | BD | 41 | 12012 | 23.9561 | 24.1543 | +0.83% |
+| Picard | BT | 604 | 3874 | 43.7476 | 70.6391 | +61.47% |
+| Picard | BB | 572 | 9124 | 104.507 | 104.490 | -0.02% |
+| Picard | adaptive 2e-7 | 603 | 6756 | 63.7784 | 98.1530 | +53.90% |
+| Picard | adaptive 1e-7 | 705 | 8067 | 83.2920 | 130.823 | +57.07% |
+| Series | BD | 58 | 12012 | 29.3146 | 29.3896 | +0.26% |
+| Series | BT | 770 | 3425 | 55.1683 | 83.5261 | +51.40% |
+| Series | BB | 740 | 8674 | 120.444 | 120.809 | +0.30% |
+| Series | adaptive 2e-7 | 777 | 5618 | 71.6121 | 107.981 | +50.79% |
+| Series | adaptive 1e-7 | 792 | 7343 | 88.4547 | 134.247 | +51.77% |
+
+All ten pairs have identical ordered numerical telemetry: 5662
+accepted step/proposal records, 164198 symbolic composition detail
+records, 20698 scalar budget attempts, 64 rejected-step records, 60
+sweeping-profile records and final quality tables per implementation.
+Endpoint term/remainder records identical after removing the sweeper
+class label. Profile call counts identical, timing excluded. Confirmed
+actual local and carried sweeper class labels. Adaptive 1e-7 recovers
+47 Picard and 17 Series steps, adaptive 2e-7 has zero rejections.
+These are equality of recorded values, not a proof of internal
+coefficient-by-coefficient identity or global trajectory accuracy.
+
+Also compared the eight full-horizon legacy runs to the actual archived
+references: BT/BB T20_i3_{solver}_{mode}_static_r1.log in
+final_threshold_results.tar.gz, adaptive {solver}_{target}_on.log in
+temporal_retry_results.tar.gz. Exact agreement of proposal, symbolic
+composition detail, endpoint, budget attempt/rejection/summary (when
+present), safety and sweeping-profile records in all eight comparisons.
+BD has no matching archived reference in this comparison.
+
+Numerical total 684.2748 s legacy vs 904.2121 s unified (+32.14%),
+1588.4869 s combined. All six Threshold-carried pairs are 50.79--61.47%
+slower; BD and BB within 1%. The composition profile accounts for
+nearly all excess: e.g. Picard BT 38.948 -> 65.802 s, Series BT
+40.836 -> 69.180 s, while local-attempt and assembly essentially
+unchanged. Single measured sample per case, profiling enabled;
+do not infer the same overhead with diagnostics off.
+
+Source audit: Algebra sweeper.tpl.hpp discard_reason performs RTTI
+for every discarded term under active diagnostics. Legacy
+GradedThreshold matches the first cast, unified policy the last after
+five failed casts. Picard adaptive 1e-7 alone reports 262397913
+reach and 57265468 endpoint magnitude removals. Strong candidate
+for the diagnostic-path regression, not yet experimentally isolated.
+Fix by resolving discard classification once per sweep rather than
+per discarded term; preserve charge, reason precedence, discard order
+and disabled-collector behavior. Recheck DP/MP diagnostics and
+targeted LALO20 pairs, including profiling off as a control, after
+verified dependency propagation. Keep legacy default. Numerical
+equivalence passed but activity 7 remains open for performance;
+defer coordinated allocation (activity 8). No production algorithm
+or configuration change in this journal entry.
