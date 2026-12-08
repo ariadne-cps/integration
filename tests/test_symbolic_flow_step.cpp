@@ -625,7 +625,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
         const ValidatedIntegrationStep local(duration, reach_box, UpperBoxType(end_patch.range()),
                                              {}, reaches, end_patch, start, 2u, false, ExactBoxType(0u), start);
-        const CoordinatedAccuracyTargets targets{{second_radius, zero}, {end_radius, zero}};
+        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{second_radius, zero},
+                                                 std::vector<FloatDP>{end_radius, zero}};
         CoordinatedAccuracyStepRecord record;
         const auto result = CoordinatedSymbolicComposition::compose(local, carried, targets, record);
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), 2u);
@@ -655,21 +656,61 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(end[0u].lower_raw() == FloatDP(0.08984375_x, dp));
         ARIADNE_TESTING_PROVE(end[0u].upper_raw() == FloatDP(0.16015625_x, dp));
 
+        // Disabled branches use precisely the ordinary validated composition,
+        // even when their local radii would violate the other branch's budget.
+        const auto ordinary = compose_symbolic_flow_step(local, carried);
+        const auto same_value = [&](const SymbolicTaylorState& lhs, const SymbolicTaylorState& rhs,
+                                    const Vector<X>& point) {
+            const auto a = lhs(point);
+            const auto b = rhs(point);
+            for (SizeType i = 0u; i != lhs.result_size(); ++i) {
+                ARIADNE_TESTING_PROVE(a[i].lower_raw() == b[i].lower_raw());
+                ARIADNE_TESTING_PROVE(a[i].upper_raw() == b[i].upper_raw());
+            }
+        };
+        const auto check_reaches = [&](const SymbolicTaylorFlowStep& lhs, const SymbolicTaylorFlowStep& rhs) {
+            ARIADNE_TESTING_EXPECT_EQUAL(lhs.reach_models().size(), rhs.reach_models().size());
+            for (const auto& instant: {start, start + middle, start + duration}) {
+                const auto a = lhs.reach_sections(instant);
+                const auto b = rhs.reach_sections(instant);
+                ARIADNE_TESTING_EXPECT_EQUAL(a.size(), b.size());
+                for (std::size_t k = 0u; k != a.size(); ++k) {
+                    same_value(a.at(k), b.at(k), centre);
+                }
+            }
+        };
+        const auto endpoint_only = CoordinatedSymbolicComposition::compose(
+            local, carried, CoordinatedAccuracyTargets{std::nullopt, targets.endpoint}, record);
+        ARIADNE_TESTING_PROVE(record.reaches.empty() && record.endpoint.has_value());
+        check_reaches(endpoint_only, ordinary);
+        same_value(endpoint_only.evolve_model(), result.evolve_model(), centre);
+        const auto reach_only = CoordinatedSymbolicComposition::compose(
+            local, carried, CoordinatedAccuracyTargets{targets.reach, std::nullopt}, record);
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
+        ARIADNE_TESTING_PROVE(!record.endpoint.has_value());
+        check_reaches(reach_only, result);
+        same_value(reach_only.evolve_model(), ordinary.evolve_model(), centre);
+        const auto uncontrolled = CoordinatedSymbolicComposition::compose(
+            local, carried, CoordinatedAccuracyTargets{}, record);
+        ARIADNE_TESTING_PROVE(record.reaches.empty() && !record.endpoint.has_value());
+        check_reaches(uncontrolled, ordinary);
+        same_value(uncontrolled.evolve_model(), ordinary.evolve_model(), centre);
+
         // A later reach slab may exhaust its allowance without attempting
         // the endpoint. The same record is reset for each new candidate.
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
-            local, carried, CoordinatedAccuracyTargets{{first_radius, zero}, targets.endpoint}, record));
+            local, carried, CoordinatedAccuracyTargets{std::vector<FloatDP>{first_radius, zero}, targets.endpoint}, record));
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
         ARIADNE_TESTING_PROVE(!record.endpoint.has_value());
         ARIADNE_TESTING_PROVE(!record.reaches.at(0u).certified_scalar_errors.empty());
         ARIADNE_TESTING_PROVE(record.reaches.at(1u).composition.attempts.empty());
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
-            local, carried, CoordinatedAccuracyTargets{targets.reach, {zero, zero}}, record));
+            local, carried, CoordinatedAccuracyTargets{targets.reach, std::vector<FloatDP>{zero, zero}}, record));
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
         ARIADNE_TESTING_PROVE(record.endpoint.has_value());
         ARIADNE_TESTING_PROVE(record.endpoint.value().composition.attempts.empty());
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
-            local, carried, CoordinatedAccuracyTargets{targets.reach, {zero}}, record));
+            local, carried, CoordinatedAccuracyTargets{targets.reach, std::vector<FloatDP>{zero}}, record));
         ARIADNE_TESTING_PROVE(record.reaches.empty() && !record.endpoint.has_value());
         {
             ScopedEndpointCompositionBudget old_experiment(threshold);

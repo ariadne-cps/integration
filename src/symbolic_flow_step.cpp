@@ -356,24 +356,40 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
+namespace {
+SymbolicTaylorState compose_uncontrolled_accuracy(const P& outer, const SymbolicTaylorState& inner) {
+    return compose(outer, inner);
+}
+} // namespace
+
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
     const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
     const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record) {
     record = CoordinatedAccuracyStepRecord{};
-    validate_composition_accuracy_targets(previous.result_size(), targets.reach);
-    validate_composition_accuracy_targets(previous.result_size(), targets.endpoint);
+    if (targets.reach) {
+        validate_composition_accuracy_targets(previous.result_size(), *targets.reach);
+    }
+    if (targets.endpoint) {
+        validate_composition_accuracy_targets(previous.result_size(), *targets.endpoint);
+    }
     // Never silently combine the old endpoint-only experiment with the
     // coordinated controller; their contracts are different.
     if (ScopedEndpointCompositionBudget::current() != nullptr) {
         throw std::invalid_argument("Coordinated accuracy conflicts with the endpoint-only budget experiment");
     }
     const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
+        if (!targets.reach) {
+            return compose_uncontrolled_accuracy(outer, inner);
+        }
         record.reaches.emplace_back();
-        return compose_with_allocated_accuracy(outer, inner, targets.reach, record.reaches.back());
+        return compose_with_allocated_accuracy(outer, inner, *targets.reach, record.reaches.back());
     };
     const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
+        if (!targets.endpoint) {
+            return compose_uncontrolled_accuracy(outer, inner);
+        }
         record.endpoint.emplace();
-        return compose_with_allocated_accuracy(outer, inner, targets.endpoint, *record.endpoint);
+        return compose_with_allocated_accuracy(outer, inner, *targets.endpoint, *record.endpoint);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
                                                      AffineEndpointEvaluation::NATIVE_ENDPOINT, nullptr);

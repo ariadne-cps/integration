@@ -2610,3 +2610,21 @@ The ordinary public symbolic step is unchanged; 8e will integrate the
 bounded step retry and accepted history before exposing benchmark options.
 User defers apply-format until Integration is ready to hand off to Evolution.
 No gitlink changes. Numerical CI pending.
+
+
+### Activity 8d follow-up: independently optional branch constraints, 2026-12-08
+
+The reach tube already encloses the final-time flow, but this does not
+certify the independent endpoint polynomial's scalar error. The endpoint
+is propagated into subsequent steps; the reach is not. Therefore make
+each total scalar target vector optional. An absent vector uses the
+ordinary validated symbolic composition for that branch, with no
+additional constraint and no allocation record. An engaged empty vector
+is invalid for nonempty output dimension; a zero-valued vector is a real
+constraint, not a disabled option. Both vectors are validated before
+composition when present. Keep the conflict check against the older
+endpoint-only experiment. Tests cover all four combinations, compare
+uncontrolled reach sections and endpoints against the ordinary path,
+and retain both-control rejection and multi-slab tests for both sweeper
+types. No new retry, prediction, production setting, or gitlink change.
+Format remains deferred by user request. Numerical CI pending.

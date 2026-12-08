@@ -18,17 +18,20 @@
 namespace Ariadne::IntegrationDetail {
 
 //! \brief Independent total scalar allowances for the two parallel branches.
-//! \details Every reach slab receives the same reach target vector, but
-//! allocates its own certified local radii. Neither branch spends the
-//! other branch's allowance.
+//! \details An absent vector disables the additional scalar accuracy
+//! constraint for that branch, not its validated enclosure. Every controlled
+//! reach slab receives the same reach target vector, but allocates its own
+//! certified local radii. Neither branch spends the other's allowance.
 struct CoordinatedAccuracyTargets {
-    std::vector<FloatDP> reach;
-    std::vector<FloatDP> endpoint;
+    std::optional<std::vector<FloatDP>> reach;
+    std::optional<std::vector<FloatDP>> endpoint;
 };
 
-//! \brief Candidate-local evidence, ordered exactly as the local reach slabs.
-//! \details A failed reach record may be partial; an endpoint record is
-//! present only once that branch is entered. No accepted history lives here.
+//! \brief Candidate-local evidence for controlled branches only.
+//! \details Controlled reach records are ordered exactly as the local slabs;
+//! a failed record may be partial. A controlled endpoint record is present
+//! only once that branch is entered. Uncontrolled branches add no records.
+//! No accepted history lives here.
 struct CoordinatedAccuracyStepRecord {
     std::vector<CompositionAccuracyRecord> reaches;
     std::optional<CompositionAccuracyRecord> endpoint;
