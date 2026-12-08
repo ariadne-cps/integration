@@ -83,8 +83,9 @@ class ScopedEndpointCompositionBudget {
             return;
         }
         const auto& report = records.front();
-        const FloatDP zero(0u, dp), half(0.5_x, dp), two(2u, dp);
-        const FloatDPBounds goal = FloatDPBounds(target()) * FloatDPBounds(0.7_x, dp);
+        const FloatDP zero(0u, dp), half(0.5_x, dp), maximum_factor(2u, dp);
+        // Construct the non-dyadic goal using validated integer division.
+        const FloatDPBounds goal = FloatDPBounds(target()) * (FloatDPBounds(7u, dp) / FloatDPBounds(10u, dp));
         std::vector<FloatDP> next;
         next.reserve(report.attempts.size());
         for (std::size_t i = 0u; i != report.attempts.size(); ++i) {
@@ -107,12 +108,12 @@ class ScopedEndpointCompositionBudget {
             } else if (actual >= carried_threshold) {
                 next.push_back(zero);
             } else {
-                FloatDP factor(two);
+                FloatDP factor(maximum_factor);
                 if (error > zero) {
                     const auto ratio = goal / FloatDPBounds(error);
                     factor = ratio.lower_raw();
                     if (factor < half) { factor = half; }
-                    if (!is_finite(factor) || factor > two) { factor = two; }
+                    if (!is_finite(factor) || factor > maximum_factor) { factor = maximum_factor; }
                 }
                 const auto proposal = (FloatDPBounds(actual) * FloatDPBounds(factor)).lower_raw();
                 next.push_back(proposal >= carried_threshold ? zero : proposal);
