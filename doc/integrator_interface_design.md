@@ -1964,3 +1964,112 @@ Series 1e-7 may also be informative; Picard 1e-7 already fails before
 T=4. A later solver-level response to a composition-budget failure may
 require step reduction or a degree-policy change, but neither is
 implemented here. No new algorithm or dependency changes in this entry.
+
+
+### Extended calibrated endpoint campaign, 2026-12-08
+
+Read the actual calibrated_extended_results.tar.gz archive: 60 logs
+and status.txt, all 60 processes exit zero. Numerical status and safety
+must be read from the log, not process exit status. Three LALO20
+instances, Picard/GradedSeries, horizon 20, local error-budget 1e-9,
+carried degree six, generator cap 32, early cutoff on, 120 s between-step
+computational limit. One profiled trajectory per configuration; small
+timing differences do not establish a performance advantage.
+Total numerical time 1912.6598 s, 31204 accepted steps.
+57 completed trajectories certify safety; two composition-budget
+failures and one time-limit. No full-horizon safety claim for the
+three incomplete trajectories. Maximum certified reach upper among
+completed runs: 4.253638 (W001), 4.382265 (W005), 4.570549 (W01);
+strict limits 4.5, 4.5, 5 respectively.
+
+Table cells below are numerical seconds / endpoint x4 width / maximum
+carried term count. A numeric mode denotes the calibrated per-output
+endpoint Horner target with carried graded threshold 1e-9; BT, BT10
+and BB are static carried graded threshold 1e-9, threshold 1e-10
+and error-budget 1e-9. All cells refer to T=20 except the three
+explicitly marked partial trajectories.
+
+| Mode | W001 Picard | W001 Series | W005 Picard | W005 Series | W01 Picard | W01 Series |
+|---|---|---|---|---|---|---|
+| BT | 3.19639 / .002670798183 / 516 | 8.55600 / .002718158691 / 415 | 15.6877 / .014446740156 / 1621 | 23.5787 / .014697260557 / 1474 | 42.9623 / .033287799499 / 3874 | 54.5284 / .034224739415 / 3425 |
+| BT10 | 4.50263 / .002620350858 / 794 | 9.94548 / .002641835851 / 754 | 31.1440 / .013945152620 / 2965 | 39.1739 / .014008089122 / 2716 | 78.5196 / .031142211472 / 7426 | 96.3996 / .031368458470 / 6863 |
+| BB | 3.83167 / .002636374583 / 665 | 9.34044 / .002661296715 / 581 | 33.0298 / .013963843725 / 3613 | 41.4567 / .014026680014 / 3126 | 100.637 / .030907343388 / 9124 | 120.109 / .033257467735 / 8674 (T=19.890848, time-limit) |
+| 1e-5 | 3.20028 / .002670798182 / 516 | 8.55809 / .002718158691 / 415 | 15.6869 / .014446740156 / 1621 | 23.4495 / .014697260557 / 1474 | 42.7776 / .033287799499 / 3874 | 54.6602 / .034224739415 / 3425 |
+| 5e-7 | 3.20075 / .002670798182 / 516 | 8.50884 / .002718158691 / 415 | 15.6701 / .014446740156 / 1621 | 23.5778 / .014697260557 / 1474 | 47.5268 / .033137207980 / 4478 | 57.2329 / .034053786020 / 3757 |
+| 4e-7 | 3.20784 / .002670798182 / 516 | 8.51060 / .002718158691 / 415 | 16.3349 / .014446740156 / 1621 | 23.4828 / .014697260557 / 1474 | 54.1606 / .032637422255 / 5067 | 61.7295 / .033810503946 / 4190 |
+| 3e-7 | 3.19937 / .002670798182 / 516 | 8.54587 / .002718158691 / 415 | 15.7904 / .014472967185 / 1662 | 23.4391 / .014697260557 / 1474 | 59.6564 / .032231534885 / 5749 | 70.3044 / .032958151097 / 4762 |
+| 2e-7 | 3.20269 / .002670798182 / 516 | 8.50017 / .002718158691 / 415 | 18.2823 / .014403488643 / 1925 | 24.9355 / .014669179693 / 1599 | 69.5237 / .031783584054 / 6879 | 79.2503 / .032400307892 / 6207 |
+| 1.5e-7 | 3.19790 / .002670798182 / 516 | 8.50738 / .002718158691 / 415 | 20.2734 / .014292827550 / 2107 | 27.3094 / .014521102197 / 1750 | 76.5715 / .031475858719 / 7607 | 87.3028 / .031985694910 / 6709 |
+| 1e-7 | 3.20056 / .002671059481 / 521 | 8.53735 / .002718158691 / 415 | 23.5440 / .014199858097 / 2347 | 31.3464 / .014360788856 / 1999 | 19.6307 / .621406445930 / 7234 (T=3.688131, budget) | 30.5329 / .682084208900 / 7130 (T=4.727024, budget) |
+
+The static BT10 is still a strong cost/accuracy reference. Calibrated
+targets give useful intermediate Pareto points, not uniform dominance.
+On W01 2e-7 both solvers now complete (previous degree-only retry
+hit 120 s), with 4.52%/5.33% narrower final x4 than BT. At 1.5e-7
+they complete with 5.44%/6.54% improvements, compared to BT10's
+6.45%/8.35%. Picard at 1.5e-7 is almost as expensive as BT10 and
+has a larger maximum carried polynomial. On W005, 1e-7 completes
+with 1.71%/2.29% narrower x4 at lower time than BT10, which improves
+width by 3.47%/4.69%. The W005 Picard 3e-7 width is slightly larger
+than BT, so tighter composition target does not guarantee a narrower
+final enclosure. Reach and endpoint static policies differ from the
+endpoint-only controller. Do not equate final Horner or remainder
+radius with the physical width of a trajectory.
+
+| Stage | Evaluations | Within budget |
+|---|---:|---:|
+| Baseline | 151348 | 119189 |
+| Calibrated | 32159 | 31378 |
+| Degree-only fallback | 781 | 779 |
+
+All 184288 individual attempt records match summary counters:
+151348 outputs and 32940 extra evaluations. Calibrated acceptance
+97.571%, accepted error/target median .645921, 10th/90th percentiles
+.519941/.843260, 99th .976744. Fallback acceptance 779/781.
+In W01 Picard 1e-7, attempted step 164 at T=3.688131240467358,
+output index 3, baseline/calibrated/fallback error 7.7320088905e-7,
+1.6022593900e-7, 1.0192628131e-7; final term count 1716.
+In W01 Series 1e-7, attempted step 251 at T approximately 4.727024,
+same output, error/target ratios 6.756931, 1.517023, 1.002062;
+term counts 1488/1672/1716. Both failures are after degree-only
+fallback, not calibration failures alone. Full degree-six occupancy
+is a clue, not attribution of the error to the mandatory tail.
+
+Persistence measured by joining output index and consecutive accepted
+step ordinals within each run. Among 30621 consecutive calibrated
+acceptance pairs, threshold ratio (new/old) lies within a symmetric
+factor 1.1 in 93.45%, 1.25 in 98.26%, 1.5 in 99.84%; median
+1.000349, 5th/95th percentiles .958979/1.067048. In a separate join,
+31368 baseline evaluations follow a calibrated acceptance in the
+previous successfully accepted step: 30675 (97.79%) fail and 693 pass.
+This motivates using the previous accepted positive threshold as a
+candidate rather than always paying for baseline failure. Up to
+30675 evaluations (16.65% of observed scalar attempts) could be
+avoided in an idealized replay, not an actual predicted speedup.
+Trajectory and retained polynomial can change with a different
+policy. The measured persistence cannot certify a proposed threshold.
+
+The timing profile provides combined composition, not separate
+reach and endpoint wall times. For W01 Picard BT/2e-7/1.5e-7,
+composition time 38.2218/64.6216/71.6184 s; total time
+42.9623/69.5237/76.5715 s. Series composition times
+40.3447/65.0752/73.0748 s; totals 54.5284/79.2503/87.3028 s.
+Median carried terms Picard 3125/4824/5554, Series
+2863.5/4179/4771. This increases the workload of later reach
+composition; FMA and early-pair counters are not wall-clock
+attribution. Do not sum overlapping phase timings.
+
+Next investigate a bounded suggested-step rejection/retry at
+Integration level, from the same immutable accepted carried state,
+with no publication of the failed candidate's reach or endpoint.
+Do not shorten an exact requested step silently. Test whether a
+smaller local step actually reduces the physical Horner radius;
+mandatory degree and arithmetic floors need not decrease monotonically.
+No implicit target relaxation or unbounded retry. Independently
+investigate an optional per-component threshold predictor using only
+accepted prior steps, with renewed a posteriori certification,
+bounded fallbacks, ability to increase threshold again, and reset
+when its context changes. Do not put mutable trajectory history
+inside the Algebra sweeper or Function mathematical object.
+Compare with the current calibrated controller and static BT10.
+No numerical changes or gitlink updates in this journal entry.
