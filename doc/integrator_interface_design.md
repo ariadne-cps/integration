@@ -2327,3 +2327,137 @@ error allocation, rather than tuning the predictor or repeating
 large LALO20 matrices. CI for 53a093e verified Ubuntu, macOS,
 Windows, Sanitizers, Coverage successful. No code or gitlink
 changes in this journal entry.
+
+
+### Roadmap from experimental sweeping to Evolution, 2026-12-08
+
+Maintain this checklist as the cross-repository roadmap. Update status
+and record the corresponding revisions and evidence after each stage.
+The individual Algebra and Function journals retain implementation
+details. Preserve the existing numerical reference configurations
+until end-to-end equivalence and coordinated error allocation have
+been established; do not remove legacy paths prematurely.
+
+#### Phase A — Unified policy and coordinated accuracy
+
+- [x] 1. Algebra: introduce stateless GradedPolicySweeper with mandatory
+  degree cap and independent DegreeOnly, Threshold and ErrorBudget
+  modes. Preserve validated charging, tie order, and early-tail
+  semantics. Algebra ea220a6: all six CI workflows successful.
+- [x] 2. Geometry: propagate only the necessary Algebra gitlink
+  (Geometry 5b71349).
+- [x] 3. Function: propagate the necessary Geometry gitlink (f02353e).
+- [x] 4. Function: support the unified policy in Taylor arithmetic,
+  early degree cutoff, shared early-tail budget and certified symbolic
+  composition, including predicted, calibrated and degree-only trials.
+  Preserve the distinct legacy analytic-series semantics.
+- [x] 5. Function: verify the DP/MP and product-oracle regressions and
+  formatting. Function 5dd1914: all six CI workflows successful
+  (Format, macOS, Ubuntu, Windows, Coverage, Sanitizers).
+- [ ] 6. Integration: pin the verified Function revision and migrate
+  local and carried sweeper construction and threshold-history queries
+  to the unified policy. Keep the legacy experimental reference
+  selectable for comparison. No unrelated gitlink updates.
+- [ ] 7. End-to-end numerical equivalence: compare representative
+  LALO20 trajectories with the existing reference logs at matching
+  settings, including the recovered failure modes and inactive
+  controls. Compare accepted time intervals, term counts, actual
+  error bounds, safety, retry accounting and timing separately.
+  Investigate differences rather than assuming or forcing equivalence.
+- [ ] 8. Coordinated accuracy allocation: define separate, meaningful
+  certificates and allocations for local flow, reach and endpoint,
+  then implement a bounded controller. Distinguish mandatory degree
+  truncation, optional sweeping, Horner evaluation, independent outer
+  error and transported symbolic remainder; do not add diagnostic
+  quantities as if they were disjoint error terms. Keep all accepted
+  maps certified in physical coordinates. Do not equate a per-sweep
+  budget or per-output Horner target with a global trajectory error
+  guarantee. Preserve exact-duration semantics and explicit failure.
+  Validate the design against the established reference before
+  changing defaults.
+
+#### Phase B — Production consolidation (after activity 8)
+
+- [ ] 9. Algebra: consolidate common sweeping implementation and
+  configuration; decide which old concrete types remain compatibility
+  wrappers and which can be retired. Affine is degree-one truncation;
+  assess threshold-only, relative and degree-dependent thresholds
+  separately. Preserve the optimized trivial and distinct null
+  semantics. Audit public consumers before removing types.
+- [ ] 10. Function: replace concrete sweeper RTTI queries with explicit
+  numerical capabilities where appropriate (hard degree, optional
+  policy, early-tail charging and construction of conservative
+  trials). Keep legacy analytic-series behavior unless separately
+  reviewed. Keep Function stateless and independent of trajectories.
+- [ ] 11. Integration: promote the experimental endpoint/reach/local
+  controller to explicit production configuration and per-continuation
+  state. Remove thread-local numerical policy and experiment-specific
+  exceptions/dispatch when replaced. Retain finite retry limits,
+  independent re-certification and transactional publication of
+  accepted history; separate policy from diagnostics. Define cloning,
+  reset, subdivision, reconditioning and context-change semantics.
+- [ ] 12. Public configuration and bindings: expose coherent accuracy
+  tolerances, structural limits and adaptive strategy, with optional
+  advanced controls. Define units, scope and failure contracts.
+  Audit C++ and Python API parity, compatibility and defaults;
+  do not promise an unimplemented global error bound.
+- [ ] 13. Benchmarks, diagnostics and tests: separate production
+  benchmarks, scientific ablations and correctness regressions.
+  Retire obsolete experimental selectors/scopes after equivalent
+  replacements; preserve reproducibility of reported campaigns and
+  useful opt-in telemetry. Keep semantic tests, including failures.
+- [ ] 14. Repository consolidation: review API documentation,
+  Doxygen, tutorials, design journals, bindings, targeted/full tests
+  and multiplatform CI; user runs apply-format. Propagate necessary
+  verified gitlinks and decide explicitly when to merge directional-slabs
+  into main in dependency order. Do not merge or update unrelated
+  dependencies merely because this checklist exists.
+
+#### Phase C — Evolution adoption (after stable production contract)
+
+- [ ] 15. Audit and migrate the continuous validated equation path in
+  Evolution. Its current main 71e75d6 pins Integration b1d4f08 and
+  already uses the common ValidatedIntegrationRequest/Step contract,
+  AdaptiveStepProposal and the enclosure bridge (see Evolution
+  doc/common_integration_interface_design.md and
+  src/continuous_integration.cpp). It also has an existing carried
+  preconditioning path. Align dependencies deliberately after Phase B.
+  First support ordinary continuous UPPER equations with symbolic
+  carried state and explicit controller history, then assess further
+  supported configurations. Audit the existing bridge's local-map
+  composition versus already-carried maps: do not compose a certified
+  carried endpoint again, lose symbolic generators through premature
+  materialization, or reuse a certificate after a change of chart.
+- [ ] 16. Integrate with Evolution work-item lifecycle: one controller
+  state per continuation, no global mutable numerical history.
+  Preserve fixed model parameters, correlated clocks, constraints and
+  auxiliary maps. Define safe resets after subdivision, reconditioning,
+  discrete reset, recombination and chart or policy changes. Advance
+  time by the accepted duration and publish every certified reach slab
+  and the independent endpoint only after success. Preserve
+  horizon clipping and coordinate metadata. Evolution must not
+  independently implement Integration's numerical retry algorithm.
+- [ ] 17. Extend to supported timed/conditioned, QR and hybrid equation
+  paths only after their physical certificates are implemented and
+  validated. Hybrid event analysis currently requires one structured
+  reach patch; multiple-slab guard/event analysis is separate work.
+  Handle guards, shortened physical continuation, branching and
+  resets without invalidating the numerical contract. Inclusion,
+  LOWER and approximate/discrete-time semantics must not be silently
+  changed or assumed covered by ordinary UPPER equation results.
+- [ ] 18. Evolution verification: analytic orbit tests, independent
+  endpoint/reach and time/parameter correlation checks, controller
+  isolation, failed-step transactionality, subdivision/reconditioning
+  and hybrid event regressions for supported cases. C++ and Python
+  configuration/tutorial parity and representative performance/safety
+  comparisons. Adopt production defaults only after evidence supports
+  them. Evolution work takes place on main; no Evolution source or
+  dependency changes in this roadmap entry.
+
+The split of responsibility is deliberate: Algebra selects and charges
+removed terms; Function evaluates and certifies compositions; Integration
+allocates numerical accuracy and accepts or retries steps; Evolution
+manages reachable-set/orbit lifecycle, branching, events and time.
+The local-to-carried bridge and lifecycle are genuine integration work,
+not merely a dependency bump. Completion of activities 1--14 does not
+by itself certify a full Evolution orbit or a hybrid trajectory.
