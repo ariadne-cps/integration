@@ -1404,3 +1404,111 @@ Function retains purely mathematical operations and no solver or
 property-selection concepts. Defaults and dependency pins are unchanged.
 The multiple-row implementation adds C++ and Python regressions; no local
 build or test execution by the assistant.
+
+## 2026-12-08 — Compact accumulator baseline and extended campaign
+
+The user applied format in Function 2e26a49 and updated Integration
+to f371a68. The baseline and extended archives dated 2026-12-07 are
+`baseline_compact_20261207_215359.tar.gz` and
+`extended_baseline_20261207_222156.tar.gz`. The latter records both
+exact revisions. The former does not record build revision separately.
+All comparisons use one measured trajectory, profiling disabled.
+Earlier pre-compact LALO timings included profiling. ARCH timing
+also includes property verification and is not an isolated solver
+comparison.
+
+### LALO T=20, symbolic budget 32, no QR
+
+All nine cases finish and prove the ARCH safety property.
+Picard unified means degree 6 and tolerance/8; Series mixed means
+native local threshold and carried degree 6 tolerance/8; Series unified
+means degree 6 and absolute threshold 1e-9 in both stages.
+
+| Width | Solver | Steps | Combined s | Final x4 width |
+| --- | --- | ---: | ---: | ---: |
+| .01 | Picard unified | 395 | 2.62782 | .003595535818 |
+| .01 | Series mixed | 387 | 8.23313 | .003349398092 |
+| .01 | Series unified | 396 | 8.40068 | .0027219411941 |
+| .05 | Picard unified | 817 | 7.06975 | .020337325559 |
+| .05 | Series mixed | 659 | 16.2438 | .018838682517 |
+| .05 | Series unified | 736 | 22.4624 | .014725447525 |
+| .10 | Picard unified | 1021 | 16.0999 | .057506812019 |
+| .10 | Series mixed | 769 | 29.1935 | .050996556254 |
+| .10 | Series unified | 829 | 48.7793 | .034363162606 |
+
+The two original W01 unprofiled reruns independently reported about
+30.089 and 49.420 seconds for Series mixed and unified respectively.
+The largest benefit is at high polynomial dimension; the previous
+step counts are unchanged in the nine cases. Small Picard remainder
+differences are not evidence of bitwise equivalence.
+
+### Extended experiments
+
+W01, T=20, unified degree 6, symbolic budget 32 except as specified:
+
+| Solver | Threshold | Budget | Seconds | Final x4 width |
+| --- | --- | ---: | ---: | ---: |
+| Picard | 1e-9 | 32 | 35.4617 | .033727448136 |
+| Series | tolerance/8 | 32 | 103.882 | .12812243560 |
+| Series | tolerance/1024 | 32 | 96.2158 | .031193316235 |
+| Picard | tolerance/8 | 8 | 16.380 | .11890027781 |
+| Picard | tolerance/8 | 64 | 16.394 | .048091011773 |
+| Series | 1e-9 | 8 | 48.667 | .042319161327 |
+| Series | 1e-9 | 64 | 49.476 | .033003400954 |
+
+At the shared 1e-9 setting, Picard is faster and slightly narrower
+than Series on W01. Series at tolerance/8 is both slower and wider:
+the local threshold is not interchangeable between numerical methods.
+Increasing the symbolic budget from 32 to 64 costs under 2% in the
+single observed runs and narrows the endpoint. This is not a universal
+default recommendation. Both interval variants are time-limited at
+approximately T=6.459 (Picard) and 7.875 (Series), with no full safety
+proof. QR Series on W001 T=1 with the mixed sweeper remains time-limited:
+39 steps, approximately 90.9 s, reached .56338/.55993 for
+interval/symbolic. Do not equate these incomplete trajectories with
+full-horizon comparisons.
+
+The short continuation matrices on ROBE25-3 and CVDP (T=1/8,
+10-second between-step budget) remain mostly stable; 8 of 32 cases
+time-limit (Exponential QR). ROBE directional mass certificates
+are preserved. CVDP Graded QR interval has a repeated performance
+regression: about 2.449, 2.424, 2.443 seconds compared with 1.925233
+before the compact changes, accompanied by a smaller remainder.
+This needs a matched investigation if it becomes a priority; the
+cause is not established.
+
+At T=40 ROBE25-1 GradedPicard interval/symbolic completes with
+109.742/111.509 s, mass widths about 4.191e-7/1.155e-8.
+ROBE25-3 Exponential interval/symbolic completes with
+129.565/138.523 s, mass widths about 1.985e-7/1.654e-7.
+GradedSeries interval reaches T=40 but fails the mass criterion;
+symbolic is externally terminated.
+ROBE25-2 short T=1/8 tests of GradedSeries, GradedPicard and
+Exponential Graded all prove the mass criterion in both policies.
+CVDP GradedPicard and PosteriorTaylor, each interval/symbolic at
+T=7, are all externally terminated at 140 s. Last logged checkpoints
+are 4.1291/4.80723 and 3.53/3.53 respectively, not final states.
+Composition is the dominant measured cost in the Picard prefixes.
+
+The baseline has 48 complete and 8 time-limited configurations.
+The extended campaign has 42 complete and 17 incomplete
+configurations including five external kills, across 29 invocations
+and approximately 2314 seconds of wall time. Completion does not imply
+a proof. These are screening results, not statistically robust estimates.
+
+### Consolidation and next phase
+
+Integration 2a7a8b1 pins Function e9e36b9 (temporary composition/dispatch
+instrumentation removed, numerical paths unchanged). The corresponding
+benchmark instrumentation is removed only; Integration step profiling,
+benchmark selectors and existing scientific regression tests are kept.
+
+Next instrument actual discarded coefficient charges and early
+product tails, initially without changing numerical decisions.
+Keep local flow, reach composition and endpoint composition
+separate. A sum of intermediate charges is workload telemetry,
+not an endpoint error bound. In particular, never infer roundoff
+by subtracting that sum from an endpoint remainder. A local
+acceptance tolerance is not a guaranteed global accuracy target.
+Design a budget-based sweeper and correlated vector sweeping only
+after these observations; no new numerical user knobs at this stage.
