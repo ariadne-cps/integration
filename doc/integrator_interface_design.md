@@ -1558,3 +1558,70 @@ endpoints and the original segment before lifting. The regression checks
 tight domain preservation with a saturated generator budget and nonzero
 residual radii. This addresses a concrete enclosure-representation issue;
 whether it explains all observed failures is pending a rerun.
+
+### Corrected unified-budget screening and independent policies
+
+Function 5733ee1 removes the implicit cleanup/sweep from TaylorModel
+embedding and skips exactly zero range contributions. Integration
+950cfff structurally pads affine remainders and reports exact endpoints
+on domain failures. Before the Function fix, the W01 Picard budget 1e-9
+third reach failed on state coordinate 4 (zero-based), one DP ulp
+outside each endpoint; the pre-lift interval exactly matched the
+outer domain. Integration 6f7c7ba pins the Function fix. No weakened
+domain checks or arbitrary padding.
+
+Archive budget_results_v3.tar.gz, W01, T=4, symbolic 32, degree 6,
+early cutoff on, tolerance 1e-7, profiling on, one sample. Eleven of
+twelve runs reached T=4 and certified x4 < 5; Series budget 1e-7
+was time-limited at T=1.21624627914, not a composition-domain failure.
+Columns: policy, seconds, accepted steps, maximum endpoint terms,
+final scalar remainder (last accepted step for incomplete run).
+
+| Policy | Seconds | Steps | Max terms | Remainder |
+|---|---:|---:|---:|---:|
+| Picard threshold 1.25e-8 | 5.82401 | 328 | 1380 | 4.02624596e-3 |
+| Picard threshold 1e-9 | 12.2908 | 181 | 3474 | 4.79304105e-4 |
+| Picard budget 1e-7 | 7.74835 | 640 | 1346 | 9.67564701e-3 |
+| Picard budget 1e-8 | 12.5848 | 179 | 5170 | 7.09750071e-4 |
+| Picard budget 1e-9 | 27.618 | 173 | 8434 | 1.09263957e-4 |
+| Picard budget 1e-10 | 52.1988 | 179 | 10413 | 3.55965720e-5 |
+| Series threshold 1.25e-8 | 28.5476 | 1193 | 931 | 7.99520894e-3 |
+| Series threshold 1e-9 | 16.3577 | 246 | 3158 | 5.68111996e-4 |
+| Series budget 1e-7 (incomplete) | 120.007 | 6545 | 199 | 8.33899281e-3 |
+| Series budget 1e-8 | 23.1249 | 484 | 3609 | 1.17620044e-3 |
+| Series budget 1e-9 | 32.861 | 217 | 8015 | 1.25177961e-4 |
+| Series budget 1e-10 | 58.4977 | 217 | 10220 | 3.857451997e-5 |
+
+Picard budget 1e-10 local attempt 1.31773 s, composition 50.19247 s.
+Compared with threshold 1e-9, final x4 width decreases from
+0.65434253171 to 0.65349328536 (only about 0.13%), despite a
+13.5-fold smaller remainder. Avoid tuning by remainder alone.
+The per-sweep allowance is not a bound for an entire composition;
+intermediate errors may be amplified or attenuated. The frequency of
+mandatory overruns does not quantify their magnitude or propagated
+effect. No reason yet to raise the degree cap.
+
+Structural audit (Function 5733ee1): patch copy, join and set_properties
+preserve existing Taylor models without explicit sweeping. Model
+construction from a raw expansion still calls cleanup, which can be
+necessary to sort/unique input and is deliberately not changed globally.
+Arithmetic add/sub/FMA and series composition sweep as intended.
+This is a targeted audit of the carried construction path, not a
+proof that every operation in Function is sweep-free.
+
+Next isolate local versus carried policy with the benchmark-only
+--local-sweeper override (graded-threshold-picard, graded-threshold-1e-9,
+error-budget with --local-sweep-budget). The carried-only error-budget
+selector uses --sweep-budget and leaves the local default unless an
+explicit local override is supplied. Unified selectors retain their
+previous behavior and reject overrides. All new experiments require
+explicit ordinary symbolic Picard or Series, no QR. Keep both degree
+caps 6 by explicitly choosing local and carried policies. The existing
+comparison prints actual local factory and carried properties. Existing
+non-LALO benchmark callers and solver defaults are unchanged.
+First cross threshold 1e-9 and budget 1e-9 in both directions, for each
+solver; use the two matching unified controls above. Compare stage
+counters, step acceptance, carried term count, endpoint width, safety
+and time. Only after isolating these effects design a propagated
+composition error budget; no additional production settings.
+Build and numerical verification of the new experimental selectors pending.

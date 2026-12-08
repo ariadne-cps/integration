@@ -79,6 +79,8 @@ struct Options {
     std::string policy = "interval";
     std::string carried_sweeper = "graded6";
     std::optional<double> sweep_budget;
+    std::string local_sweeper;
+    std::optional<double> local_sweep_budget;
     IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On;
     unsigned progress = 0u;
     bool profile_enabled = false;
@@ -119,7 +121,7 @@ P initial_state(unsigned instance, const std::string& carried_sweeper,
     };
     const ExactBoxType domain{interval(120u), interval(105u), interval(150u), interval(240u),
                               interval(100u), interval(10u), interval(45u)};
-    if (carried_sweeper == "unified-error-budget") {
+    if (carried_sweeper == "unified-error-budget" || carried_sweeper == "error-budget") {
         return P::identity(domain, ErrorBudgetSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(sweep_budget.value()), dp)));
     }
     if (carried_sweeper == "graded6") {
@@ -174,7 +176,7 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.policy = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "carried-sweeper", "graded6 (default), threshold-picard, graded-threshold-1e-10, graded-threshold-1e-9, graded-threshold-picard, unified-threshold, unified-graded-threshold, unified-graded-threshold-series (tolerance/1024), unified-graded-threshold-1e-10, unified-graded-threshold-1e-9, unified-error-budget",
+                                                            make_valued_argument_parser("", "carried-sweeper", "graded6 (default), threshold-picard, graded-threshold-1e-10, graded-threshold-1e-9, graded-threshold-picard, unified-threshold, unified-graded-threshold, unified-graded-threshold-series (tolerance/1024), unified-graded-threshold-1e-10, unified-graded-threshold-1e-9, unified-error-budget, error-budget (carried only)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
                                                                                             if (selected != "graded6" && selected != "threshold-picard" &&
@@ -182,12 +184,12 @@ int main(int argc, const char* argv[]) {
                                                                                                 selected != "graded-threshold-picard" && selected != "unified-threshold" &&
                                                                                                 selected != "unified-graded-threshold" && selected != "unified-graded-threshold-series" &&
                                                                                                 selected != "unified-graded-threshold-1e-10" && selected != "unified-graded-threshold-1e-9" &&
-                                                                                                selected != "unified-error-budget") {
+                                                                                                selected != "unified-error-budget" && selected != "error-budget") {
                                                                                                 throw std::invalid_argument("Unknown LALO20 carried sweeper");
                                                                                             }
                                                                                             return [&options, selected] { options.carried_sweeper = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "sweep-budget", "Finite nonnegative absolute per-sweep charge budget (unified-error-budget only)",
+                                                            make_valued_argument_parser("", "sweep-budget", "Finite nonnegative absolute per-sweep charge budget (error-budget or unified-error-budget only)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string input(value);
                                                                                             std::size_t consumed = 0u;
@@ -196,6 +198,25 @@ int main(int argc, const char* argv[]) {
                                                                                                 throw std::invalid_argument("Sweep budget must be finite and nonnegative");
                                                                                             }
                                                                                             return [&options, selected] { options.sweep_budget = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "local-sweeper", "Experimental independent degree-six local sweeper: graded-threshold-picard, graded-threshold-1e-9, error-budget",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "graded-threshold-picard" &&
+                                                                                                selected != "graded-threshold-1e-9" && selected != "error-budget") {
+                                                                                                throw std::invalid_argument("Unknown LALO20 local sweeper");
+                                                                                            }
+                                                                                            return [&options, selected] { options.local_sweeper = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "local-sweep-budget", "Finite nonnegative absolute per-sweep charge budget (local error-budget only)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string input(value);
+                                                                                            std::size_t consumed = 0u;
+                                                                                            const double selected = std::stod(input, &consumed);
+                                                                                            if (consumed != input.size() || !std::isfinite(selected) || selected < 0.0) {
+                                                                                                throw std::invalid_argument("Local sweep budget must be finite and nonnegative");
+                                                                                            }
+                                                                                            return [&options, selected] { options.local_sweep_budget = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "early-cutoff", "Experimental: on (default), local-off, off; symbolic ordinary Picard/Series only",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -301,19 +322,36 @@ int main(int argc, const char* argv[]) {
         if (!controlled && options.carried_sweeper != "graded6") {
             throw std::invalid_argument("Alternative carried sweepers require an ordinary or graded-taylor-series-qr selector");
         }
-        const bool budget_sweeper = options.carried_sweeper == "unified-error-budget";
+        const bool budget_sweeper = options.carried_sweeper == "unified-error-budget" ||
+                                    options.carried_sweeper == "error-budget";
         if (budget_sweeper != options.sweep_budget.has_value()) {
-            throw std::invalid_argument("unified-error-budget requires --sweep-budget, and no other sweeper accepts it");
+            throw std::invalid_argument("Only error-budget and unified-error-budget require and accept --sweep-budget");
         }
-        if (budget_sweeper && (options.policy != "symbolic" ||
+        const bool independent_local = !options.local_sweeper.empty();
+        if ((options.local_sweeper == "error-budget") != options.local_sweep_budget.has_value()) {
+            throw std::invalid_argument("Only local error-budget requires and accepts --local-sweep-budget");
+        }
+        if ((budget_sweeper || independent_local) && (options.policy != "symbolic" ||
             (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series"))) {
-            throw std::invalid_argument("Error-budget experiment requires explicit ordinary TaylorPicard or GradedTaylorSeries with symbolic policy");
+            throw std::invalid_argument("Independent/error-budget sweeper experiments require explicit ordinary TaylorPicard or GradedTaylorSeries with symbolic policy");
         }
-        const bool unified_sweeper = budget_sweeper || options.carried_sweeper == "unified-threshold" ||
+        const bool unified_sweeper = options.carried_sweeper == "unified-error-budget" || options.carried_sweeper == "unified-threshold" ||
                                      options.carried_sweeper == "unified-graded-threshold" ||
                                      options.carried_sweeper == "unified-graded-threshold-series" ||
                                      options.carried_sweeper == "unified-graded-threshold-1e-10" ||
                                      options.carried_sweeper == "unified-graded-threshold-1e-9";
+        if (unified_sweeper && independent_local) {
+            throw std::invalid_argument("Unified sweepers cannot be combined with an explicit local sweeper");
+        }
+        std::optional<Sweeper<FloatDP>> local_properties;
+        if (options.local_sweeper == "error-budget") {
+            local_properties = Sweeper<FloatDP>(ErrorBudgetSweeper<FloatDP>(
+                dp, 6u, FloatDP(ExactDouble(options.local_sweep_budget.value()), dp)));
+        } else if (independent_local) {
+            const double threshold = options.local_sweeper == "graded-threshold-1e-9" ? 1e-9 : tolerance_value / 8.0;
+            local_properties = Sweeper<FloatDP>(GradedThresholdSweeper<FloatDP>(
+                dp, 6u, FloatDP(ExactDouble(threshold), dp)));
+        }
         if (unified_sweeper && options.integrator != "taylor-picard" &&
             options.integrator != "graded-taylor-series" && options.integrator != "graded-taylor-series-qr") {
             throw std::invalid_argument("Unified sweepers require an explicit TaylorPicard or GradedTaylorSeries selector");
@@ -332,7 +370,9 @@ int main(int argc, const char* argv[]) {
                                      " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
                                      " | carried sweeper=" + options.carried_sweeper + " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | early cutoff=" + IntegrationDetail::early_cutoff_experiment_name(options.early_cutoff) +
-                                     (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : ""));
+                                     (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
+                                     (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
+                                     (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : ""));
         auto quality = AffineBenchmark::quality_table();
         const auto field = laub_loomis();
         for (unsigned instance = 1u; instance <= 3u; ++instance) {
@@ -341,7 +381,8 @@ int main(int argc, const char* argv[]) {
             }
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
-                                     initial_state(instance, options.carried_sweeper, options.sweep_budget), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff);
+                                     initial_state(instance, options.carried_sweeper, options.sweep_budget), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
+                                     local_properties ? &*local_properties : nullptr);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

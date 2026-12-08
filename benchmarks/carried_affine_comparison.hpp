@@ -282,7 +282,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              const Patch& initial, const Options& options, const Bench::Runner& runner,
              double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
              const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
-             IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On) {
+             IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On,
+             const Sweeper<FloatDP>* local_sweeper_override = nullptr) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -366,8 +367,10 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                                    controlled_qr, symbolic_enabled, false});
         };
         const auto carried_properties = native(initial).properties();
-        const TaylorPicardIntegrator picard = unified_sweeper
-            ? TaylorPicardIntegrator(error, carried_properties, DEFAULT_LIPSCHITZ_TOLERANCE,
+        const auto* local_properties = local_sweeper_override != nullptr
+            ? local_sweeper_override : (unified_sweeper ? &carried_properties : nullptr);
+        const TaylorPicardIntegrator picard = local_properties != nullptr
+            ? TaylorPicardIntegrator(error, *local_properties, DEFAULT_LIPSCHITZ_TOLERANCE,
                                      MinimumTemporalOrder(0), MaximumTemporalOrder(12))
             : TaylorPicardIntegrator(error);
         const GradedTaylorPicardIntegrator graded_picard(error, order = 8);
@@ -376,8 +379,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
         // Match the native LALO series screening, without the affine frame.
         auto graded_series = series;
-        if (unified_sweeper) {
-            graded_series.set_sweeper(carried_properties);
+        if (local_properties != nullptr) {
+            graded_series.set_sweeper(*local_properties);
         }
         graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
         if (controlled_qr) {
