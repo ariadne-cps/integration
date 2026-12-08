@@ -642,6 +642,13 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(profile.entries[static_cast<std::size_t>(SweepingStage::Endpoint)], 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(profile.entries[static_cast<std::size_t>(SweepingStage::IntervalComposition)], 0u);
         ARIADNE_TESTING_PROVE(IntegrationDetail::ScopedSweepingStepProfile::current() == nullptr);
+        ARIADNE_TESTING_PROVE(TaylorCompositionDetail::active<FloatDP::PrecisionType> == nullptr);
+        ARIADNE_TESTING_PROVE(profile.composition(SweepingStage::Reach).compositions > 0u);
+        ARIADNE_TESTING_PROVE(profile.composition(SweepingStage::Endpoint).compositions > 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(profile.composition(SweepingStage::IntervalComposition).compositions, 0u);
+        for (const auto& composition: profile.compositions) {
+            ARIADNE_TESTING_EXPECT_EQUAL(composition.precision_mismatches, 0u);
+        }
         ARIADNE_TESTING_EXPECT_EQUAL(diagnosed.time_step(), first.time_step());
         ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(diagnosed.evolve_model().range())) ==
                               cast_exact_box(UpperBoxType(first.evolve_model().range())));

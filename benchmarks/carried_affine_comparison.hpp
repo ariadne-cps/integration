@@ -523,6 +523,18 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                                 << " budget_sweeps=" << data.budget_sweeps
                                 << " mandatory_budget_exceeded=" << data.mandatory_budget_exceeded
                                 << " precision_mismatches=" << data.precision_mismatches << std::endl;
+                            const auto& composition = sweeping_profile.compositions[i];
+                            std::cerr << label << " composition-error-profile round=" << round-runner.warmups()+1u
+                                << " stage=" << IntegrationDetail::sweeping_stage_name(static_cast<IntegrationDetail::SweepingStage>(i))
+                                << " compositions=" << composition.compositions
+                                << " input_error_max=" << number(composition.input_error_max.raw().get_d())
+                                << " outer_error_max=" << number(composition.outer_error_max.raw().get_d())
+                                << " evaluation_error_max=" << number(composition.evaluation_error_max.raw().get_d())
+                                << " result_error_max=" << number(composition.result_error_max.raw().get_d())
+                                << " fmas=" << composition.fmas
+                                << " fma_product_roundoff=" << number(composition.fma_product_roundoff.raw().get_d())
+                                << " fma_propagated_charge=" << number(composition.fma_propagated_charge.raw().get_d())
+                                << " precision_mismatches=" << composition.precision_mismatches << std::endl;
                         }
                         for (std::size_t i = 0u; i != affine_profile.event_count; ++i) {
                             if (affine_profile.events[i] == 0u) { continue; }

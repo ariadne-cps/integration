@@ -1625,3 +1625,55 @@ counters, step acceptance, carried term count, endpoint width, safety
 and time. Only after isolating these effects design a propagated
 composition error budget; no additional production settings.
 Build and numerical verification of the new experimental selectors pending.
+
+### Independent local/carried policies and composition boundary profile
+
+Re-read mixed_sweeping_results.tar.gz and budget_results_v3.tar.gz.
+All eight configurations below completed W01 to T=4 and verified
+x4 < 5. T = GradedThresholdSweeper, B = ErrorBudgetSweeper; first
+letter local, second carried. Both parameters 1e-9, degree six,
+symbolic generator cap 32, early cutoff on, one profiled sample.
+The log factory/initial properties confirm the intended policies.
+
+| Integrator | Local/carried | Seconds | Composition s | Steps | Max terms | Endpoint remainder | x4 width |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Picard | T/T | 12.2908 | 10.883200917 | 181 | 3474 | 4.79304105272e-4 | 0.65434253171 |
+| Picard | T/B | 26.4987 | 24.960469531 | 181 | 8176 | 1.20412909441e-4 | 0.65366129025 |
+| Picard | B/T | 12.5692 | 11.050453706 | 173 | 3616 | 4.66627739961e-4 | 0.65431991255 |
+| Picard | B/B | 27.618 | 25.960537208 | 173 | 8434 | 1.09263957051e-4 | 0.65363841486 |
+| Series | T/T | 16.3577 | 11.733057376 | 246 | 3158 | 5.68111995906e-4 | 0.65450901993 |
+| Series | T/B | 30.7959 | 26.509223080 | 217 | 8014 | 1.34421754688e-4 | 0.65368865309 |
+| Series | B/T | 16.3464 | 12.013818629 | 227 | 3245 | 5.28825876046e-4 | 0.65443303544 |
+| Series | B/B | 32.861 | 28.431101003 | 217 | 8015 | 1.25177960732e-4 | 0.65366993068 |
+
+The carried policy dominates term counts, time and scalar remainder
+in this experiment; local policy affects step acceptance, but the
+Series step counts also depend on carried policy. B/T improves step
+counts without a clear timing advantage over T/T (single sample).
+B/B versus B/T roughly doubles time while reducing physical x4 width
+by only 0.10% (Picard) or 0.12% (Series). Parameter equality is an
+experimental convention, not equivalence of the two sweeping policies.
+
+Pin Function df46bd9 and attach its opt-in scalar Taylor composition
+diagnostics to the existing six disjoint sweeping stages. Emit
+composition-error-profile alongside sweeping-profile using --profile 1;
+existing scopes restore both collectors on exit, including exceptions.
+Report counts and maxima of normalized input, outer scalar, Horner and
+result scalar errors, plus cumulative FMA product-roundoff and
+propagated-error charges. These maxima may refer to different scalar
+outputs or steps; the FMA totals are not propagated endpoint contributions.
+The Horner bound includes normalization error propagated through the
+evaluation and excludes the outer scalar remainder; in symbolic
+composition it excludes transport of the independent carried affine
+remainder. It does not isolate all roundoff or optional sweeping error.
+Endpoint and reach stages can contain more than one scalar composition
+per step. Existing profile-off path, integrator policies, certificates
+and public settings remain unchanged.
+
+Next measure Picard T/T, B/T and B/B at the same parameters to compare
+Horner bounds by stage. Verify unchanged results relative to previous
+logs and profile off, and execute the Function and Integration regression
+tests. Profile maxima alone do not characterize the distribution or
+identify the largest-error component; before a controller is implemented,
+retain per-component, per-attempt bounds and derive a physical-unit
+allocation from the requested accuracy. No adaptive controller yet.

@@ -14,6 +14,7 @@
 #include <cstddef>
 
 #include "algebra/sweeping_diagnostics.hpp"
+#include "function/taylor_composition_diagnostics.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
@@ -24,13 +25,18 @@ enum class SweepingStage : std::size_t { Other, LocalFlow, Reach, Endpoint, Inte
 struct SweepingStepProfile {
     using PR = FloatDP::PrecisionType;
     using Diagnostics = SweepingDetail::Diagnostics<PR>;
+    using CompositionDiagnostics = TaylorCompositionDetail::Diagnostics<PR>;
     static constexpr std::size_t stage_count = static_cast<std::size_t>(SweepingStage::Count);
     std::array<Diagnostics, stage_count> stages{{Diagnostics(dp), Diagnostics(dp), Diagnostics(dp),
                                                 Diagnostics(dp), Diagnostics(dp), Diagnostics(dp)}};
+    std::array<CompositionDiagnostics, stage_count> compositions{{CompositionDiagnostics(dp), CompositionDiagnostics(dp), CompositionDiagnostics(dp),
+                                                                  CompositionDiagnostics(dp), CompositionDiagnostics(dp), CompositionDiagnostics(dp)}};
     std::array<std::size_t, stage_count> entries{};
 
     //! \brief Access one disjoint stage.
     Diagnostics& stage(SweepingStage s) { return stages[static_cast<std::size_t>(s)]; }
+    //! \brief Access composition diagnostics for the same disjoint stage.
+    CompositionDiagnostics& composition(SweepingStage s) { return compositions[static_cast<std::size_t>(s)]; }
 };
 
 //! \brief Install a profile for a trajectory, with unclassified operations in Other.
@@ -38,12 +44,15 @@ class ScopedSweepingStepProfile {
     inline static thread_local SweepingStepProfile* _active = nullptr;
     SweepingStepProfile* _previous;
     SweepingDetail::Scope<SweepingStepProfile::PR> _scope;
+    TaylorCompositionDetail::Scope<SweepingStepProfile::PR> _composition_scope;
 
   public:
     explicit ScopedSweepingStepProfile(SweepingStepProfile* profile)
         : _previous(_active),
           _scope(profile != nullptr ? &profile->stage(SweepingStage::Other)
-                                    : SweepingDetail::active<SweepingStepProfile::PR>) {
+                                    : SweepingDetail::active<SweepingStepProfile::PR>),
+          _composition_scope(profile != nullptr ? &profile->composition(SweepingStage::Other)
+                                                : TaylorCompositionDetail::active<SweepingStepProfile::PR>) {
         _active = profile;
     }
     ~ScopedSweepingStepProfile() { _active = _previous; }
@@ -55,12 +64,16 @@ class ScopedSweepingStepProfile {
 //! \brief Attribute charges to the innermost active stage; restore it on every exit.
 class ScopedSweepingStage {
     SweepingDetail::Scope<SweepingStepProfile::PR> _scope;
+    TaylorCompositionDetail::Scope<SweepingStepProfile::PR> _composition_scope;
 
   public:
     explicit ScopedSweepingStage(SweepingStage stage)
         : _scope(ScopedSweepingStepProfile::current() != nullptr
                      ? &ScopedSweepingStepProfile::current()->stage(stage)
-                     : SweepingDetail::active<SweepingStepProfile::PR>) {
+                     : SweepingDetail::active<SweepingStepProfile::PR>),
+          _composition_scope(ScopedSweepingStepProfile::current() != nullptr
+                                 ? &ScopedSweepingStepProfile::current()->composition(stage)
+                                 : TaylorCompositionDetail::active<SweepingStepProfile::PR>) {
         if (auto* profile = ScopedSweepingStepProfile::current()) {
             ++profile->entries[static_cast<std::size_t>(stage)];
         }
