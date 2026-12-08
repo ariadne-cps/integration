@@ -1706,3 +1706,76 @@ The regression checks stage/sample counts, output term counts and the
 existing diagnosed/undiagnosed endpoint range equivalence. No solver
 policy, acceptance rule or production configuration changes. CI and
 new numerical results are pending.
+
+
+### Pointwise Picard B/T results and endpoint budget design
+
+Analyse pointwise_picard_BT(2).log, LALO20 W01, T=4, degree six,
+local error-budget 1e-9, carried graded threshold 1e-9, early cutoff on,
+32 generators, local requested step accuracy 1e-7. The trajectory
+completed all 173 steps in 12.9405 s with endpoint remainder
+4.6662773996e-4, x4 width 0.65431991255 and certified reach upper
+4.2574914826 < 5. The step count, remainder and physical width reproduce
+the previous B/T result at the reported precision. Detailed logging time
+is not directly comparable to profile-off execution.
+
+There are 1211 scalar output records in each stage (173 x 7). The
+Horner/outer and Horner/final-remainder ratios below compare certified
+bounds for the same component and composition; the latter is not a
+fraction of actual error or an attribution of the final enclosure.
+
+| Stage | Median Horner | Maximum Horner | Median Horner/outer | Horner > outer | Median Horner/final radius |
+|---|---:|---:|---:|---:|---:|
+| Reach | 5.70012e-7 | 1.85598e-6 | 38.15 | 99.42% | 4.11% |
+| Endpoint | 2.08535e-7 | 7.60316e-7 | 10.64 | 98.02% | 1.57% |
+
+| Physical output | Endpoint median Horner | Endpoint maximum Horner | Median Horner/outer |
+|---|---:|---:|---:|
+| x1 | 1.07859e-7 | 1.76423e-7 | 10.12 |
+| x2 | 1.65287e-7 | 3.08133e-7 | 8.07 |
+| x3 | 3.06839e-7 | 5.36296e-7 | 17.43 |
+| x4 | 3.81774e-7 | 7.10680e-7 | 14.34 |
+| x5 | 4.21029e-7 | 7.60316e-7 | 7.44 |
+| x6 | 6.58846e-8 | 1.31955e-7 | 10.79 |
+| x7 | 2.73779e-7 | 4.75427e-7 | 11.94 |
+
+The median endpoint Horner bound grows from 9.73e-8 for start times
+in [0,1) to 4.56e-7 for [3,4), while the median Horner/final-radius
+ratio decreases from 5.74% to 0.79%. x5 has the largest Horner bound,
+whereas x4 has the largest final remainder. Thus local error generation
+and subsequent dynamical amplification are distinct. Neither summing
+Horner bounds over time nor subtracting remainder hulls is a certified
+final-error attribution.
+
+A naive endpoint budget equal to the requested local tolerance 1e-7
+would be exceeded by 934/1211 scalar outputs and at least one output in
+166/173 steps. A budget equal to the outer scalar error would trigger
+171/173 steps. At 2e-7, 3e-7 and 5e-7, the corresponding scalar/step
+counts are 618/154, 408/126 and 167/66. These are replay counts on the
+unchanged trajectory, not predictions of adaptive trajectories.
+
+Proposed first controller experiment: endpoint-only ordinary symbolic
+composition, independent of the local-flow and reach policies. Use a
+physical absolute per-output bound (initial experimental target equal
+to the requested local accuracy, 1e-7 here), with the Horner error as
+the acceptance certificate. This is an accuracy allocation for one
+composition, not a global trajectory error guarantee. Avoid a strict
+relative budget tied to the realized outer error or accumulated hull.
+Start from the existing policy; retry only offending outputs if feasible,
+with less optional sweeping, retaining the hard degree limit. Always
+restart the polynomial evaluation and any policy-dependent normalization
+from immutable inputs; do not re-sweep the stored carried polynomial.
+The outer scalar error, mandatory degree tail and arithmetic floor must
+not be hidden by subtraction. Use a bounded retry strategy and report
+budget failure explicitly; no silent increase of the target or endless
+retry. Propagate the original affine remainder only after accepting the
+polynomial evaluation, then add scalar errors once. Do not retain the
+experimental retry policy as a new default carried policy. Record cost,
+retry counts, actual per-output bounds, physical width and safety, not
+just the final remainder. A later trajectory-level guarantee requires
+separate validated propagation of the error allocations. No mapped
+outputs or new public production settings in the first experiment.
+
+This entry starts from Integration aa87f65 after apply-format. No
+source changes or dependency gitlink updates in this documentation
+commit; the controller remains a design proposal.
