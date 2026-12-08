@@ -287,9 +287,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         // 1 - 2^-54 is not representable in DP: round the allowance down.
         const FloatDP tiny = (X(one) / X(134217728u, dp) / X(134217728u, dp)).upper_raw();
         outer.model(0u).set_error(P::ErrorType(tiny));
-        const auto rounded = allocate_composition_accuracy(outer, std::vector<FloatDP>{one, one});
-        ARIADNE_TESTING_PROVE(rounded.horner_targets.at(0u) < one);
-        ARIADNE_TESTING_PROVE((X(rounded.horner_targets.at(0u)) + X(tiny)).upper_raw() <= one);
+        const auto rounded_allocation = allocate_composition_accuracy(outer, std::vector<FloatDP>{one, one});
+        ARIADNE_TESTING_PROVE(rounded_allocation.horner_targets.at(0u) < one);
+        ARIADNE_TESTING_PROVE((X(rounded_allocation.horner_targets.at(0u)) + X(tiny)).upper_raw() <= one);
 
         // A mandatory degree tail is not recoverable by threshold reduction.
         polynomial.set_properties(properties(1u));
