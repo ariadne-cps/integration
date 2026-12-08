@@ -25,6 +25,7 @@
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
 #include "../src/coordinated_accuracy_allocation.hpp"
+#include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/coordinated_symbolic_composition.hpp"
 #include "../src/early_cutoff_experiment.hpp"
 #include "../src/endpoint_composition_budget_experiment.hpp"
@@ -527,6 +528,53 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(experiment.records.at(0u).failed_output.has_value());
             ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
         }
+
+        // Exercise the new explicit controller using the same analytic
+        // mandatory-tail oracle, not the endpoint-only experiment.
+        const std::vector<FloatDP> total_targets{budget, budget};
+        for (const auto& targets: {CoordinatedAccuracyTargets{std::nullopt, total_targets},
+                                   CoordinatedAccuracyTargets{total_targets, std::nullopt},
+                                   CoordinatedAccuracyTargets{total_targets, total_targets}}) {
+            CoordinatedAccuracyController controller(targets, 2u);
+            const auto accepted = controller.step(solver, request);
+            ARIADNE_TESTING_PROVE(accepted.time_step() == hlf(h));
+            ARIADNE_TESTING_PROVE(accepted.initial_time() == start);
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.rejected_steps.size(), 1u);
+            const auto& rejection = controller.rejected_steps.at(0u);
+            ARIADNE_TESTING_PROVE(rejection.duration == h && rejection.next_cap == hlf(h));
+            ARIADNE_TESTING_PROVE(rejection.reason == CompositionAccuracyFailure::HornerError);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejection.output, 0u);
+            ARIADNE_TESTING_PROVE(controller.local_duration.value() == hlf(h));
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.record.reaches.size(), targets.reach ? 1u : 0u);
+            ARIADNE_TESTING_PROVE(controller.record.endpoint.has_value() == targets.endpoint.has_value());
+            if (targets.reach) {
+                ARIADNE_TESTING_PROVE(!rejection.record.endpoint.has_value());
+                ARIADNE_TESTING_PROVE(controller.record.reaches.at(0u).certified_scalar_errors.at(0u) <= budget);
+            }
+            if (targets.endpoint) {
+                ARIADNE_TESTING_PROVE(controller.record.endpoint.value().certified_scalar_errors.at(0u) <= budget);
+            }
+            const Vector<X> point({X(0u, dp), X(0.125_x, dp)});
+            const auto enclosed = accepted.evolve_model()(point);
+            const FloatDP expected(0.0009765625_x, dp);
+            ARIADNE_TESTING_PROVE(enclosed[0u].lower_raw() <= expected && enclosed[0u].upper_raw() >= expected);
+            ARIADNE_TESTING_PROVE(request.time_step() == h);
+            ARIADNE_TESTING_PROVE(accepted.evolve_model().domain() == domain);
+            ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step(
+                solver, ValidatedIntegrationRequest(field, state, h, bound, start)));
+            ARIADNE_TESTING_PROVE(controller.rejected_steps.empty());
+            ARIADNE_TESTING_PROVE(controller.local_duration.value() == h);
+        }
+        const FloatDP tight(0.000244140625_x, dp);
+        CoordinatedAccuracyController exhausted(
+            CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{tight, tight}}, 1u);
+        ARIADNE_TESTING_EXPECT_EXCEPTION(exhausted.step(solver, request));
+        ARIADNE_TESTING_EXPECT_EQUAL(exhausted.rejected_steps.size(), 1u);
+        ARIADNE_TESTING_PROVE(exhausted.record.endpoint.value().composition.failed_output.has_value());
+        CoordinatedAccuracyController disabled(CoordinatedAccuracyTargets{});
+        const auto ordinary = disabled.step(solver, request);
+        ARIADNE_TESTING_PROVE(ordinary.time_step() == h);
+        ARIADNE_TESTING_PROVE(disabled.record.reaches.empty() && !disabled.record.endpoint.has_value());
     }
 
     //! \brief Compose two exact local time slabs of the same flow, with overlap at their boundary.

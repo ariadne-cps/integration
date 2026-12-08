@@ -2628,3 +2628,27 @@ uncontrolled reach sections and endpoints against the ordinary path,
 and retain both-control rejection and multi-slab tests for both sweeper
 types. No new retry, prediction, production setting, or gitlink change.
 Format remains deferred by user request. Numerical CI pending.
+
+
+### Activity 8e.1: explicit bounded coordinated temporal retry, 2026-12-08
+
+Add a trajectory-owned internal CoordinatedAccuracyController with no
+new thread-local scope or mutable solver settings. Its explicit step
+entry validates both enabled target vectors and restricts use to
+ordinary autonomous physical symbolic equations with no directional
+or affine conditioning. Reuse IntegratorBase::_symbolic_step and the
+same native local solve, assembly and immutable previous state. The
+ordinary public path and older endpoint-only experiment remain intact.
+Only a typed CompositionAccuracyExceeded permits a coordinated retry:
+halve the actual failed local duration downward, require strict decrease
+and the existing minimum duration, and respect the configured limit
+(0..16). A prescribed-duration request is never shortened. Reject
+ordinary solver/domain failures normally. Archive rejected records
+with duration, next cap, failure cause and output; reset per-request
+records at entry; clear rejected pointwise profiling samples but keep
+aggregate costs. Neither branch is silently relaxed. Tests extend the
+exact quadratic local backend to reach-only, endpoint-only and both
+constraints, fixed-duration rejection, exhausted retry and inactive
+control, using both sweeper implementations. Threshold prediction is
+not yet added; it will be a separate transactional update. No gitlink
+or default change. Format deferred, numerical CI pending.

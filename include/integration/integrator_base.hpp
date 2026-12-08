@@ -42,6 +42,10 @@ namespace Ariadne {
 
 struct PreconditionedFlowStep;
 
+namespace IntegrationDetail {
+class CoordinatedAccuracyController;
+}
+
 //! \brief Shared configuration for every native validated integrator.
 //! \details The factory represents validated function patches; it does not
 //! impose a particular numerical method or a single-patch result.
@@ -158,8 +162,10 @@ class IntegratorBase : public IntegratorInterface {
     SymbolicTaylorState _symbolic_initial_state(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
 
+    friend class IntegrationDetail::CoordinatedAccuracyController;
     ValidatedIntegrationStep _symbolic_step(
-        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+        IntegrationDetail::CoordinatedAccuracyController* coordinated = nullptr) const;
 
     ValidatedIntegrationStep _conditioned_equation_step(
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy) const;
