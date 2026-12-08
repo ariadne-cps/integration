@@ -2556,3 +2556,30 @@ verified dependency propagation. Keep legacy default. Numerical
 equivalence passed but activity 7 remains open for performance;
 defer coordinated allocation (activity 8). No production algorithm
 or configuration change in this journal entry.
+
+
+### Activity 8c: componentwise scalar accuracy allocation, 2026-12-08
+
+Integration a7cc118 pins Function 075e4e7, providing independent native
+physical-output Horner targets. Add a pure internal per-patch allocation
+and composition helper in src/coordinated_accuracy_allocation.hpp. For
+each output, the caller provides a finite nonnegative total scalar target
+B. Read the actual independent local outer error L from the certified
+Taylor patch, reject L>B before any Horner work, and compute the residual
+H=down(B-L). Zero residual is allowed. Call the existing calibrated
+componentwise primitive with H; distinguish local budget failure from
+Horner failure (including degree-only fallback failure). Independently
+check up(L+accepted Horner error)<=B. Keep both the allocation and the
+composition report; the independent outer radius is transferred by
+Function exactly once. Transported history, generator reduction and
+physical frame transformations are not covered by this certificate.
+Reach and endpoint are independent branches, not two sequential charges;
+allocate separately for every reach slab and the independent endpoint.
+Tests cover unequal allocations, exact zero residual, downward rounding,
+local rejection before composition, invalid vectors, mandatory degree
+tail failure, and retention of preexisting symbolic uncertainty for
+both legacy and unified carried sweepers. No changes to the default
+step path, prediction, retry, benchmark CLI or public API in this commit.
+Next wire the helper into an opt-in coordinated step with independent
+reach/endpoint records, then implement transactional bounded retry.
+CI pending; no further gitlink changes.

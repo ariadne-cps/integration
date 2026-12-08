@@ -24,6 +24,7 @@
 /** @file test_symbolic_flow_step.cpp
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
+#include "../src/coordinated_accuracy_allocation.hpp"
 #include "../src/early_cutoff_experiment.hpp"
 #include "../src/endpoint_composition_budget_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
@@ -225,6 +226,83 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(budgeted.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
         }
         ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == nullptr);
+    }
+
+    //! \brief Allocate each independent local radius before bounded Horner composition.
+    void test_coordinated_accuracy_allocation() {
+        check_coordinated_accuracy_allocation(false);
+        check_coordinated_accuracy_allocation(true);
+    }
+
+    void check_coordinated_accuracy_allocation(bool unified) {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), one(1u, dp);
+        const FloatDP threshold(0.0009765625_x, dp);
+        const FloatDP first_radius(0.015625_x, dp), second_radius(0.00390625_x, dp);
+        const FloatDP second_budget(0.0078125_x, dp);
+        const auto initial = initial_state();
+        auto polynomial = initial.polynomial_part();
+        const auto properties = [&](DegreeType maximum_degree) -> Sweeper<FloatDP> {
+            if (unified) {
+                return GradedPolicySweeper<FloatDP>(dp, maximum_degree, GradedSweepMode::Threshold, threshold);
+            }
+            return GradedThresholdSweeper<FloatDP>(dp, maximum_degree, threshold);
+        };
+        polynomial.set_properties(properties(2u));
+        const SymbolicTaylorState state(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const BoxDomainType domain{{-1, 1}, {-1, 1}};
+        const P coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        P outer({coordinates[0u], coordinates[1u]});
+        outer.model(0u).set_error(P::ErrorType(first_radius));
+        outer.model(1u).set_error(P::ErrorType(second_radius));
+        const std::vector<FloatDP> budgets{first_radius, second_budget};
+        CompositionAccuracyRecord record;
+        const auto result = compose_with_allocated_accuracy(outer, state, budgets, record);
+        ARIADNE_TESTING_PROVE(record.allocation.local_errors.at(0u) == first_radius);
+        ARIADNE_TESTING_PROVE(record.allocation.local_errors.at(1u) == second_radius);
+        ARIADNE_TESTING_PROVE(record.allocation.horner_targets.at(0u) == zero);
+        ARIADNE_TESTING_PROVE(record.allocation.horner_targets.at(1u) == second_radius);
+        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) == first_radius);
+        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(1u) == second_radius);
+        // Existing shared uncertainty exceeds both new-error targets.
+        // It must be retained, rather than rejected or charged again.
+        const Vector<X> centre(2u, X(0u, dp));
+        const auto enclosed = result(centre);
+        const FloatDP history_radius(0.03125_x, dp);
+        ARIADNE_TESTING_PROVE(enclosed[0u].upper_raw() >= (X(history_radius) + X(first_radius)).upper_raw());
+        ARIADNE_TESTING_PROVE(enclosed[1u].lower_raw() <= -(X(history_radius) + X(second_radius)).upper_raw());
+
+        bool local_failure = false;
+        try {
+            (void)compose_with_allocated_accuracy(outer, state, std::vector<FloatDP>{zero, second_budget}, record);
+        } catch (const CompositionAccuracyExceeded& failure) {
+            local_failure = failure.reason() == CompositionAccuracyFailure::LocalError && failure.output() == 0u;
+        }
+        ARIADNE_TESTING_PROVE(local_failure);
+        ARIADNE_TESTING_PROVE(record.composition.attempts.empty());
+        ARIADNE_TESTING_EXPECT_EXCEPTION(allocate_composition_accuracy(outer, std::vector<FloatDP>{one}));
+        ARIADNE_TESTING_EXPECT_EXCEPTION(allocate_composition_accuracy(outer, std::vector<FloatDP>{one, FloatDP(-1, dp)}));
+
+        // 1 - 2^-54 is not representable in DP: round the allowance down.
+        const FloatDP tiny = (X(one) / X(134217728u, dp) / X(134217728u, dp)).upper_raw();
+        outer.model(0u).set_error(P::ErrorType(tiny));
+        const auto rounded = allocate_composition_accuracy(outer, std::vector<FloatDP>{one, one});
+        ARIADNE_TESTING_PROVE(rounded.horner_targets.at(0u) < one);
+        ARIADNE_TESTING_PROVE((X(rounded.horner_targets.at(0u)) + X(tiny)).upper_raw() <= one);
+
+        // A mandatory degree tail is not recoverable by threshold reduction.
+        polynomial.set_properties(properties(1u));
+        const SymbolicTaylorState capped(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const P quadratic({sqr(coordinates[0u])});
+        bool horner_failure = false;
+        try {
+            (void)compose_with_allocated_accuracy(quadratic, capped, std::vector<FloatDP>{zero}, record);
+        } catch (const CompositionAccuracyExceeded& failure) {
+            horner_failure = failure.reason() == CompositionAccuracyFailure::HornerError && failure.output() == 0u;
+        }
+        ARIADNE_TESTING_PROVE(horner_failure);
+        ARIADNE_TESTING_PROVE(record.composition.failed_output.has_value());
+        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.empty());
     }
 
     //! \brief Distinguish the attempted output count from additional evaluations.
@@ -1201,6 +1279,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget_accounting);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
