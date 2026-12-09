@@ -339,8 +339,19 @@ returns ParameterLimitBlocked (no plan), not a silent cap violation.
 Disabled and NotRequired also carry no plan. This is a deterministic
 heuristic, not a proof of optimality or impossibility over all subsets.
 The complete enclosure caller applies the plan and protects fixed
-dependencies. No default stepping change, symbolic reconditioning,
-QR coupling or controller history mutation is enabled. Those extensions
+dependencies. The symbolic overload uses the centered physical
+remainder radius (sum of absolute generator entries and residual radius,
+rounded outward), not the known centre. Discarded normalized monomials
+are abstracted jointly using Function's symbolic discard_terms, under an
+unlimited temporary generator policy to prevent premature compression.
+The retained polynomial is then projected, and each nonzero generator
+is exposed as one shared unit parameter, followed by independent
+residual axes. The original generator budget is restored after exposure;
+the centre remains in the remainder. The dimension cap counts all
+these directions, and failure to fit the chosen prefix returns a blocked
+decision, never implicit boxing. Ordinary and symbolic decisions share
+the same ranking and cap loop. No default stepping change, QR coupling
+or controller history mutation is enabled. Enclosure-wide slot planning
 and physical-coordinate affine certificates remain subsequent 11b work.
 
 Future changes to this controller must update this reference, including

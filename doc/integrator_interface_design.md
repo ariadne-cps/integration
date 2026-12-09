@@ -4009,3 +4009,28 @@ and explicitly convert the FloatDP ordering result. Scores are finite
 and nonnegative by construction; ordering and source-index tie breaking
 are unchanged. No change to numerical policy or test expectations.
 Compilation and functional CI remain pending.
+
+### Activity 11b: symbolic adaptive reconditioning
+
+At inspection 62fe244 passes Ubuntu, macOS and Coverage; Windows and
+Sanitizers are running, Format remains deferred. Extend the immutable
+plan to abstract discarded normalized monomials jointly, using Function's
+discard_terms with a temporary unlimited generator budget. Projection of
+the remaining polynomial is structural. Then expose all nonzero shared
+generator directions and independent residual axes with Function's
+existing exposure operation, keeping the deterministic centre and
+restoring the original symbolic policy. Extra plan axes may be unused
+by the state. Insufficient slots are rejected; there is no implicit
+materialization or generator compression to meet a parameter cap.
+The spatial trigger uses the outward centered remainder radius, not the
+centre or the full state enclosure width. Reuse the ordinary decision
+loop for both representations and keep the ordinary ranking semantics.
+A symbolic decision's state_error_slots is empty because the plan
+assigns shared generator/residual axes, not independent output slots.
+
+Regression checks shared inherited and discarded directions with a
+generator budget of one, exact cancellation after exposure, common
+protected parameter map, analytic samples, cap blocked without boxing,
+input immutability and deterministic-centre nontrigger. No stepping
+default changes. Full enclosure-wide slots, QR and history coordination
+remain open. Compilation and CI pending.

@@ -34,7 +34,7 @@
 #include <utility>
 #include <vector>
 
-#include "function/taylor_function.hpp"
+#include "function/taylor_remainder_policy.hpp"
 
 namespace Ariadne {
 
@@ -55,6 +55,7 @@ class ReconditioningPlan {
     using ScalarPatch = ValidatedScalarMultivariateTaylorFunctionModelDP;
     using VectorPatch = ValidatedVectorMultivariateTaylorFunctionModelDP;
     using Model = ScalarPatch::ModelType;
+    using SymbolicState = ValidatedVectorTaylorFunction<FloatDP, SymbolicRemainderPolicy>;
 
   private:
     BoxDomainType _source;
@@ -138,6 +139,71 @@ class ReconditioningPlan {
     //! \brief Common target parameter domain for transformed maps.
     BoxDomainType target_domain() const { return transform_domain(_source); }
 
+    //! \brief Abstract discarded monomials jointly, without premature generator reduction.
+    //! \details Intermediate policy is deliberately unlimited: a later exposure
+    //! can move every direction into the common parameter domain. Do not carry
+    //! this intermediate state into a numerical integration step.
+    SymbolicState abstract_symbolic(const SymbolicState& state) const {
+        if (!(state.domain() == _source)) {
+            throw std::invalid_argument("Reconditioning symbolic state must use the source domain");
+        }
+        std::vector<MultiIndex> terms;
+        for (SizeType i = 0u; i != state.result_size(); ++i) {
+            for (const auto& term: state.polynomial_part().model(i).expansion()) {
+                for (const SizeType axis: _discarded) {
+                    if (term.index()[axis] != 0u) {
+                        terms.push_back(term.index());
+                        break;
+                    }
+                }
+            }
+        }
+        const SymbolicState unlimited(state.polynomial_part(), state.symbolic_remainder(),
+                                      SymbolicRemainderPolicy(std::numeric_limits<SizeType>::max()));
+        const auto abstracted = unlimited.discard_terms(terms);
+        const ReconditioningPlan projection(_source, std::vector<SizeType>(_discarded.begin(), _discarded.end()), 0u);
+        return SymbolicState(projection.apply(abstracted.polynomial_part()), abstracted.symbolic_remainder(),
+                             unlimited.remainder_policy());
+    }
+
+    //! \brief Number of nonzero shared generator and independent residual directions.
+    static SizeType symbolic_error_axes(const SymbolicState& state) {
+        const auto& remainder = state.symbolic_remainder();
+        const FloatDP zero(0u, dp);
+        SizeType count = 0u;
+        for (SizeType j = 0u; j != remainder.number_of_generators(); ++j) {
+            for (SizeType i = 0u; i != state.result_size(); ++i) {
+                if (remainder.generators()[i][j] != zero) {
+                    ++count;
+                    break;
+                }
+            }
+        }
+        for (SizeType i = 0u; i != state.result_size(); ++i) {
+            if (remainder.error()[i] != zero) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    //! \brief Expose all symbolic directions using one coordinate per shared generator.
+    //! \details The centre remains in the symbolic remainder, not an error
+    //! axis. Restore the original generator budget after exposure. Extra
+    //! appended axes are available for the other maps of the enclosure.
+    //! Never materialize the symbolic remainder into independent intervals.
+    SymbolicState apply_symbolic(const SymbolicState& state) const {
+        const auto abstracted = abstract_symbolic(state);
+        const SizeType required = symbolic_error_axes(abstracted);
+        if (required > _error_axes) {
+            throw std::invalid_argument("Insufficient shared symbolic reconditioning slots");
+        }
+        const auto exposed = abstracted.expose_remainder(required);
+        const ReconditioningPlan padding(exposed.domain(), {}, _error_axes - required);
+        return SymbolicState(padding.apply(exposed.polynomial_part()), exposed.symbolic_remainder(),
+                             state.remainder_policy());
+    }
+
     //! \brief Transform a scalar map, optionally exposing its uniform error.
     //! \details Without a slot the discarded-term and inherited error stays
     //! uniform. The slot is relative to the appended axes, not the domain.
@@ -189,9 +255,11 @@ enum class ReconditioningDecisionStatus {
 };
 
 //! \brief Evidence and a common plan; only Ready contains an operation.
-//! \details Slots are relative to the appended axes, one per nonzero
-//! uniform state error after abstraction. Other enclosure maps can use
-//! the same plan retaining their own uniform errors.
+//! \details Ordinary slots are relative to the appended axes, one per
+//! nonzero uniform state error after abstraction. For a symbolic decision
+//! the slots vector is empty: apply_symbolic assigns shared directions in
+//! Function's generator/residual order. Other enclosure maps can use the
+//! same plan retaining their own uniform errors.
 struct ReconditioningDecision {
     ReconditioningDecisionStatus status;
     bool spatial_pressure;
@@ -200,7 +268,7 @@ struct ReconditioningDecision {
     std::vector<std::optional<SizeType>> state_error_slots;
 };
 
-//! \brief Select a certified parameter plan for an ordinary physical DP state.
+//! \brief Select a certified parameter plan for a physical DP state.
 //! \details The caller supplies protection for all fixed-parameter
 //! dependencies of the enclosure. Rank eligible axes by the maximum
 //! certified uniform radius after discarding that axis alone (ascending,
@@ -215,6 +283,12 @@ class AdaptiveReconditioningPolicy {
   private:
     AdaptiveReconditioningConfiguration _configuration;
 
+    struct Candidate {
+        FloatDP maximum_error;
+        SizeType error_axes;
+        std::vector<std::optional<SizeType>> slots;
+    };
+
     static FloatDP _maximum_error(const ReconditioningPlan::VectorPatch& state) {
         FloatDP result(0u, dp);
         for (SizeType i = 0u; i != state.result_size(); ++i) {
@@ -227,25 +301,31 @@ class AdaptiveReconditioningPolicy {
         return result;
     }
 
-  public:
-    explicit AdaptiveReconditioningPolicy(AdaptiveReconditioningConfiguration configuration)
-        : _configuration(std::move(configuration)) {
-        const auto limit = _configuration.maximum_spacial_error;
-        if (!is_finite(limit) || limit < FloatDP(0u, dp)) {
-            throw std::invalid_argument("Invalid maximum spacial error");
+    //! \brief Centered physical radius of the correlated remainder.
+    static FloatDP _maximum_error(const ReconditioningPlan::SymbolicState& state) {
+        const auto& remainder = state.symbolic_remainder();
+        FloatDP result(0u, dp);
+        for (SizeType i = 0u; i != state.result_size(); ++i) {
+            FloatDPBounds radius(remainder.error()[i]);
+            for (SizeType j = 0u; j != remainder.number_of_generators(); ++j) {
+                radius += abs(FloatDPBounds(remainder.generators()[i][j]));
+            }
+            if (!is_finite(radius.upper_raw())) {
+                throw std::invalid_argument("Invalid symbolic spatial reconditioning error");
+            }
+            result = max(result, radius.upper_raw());
         }
+        return result;
     }
 
-    const AdaptiveReconditioningConfiguration& configuration() const { return _configuration; }
-
-    //! \brief Decide whether and how to recondition; do not mutate the input.
-    ReconditioningDecision decide(const ReconditioningPlan::VectorPatch& state,
-                                  const std::vector<bool>& protected_axes = {}) const {
-        const SizeType dimension = state.domain().dimension();
+    template<class Assess>
+    ReconditioningDecision _decide(const BoxDomainType& domain, const FloatDP& initial_error,
+                                    const std::vector<bool>& protected_axes, Assess assess) const {
+        const SizeType dimension = domain.dimension();
         if (!protected_axes.empty() && protected_axes.size() != dimension) {
             throw std::invalid_argument("Invalid reconditioning protection mask");
         }
-        const bool spatial = _maximum_error(state) > _configuration.maximum_spacial_error;
+        const bool spatial = initial_error > _configuration.maximum_spacial_error;
         const auto cap = _configuration.maximum_parameters;
         const bool pressure = cap && dimension > *cap;
         if (!_configuration.enabled) {
@@ -259,22 +339,12 @@ class AdaptiveReconditioningPolicy {
         std::vector<std::pair<FloatDP, SizeType>> ranking;
         bool ranked = false;
         while (true) {
-            const ReconditioningPlan abstraction(state.domain(), discarded, 0u, protected_axes);
-            const auto reduced = abstraction.apply(state);
-            // Validate every charged radius, including the joint abstraction.
-            (void)_maximum_error(reduced);
-            std::vector<std::optional<SizeType>> slots(state.result_size());
-            SizeType count = 0u;
-            for (SizeType i = 0u; i != state.result_size(); ++i) {
-                if (reduced.model(i).error().raw() > FloatDP(0u, dp)) {
-                    slots[i] = count++;
-                }
-            }
+            auto candidate = assess(ReconditioningPlan(domain, discarded, 0u, protected_axes));
             const SizeType retained = dimension - discarded.size();
-            if (!cap || (retained <= *cap && count <= *cap - retained)) {
+            if (!cap || (retained <= *cap && candidate.error_axes <= *cap - retained)) {
                 return {ReconditioningDecisionStatus::Ready, spatial, pressure,
-                        ReconditioningPlan(state.domain(), discarded, count, protected_axes),
-                        std::move(slots)};
+                        ReconditioningPlan(domain, discarded, candidate.error_axes, protected_axes),
+                        std::move(candidate.slots)};
             }
 
             // Only compute scores when a dimension constraint actually
@@ -282,8 +352,8 @@ class AdaptiveReconditioningPolicy {
             if (!ranked) {
                 for (SizeType axis = 0u; axis != dimension; ++axis) {
                     if (protected_axes.empty() || !protected_axes[axis]) {
-                        const ReconditioningPlan trial(state.domain(), {axis}, 0u, protected_axes);
-                        ranking.emplace_back(_maximum_error(trial.apply(state)), axis);
+                        const ReconditioningPlan trial(domain, {axis}, 0u, protected_axes);
+                        ranking.emplace_back(assess(trial).maximum_error, axis);
                     }
                 }
                 std::sort(ranking.begin(), ranking.end(), [](const auto& left, const auto& right) -> bool {
@@ -300,6 +370,48 @@ class AdaptiveReconditioningPolicy {
             const auto axis = ranking[discarded.size()].second;
             discarded.insert(std::lower_bound(discarded.begin(), discarded.end(), axis), axis);
         }
+    }
+
+  public:
+    explicit AdaptiveReconditioningPolicy(AdaptiveReconditioningConfiguration configuration)
+        : _configuration(std::move(configuration)) {
+        const auto limit = _configuration.maximum_spacial_error;
+        if (!is_finite(limit) || limit < FloatDP(0u, dp)) {
+            throw std::invalid_argument("Invalid maximum spacial error");
+        }
+    }
+
+    const AdaptiveReconditioningConfiguration& configuration() const { return _configuration; }
+
+    //! \brief Decide whether and how to recondition; do not mutate the input.
+    ReconditioningDecision decide(const ReconditioningPlan::VectorPatch& state,
+                                  const std::vector<bool>& protected_axes = {}) const {
+        return _decide(state.domain(), _maximum_error(state), protected_axes,
+                       [&](const ReconditioningPlan& abstraction) {
+            const auto reduced = abstraction.apply(state);
+            Candidate candidate{_maximum_error(reduced), 0u,
+                                std::vector<std::optional<SizeType>>(state.result_size())};
+            for (SizeType i = 0u; i != state.result_size(); ++i) {
+                if (reduced.model(i).error().raw() > FloatDP(0u, dp)) {
+                    candidate.slots[i] = candidate.error_axes++;
+                }
+            }
+            return candidate;
+        });
+    }
+
+    //! \brief Decide from the symbolic centered radius, without boxing generators.
+    //! \details Each nonzero generator requires one shared parameter, each
+    //! nonzero residual one independent parameter. A known centre is not
+    //! spatial uncertainty. A blocked cap never causes implicit boxing or
+    //! premature generator reduction.
+    ReconditioningDecision decide(const ReconditioningPlan::SymbolicState& state,
+                                  const std::vector<bool>& protected_axes = {}) const {
+        return _decide(state.domain(), _maximum_error(state), protected_axes,
+                       [&](const ReconditioningPlan& abstraction) {
+            const auto reduced = abstraction.abstract_symbolic(state);
+            return Candidate{_maximum_error(reduced), ReconditioningPlan::symbolic_error_axes(reduced), {}};
+        });
     }
 };
 

@@ -237,6 +237,73 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(sparse_decision.plan->retained_axes()[2u], 3u);
     }
 
+    //! \brief Symbolic abstraction/exposure preserves shared directions.
+    Void test_symbolic_reconditioning_policy() {
+        using Scalar = ReconditioningPlan::ScalarPatch;
+        using Patch = ReconditioningPlan::VectorPatch;
+        using State = ReconditioningPlan::SymbolicState;
+        using X = FloatDPBounds;
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType domain{{-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const auto x = Scalar::coordinate(domain, 0u, exact);
+        const auto y = Scalar::coordinate(domain, 1u, exact);
+        const auto fixed_parameter = Scalar::coordinate(domain, 2u, exact);
+        const Patch polynomial({x + y + fixed_parameter, x + y + fixed_parameter});
+        const FloatDP zero(0u, dp), radius(0.125_x, dp);
+        // The shared inherited generator and the discarded monomial are
+        // both in direction (1,1); the original generator budget is one.
+        const State state(polynomial, State::Remainder(Vector<FloatDP>(2u, zero),
+                          Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
+                          SymbolicRemainderPolicy(1u));
+        const AdaptiveReconditioningPolicy policy({FloatDP(0.0625_x, dp)});
+        const auto decision = policy.decide(state, {false, false, true});
+        ARIADNE_TESTING_PROVE(decision.status == ReconditioningDecisionStatus::Ready);
+        ARIADNE_TESTING_PROVE(decision.spatial_pressure && decision.state_error_slots.empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(decision.plan->error_axes(), 1u);
+        const auto exposed = decision.plan->apply_symbolic(state);
+        ARIADNE_TESTING_EXPECT_EQUAL(exposed.argument_size(), 4u);
+        ARIADNE_TESTING_EXPECT_EQUAL(exposed.remainder_policy().max_generators, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(exposed.symbolic_remainder().number_of_generators(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(state.symbolic_remainder().number_of_generators(), 1u);
+        const auto difference = exposed.polynomial_part()[0u] - exposed.polynomial_part()[1u];
+        ARIADNE_TESTING_PROVE(refines(X(0u, dp), cast_singleton(difference.range())));
+        ARIADNE_TESTING_EXPECT_EQUAL(cast_singleton(difference.range()).lower_raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(cast_singleton(difference.range()).upper_raw(), zero);
+        ARIADNE_TESTING_PROVE(policy.decide(exposed).status == ReconditioningDecisionStatus::NotRequired);
+
+        // A shared discarded monomial becomes one direction, not two
+        // independent errors, even when the intermediate exceeds the cap.
+        const ReconditioningPlan plan(domain, {1u}, 2u, {false, false, true});
+        const auto reduced = plan.apply_symbolic(state);
+        const auto parameter_map = plan.apply(fixed_parameter);
+        ARIADNE_TESTING_PROVE(reduced.domain() == parameter_map.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.remainder_policy().max_generators, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.symbolic_remainder().number_of_generators(), 0u);
+        const auto reduced_difference = reduced.polynomial_part()[0u] - reduced.polynomial_part()[1u];
+        ARIADNE_TESTING_EXPECT_EQUAL(cast_singleton(reduced_difference.range()).lower_raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(cast_singleton(reduced_difference.range()).upper_raw(), zero);
+        for (const auto& old_y: {X(-1, dp), X(0, dp), X(1, dp)}) {
+            for (const auto& generator: {X(-1, dp), X(1, dp)}) {
+                const Vector<X> arguments({X(0.5_x, dp), X(0.375_x, dp), generator, old_y});
+                const auto value = reduced(arguments);
+                const X expected = X(0.875_x, dp) + old_y + generator * X(radius);
+                ARIADNE_TESTING_PROVE(refines(expected, value[0u]) && refines(expected, value[1u]));
+                ARIADNE_TESTING_PROVE(refines(X(0.375_x, dp), parameter_map(arguments)));
+            }
+        }
+        const ReconditioningPlan insufficient(domain, {1u}, 1u);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, insufficient.apply_symbolic(state));
+        const AdaptiveReconditioningPolicy capped({FloatDP(0.0625_x, dp), 3u});
+        const auto blocked = capped.decide(state, {true, true, true});
+        ARIADNE_TESTING_PROVE(blocked.status == ReconditioningDecisionStatus::ParameterLimitBlocked && !blocked.plan);
+
+        // A deterministic centre is not an uncertainty or a trigger.
+        const State shifted(polynomial, State::Remainder(Vector<FloatDP>(2u, radius),
+                            Matrix<FloatDP>(2u, 0u, zero), Vector<FloatDP>(2u, zero)),
+                            SymbolicRemainderPolicy(1u));
+        ARIADNE_TESTING_PROVE(policy.decide(shifted).status == ReconditioningDecisionStatus::NotRequired);
+    }
+
     Void test_picard_configuration() {
         TaylorPicardIntegrator integrator(StepMaximumError(1e-6));
         integrator.set_minimum_temporal_order(2u);
@@ -447,6 +514,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_strategy_selection);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_parameter_plan);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_adaptive_reconditioning_policy);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_symbolic_reconditioning_policy);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_graded_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_series_configuration);
