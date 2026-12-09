@@ -1,0 +1,157 @@
+# Coordinated numerical accuracy controller
+
+## Scope and status
+
+This is the living design reference for activity 11 and its extensions.
+The [integration interface design journal](integrator_interface_design.md)
+records the implementation history, validation evidence and roadmap.
+The present design describes the ordinary autonomous physical symbolic
+implementation at `cf8ccf6` (functional CI pending on that revision).
+Local accuracy coordination is opt-in. The ordinary uncontrolled path
+remains available. Timed/parametric, affine/reconditioning, external
+conditioning and inclusion extensions are planned in 11a--11d;
+they are not yet supported by this controller.
+
+## Responsibilities and state
+
+- `CoordinatedAccuracyConfiguration`: independent reach and endpoint
+  target vectors, optional native local limit, finite retry limits and
+  optional predictors. Configuration is independent of trajectory history.
+- `CoordinatedAccuracyHistory`: immutable snapshot of accepted native
+  trial proposals, carried threshold suggestions and `AdaptiveStepProposal`.
+- `CoordinatedAccuracyAttemptReport`: requested/dispatched/actual durations,
+  native trial settings, local patch radii, composition certificates and
+  rejected attempts. Partial failure evidence is not an accepted certificate.
+- `CoordinatedAccuracyCandidate`: step-local borrowed context with const
+  configuration and history and writable attempt evidence.
+- `IntegratorBase::with_local_accuracy`: native solver capability that
+  creates a private clone, preserving its numerical method, bounds, orders
+  and sweeper family. External factories and unsupported backends are
+  rejected, not silently replaced.
+
+One controller belongs to one uninterrupted continuation. Copying forks
+the history; reset discards the three predictors but retains attempt
+diagnostics. Changing field, chart, carried policy or parameterization
+requires resetting the history. Integration owns numerical decisions;
+Function owns certified map arithmetic and Algebra owns sweep primitives.
+Evolution will own continuation/event semantics and execute enclosure-wide
+reparameterization plans selected by Integration.
+
+## Candidate loop and transaction boundary
+
+The following diagram describes the current coordinated path, not the
+legacy experimental endpoint-only path. Reach slabs are independent
+restrictions of the same flow, not successive integration steps. They
+are processed before the independently constructed endpoint.
+
+```mermaid
+flowchart TD
+    A[Request, configuration and accepted history] --> B[Validate supported request and targets]
+    B --> C[Select dispatched cap and optional native proposal]
+    C --> D[Prepare immutable carried state and numerical domain]
+    D --> E[Native solver or retuned private clone]
+    E --> F[Compute validated local flow]
+    F --> G{Local control enabled?}
+    G -->|No| I[Compose each reach slab independently]
+    G -->|Yes| H{All actual local radii within local limit?}
+    H -->|Yes| I
+    H -->|Typed accuracy failure| R{Local retuning possible?}
+    I -->|Success| J[Compose independent endpoint]
+    I -->|Typed accuracy failure| R
+    J -->|Success| K[Assemble validated result]
+    J -->|Typed accuracy failure| R
+    R -->|Positive local contribution and retry available| S[Archive failure and tighten native proposal]
+    S --> E
+    R -->|No| T{Maximum-duration request and shorter valid cap available?}
+    T -->|Yes| U[Archive failure and halve actual duration downward]
+    U --> E
+    T -->|No| V[Propagate failure; preserve accepted history]
+    K --> L[Check accepted duration and prepare next history]
+    L --> M[Publish history and mark attempt accepted]
+    B -. Invalid request .-> V
+    E -. Unsupported retuning .-> V
+    F -. Native solver failure .-> V
+    I -. Domain or other failure .-> V
+    J -. Domain or other failure .-> V
+    K -. Assembly failure .-> V
+    L -. Validation or prediction failure .-> V
+```
+
+Both retry types rebuild from the same immutable previous state. Local
+retuning preserves the current cap, not necessarily the actual duration
+chosen by an adaptive native backend. A prescribed-duration request
+may retune but must never be shortened. Native solver/domain exceptions
+are not caught as generic accuracy failures by this loop. Each retry
+counter is bounded for the entire requested step, rather than reset
+when the other retry type is used. A temporal retry halves the actual
+certified duration downward and must be positive, strictly smaller
+than both the actual duration and current cap, and above or equal to
+the minimum step. The tightened local proposal is retained on a
+temporal retry. History changes only after assembly, duration checks
+and successful construction of the replacement snapshot.
+
+## Independent error certificates
+
+For each controlled reach slab or endpoint and output i, let L_i be
+the returned native outer Taylor error and B_i the configured total
+fresh scalar allowance. If native local control is enabled, inspect
+every returned reach and endpoint radius for finiteness, nonnegativity
+and L_i <= L_max, irrespective of branch targets. For a controlled
+composition branch, require L_i <= B_i and allocate
+
+$$ H_i = \operatorname{rd}_{\downarrow}(B_i-L_i). $$
+
+Function certifies its Horner error C_i <= H_i and Integration independently
+checks the upward-rounded total:
+
+$$ \operatorname{rd}_{\uparrow}(L_i+C_i) \le B_i. $$
+
+No budget is shared between slabs or between reach and endpoint. Zero
+branch targets are valid exact constraints; an absent target disables
+that branch's extra constraint, not validation of its enclosure. The
+native local allowance is not added to B_i: the actual L_i is charged
+once. Transported inherited symbolic uncertainty is outside the fresh
+scalar certificate. These bounds are not global trajectory-error
+guarantees and do not yet certify affine output arithmetic or fresh
+external conditioning; those require the physical certificates in
+Function and the subsequent controller extensions.
+
+## Current heuristics (not certificates)
+
+The initial positive native tolerance is the minimum of the local
+limit, the native baseline if configured, half of each positive
+controlled branch allowance (downward rounded, ignoring underflow to
+zero), and a positive accepted prior proposal when present. The
+initial sweep parameter is capped by the baseline, the tolerance/1024
+rounded downward and any applicable prior proposal. Unsupported sweep
+retuning modes retain their baseline. A zero composition target is
+not converted to a zero native solver tolerance.
+
+On a typed scalar failure, a positive local contribution at the failing
+output permits retuning if the configured count allows it and at least
+one parameter can be strictly reduced. Halve the native tolerance and
+supported sweep parameter downward; keep the tolerance positive, allow
+a zero sweep parameter. A Horner failure with zero local contribution
+does not trigger native retuning. This is a conservative heuristic,
+not a proof of improvement. Native prediction presently reuses accepted
+settings without automatic relaxation; the carried threshold predictor
+is independent and uses accepted Horner evidence. The duration predictor
+is optional and bypassed for prescribed steps. These choices must be
+evaluated on real backends before numerical defaults are stabilized.
+
+## Validation and evolution of the design
+
+Regression tests cover the ordinary allocation, independent reach/endpoint
+certification, mandatory Horner tails, adaptive and prescribed durations,
+fork/reset isolation, same-cap local retuning, rejected candidate reports
+and accepted-proposal reuse. The native solver capability is tested for
+the five Taylor solver classes. The new local controller tests use an
+analytic mock with deliberately conservative local radii; real-backend
+joint-budget validation and retirement of experimental numerical
+thread-local scopes remain open. No global performance claim is made.
+
+Future changes to this controller must update this reference, including
+the Mermaid control flow and certificate definitions when their contracts
+change. Keep commit-specific CI and benchmark evidence in the journal.
+The extensions in 11a--11d should reuse the same transaction and retry
+architecture, not introduce independent controllers per chart type.

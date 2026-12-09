@@ -3067,6 +3067,11 @@ This is a handoff and implementation sequence, not a claim that the
 production controller is implemented. No new experiments are required
 for the already reported activity 8 validation.
 
+The living [coordinated accuracy controller design](coordinated_accuracy_controller_design.md)
+consolidates the current architecture, certificate contracts and Mermaid
+candidate-loop diagram. Keep it synchronized with controller changes;
+this journal retains chronological implementation and validation evidence.
+
 ### Activity 11.1: separate configuration, candidate evidence and accepted history, 2026-12-09
 
 Function 3cd2b03 has now passed all six workflows; Integration
@@ -3215,3 +3220,11 @@ shadowing diagnostics and namespace errors in subsequent includes.
 Restore both terminators. Verify balanced scopes and compare the
 header against the previous revision; no other header changes.
 No numerical policy, test or dependency changes. Revalidate CI.
+
+### Activity 11: consolidated controller design reference, 2026-12-09
+
+Add coordinated_accuracy_controller_design.md, including the Mermaid
+candidate loop, explicit history transaction boundary, local and branch
+certificate rules, implemented heuristics and outstanding validation.
+Document the current implementation at cf8ccf6, not future chart support.
+This is a documentation-only change; no numerical or dependency changes.
