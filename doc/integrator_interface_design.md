@@ -3347,3 +3347,67 @@ exceeded this tighter limit, making it a targeted stress case rather
 than an optimized default. Compare against identical baseline settings
 before optimizing native sweeping or making timing claims. No numerical
 policy changes in this evidence entry. Mermaid remains unchanged.
+
+### Activity 11.3: tighter Picard and GradedTaylorSeries screening, 2026-12-09
+
+User-provided archive LALO20_results.tar.gz contains complete measured
+logs for Picard tight and GradedTaylorSeries. Both W001, T=1, symbolic
+32, carried graded-threshold degree 6 at 1e-9, history and prediction
+on, early cutoff on. One profiled sample per run; logs do not embed a
+commit SHA. The latest verified head 775ac30 has all five functional
+workflows green; Format remains deliberately deferred.
+
+| Metric | Picard initial | Picard tight | GradedTaylorSeries |
+| --- | ---: | ---: | ---: |
+| Native local limit | 1e-7 | 1e-7 | 1e-7 |
+| Reach/endpoint fresh totals | 1e-6 | 2e-7 | 1e-6 |
+| Accepted steps / patches | 17 / 17 | 17 / 17 | 31 / 31 |
+| Combined seconds | 2.132674959 | 2.129356083 | 0.766502957 |
+| Extra Horner evaluations | 0 | 4 | 0 |
+| Rejected outer candidates | 0 | 0 | 0 |
+| Peak endpoint terms | 344 | 344 | 334 |
+| Final remainder | 1.4870817573e-6 | 1.4870817573e-6 | 2.3899214030e-6 |
+| Max endpoint width | 0.038813863417 | 0.038813863417 | 0.038815492082 |
+| Reach x4 upper | 2.4122912878 | 2.4122912878 | 2.4107671611 |
+| Safety x4 < 4.5 | yes | yes | yes |
+
+Both new logs reach T=1 exactly by summing dyadic durations. Audit
+238 Picard and 434 Series certificates by step/candidate/branch/slab/
+output. Every native radius matches the recorded allocation, every
+H=down(B-L), C<=H, total=up(L+C), total<=B and L<=local limit check
+passes using exact rational parsing and directed binary64 rounding.
+The four extra evaluations also retain the same allocations.
+
+| Maximum observed | Tight Picard reach | Tight Picard endpoint | Series reach | Series endpoint |
+| --- | ---: | ---: | ---: | ---: |
+| Native radius | 5.5858255500e-8 | 5.5858255691e-8 | 9.9328364264e-8 | 9.9328364535e-8 |
+| Accepted Horner error | 1.8496605004e-7 | 6.9455337831e-8 | 2.0941476482e-7 | 6.9064154478e-8 |
+| Fresh scalar total | 1.9883032290e-7 | 1.1919983558e-7 | 3.0551962840e-7 | 1.6446569479e-7 |
+
+Picard step 6 reach outputs 2,3,4,6 (zero-based) each exceed their
+residual Horner allowance initially and recover in one extra trial.
+48/119 reach outputs accept below the carried baseline threshold;
+119/119 endpoint outputs retain baseline. Compared directly against
+the original user-provided Picard log, all 17 coordinated-step lines,
+17 native proposal lines, 238 endpoint symbolic-composition-detail
+lines and 34 endpoint summary lines are textually identical. This is
+strong evidence that the reach-only adaptation did not perturb the
+carried endpoint in this case. No native retuning or outer duration
+retry occurs in either run. Series native radii approach 99.33% of
+the local allowance, whereas Picard tight reaches 99.42% of the reach
+allowance. All Series compositions accept at baseline. Series native
+factory threshold already equals the proposed 9.765625e-11; Picard
+starts from 1.25e-8 and uses the tighter proposed threshold. Timings
+are single samples: the apparent 2.78x Series/Picard ratio is not a
+statistical speedup claim. Series internal profile stages overlap;
+do not sum nested timings as disjoint costs.
+
+Next isolate prediction benefit by repeating Picard tight with
+--coordinated-prediction off, and compare the ordinary uncontrolled
+Picard baseline using the same initial/carried policy, duration
+strategy and profiling. This measures the cost/quality effect of the
+whole native controller path, not the isolated cost of a single
+heuristic. Outer recovery is already tested by analytic regressions;
+no claim of real-benchmark outer recovery is made. Preserve the old
+Horner-only semantics until migration is deliberately decided.
+No numerical policy or Mermaid changes in this evidence entry.

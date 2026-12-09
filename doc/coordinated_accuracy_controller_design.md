@@ -173,6 +173,17 @@ this benchmark. See the journal entry for numerical maxima and the
 next stress case. The aggressive native sweep cap and conservative
 proposal reuse remain heuristics, not optimized defaults.
 
+Two subsequent user-provided W001 screening logs at T=1 establish
+the tighter reach recovery path on TaylorPicard (four extra Horner
+evaluations at step 6) and ordinary acceptance on GradedTaylorSeries.
+All 672 componentwise certificates in the two logs passed exact
+directed-rounding checks. The tightened Picard run retains exactly the
+same duration and endpoint numerical records as the initial screening,
+with no native retuning or controller duration retry. These runs
+support independent branch control, not a claim of optimal tuning.
+Real-backend recovery at the outer candidate level was not exercised;
+analytic regression coverage remains separate. See the journal.
+
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
 change. Keep commit-specific CI and benchmark evidence in the journal.
