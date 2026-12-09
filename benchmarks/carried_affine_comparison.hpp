@@ -58,6 +58,13 @@ struct CoordinateUpperLimit {
     FloatDP limit;
 };
 
+//! \brief Optional ordinary timed equation chart, with fixed original parameter axes.
+//! \details The horizon and progress remain elapsed durations, not absolute times.
+struct TimedChart {
+    StepSizeType initial_time;
+    ExactBoxType parameters;
+};
+
 struct Result {
     explicit Result(const Patch& initial) : endpoint(initial) {}
     Patch endpoint;
@@ -168,7 +175,12 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                   const IntegratorBase& configured, const std::string& label,
                   const CoordinateUpperLimit* safety = nullptr,
                   bool affine = true, bool symbolic = false, bool directional = false,
-                  const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt) {
+                  const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
+                  const std::optional<TimedChart>& timed_chart = std::nullopt) {
+    if (timed_chart && (affine || !symbolic || directional)) {
+        throw std::invalid_argument("Timed benchmark requires ordinary symbolic continuation");
+    }
+    const StepSizeType initial_time = timed_chart ? timed_chart->initial_time : StepSizeType(0u);
     Result result(initial);
     const auto original = initial.domain();
     if (options.profile_enabled && options.progress >= 2u) {
@@ -218,7 +230,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             try {
                 const auto request = previous
                                        ? ValidatedIntegrationRequest(field, *previous, suggest(proposal))
-                                       : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
+                                       : timed_chart
+                                             ? ValidatedIntegrationRequest(field, initial, initial_time, suggest(proposal), timed_chart->parameters)
+                                             : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
                 new_step.emplace(controller ? controller->step(configured, request) : configured.step(request));
                 accepted = new_step->time_step();
                 patches = new_step->reach_models().size();
@@ -336,8 +350,10 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         }
         if (new_step->has_affine_continuation() != affine ||
             (new_step->symbolic_continuation() != nullptr) != symbolic ||
-            new_step->initial_time() != result.elapsed ||
-            !new_step->reach_time_index() || *new_step->reach_time_index() != original.dimension()) {
+            new_step->initial_time() != initial_time + result.elapsed ||
+            !new_step->reach_time_index() || *new_step->reach_time_index() != original.dimension() ||
+            (timed_chart && (!new_step->has_explicit_time() ||
+                             !(new_step->constant_parameter_domain() == timed_chart->parameters)))) {
             throw std::runtime_error("Configured result did not carry its requested frame, remainder or time");
         }
         if (affine) {
@@ -436,7 +452,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
              const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
              const Sweeper<FloatDP>* local_sweeper_override = nullptr,
-             const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt) {
+             const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
+             const std::optional<TimedChart>& timed_chart = std::nullopt) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -632,12 +649,16 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                     sweeping_profile.enable_symbolic_samples();
                 }
                 std::cerr << label << " round=" << round+1u
-                          << " horizon=" << options.horizon << " early-cutoff=on"
-                          << " starting" << std::endl; }, [&] {
+                          << " horizon=" << options.horizon << " early-cutoff=on";
+                if (timed_chart) {
+                    std::cerr << " initial-time=" << timed_chart->initial_time
+                              << " fixed-parameters=" << timed_chart->parameters;
+                }
+                std::cerr << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
-                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy);
+                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy, timed_chart);
             }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||

@@ -81,6 +81,7 @@ FloatDP parse_accuracy_limit(const String& value, bool positive) {
 
 struct Options {
     std::string integrator = "affine-reference-comparison";
+    std::string equation_chart = "autonomous";
     StepSizeType horizon{20u};
     StepSizeType maximum_step = arch_step_cap();
     unsigned instance = 1u;
@@ -110,22 +111,37 @@ struct Options {
 
 //! \brief Exact decimal coefficients represented as rational arithmetic.
 //! \details ARCH suite/nln/LALO20.hpp at 3efe6bbf976cfa7e9e6c466cb511223781a64ec9.
-ValidatedVectorMultivariateFunction laub_loomis() {
-    const auto x1 = EffectiveScalarMultivariateFunction::coordinate(7u, 0u);
-    const auto x2 = EffectiveScalarMultivariateFunction::coordinate(7u, 1u);
-    const auto x3 = EffectiveScalarMultivariateFunction::coordinate(7u, 2u);
-    const auto x4 = EffectiveScalarMultivariateFunction::coordinate(7u, 3u);
-    const auto x5 = EffectiveScalarMultivariateFunction::coordinate(7u, 4u);
-    const auto x6 = EffectiveScalarMultivariateFunction::coordinate(7u, 5u);
-    const auto x7 = EffectiveScalarMultivariateFunction::coordinate(7u, 6u);
+//! Nonautonomous screening variants multiply the same vector field by
+//! 1+t/64, p, or p*(1+t/64). They are not original ARCH instances.
+ValidatedVectorMultivariateFunction laub_loomis(const std::string& chart) {
+    const bool timed = chart == "timed" || chart == "timed-parametric";
+    const bool parametric = chart == "parametric" || chart == "timed-parametric";
+    const SizeType arity = 7u + (timed ? 1u : 0u) + (parametric ? 1u : 0u);
+    const auto x1 = EffectiveScalarMultivariateFunction::coordinate(arity, 0u);
+    const auto x2 = EffectiveScalarMultivariateFunction::coordinate(arity, 1u);
+    const auto x3 = EffectiveScalarMultivariateFunction::coordinate(arity, 2u);
+    const auto x4 = EffectiveScalarMultivariateFunction::coordinate(arity, 3u);
+    const auto x5 = EffectiveScalarMultivariateFunction::coordinate(arity, 4u);
+    const auto x6 = EffectiveScalarMultivariateFunction::coordinate(arity, 5u);
+    const auto x7 = EffectiveScalarMultivariateFunction::coordinate(arity, 6u);
+    auto factor = EffectiveScalarMultivariateFunction::constant(arity, 1);
+    if (timed) {
+        factor = factor + EffectiveScalarMultivariateFunction::coordinate(arity, 7u) / 64;
+    }
+    if (parametric) {
+        factor = factor * EffectiveScalarMultivariateFunction::coordinate(arity, timed ? 8u : 7u);
+    }
+    const auto rate = [&](const EffectiveScalarMultivariateFunction& expression) -> EffectiveScalarMultivariateFunction {
+        return timed || parametric ? factor * expression : expression;
+    };
     const EffectiveVectorMultivariateFunction field = {
-        (14 * x3 - 9 * x1) / 10,
-        (25 * x5 - 15 * x2) / 10,
-        (6 * x7 - 8 * x2 * x3) / 10,
-        2 - 13 * x3 * x4 / 10,
-        7 * x1 / 10 - x4 * x5,
-        (3 * x1 - 31 * x6) / 10,
-        (18 * x6 - 15 * x2 * x7) / 10};
+        rate((14 * x3 - 9 * x1) / 10),
+        rate((25 * x5 - 15 * x2) / 10),
+        rate((6 * x7 - 8 * x2 * x3) / 10),
+        rate(2 - 13 * x3 * x4 / 10),
+        rate(7 * x1 / 10 - x4 * x5),
+        rate((3 * x1 - 31 * x6) / 10),
+        rate((18 * x6 - 15 * x2 * x7) / 10)};
     return field;
 }
 
@@ -208,6 +224,15 @@ int main(int argc, const char* argv[]) {
                                                                                                 throw std::invalid_argument("Unknown LALO20 integrator");
                                                                                             }
                                                                                             return [&options, selected] { options.integrator = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "equation-chart", "autonomous (default), timed, parametric, timed-parametric; non-ARCH rate-scaled screening variants",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "autonomous" && selected != "timed" &&
+                                                                                                selected != "parametric" && selected != "timed-parametric") {
+                                                                                                throw std::invalid_argument("Unknown equation chart");
+                                                                                            }
+                                                                                            return [&options, selected] { options.equation_chart = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "policy", "interval (default), symbolic (ordinary or graded-taylor-series-qr selectors), or all (continuation matrix)",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -403,6 +428,18 @@ int main(int argc, const char* argv[]) {
                               options.integrator == "graded-taylor-series" ||
                               options.integrator == "exponential-series";
         const bool controlled = ordinary || options.integrator == "graded-taylor-series-qr";
+        std::optional<AffineBenchmark::TimedChart> timed_chart;
+        if (options.equation_chart != "autonomous") {
+            if (options.policy != "symbolic" ||
+                (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series")) {
+                throw std::invalid_argument("Rate-scaled chart screening requires explicit ordinary symbolic Picard or Series");
+            }
+            const bool parametric = options.equation_chart == "parametric" ||
+                                    options.equation_chart == "timed-parametric";
+            timed_chart.emplace(AffineBenchmark::TimedChart{
+                StepSizeType(0.5_x),
+                parametric ? ExactBoxType{{0.9375_x, 1.0625_x}} : ExactBoxType(0u)});
+        }
         if ((matrix && options.policy != "all") ||
             (controlled && options.policy != "interval" && options.policy != "symbolic") ||
             (!matrix && !controlled && options.policy != "interval")) {
@@ -496,6 +533,7 @@ int main(int argc, const char* argv[]) {
                                      " | sweeper implementation=" + (options.unified_implementation ? "unified" : "legacy") +
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | early cutoff=on" +
+                                     (timed_chart ? " | non-ARCH chart=" + options.equation_chart + " | initial clock=1/2" : "") +
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
                                      (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : "") +
@@ -508,15 +546,23 @@ int main(int argc, const char* argv[]) {
                                                  " | local retries=" + std::to_string(options.coordinated_local_retries) +
                                                  " | step retries=" + std::to_string(options.coordinated_step_retries) : ""));
         auto quality = AffineBenchmark::quality_table();
-        const auto field = laub_loomis();
+        const auto field = laub_loomis(options.equation_chart);
         for (unsigned instance = 1u; instance <= 3u; ++instance) {
             if (options.instance != 0u && options.instance != instance) {
                 continue;
             }
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
-            AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
-                                     initial_state(instance, options.carried_sweeper, options.sweep_budget, options.unified_implementation), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper,
-                                     local_properties ? &*local_properties : nullptr, accuracy);
+            auto initial = initial_state(instance, options.carried_sweeper, options.sweep_budget, options.unified_implementation);
+            if (timed_chart && timed_chart->parameters.dimension() != 0u) {
+                initial = embed(initial, timed_chart->parameters[0u]);
+            }
+            const std::string problem = timed_chart ? "LALO20-rate-" + options.equation_chart + "-" + instance_name(instance)
+                                                   : std::string("LALO20-") + instance_name(instance);
+            // The original ARCH reach-safety criterion is not an assertion
+            // about the modified rate-scaled systems at the same horizon.
+            AffineBenchmark::compare(problem, field, initial, options, runner, tolerance_value, false, timings, quality,
+                                     timed_chart ? nullptr : &safety, unified_sweeper,
+                                     local_properties ? &*local_properties : nullptr, accuracy, timed_chart);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

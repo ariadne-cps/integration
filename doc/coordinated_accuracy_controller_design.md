@@ -290,7 +290,12 @@ the latter remains explicitly unsupported. The parameterized matrix
 passed Ubuntu, macOS, Sanitizers and Coverage at 4185631, with Windows
 still running at inspection. The same matrix now also exercises timed
 equations with an empty fixed-parameter domain and result-based adaptive
-continuation. Validation of the added case is pending.
+continuation. All five functional workflows passed at 3f3bc3a.
+Representative performance validation uses opt-in rate-scaled LALO20
+timed and fixed-parameter variants with the original nonlinear state
+field, a nonzero initial clock and the same ordinary certificate
+telemetry. See the journal for commands and screening design. Benchmark
+build and results remain pending.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

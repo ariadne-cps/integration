@@ -3792,3 +3792,50 @@ constructor for this case and verify its timed metadata. Explicitly reset
 history after changing field and parameter domain, not between the two
 steps of one continuation. No production changes. Expanded matrix CI
 and representative performance comparisons remain open.
+
+### Activity 11a: representative rate-scaled LALO20 screening
+
+All five functional workflows pass at 3f3bc3a (also at 4185631);
+Format remains deferred. The full seven-backend, three-equation matrix
+is validated. For representative nonlinear performance screening, reuse
+the LALO20 carried benchmark and its existing controller telemetry.
+Introduce an explicit --equation-chart selector: autonomous (unchanged
+ARCH default), timed (1+t/64)*f(x), parametric p*f(x), timed-parametric
+p*(1+t/64)*f(x). The variants start at absolute time 1/2 and have
+elapsed horizon, with independent original-domain parameter
+p in [15/16,17/16] where applicable. These are synthetic rate-scaled
+variants, not additional ARCH instances; do not apply the original
+ARCH reach-safety criterion at the modified elapsed horizon. The
+positive rate preserves the underlying nonlinear vector field and
+provides a controlled extension of the previously screened workload.
+Use ordinary symbolic Picard or GradedSeries only. The shared driver
+constructs the timed request on the original state/parameter map, then
+uses result-based continuation, verifies absolute initial time, timed
+metadata and unchanged parameter domain, and reports elapsed T.
+Historical autonomous commands and labels retain their meaning.
+
+Initial screening: each chart at elapsed T=1, W001, max step 1/8,
+carried degree-six threshold 1e-9, symbolic generator cap 32, growth
+interval 4, local limit 1e-7, both fresh branch totals 2e-7. Compare
+Picard and Series with initial sweep divisor 32 and prediction on,
+recovery off; compare Picard 32 against 1024 and prediction off on the
+combined chart at identical budgets. Run unrestricted references
+without the three coordinated limits, with profile and progress 2,
+and audit the actual outer/Horner errors rather than claiming an
+equal-accuracy speedup. Use exact dyadic logs for accepted durations
+and all component certificates. Compare timings separately from
+profiling, with repeated unprofiled samples when making speed claims.
+
+Example command (repeat with chart timed, parametric and with integrator
+graded-taylor-series):
+
+```sh
+./benchmark_LALO20 --equation-chart timed-parametric --integrator taylor-picard \
+  --policy symbolic --carried-sweeper graded-threshold-1e-9 \
+  --horizon 1 --max-step 1/8 --coordinated-local-limit 1e-7 \
+  --coordinated-reach-total 2e-7 --coordinated-endpoint-total 2e-7 \
+  --coordinated-sweep-divisor 32 --progress 2 --profile 1
+```
+
+Benchmark build and numerical screening pending. No change to
+production arithmetic, controller policy, or autonomous defaults.
