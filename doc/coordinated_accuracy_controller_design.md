@@ -222,6 +222,16 @@ of the trajectory. The new opt-in recovery addresses that persistence
 without changing acceptance or the default. Its performance and
 longer-horizon behavior remain to be established. See the journal.
 
+The subsequent recovery-on screening at T=1 verified 1,106 accepted
+component certificates and all 76 inter-step native proposal transitions
+using exact directed rounding. Recovery does not consistently improve
+cost: with divisor 32 a speculative increase causes another rejection
+and the subsequent halving leaves a tighter proposal than the pre-growth
+value. Retain recovery off by default. This is a heuristic limitation,
+not a certificate failure. A longer-horizon equal-budget comparison
+should precede further tuning or selection of numerical defaults. See
+the journal.
+
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
 change. Keep commit-specific CI and benchmark evidence in the journal.

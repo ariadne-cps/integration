@@ -3543,3 +3543,60 @@ fork and reset. Recovery defaults off; expose and log
 suppression after rejection, recovery at exact 3/4 margin, suppression
 at 15/16 margin, fork/reset and invalid configuration. Design and
 Mermaid updated. CI and comparative benchmark validation pending.
+
+### Activity 11.3: native recovery screening, 2026-12-09
+
+User-provided LALO20_recovery.tar.gz, W001, T=1, TaylorPicard,
+symbolic 32, carried degree-six threshold 1e-9, local limit 1e-7,
+reach and endpoint totals 2e-7, history growth interval 4, prediction
+and early cutoff on, local recovery on. Compared directly with the
+corresponding files in LALO20_divisors.tar.gz. One profiled sample
+per configuration; neither archive embeds the revision SHA.
+
+| Metric | 128 off | 128 on | 32 off | 32 on | native off | native on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Combined seconds | 1.707288958 | 1.692836248 | 1.108276001 | 1.340040499 | 1.313282085 | 1.271963667 |
+| Steps | 17 | 17 | 19 | 19 | 42 | 43 |
+| Local retunings | 1 | 1 | 1 | 2 | 2 | 3 |
+| Extra Horner trials | 6 | 6 | 4 | 3 | 0 | 0 |
+| Peak endpoint terms | 342 | 342 | 333 | 332 | 287 | 288 |
+| Final remainder | 1.779653108e-6 | 1.782877807e-6 | 2.566813700e-6 | 2.334361155e-6 | 4.243375016e-6 | 5.254919081e-6 |
+| Endpoint coordinate width | 0.038814480225 | 0.038814487064 | 0.038815931498 | 0.038815493872 | 0.038818910132 | 0.038820834483 |
+| Safety x4 < 4.5 | yes | yes | yes | yes | yes | yes |
+
+Recovery-on exact rational audit: 238, 266 and 602 accepted component
+certificates, respectively (1,106 total). Match native radii, all
+Horner allocations and accepted totals by step/candidate/branch/slab/
+output. Verify H=down(B-L), C<=H and total=up(L+C)<=B, L<=local
+limit for all accepted outputs. All 1,115 Horner attempts have matching
+allocations. All accepted durations are positive, within the dispatched
+and requested caps, and sum exactly to 1 in each run. Verify all 76
+inter-step initial proposals using the actual preceding accepted radii,
+controlled totals, rejected outer candidates, down(3/4 limit) test,
+down(5/4 prior) growth and baseline/divisor caps. All checks pass;
+7 effective tolerance increases (1, 2, 4 respectively).
+
+| Recovery-on metric | 128 | 32 | native |
+| --- | ---: | ---: | ---: |
+| Local-attempt seconds | 1.564511374 | 1.220771790 | 1.097236750 |
+| Composition seconds | 0.102048791 | 0.095070666 | 0.136521332 |
+| Assembly seconds | 0.025062835 | 0.023156708 | 0.035486874 |
+| Max accepted local radius | 9.265918983e-8 | 9.195232348e-8 | 9.175421673e-8 |
+| Max accepted reach total | 1.926209806e-7 | 1.986579875e-7 | 1.742235810e-7 |
+| Max accepted endpoint total | 1.057301303e-7 | 1.153389314e-7 | 1.232042540e-7 |
+
+All outer rejections are local retunings, not temporal retries. At 128,
+retune at step 6 and increase from 5e-8 to 6.25e-8 at step 16. At 32,
+retune at step 1 to 5e-8, recover at step 3 to 6.25e-8, then retune
+at step 6 to 3.125e-8 and recover at step 16 to 3.90625e-8. At native,
+two retunings at step 1 give 2.5e-8; recovery at steps 3, 4, 28 and 38,
+with another retuning at step 32. The 32 case shows a limitation:
+a speculative increase followed by halving can be more restrictive
+than the value before the increase. Its measured total cost increases
+20.91%; the other two changes (-0.85%, -3.15%) are too small for a
+robust speedup inference from single samples. No default changes.
+Keep recovery opt-in; before further tuning compare longer-horizon
+runs at the same certified budgets, using 1024 off and 32 off/on as
+reference points. No numerical code or Mermaid changes in this entry.
+At inspection, 7b2fba1 has Ubuntu, macOS, Coverage and Sanitizers
+passing; Windows pending and Format intentionally deferred.
