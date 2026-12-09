@@ -431,7 +431,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         using namespace IntegrationDetail;
         class ExactQuadraticFlowSolver : public TaylorSeriesIntegrator {
           public:
-            ExactQuadraticFlowSolver() : TaylorSeriesIntegrator(StepMaximumError(1e-6), Order(8u)) {}
+            bool inject_local_error;
+            explicit ExactQuadraticFlowSolver(bool inject = false)
+                : TaylorSeriesIntegrator(StepMaximumError(inject ? 0.125 : 1e-6), Order(8u)),
+                  inject_local_error(inject) {}
             ExactQuadraticFlowSolver* clone() const override { return new ExactQuadraticFlowSolver(*this); }
 
           protected:
@@ -439,7 +442,14 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 const auto duration = request.time_step();
                 const auto domain = product(request.initial(), IntervalDomainType(0u, duration));
                 const auto coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
-                const P patch({coordinates[0u] + coordinates[2u] * sqr(coordinates[1u]), coordinates[1u]});
+                P patch({coordinates[0u] + coordinates[2u] * sqr(coordinates[1u]), coordinates[1u]});
+                if (inject_local_error) {
+                    // Deliberately return a conservative radius larger than
+                    // the native tolerance proposal: only inspected patches
+                    // can establish the controller's local acceptance.
+                    const FloatDP radius = (X(FloatDP(step_maximum_error(), dp)) * X(1.5_x, dp)).upper_raw();
+                    patch.model(0u).set_error(P::ErrorType(radius));
+                }
                 const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
                 return validated_integration_step(flow, Interval<StepSizeType>(StepSizeType(0u), duration),
                                                   request.initial_time());
@@ -651,6 +661,42 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!duration_only.last_attempt().record.endpoint.has_value());
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedAccuracyController(CoordinatedAccuracyConfiguration{
             CoordinatedAccuracyTargets{}, 0u, false, CoordinatedDurationConfiguration{h, 0u}}));
+
+        // The native proposal is not itself a certificate. A rejected
+        // actual local radius causes retuning at the same prescribed time.
+        ExactQuadraticFlowSolver inaccurate(true);
+        inaccurate.set_remainder_policy(policy);
+        const FloatDP local_limit(0.00390625_x, dp);
+        const CoordinatedAccuracyConfiguration local_configuration{
+            CoordinatedAccuracyTargets{}, 0u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{local_limit, 1u, true}};
+        CoordinatedAccuracyController local_control(local_configuration);
+        const auto fixed_request = ValidatedIntegrationRequest(field, state, h, bound, start);
+        const auto local_result = local_control.step(inaccurate, fixed_request);
+        ARIADNE_TESTING_PROVE(local_result.time_step() == h);
+        ARIADNE_TESTING_PROVE(local_control.last_attempt().accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(local_control.last_attempt().rejected_steps.size(), 1u);
+        const auto& local_rejection = local_control.last_attempt().rejected_steps.front();
+        ARIADNE_TESTING_PROVE(local_rejection.retry == CoordinatedAccuracyRetry::LocalRetuning);
+        ARIADNE_TESTING_PROVE(local_rejection.reason == CompositionAccuracyFailure::LocalError);
+        ARIADNE_TESTING_PROVE(local_rejection.duration == h && local_rejection.next_cap == h);
+        ARIADNE_TESTING_PROVE(local_rejection.local->reaches.front().front() > local_limit);
+        ARIADNE_TESTING_PROVE(local_control.last_attempt().local->reaches.front().front() <= local_limit);
+        ARIADNE_TESTING_PROVE(local_control.last_attempt().local->endpoint.front() <= local_limit);
+        ARIADNE_TESTING_PROVE(local_control.local_suggestion()->step_maximum_error.value() == ExactDouble(0.001953125));
+        ARIADNE_TESTING_PROVE(inaccurate.step_maximum_error() == ExactDouble(0.125));
+        const auto predicted = local_control.step(inaccurate, fixed_request);
+        ARIADNE_TESTING_PROVE(predicted.time_step() == h);
+        ARIADNE_TESTING_PROVE(local_control.last_attempt().rejected_steps.empty());
+        local_control.reset_history();
+        ARIADNE_TESTING_PROVE(!local_control.local_suggestion().has_value());
+        CoordinatedAccuracyController no_retune(CoordinatedAccuracyConfiguration{
+            CoordinatedAccuracyTargets{}, 0u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{local_limit, 0u, true}});
+        ARIADNE_TESTING_EXPECT_EXCEPTION(no_retune.step(inaccurate, fixed_request));
+        ARIADNE_TESTING_PROVE(!no_retune.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(!no_retune.local_suggestion().has_value());
+        ARIADNE_TESTING_PROVE(no_retune.last_attempt().local->reaches.front().front() > local_limit);
     }
 
     //! \brief Separate residual allowances drive proposals, including the reach minimum.

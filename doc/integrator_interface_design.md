@@ -3157,3 +3157,51 @@ Ubuntu's GCC jobs passed, while its Clang build jobs failed. macOS,
 Sanitizers and Coverage also failed in build stages involving Clang.
 Revalidate on the corrected revision; no test, dependency, numerical
 policy or formatting changes in this correction.
+
+### Activity 11.3: coordinate native local accuracy with composition and duration, 2026-12-09
+
+On 90daea6, Ubuntu, macOS, Coverage and Sanitizers passed. Windows
+was still running. Format remains deferred. Extend the explicit
+controller with optional independent local scalar accuracy control.
+The local maximum bounds every actual native reach and endpoint
+Taylor error, not the entire physical or trajectory error. It is
+separate from reach/endpoint total targets and may be enabled alone.
+The native proposal takes the minimum of the positive local limit,
+existing solver tolerance, half each positive controlled branch total
+and the previous accepted proposal when enabled. Zero branch targets
+are still checked exactly, not converted to zero native tolerances.
+The historical 1/1024 ratio caps the initial native sweep parameter;
+this is a heuristic, not a local-error proof. Retuning preserves the
+solver family, degree cap, orders, bounder and factory contract of 11.2.
+An unsupported solver/factory fails explicitly before numerical work.
+
+The candidate loop clones the original solver for each local proposal,
+inspects and records every actual native patch radius before carried
+composition, and retains the existing independent downward allocation
+and upward total certificate. On typed scalar failure, a positive
+local contribution permits a bounded same-cap retuning (halve native
+tolerance and supported sweep parameter downward). A zero local radius
+cannot benefit from that retuning. On exhaustion or no improvement
+possible in the proposal, the existing independent bounded duration
+retry is available for maximum-duration requests only. A prescribed
+request may retune but is never shortened. Native solver/domain failures
+retain their original exception semantics: no broad retry on such
+failures. The final failed candidate remains in the attempt report;
+retried candidates are archived with reason, retry type, actual local
+duration, next cap, local proposal and patch radii. The local retuning
+limit is per whole requested step, not per duration. An accepted local
+proposal can seed the next step, independently of carried thresholds
+and duration prediction, and is published in the same immutable history
+transaction. Reset clears it. It is deliberately conservative reuse,
+not a claim of optimal tuning or a global trajectory guarantee.
+
+Extend the existing analytic mock backend with an opt-in conservative
+local error larger than its requested tolerance. Check rejection,
+same-prescribed-duration retuning, independent actual reach/endpoint
+certificates, original solver immutability, accepted proposal reuse,
+reset and exhaustion without publishing history. Existing ordinary
+allocation and temporal retry tests retain their original semantics.
+This is the first coordinated local-control implementation; additional
+real-backend validation, joint budget cases and experimental numerical
+scope retirement remain in 11.3--11.4. Timed, affine, conditioned and
+inclusion support remains in 11a--11d. CI pending.

@@ -17,12 +17,35 @@
 
 #include "coordinated_threshold_prediction.hpp"
 #include "integration/adaptive_step_proposal.hpp"
+#include "integration/integrator_base.hpp"
 
 namespace Ariadne {
 class IntegratorBase;
 }
 
 namespace Ariadne::IntegrationDetail {
+
+//! \brief Independent native local error allowance and bounded retuning.
+//! \details The maximum error is a uniform bound on each actual native
+//! reach/endpoint scalar radius, not merely a requested solver tolerance.
+//! The positive tolerance proposal may reserve part of a controlled
+//! branch's total budget for composition. Zero branch targets remain
+//! valid constraints but are not passed as zero native tolerances.
+struct CoordinatedLocalAccuracyConfiguration {
+    FloatDP maximum_error;
+    unsigned retry_limit = 2u;
+    bool predict = true;
+};
+
+//! \brief Local trial settings and independently inspected patch radii.
+struct CoordinatedLocalAccuracyEvidence {
+    LocalAccuracyProposal proposal;
+    std::vector<std::vector<FloatDP>> reaches;
+    std::vector<FloatDP> endpoint;
+};
+
+//! \brief Distinguish same-cap local retuning from reducing the time cap.
+enum class CoordinatedAccuracyRetry { LocalRetuning, ShorterDuration };
 
 //! \brief Evidence from a candidate rejected specifically for its scalar accuracy.
 struct RejectedCoordinatedAccuracyStep {
@@ -31,7 +54,8 @@ struct RejectedCoordinatedAccuracyStep {
     CompositionAccuracyFailure reason;
     std::size_t output;
     CoordinatedAccuracyStepRecord record;
-};
+    CoordinatedAccuracyRetry retry;
+    std::optional<CoordinatedLocalAccuracyEvidence> local;
 
 //! \brief Optional duration proposal configuration for one continuation.
 //! \details The hard cap and growth interval have the same meaning as
@@ -51,6 +75,7 @@ struct CoordinatedAccuracyConfiguration {
     unsigned retry_limit = 0u;
     bool predict_thresholds = false;
     std::optional<CoordinatedDurationConfiguration> duration;
+    std::optional<CoordinatedLocalAccuracyConfiguration> local = std::nullopt;
 };
 
 //! \brief Evidence for the most recent attempted step, successful or not.
@@ -65,13 +90,14 @@ struct CoordinatedAccuracyAttemptReport {
     CoordinatedAccuracyStepRecord record;
     std::vector<RejectedCoordinatedAccuracyStep> rejected_steps;
     bool accepted = false;
+    std::optional<CoordinatedLocalAccuracyEvidence> local;
 };
 
 //! \brief Accepted proposals only; copied transactionally before publication.
 struct CoordinatedAccuracyHistory {
     CoordinatedThresholdSuggestions suggestions;
     std::optional<AdaptiveStepProposal> duration;
-};
+    std::optional<LocalAccuracyProposal> local;
 
 //! \brief Borrowed context for a single candidate loop.
 //! \details The integrator can write attempt evidence, but cannot mutate
@@ -83,10 +109,13 @@ struct CoordinatedAccuracyCandidate {
 
     //! \brief Archive the rejected candidate and clear its current evidence.
     void reject_step(const StepSizeType& duration, const StepSizeType& next_cap,
-                     const CompositionAccuracyExceeded& failure) {
+                     const CompositionAccuracyExceeded& failure,
+                     CoordinatedAccuracyRetry retry = CoordinatedAccuracyRetry::ShorterDuration) {
         attempt.rejected_steps.push_back(
-            {duration, next_cap, failure.reason(), failure.output(), std::move(attempt.record)});
+            {duration, next_cap, failure.reason(), failure.output(), std::move(attempt.record),
+             retry, std::move(attempt.local)});
         attempt.record = CoordinatedAccuracyStepRecord{};
+        attempt.local.reset();
         attempt.local_duration.reset();
     }
 };
@@ -112,11 +141,18 @@ class CoordinatedAccuracyController {
         : _configuration(std::move(configuration)) {
         const auto& targets = _configuration.targets;
         if (_configuration.retry_limit > 16u ||
-            (_configuration.retry_limit != 0u && !targets.reach && !targets.endpoint)) {
+            (_configuration.retry_limit != 0u && !targets.reach && !targets.endpoint && !_configuration.local)) {
             throw std::invalid_argument("Coordinated accuracy retries require a target and a limit of 0..16");
         }
         if (_configuration.predict_thresholds && !targets.reach && !targets.endpoint) {
             throw std::invalid_argument("Coordinated prediction requires an accuracy target");
+        }
+        if (_configuration.local) {
+            const auto& local = *_configuration.local;
+            if (!is_finite(local.maximum_error) || !(local.maximum_error > FloatDP(0u, dp)) ||
+                local.retry_limit > 16u) {
+                throw std::invalid_argument("Invalid coordinated local accuracy configuration");
+            }
         }
         reset_history();
     }
@@ -132,6 +168,9 @@ class CoordinatedAccuracyController {
 
     //! \brief Last accepted threshold proposals.
     const CoordinatedThresholdSuggestions& suggestions() const { return _history->suggestions; }
+
+    //! \brief Last accepted native trial proposal (if prediction is enabled).
+    const std::optional<LocalAccuracyProposal>& local_suggestion() const { return _history->local; }
 
     //! \brief Candidate evidence, not the accepted proposal history.
     const CoordinatedAccuracyAttemptReport& last_attempt() const { return _attempt; }

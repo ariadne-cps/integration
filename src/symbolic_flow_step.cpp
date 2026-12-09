@@ -471,6 +471,170 @@ SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedInteg
     return make_taylor_function_with_remainder(taylor_patch(initial), policy);
 }
 
+
+namespace {
+
+//! \brief Select a positive native tolerance proposal independently of proof.
+//! \details Reserve half of each positive controlled branch allowance,
+//! respecting the native baseline and the independent local limit.
+//! A zero target is still certified exactly by composition. The historical
+//! 1/1024 ratio supplies a starting sweep cap, not an aggregate bound.
+LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
+                                             const IntegrationDetail::CoordinatedAccuracyCandidate& candidate) {
+    const auto settings = integrator.local_accuracy_settings();
+    if (!settings) {
+        throw std::invalid_argument("Coordinated local accuracy requires a retunable native solver");
+    }
+    const FloatDP zero(0u, dp), half(0.5_x, dp);
+    FloatDP goal = candidate.configuration.local->maximum_error;
+    for (const auto* targets: {&candidate.configuration.targets.reach, &candidate.configuration.targets.endpoint}) {
+        if (*targets) {
+            for (const auto& budget: **targets) {
+                const auto reserved = (FloatDPBounds(budget) * FloatDPBounds(half)).lower_raw();
+                if (reserved > zero && reserved < goal) {
+                    goal = reserved;
+                }
+            }
+        }
+    }
+    if (settings->step_maximum_error) {
+        const FloatDP baseline(*settings->step_maximum_error, dp);
+        if (!is_finite(baseline) || !(baseline > zero)) {
+            throw std::invalid_argument("Invalid native step accuracy baseline");
+        }
+        if (baseline < goal) {
+            goal = baseline;
+        }
+    }
+    const auto& history = candidate.history.local;
+    if (history && history->step_maximum_error) {
+        const FloatDP prior(*history->step_maximum_error, dp);
+        if (prior > zero && prior < goal) {
+            goal = prior;
+        }
+    }
+    LocalAccuracyProposal proposal;
+    proposal.step_maximum_error = ExactDouble(goal.get_d());
+    const FloatDP sweep_goal = (FloatDPBounds(goal) / FloatDPBounds(1024u, dp)).lower_raw();
+    const auto sweep_proposal = [&](const FloatDP& baseline, const std::optional<FloatDP>& prior) {
+        FloatDP next = baseline < sweep_goal ? baseline : sweep_goal;
+        if (prior && *prior < next) {
+            next = *prior;
+        }
+        return next;
+    };
+    if (const auto threshold = settings->sweeper.absolute_sweep_threshold()) {
+        proposal.absolute_sweep_threshold = sweep_proposal(
+            *threshold, history ? history->absolute_sweep_threshold : std::nullopt);
+    } else if (const auto budget = settings->sweeper.ordinary_sweep_budget()) {
+        proposal.ordinary_sweep_budget = sweep_proposal(
+            *budget, history ? history->ordinary_sweep_budget : std::nullopt);
+    }
+    return proposal;
+}
+
+//! \brief Inspect every actual native patch radius before any composition.
+void certify_local_accuracy(const ValidatedIntegrationStep& local, const FloatDP& limit,
+                            IntegrationDetail::CoordinatedLocalAccuracyEvidence& evidence) {
+    if (!local.has_reach_models() || !local.has_evolve_model()) {
+        throw std::invalid_argument("Coordinated local accuracy requires reach and endpoint Taylor patches");
+    }
+    const FloatDP zero(0u, dp);
+    const auto radii = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+        const auto& polynomial = taylor_patch(patch);
+        std::vector<FloatDP> values;
+        values.reserve(polynomial.result_size());
+        for (SizeType i = 0u; i != polynomial.result_size(); ++i) {
+            const FloatDP radius = polynomial.model(i).error().raw();
+            if (!is_finite(radius) || radius < zero) {
+                throw std::invalid_argument("Invalid native local scalar certificate");
+            }
+            values.push_back(radius);
+        }
+        return values;
+    };
+    for (const auto& reach: local.reach_models()) {
+        evidence.reaches.push_back(radii(reach));
+    }
+    evidence.endpoint = radii(local.evolve_model());
+    const auto check = [&](const std::vector<FloatDP>& values) {
+        for (std::size_t i = 0u; i != values.size(); ++i) {
+            if (values[i] > limit) {
+                throw IntegrationDetail::CompositionAccuracyExceeded(
+                    IntegrationDetail::CompositionAccuracyFailure::LocalError, i);
+            }
+        }
+    };
+    for (const auto& reach: evidence.reaches) {
+        check(reach);
+    }
+    check(evidence.endpoint);
+}
+
+//! \brief Retune only if a positive local radius could release allowance.
+//! \details A mandatory Horner tail with zero local error cannot benefit
+//! from tightening the native solver. Use the actual failing branch when
+//! composition was entered, otherwise the independently inspected patches.
+bool can_release_local_error(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
+                             std::size_t output) {
+    if (!attempt.local) {
+        return false;
+    }
+    const FloatDP zero(0u, dp);
+    const auto positive = [&](const std::vector<FloatDP>& radii) {
+        return output < radii.size() && radii[output] > zero;
+    };
+    if (attempt.record.endpoint) {
+        return positive(attempt.local->endpoint);
+    }
+    if (!attempt.record.reaches.empty()) {
+        return positive(attempt.local->reaches.at(attempt.record.reaches.size() - 1u));
+    }
+    if (positive(attempt.local->endpoint)) {
+        return true;
+    }
+    for (const auto& reach: attempt.local->reaches) {
+        if (positive(reach)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! \brief Strictly tighten a proposal with downward-rounded arithmetic.
+//! \details The native tolerance must stay positive; a sweep parameter
+//! may reach exact zero. No retry is requested if neither can change.
+std::optional<LocalAccuracyProposal> tighten_local_accuracy(const LocalAccuracyProposal& current) {
+    auto next = current;
+    const FloatDP zero(0u, dp), half(0.5_x, dp);
+    const auto halve = [&](const FloatDP& value) {
+        return (FloatDPBounds(value) * FloatDPBounds(half)).lower_raw();
+    };
+    bool changed = false;
+    if (current.step_maximum_error) {
+        const FloatDP value(*current.step_maximum_error, dp);
+        const FloatDP smaller = halve(value);
+        if (smaller > zero && smaller < value) {
+            next.step_maximum_error = ExactDouble(smaller.get_d());
+            changed = true;
+        }
+    }
+    const auto tighten_sweep = [&](std::optional<FloatDP>& parameter) {
+        if (parameter) {
+            const auto smaller = halve(*parameter);
+            if (smaller < *parameter) {
+                parameter = smaller;
+                changed = true;
+            }
+        }
+    };
+    tighten_sweep(next.absolute_sweep_threshold);
+    tighten_sweep(next.ordinary_sweep_budget);
+    return changed ? std::optional<LocalAccuracyProposal>(next) : std::nullopt;
+}
+
+} // namespace
+
 ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
     _attempt = CoordinatedAccuracyAttemptReport{};
@@ -516,6 +680,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
             next.suggestions = CoordinatedThresholdSuggestions{};
         }
     }
+    if (_configuration.local && _configuration.local->predict && _attempt.local) {
+        next.local = _attempt.local->proposal;
+    }
     if (request.step_size_is_maximum() && next.duration) {
         next.duration->accept(dispatched, accepted);
     }
@@ -556,10 +723,21 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
                                    : 0u;
     const StepSizeType minimum(DEFAULT_MINIMUM_STEP_SIZE.value());
     unsigned retries = 0u;
+    unsigned local_retries = 0u;
+    std::optional<LocalAccuracyProposal> local_proposal;
+    if (coordinated != nullptr && coordinated->configuration.local) {
+        local_proposal = initial_local_accuracy(*this, *coordinated);
+    }
     for (;;) {
+        std::unique_ptr<IntegratorBase> trial;
+        if (local_proposal) {
+            coordinated->attempt.local.emplace(
+                IntegrationDetail::CoordinatedLocalAccuracyEvidence{*local_proposal, {}, {}});
+            trial = this->with_local_accuracy(*local_proposal);
+        }
         const auto local = [&] {
             const IntegrationDetail::ScopedLocalEarlyCutoff cutoff;
-            return this->_unconditioned_step(numerical);
+            return trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
         }();
         if (experiment != nullptr) {
             experiment->local_duration = local.time_step();
@@ -572,6 +750,10 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
         // retry; ordinary local solver and domain failures keep their semantics.
         std::shared_ptr<const SymbolicTaylorFlowStep> symbolic_flow;
         try {
+            if (local_proposal) {
+                certify_local_accuracy(local, coordinated->configuration.local->maximum_error,
+                                       *coordinated->attempt.local);
+            }
             IntegrationDetail::AffineProfileTimer composition_timer(IntegrationDetail::AffineProfileStage::Composition);
             symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(
                 coordinated != nullptr
@@ -580,6 +762,20 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
                           coordinated->history.suggestions)
                     : compose_symbolic_flow_step(local, previous));
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
+            if (local_proposal && local_retries < coordinated->configuration.local->retry_limit &&
+                can_release_local_error(coordinated->attempt, failure.output())) {
+                if (const auto tighter = tighten_local_accuracy(*local_proposal)) {
+                    coordinated->reject_step(local.time_step(), numerical.time_step(), failure,
+                                             IntegrationDetail::CoordinatedAccuracyRetry::LocalRetuning);
+                    local_proposal = *tighter;
+                    ++local_retries;
+                    if (auto* profile = IntegrationDetail::ScopedSweepingStepProfile::current()) {
+                        profile->composition(IntegrationDetail::SweepingStage::Reach).symbolic_samples.clear();
+                        profile->composition(IntegrationDetail::SweepingStage::Endpoint).symbolic_samples.clear();
+                    }
+                    continue;
+                }
+            }
             if (coordinated == nullptr || retries == retry_limit) {
                 throw;
             }
