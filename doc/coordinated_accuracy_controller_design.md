@@ -491,3 +491,16 @@ to the pre-extension state; the supported direct fixed-order native
 SERIES case is now an exception. See the interface journal for detailed
 results, limits of the certificate audit and the next Picard geometry
 screening. No controller contract or numerical default changes here.
+
+The unrestricted Picard QR experiment reaches only T=0.19203
+after 1706 accepted steps before manual interruption, unlike
+NONE and TRANSLATE (67 steps to T=1). See the interface journal.
+Add opt-in timed bounder, clock rounding, native backend rejection
+and internal halving counters to separate the shared timed
+certification loop from the coordinated composition retry logic.
+The existing physical reconstruction rejection counters remain
+distinct. Detailed per-request deltas are emitted outside the
+numerical timer. No changes to the controller decision policy.
+Physical-coordinate bounding remains unsupported in the coordinated
+timed path; generalizing the existing autonomous PHYSICAL policy
+is a candidate experiment, not yet implemented.

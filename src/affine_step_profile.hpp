@@ -40,6 +40,11 @@ enum class AffineProfileEvent : std::size_t {
     GronwallLocalAccepted,
     PhysicalReachRejected,
     PhysicalEndpointRejected,
+    TimedBoundCall,
+    TimedBoundReduced,
+    TimedClockRounded,
+    TimedNativeStepRejected,
+    TimedAttemptHalved,
     Count
 };
 
@@ -173,6 +178,16 @@ inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept 
             return "physical-reach-rejected";
         case AffineProfileEvent::PhysicalEndpointRejected:
             return "physical-endpoint-rejected";
+        case AffineProfileEvent::TimedBoundCall:
+            return "timed-bound-call";
+        case AffineProfileEvent::TimedBoundReduced:
+            return "timed-bound-reduced";
+        case AffineProfileEvent::TimedClockRounded:
+            return "timed-clock-rounded";
+        case AffineProfileEvent::TimedNativeStepRejected:
+            return "timed-native-step-rejected";
+        case AffineProfileEvent::TimedAttemptHalved:
+            return "timed-attempt-halved";
         case AffineProfileEvent::Count:
             break;
         default:

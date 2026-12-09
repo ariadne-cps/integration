@@ -4476,3 +4476,57 @@ for geometry in none translate qr; do
         2>&1 | tee "11b_picard_${geometry}_baseline.log"
 done
 ```
+
+### Activity 11b: Picard geometry screening and timed retry diagnostics
+
+The unrestricted baseline LALO20 W001 timed-parametric Picard logs
+use the previous SERIES budgets and geometry settings. NONE and
+TRANSLATE complete T=1 with 67 accepted steps each. QR was manually
+interrupted after 1706 accepted steps at T=0.19203075994929042
+(149.441043679 combined numerical seconds). Its last accepted
+duration is 5.90409715446e-5 and the final carried remainder of
+this prefix is 1.69852243548e-4. The completed NONE and TRANSLATE
+endpoint remainders are 1.4951166866e-5 and 1.2803049634e-5;
+their minimum durations are both 8.5018999024e-3. Do not treat
+the partial QR trajectory as a completed run or extrapolate its
+runtime. A severe duration collapse occurs without corresponding
+explicit controller rejections. Neither the bounder's responsibility
+nor the numerical kernel's responsibility is established by these
+logs alone.
+
+Instrument the shared adaptive timed certification loop using the
+existing opt-in affine profiler. Count bounder calls, returned
+bounds shorter than the current cap, downward clock rounding,
+native FlowTimeStepException and actual internal halvings. Keep
+the existing physical reconstruction rejection counts distinct.
+The detailed benchmark reports per-request counter differences
+outside the numerical timer, and reports aggregate counters at
+the end of a completed or budget-limited trajectory. A bounder
+reduction count is per call, not the number of internal Euler
+contraction iterations. A halving count is not an explicit
+coordinated retry count; the same request may include both.
+No change to the numerical decision path, tolerance or default.
+Add a deterministic timed backend rejection test, a restrictive
+bounder case and a disabled-profile comparison. Functional CI
+and the short diagnostic rerun remain pending.
+
+Investigate independent bounding and integration coordinates.
+The existing autonomous noncoordinated PHYSICAL policy uses a
+validated enclosure of the full affine local initial box in
+physical coordinates, computes a physical flow bound on the
+original field and maps it back through a validated inverse.
+Extend this policy to timed/fixed-parameter coordinated requests
+only after reviewing the local bound contract and testing the
+diagnostic baseline. Preserve the clock and parameter domains;
+never replace the full local box by a narrower carried image.
+Physical and native interval boxes need not be equally tight:
+the extra boxing can worsen the local proof. A more general
+affine or weighted-norm bounder is a separate alternative.
+No new bounding policy is enabled by this diagnostic commit.
+
+Next rerun the QR Picard prefix with profile=1, progress=2,
+max-steps=100 and time-budget=30, redirecting output directly
+to a file. Retain all other previous settings. Compare the
+per-request counts with the actual durations before choosing
+the next bounding experiment. Keep TRANSLATE prediction and
+adaptive reconditioning screening pending.

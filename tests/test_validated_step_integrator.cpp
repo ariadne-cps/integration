@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "../src/affine_step_profile.hpp"
 #include "../src/directional_flow_certificate.hpp"
 #include "function/symbolic_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
@@ -94,6 +95,22 @@ class ControlledStepIntegrator : public TaylorPicardIntegrator {
                                                  UpperBoxType({
                                                      {-4.0_x, 4.0_x}
         }));
+    }
+};
+
+// Force one timed native rejection without changing the certified accepted flow.
+class ControlledTimedStepIntegrator : public TaylorPicardIntegrator {
+  public:
+    ControlledTimedStepIntegrator() : TaylorPicardIntegrator(StepMaximumError(1e-6)) {}
+    ControlledTimedStepIntegrator* clone() const override { return new ControlledTimedStepIntegrator(*this); }
+    using TaylorPicardIntegrator::flow_step;
+    FlowStepModelType flow_step(const ValidatedVectorMultivariateFunction& field,
+                                const ExactBoxType& domain, const Interval<StepSizeType>& time,
+                                const ExactBoxType& parameters, const UpperBoxType& bound) const override {
+        if (time.upper_bound() - time.lower_bound() > StepSizeType(0.0625_x)) {
+            throw FlowTimeStepException("Controlled timed rejection");
+        }
+        return TaylorPicardIntegrator::flow_step(field, domain, time, parameters, bound);
     }
 };
 
@@ -487,6 +504,45 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    Void test_timed_attempt_profile() {
+        using namespace IntegrationDetail;
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction field = {time};
+        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const StepSizeType start(2u), maximum(0.125_x);
+        const ExactBoxType parameters(0u);
+        ControlledTimedStepIntegrator solver;
+        AffineStepProfile profile;
+        const auto request = ValidatedIntegrationRequest(field, initial, start, suggest(maximum), parameters);
+        const auto first = [&] {
+            const ScopedAffineStepProfile scope(&profile);
+            return solver.step(request);
+        }();
+        const auto count = [&](AffineProfileEvent event) {
+            return profile.events[static_cast<std::size_t>(event)];
+        };
+        ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), StepSizeType(0.0625_x));
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::TimedBoundCall), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::TimedBoundReduced), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::TimedClockRounded), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::TimedNativeStepRejected), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::TimedAttemptHalved), 1u);
+        const auto unprofiled = solver.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(unprofiled.time_step(), first.time_step());
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::TimedBoundCall), 2u);
+
+        TaylorPicardIntegrator restricted(StepMaximumError(1e-6));
+        restricted.set_bounder(EulerBounder(LipschitzTolerance(0.03125_x)));
+        AffineStepProfile bound_profile;
+        const auto second = [&] {
+            const ScopedAffineStepProfile scope(&bound_profile);
+            return restricted.step(request);
+        }();
+        ARIADNE_TESTING_PROVE(second.time_step() > StepSizeType(0u) && second.time_step() < maximum);
+        ARIADNE_TESTING_PROVE(bound_profile.events[static_cast<std::size_t>(AffineProfileEvent::TimedBoundReduced)] > 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(bound_profile.events[static_cast<std::size_t>(AffineProfileEvent::TimedNativeStepRejected)], 0u);
     }
 
     Void test_adaptive_timed_equation_continuation() {
@@ -2467,6 +2523,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_directional_rows);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_timed_equation);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_timed_attempt_profile);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_timed_equation_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_time_offset);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_correlated_conditioning);

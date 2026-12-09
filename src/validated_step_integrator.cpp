@@ -1171,6 +1171,17 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     return PreconditionedFlowStep{std::move(physical), std::move(next)};
 }
 
+// Count native backend failures separately from physical reconstruction failures.
+template<class Attempt>
+auto profile_timed_native_attempt(const Attempt& attempt) {
+    try {
+        return attempt();
+    } catch (const FlowTimeStepException&) {
+        IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::TimedNativeStepRejected);
+        throw;
+    }
+}
+
 // Certify the physical time interval and retry only when the caller supplied a cap.
 template<class Attempt>
 auto certify_timed_step(const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
@@ -1179,9 +1190,18 @@ auto certify_timed_step(const BounderInterface& bounder, const ValidatedVectorMu
                         const MinimumStepSize& minimum_step, const Attempt& attempt) {
     const StepSizeType minimum(minimum_step.value());
     for (unsigned retry = 0u;; ++retry) {
-        const auto bounded = bounder.compute(field, initial, initial_time, parameters, suggest(cap));
+        using IntegrationDetail::AffineProfileEvent;
+        using IntegrationDetail::record_affine_profile_event;
+        record_affine_profile_event(AffineProfileEvent::TimedBoundCall);
+        const auto bounded = [&] {
+            IntegrationDetail::AffineProfileTimer bounds(IntegrationDetail::AffineProfileStage::Bounds);
+            return bounder.compute(field, initial, initial_time, parameters, suggest(cap));
+        }();
         if (!(bounded.first > StepSizeType(0u)) || bounded.first > cap) {
             throw FlowBoundsException("Invalid timed flow bound duration");
+        }
+        if (bounded.first < cap) {
+            record_affine_profile_event(AffineProfileEvent::TimedBoundReduced);
         }
         if (!adaptive && bounded.first < cap) {
             throw FlowTimeStepException("Could not certify a bound for the prescribed timed step");
@@ -1191,6 +1211,9 @@ auto certify_timed_step(const BounderInterface& bounder, const ValidatedVectorMu
         const StepSizeType duration = adaptive
                                         ? StepSizeType(FloatDP(initial_time + bounded.first, FloatDP::ROUND_DOWNWARD, dp)) - initial_time
                                         : bounded.first;
+        if (duration < bounded.first) {
+            record_affine_profile_event(AffineProfileEvent::TimedClockRounded);
+        }
         if (!(duration > StepSizeType(0u))) {
             throw FlowTimeStepException("The timed step has no positive representable duration");
         }
@@ -1201,6 +1224,7 @@ auto certify_timed_step(const BounderInterface& bounder, const ValidatedVectorMu
             if (!adaptive || retry >= 64u || smaller < minimum || !(smaller > StepSizeType(0u))) {
                 throw;
             }
+            record_affine_profile_event(AffineProfileEvent::TimedAttemptHalved);
             cap = smaller;
         }
     }
@@ -1443,7 +1467,7 @@ PreconditionedFlowStep timed_preconditioned_flow_step(
     const auto transformed = precondition_vector_field(equation, previous.centre(), previous.linear_map());
     return certify_timed_step(bounder, transformed, previous.local_domain(), initial_time, constant_parameters,
                               duration, adaptive, minimum_step, [&](const StepSizeType& accepted, const UpperBoxType& bound) {
-                                  const auto local = [&] {
+                                  const auto local = profile_timed_native_attempt([&] {
                                       const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(&integrator);
                                       if (graded != nullptr &&
                                           graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
@@ -1462,7 +1486,7 @@ PreconditionedFlowStep timed_preconditioned_flow_step(
                                       }
                                       return integrator.step(ValidatedIntegrationRequest(
                                           transformed, previous.local_domain(), initial_time, accepted, constant_parameters, bound));
-                                  }();
+                                  });
                                   if (local.time_step() != accepted || local.initial_time() != initial_time ||
                                       !local.has_explicit_time() || !(local.constant_parameter_domain() == constant_parameters)) {
                                       throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
@@ -2127,9 +2151,11 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
             return certify_timed_step(this->_default_affine_bounder(), *field, current, request.initial_time(),
                                       request.constant_parameter_domain(), duration, true, DEFAULT_MINIMUM_STEP_SIZE,
                                       [&](const StepSizeType& accepted, const UpperBoxType& bound) {
-                                          auto flow = this->flow_step(*field, current,
-                                                                      Interval<StepSizeType>(request.initial_time(), request.initial_time() + accepted),
-                                                                      request.constant_parameter_domain(), bound);
+                                          auto flow = profile_timed_native_attempt([&] {
+                                              return this->flow_step(*field, current,
+                                                                     Interval<StepSizeType>(request.initial_time(), request.initial_time() + accepted),
+                                                                     request.constant_parameter_domain(), bound);
+                                          });
                                           duration = accepted;
                                           return flow;
                                       });

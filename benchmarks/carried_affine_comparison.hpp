@@ -228,6 +228,10 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             std::cerr << label << " attempting step=" << result.steps + 1u
                       << " T=" << result.elapsed << " cap=" << proposal << std::endl;
         }
+        // Snapshot counters outside the measured region. Only emit per-step
+        // details for the existing opt-in detailed profiling mode.
+        const auto* step_profile = options.progress >= 2u ? IntegrationDetail::ScopedAffineStepProfile::current() : nullptr;
+        const auto events_before = step_profile ? step_profile->events : decltype(step_profile->events){};
         // Catch expected numerical failures INSIDE the timer.
         result.nanoseconds += Bench::measure_ns([&] {
             try {
@@ -269,6 +273,22 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 std::cerr << label << ": " << error.what() << std::endl;
             }
         });
+        if (step_profile) {
+            using Event = IntegrationDetail::AffineProfileEvent;
+            const auto delta = [&](Event event) {
+                const auto index = static_cast<std::size_t>(event);
+                return step_profile->events[index] - events_before[index];
+            };
+            if (delta(Event::TimedBoundCall) != 0u) {
+                std::cerr << label << " timed-attempt-profile step=" << result.steps + 1u;
+                for (const auto event: {Event::TimedBoundCall, Event::TimedBoundReduced, Event::TimedClockRounded,
+                                       Event::TimedNativeStepRejected, Event::TimedAttemptHalved,
+                                       Event::PhysicalReachRejected, Event::PhysicalEndpointRejected}) {
+                    std::cerr << " " << IntegrationDetail::affine_profile_event_name(event) << "=" << delta(event);
+                }
+                std::cerr << std::endl;
+            }
+        }
         if (decision) {
             const bool changed = decision->status == ReconditioningDecisionStatus::Ready;
             if (options.progress >= 2u || changed || result.status != "ok") {
