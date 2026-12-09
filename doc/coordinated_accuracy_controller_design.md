@@ -933,3 +933,53 @@ retained parameter dependence, duration restart, analytic containment
 and continuation using the returned maps. Functional CI pending.
 Next implement coordinated inclusions (11d); defer the common contract
 refactoring and naming review until the planned extensions are complete.
+
+### Activity 11d: inclusion backend audit and ordinary first-order coordination
+
+Functional CI for both correlated affine and correlated reconditioning
+commits (0bf2d45 and 9f8f30d) passed Ubuntu, macOS, Windows, Sanitizers
+and Coverage. Format remains outstanding.
+
+The first-order TaylorMultifunctionIntegrator certifies a velocity box
+over the supplied continuation bound and constructs x(s)+tau*v and
+x(s)+h*v. Non-singleton mean velocities become fresh independent axes,
+not Taylor error radii. The velocity box includes intrinsic uncertainty
+and any overestimation of interval field evaluation; the latter is not
+a controllable Taylor error. The native local map radius certifies its
+numerical Taylor representation, while the subsequent Horner budget
+covers fresh polynomial composition. Inherited symbolic remainder
+transport is outside this fresh budget. This is not a bound on the
+inclusion approximation quality or the width of the velocity box.
+
+Reuse the ordinary coordinated candidate loop for this backend only.
+Require a prescribed duration and supplied state bound; no native
+retuning or adaptive shortening. Construct local maps on the full
+carried perturbation domain. Append the new mean velocity coordinates
+after all old parameters, followed by time for reach, preserving the
+endpoint's parameter order in every time section. Certify the
+independently constructed endpoint. Require the local reach and
+endpoint velocity domains to coincide. Carry the symbolic endpoint
+through inclusion continuation requests. Reject affine and correlated
+first-order inclusion modes, reconditioning of inclusion requests,
+and other inclusion backends explicitly at this stage. Timed fixed
+parameters retain their ordinary positional contract.
+
+The selected high-order backend is not equivalent to this contract.
+InclusionIntegratorImpl computes the approximation error for admissible
+time-varying input functions separately, then adds it to the native
+flow radius before composing. Piecewise approximations also compose
+two numerical stages. A meaningful numerical-only certificate must
+retain that provenance before addition and propagate it through all
+compositions and time sections; it cannot be recovered by subtracting
+the approximation radius from the final mixed patch error. Audit and
+implement this separately before supporting coordinated high-order
+steps. Keep reach and endpoint methods independent, including their
+potentially different fresh input axes. No equation-style tolerance
+claim or temporal retry is introduced for that backend.
+
+Regression: constant inclusion x' in [-1,1], two prescribed steps,
+independent velocity coordinates per step, conditional analytic
+endpoint and reach-section containment, small fresh budgets despite
+large intrinsic uncertainty, and explicit rejection of native
+retuning. Functional CI pending. Further affine/correlated first-order
+and high-order inclusion work remains in 11d.

@@ -36,6 +36,7 @@
 #include "coordinated_accuracy_controller.hpp"
 #include "coordinated_symbolic_composition.hpp"
 #include "integration/integrator_base.hpp"
+#include "integration/multifunction_integrator.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
 
@@ -88,7 +89,8 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
                                    const std::optional<IntervalDomainType>& time,
                                    SizeType local_time_index,
                                    const P* conditioning,
-                                   BoxDomainType& outer_domain) {
+                                   BoxDomainType& outer_domain,
+                                   const BoxDomainType& fresh_inputs = BoxDomainType(0u)) {
     const SizeType n = previous.result_size();
     const SizeType np = parameters.dimension();
     const SizeType m = previous.argument_size();
@@ -107,19 +109,35 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
             }
         }
     }
-    if (!time && np == 0u) {
+    if (!time && np == 0u && fresh_inputs.dimension() == 0u) {
         return previous;
     }
-    P polynomial = time ? embed(previous.polynomial_part(), *time) : previous.polynomial_part();
+    // Append fresh inclusion axes before time so removing the reach
+    // time coordinate gives the endpoint parameter order.
+    P polynomial = previous.polynomial_part();
+    for (SizeType j = 0u; j != fresh_inputs.dimension(); ++j) {
+        polynomial = embed(polynomial, fresh_inputs[j]);
+    }
+    if (time) {
+        polynomial = embed(polynomial, *time);
+    }
     const auto argument_domain = polynomial.domain();
     const auto properties = polynomial.properties();
-    const SizeType count = n + np + (time.has_value() ? 1u : 0u);
+    const SizeType prefix = n + np + (time.has_value() ? 1u : 0u);
+    const SizeType count = prefix + fresh_inputs.dimension();
     SizeType parameter = 0u;
     for (SizeType i = n; i != count; ++i) {
         if (time && i == local_time_index) {
-            polynomial = join(polynomial, structural_coordinate(argument_domain, m, i, outer_domain, properties));
+            polynomial = join(polynomial, structural_coordinate(argument_domain, m + fresh_inputs.dimension(),
+                                                                 i, outer_domain, properties));
+        } else if (i >= prefix) {
+            polynomial = join(polynomial, structural_coordinate(argument_domain, m + i - prefix,
+                                                                 i, outer_domain, properties));
         } else if (conditioning != nullptr) {
-            const auto value = conditioning->get(parameter++);
+            auto value = conditioning->get(parameter++);
+            for (SizeType j = 0u; j != fresh_inputs.dimension(); ++j) {
+                value = embed(BoxDomainType(0u), value, BoxDomainType(1u, fresh_inputs[j]));
+            }
             polynomial = join(polynomial, time ? embed(BoxDomainType(0u), value, BoxDomainType(1u, *time)) : value);
         } else {
             polynomial = join(polynomial, structural_coordinate(argument_domain, n + parameter++, i, outer_domain, properties));
@@ -316,7 +334,8 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                            const Composition& compose_map,
                            const EndpointComposition& compose_endpoint,
                            AffineEndpointEvaluation endpoint_evaluation,
-                           const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+                           const ValidatedVectorMultivariateFunctionPatch* conditioning,
+                           bool first_order_inclusion = false) {
     const SizeType n = previous.result_size();
     const SizeType np = local.constant_parameter_domain().dimension();
     const auto time = local.reach_time_index();
@@ -337,9 +356,11 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
         endpoint_section = partial_evaluate(taylor_patch(local.reach_models().front()), local_time_index, X(final_time, dp));
     }
     const P& endpoint = endpoint_section ? *endpoint_section : taylor_patch(local.evolve_model());
-    if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
+    if (endpoint.result_size() != n || endpoint.argument_size() < n + np ||
+        (!first_order_inclusion && endpoint.argument_size() != n + np)) {
         throw std::invalid_argument("Local Taylor endpoint has incompatible state or parameter dimensions");
     }
+    const auto fresh_inputs = BoxDomainType(endpoint.domain()[range(n + np, endpoint.argument_size())]);
     const auto parameters = local.constant_parameter_domain();
     const P* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
     std::vector<SymbolicTaylorState> reaches;
@@ -347,15 +368,19 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
     for (const auto& model: local.reach_models()) {
         const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Reach);
         const P& reach = taylor_patch(model);
-        if (reach.result_size() != n || reach.argument_size() != n + 1u + np) {
+        if (reach.result_size() != n || reach.argument_size() != n + 1u + np + fresh_inputs.dimension()) {
             throw std::invalid_argument("Local Taylor reach patch has incompatible state, time or parameter dimensions");
         }
         const auto reach_domain = reach.domain();
+        if (first_order_inclusion &&
+            !(reach_domain[range(n + np + 1u, reach.argument_size())] == fresh_inputs)) {
+            throw std::invalid_argument("First-order inclusion reach and endpoint must share fresh velocity axes");
+        }
         // These are restrictions of one local flow, not successive ODE steps.
         // Each patch starts from the same carried symbolic state.
         auto composition_domain = reach_domain;
         const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index],
-                                                    local_time_index, conditioning_patch, composition_domain);
+                                                    local_time_index, conditioning_patch, composition_domain, fresh_inputs);
         if (composition_domain == reach_domain) {
             reaches.push_back(compose_with_domain_context(compose_map, reach, reach_arguments, previous, "reach"));
         } else {
@@ -367,7 +392,8 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
     // any of the necessarily time-uniform propagated tube remainders.
     const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
     auto composition_domain = endpoint.domain();
-    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n, conditioning_patch, composition_domain);
+    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n,
+                                                   conditioning_patch, composition_domain, fresh_inputs);
     if (composition_domain == endpoint.domain()) {
         return std::pair(std::move(reaches), compose_with_domain_context(compose_endpoint, endpoint, endpoint_arguments, previous, "endpoint"));
     }
@@ -396,7 +422,7 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
     const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
     const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
     const CoordinatedThresholdSuggestions& suggestions,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    const ValidatedVectorMultivariateFunctionPatch* conditioning, bool first_order_inclusion) {
     record = CoordinatedAccuracyStepRecord{};
     if (targets.reach) {
         validate_composition_accuracy_targets(previous.result_size(), *targets.reach);
@@ -419,7 +445,8 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
         return compose_with_allocated_accuracy(outer, inner, *targets.endpoint, *record.endpoint, suggestions.endpoint);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
-                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
+                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT,
+                                                     conditioning, first_order_inclusion);
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
@@ -518,8 +545,9 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
 }
 
 SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedIntegrationRequest& request,
-                                                            SymbolicRemainderPolicy policy) const {
-    if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+                                                            SymbolicRemainderPolicy policy,
+                                                            bool first_order_inclusion) const {
+    if ((!first_order_inclusion && request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
         request.has_affine_local_bound()) {
         throw std::invalid_argument("Symbolic continuation requires a single-valued equation");
     }
@@ -866,11 +894,17 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     _attempt.requested_duration = request.time_step();
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     const bool affine = integrator._affine_configuration.has_value();
-    if (policy == nullptr ||
-        integrator.directional_continuation_enabled() ||
-        request.has_affine_local_bound() ||
-        request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
-        throw std::invalid_argument("Coordinated accuracy requires physical symbolic equations without directional continuation");
+    const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool first_order_inclusion = !equation &&
+        dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr;
+    if (policy == nullptr || integrator.directional_continuation_enabled() ||
+        request.has_affine_local_bound() || (!equation && !first_order_inclusion)) {
+        throw std::invalid_argument("Coordinated accuracy requires a supported physical symbolic backend");
+    }
+    if (first_order_inclusion &&
+        (affine || request.has_external_conditioning() || request.step_size_is_maximum() ||
+         !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated first-order inclusions require ordinary prescribed steps with a bound and no native retuning");
     }
     if (request.has_external_conditioning() && (!request.step_size_is_maximum() || request.has_bounding_box())) {
         throw std::invalid_argument("Coordinated correlated equations require an adaptive symbolic request without a supplied bound");
@@ -1136,7 +1170,10 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
 ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,
                                                         SymbolicRemainderPolicy policy,
                                                         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
-    const auto previous = this->_symbolic_initial_state(request, policy);
+    const bool first_order_inclusion = coordinated != nullptr &&
+        request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
+        dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr;
+    const auto previous = this->_symbolic_initial_state(request, policy, first_order_inclusion);
 
     // Certify a fresh local flow on all of the carried perturbation segments.
     // The local solver receives a numerical request with the dispatched
@@ -1204,7 +1241,8 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
                 coordinated != nullptr
                     ? IntegrationDetail::CoordinatedSymbolicComposition::compose(
                           local, previous, coordinated->configuration.targets, coordinated->attempt.record,
-                          coordinated->history.suggestions, conditioning)
+                          coordinated->history.suggestions, conditioning,
+                          request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)
                     : compose_symbolic_flow_step(local, previous, conditioning));
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
             if (coordinated == nullptr ||

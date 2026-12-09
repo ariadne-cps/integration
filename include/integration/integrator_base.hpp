@@ -202,7 +202,8 @@ class IntegratorBase : public IntegratorInterface {
 
   private:
     SymbolicTaylorState _symbolic_initial_state(
-        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy) const;
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+        bool first_order_inclusion = false) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
     ValidatedIntegrationStep _symbolic_step(

@@ -46,8 +46,9 @@ struct SymbolicPreconditionedMapping {
 
 //! \brief A complete symbolic reach tube and an independently composed endpoint.
 //! \details The endpoint keeps the original parameter domain and the correlated
-//! error, and can be passed directly to the next step. The tube has one extra
-//! argument for time. Neither model is implicitly converted to a scalar-error
+//! error, and can be passed directly to the next step. Coordinated first-order
+//! inclusions append independent mean-velocity axes to the carried domain.
+//! The tube has one extra argument for time, after the endpoint arguments. Neither model is implicitly converted to a scalar-error
 //! patch. No reconditioning or choice of local solver is performed here.
 class SymbolicTaylorFlowStep {
     std::vector<SymbolicTaylorState> _reach_models;

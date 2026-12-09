@@ -28,7 +28,9 @@
 
 #include <stdexcept>
 
+#include "../src/coordinated_accuracy_controller.hpp"
 #include "function/taylor_multifunction.hpp"
+#include "integration/symbolic_flow_step.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
 #include "integration/validated_integration_request.hpp"
@@ -147,6 +149,69 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         }),
                                                 cast_exact_box(step.evolve()))));
         ARIADNE_TESTING_PROVE(definitely(inside(step.reach(), cast_exact_box(bound))));
+    }
+
+    //! \brief Intrinsic velocity uncertainty is not a fresh Taylor error.
+    Void test_coordinated_first_order_inclusion() {
+        using namespace IntegrationDetail;
+        using X = FloatDPBounds;
+        const BoxDomainType domain{{-1, 1}};
+        const ExactBoxType initial{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-1, 1}};
+        const StepSizeType h(0.125_x);
+        const FloatDP target(0.0000152587890625_x, dp);
+        const ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        const Scalar uncertain = Scalar::constant(domain, Ivl(-1, 1, dp), sweeper);
+        const ValidatedIntervalTaylorBoxMultifunctionDP field(VectorModel({uncertain}));
+        TaylorMultifunctionIntegrator integrator;
+        integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
+        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}};
+        CoordinatedAccuracyController controller(targets, 2u);
+        const auto first = controller.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound));
+        const auto check = [&](const ValidatedIntegrationStep& step, SizeType inputs) {
+            const auto& attempt = controller.last_attempt();
+            ARIADNE_TESTING_PROVE(attempt.accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+            ARIADNE_TESTING_PROVE(!attempt.local.has_value() && !attempt.affine_record.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps.size(), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), 1u + inputs);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 1u + inputs);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().front().argument_size(), 2u + inputs);
+            ARIADNE_TESTING_PROVE(step.symbolic_continuation() != nullptr);
+            ARIADNE_TESTING_PROVE(attempt.record.endpoint->certified_scalar_errors.at(0u) <= target);
+            for (const auto& record: attempt.record.reaches) {
+                ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= target);
+            }
+            const auto& endpoint = step.symbolic_continuation()->evolve_model();
+            for (SizeType i = 1u; i != endpoint.argument_size(); ++i) {
+                ARIADNE_TESTING_PROVE(endpoint.domain()[i] == IntervalDomainType(-1, 1));
+            }
+        };
+        check(first, 1u);
+        const auto second = controller.step(integrator, ValidatedIntegrationRequest(field, first, h, bound));
+        check(second, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        const auto& symbolic = *second.symbolic_continuation();
+        for (const X& v1: {X(-1, dp), X(1, dp)}) {
+            for (const X& v2: {X(-1, dp), X(1, dp)}) {
+                const Vector<X> point({X(0.0625_x, dp), v1, v2});
+                const X expected = point[0u] + X(h, dp) * (v1 + v2);
+                const auto endpoint = symbolic.evolve_model()(point)[0u];
+                ARIADNE_TESTING_PROVE(refines(expected, endpoint));
+                ARIADNE_TESTING_PROVE(endpoint.upper_raw() - endpoint.lower_raw() < FloatDP(0.0009765625_x, dp));
+                const auto section = symbolic.reach_section(second.initial_time() + hlf(h));
+                ARIADNE_TESTING_PROVE(section.domain() == symbolic.evolve_model().domain());
+                ARIADNE_TESTING_PROVE(refines(point[0u] + X(h, dp) * v1 + X(hlf(h), dp) * v2, section(point)[0u]));
+            }
+        }
+        // The input width is far larger than either numerical budget.
+        ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({{-0.375_x, 0.375_x}}), cast_exact_box(second.evolve()))));
+        auto unsupported_settings = controller.configuration();
+        unsupported_settings.local = CoordinatedLocalAccuracyConfiguration{target, 1u, false};
+        CoordinatedAccuracyController unsupported(unsupported_settings);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            unsupported.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound)));
+        ARIADNE_TESTING_PROVE(!unsupported.last_attempt().accepted);
     }
 
     Void test_time_varying_selection() {
@@ -288,6 +353,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_multifunction_integrator");
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_preconditioned_multifunction_fields);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_constant_inclusion);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_first_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_time_varying_selection);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_uncertified_bound);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_dimension_mismatch);

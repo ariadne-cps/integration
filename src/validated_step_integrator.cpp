@@ -223,6 +223,10 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _directional_continuations(previous._directional_continuations),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
+    if (previous._symbolic_continuation) {
+        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
+            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
+    }
     this->validate();
 }
 
@@ -239,6 +243,10 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _directional_continuations(previous._directional_continuations),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
+    if (previous._symbolic_continuation) {
+        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
+            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
+    }
     this->validate();
 }
 

@@ -63,7 +63,8 @@ struct CoordinatedSymbolicComposition {
         const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
         const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
         const CoordinatedThresholdSuggestions& suggestions = {},
-        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr);
+        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+        bool first_order_inclusion = false);
 
     static SymbolicTaylorFlowStep compose_affine(
         const ValidatedIntegrationStep& local, const PreconditionedState& previous,
