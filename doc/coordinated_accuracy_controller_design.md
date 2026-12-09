@@ -583,3 +583,41 @@ does not imply equal arithmetic or certificates.
 The single profiled pair supports benefit across two backend
 implementations, not general performance dominance. Keep opt-in.
 
+
+### Exact-frame TRANSLATE prediction screening
+
+The paired TRANSLATE original-Procedure SERIES runs (full affine
+prediction off/on, scalar prediction off) both complete T=1 with
+48 accepted steps and exactly matching rational start times and
+durations. Numerical runtime is 6.326336085/5.626157665 s (-11.07%),
+inclusive local-attempt time 4.079488088/4.052974498 s (56 calls each),
+composition 2.093825583/1.422386335 s (-32.07%, 48 calls each).
+Native tolerance remains 1e-7 throughout, with zero controller retries
+in both runs. Bound calls 56, reductions 4, clock roundings 7 and
+native rejections/halvings 8 in both. Full prediction publishes
+48 proposals and reuses 47 with prediction enabled. Recorded Horner
+attempts are 1134/701, including 672 final accepted rows in each run;
+additional trials decline from 462 to 29 (reach 300/19, endpoint
+162/10). This identifies a composition benefit distinct from
+scalar tolerance reuse. Final materialized remainder is
+6.7400307801612769e-6/6.9088434258013365e-6 (+2.50%), maximum final
+width 0.090164004440/0.090164286977, polynomial terms 711/710,
+degree five, 32 generators and eight parameters in both.
+Exact-rational log checks: 672 physical totals and 672 final
+Horner trials per run meet matching targets, all branch flags true,
+no native radius exceeds 1e-7, and all physical totals cover the
+printed mapped scalar plus arithmetic and conditioning, and local
+plus Horner. Maximum native radii 9.691174138112896e-8/
+9.691177804279887e-8, reach utilization 92.2663574%/85.4552311%,
+endpoint 70.2305929%/70.1835706%. These checks concern recorded
+charges, not independent reconstruction of full enclosures.
+The single profiled pair supports a composition speedup, not
+general dominance; retain both modes and unchanged defaults.
+
+Both Picard TRANSLATE invocations stopped before integration:
+the supplied common command incorrectly passed --affine-evaluation
+original-procedure to taylor-picard, a SERIES-only selector.
+Rerun Picard only, omitting that selector (default transformed-function)
+and keeping all other settings unchanged. No Picard performance
+conclusion can be drawn from the rejected commands.
+
