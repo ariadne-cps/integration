@@ -3102,3 +3102,45 @@ transactional publication. Unsupported chart types remain explicit
 errors. This is the internal 11.1 contract, not the final public API
 or the local accuracy coordination of 11.2--11.3. CI pending;
 formatting remains deferred until the Integration block is complete.
+
+### Activity 11.2: native local accuracy trial capability, 2026-12-09
+
+On 9ce2944, Ubuntu, macOS, Coverage and Sanitizers passed; Windows
+was still running. Format remains deferred. Introduce a common native
+solver capability, LocalAccuracySettings, and immutable trial request,
+LocalAccuracyProposal. Native step tolerance is not a certificate of
+reach/endpoint radii: Picard checks the model before restriction,
+TaylorSeries checks after series construction, GradedTaylorSeries
+uses its candidate/correction checks, and TaylorSeriesBounder uses
+its suggested-step range and strict accuracy acceptance. The future
+controller must independently certify the actual returned patches.
+
+IntegratorBase::with_local_accuracy validates a positive finite native
+tolerance and at most one optional sweeping parameter. Algebra retunes
+the original sweeper family and mandatory cap. A virtual backend hook
+updates only a clone, including its native factory when the sweeper is
+changed. Unsupported backends and externally installed factories are
+explicitly rejected, rather than replacing arbitrary patch factories.
+Native factory provenance is tracked at construction and at explicit
+factory installation; existing native sweeper setters restore that
+provenance. No original solver or shared configuration is mutated.
+
+TaylorPicard, GradedTaylorPicard, TaylorSeries and GradedTaylorSeries
+implement the hook; TaylorSeriesBounder inherits the TaylorSeries hook.
+Remove the duplicate native tolerance in TaylorSeriesBounder so its
+suggested-step algorithm, getter, inherited setter and clone use one
+source of truth. GradedTaylorPicard now retains its original legacy
+threshold family through a Sweeper handle, with one stored threshold
+rather than an additional ApproximateDouble copy. Its order setter
+rebuilds the legacy policy with the currently configured threshold.
+Preserve the other solver settings and all numerical defaults. Enabling
+an absent TaylorSeries tolerance is permitted on a clone. AffineIntegrator
+and inclusion-specific backends do not advertise this capability until
+their separate contracts have been established.
+
+Add tests for all five supported solvers, original immutability, family
+cap and threshold, native patch factory synchronization, budget retuning,
+absent tolerance, unsupported and conflicting proposals, and the bounder
+subclass's inherited tolerance. No changes to the candidate loop yet;
+11.3 will consume this capability with finite retuning, actual local
+certificate checks and separate accepted proposal history. CI pending.

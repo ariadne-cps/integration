@@ -113,7 +113,7 @@ IntegratorBase::IntegratorBase()
     : IntegratorBase(ThresholdSweeper<FloatDP>(dp, 1e-10)) {}
 
 IntegratorBase::IntegratorBase(Sweeper<FloatDP> s)
-    : _function_factory(make_taylor_function_patch_factory(s)) {}
+    : _function_factory(make_taylor_function_patch_factory(s)), _native_taylor_factory(true) {}
 
 IntegratorBase::IntegratorBase(const ValidatedFunctionPatchFactory& factory)
     : _function_factory(factory) {}
@@ -123,6 +123,49 @@ SingleFlowIntegratorBase::SingleFlowIntegratorBase(Sweeper<FloatDP> s)
 
 Void IntegratorBase::set_function_factory(const ValidatedFunctionPatchFactory& factory) {
     this->_function_factory = factory;
+    this->_native_taylor_factory = false;
+}
+
+Void IntegratorBase::_set_native_taylor_factory(const Sweeper<FloatDP>& sweeper) {
+    this->_function_factory = ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(sweeper));
+    this->_native_taylor_factory = true;
+}
+
+std::optional<LocalAccuracySettings> IntegratorBase::local_accuracy_settings() const {
+    if (!_native_taylor_factory) {
+        return std::nullopt;
+    }
+    return _local_accuracy_settings();
+}
+
+Void IntegratorBase::_apply_local_accuracy(const std::optional<ExactDouble>&,
+                                            const std::optional<Sweeper<FloatDP>>&) {
+    throw std::invalid_argument("Local accuracy retuning is not supported by this integrator");
+}
+
+std::unique_ptr<IntegratorBase> IntegratorBase::with_local_accuracy(const LocalAccuracyProposal& proposal) const {
+    const auto settings = local_accuracy_settings();
+    if (!settings) {
+        throw std::invalid_argument("Local accuracy retuning requires a supported native solver and factory");
+    }
+    if (proposal.absolute_sweep_threshold && proposal.ordinary_sweep_budget) {
+        throw std::invalid_argument("Specify only one local sweeping parameter");
+    }
+    if (proposal.step_maximum_error) {
+        const FloatDP tolerance(*proposal.step_maximum_error, dp);
+        if (!is_finite(tolerance) || !(tolerance > FloatDP(0u, dp))) {
+            throw std::invalid_argument("Local step accuracy tolerance must be finite and positive");
+        }
+    }
+    std::optional<Sweeper<FloatDP>> sweeper;
+    if (proposal.absolute_sweep_threshold) {
+        sweeper = settings->sweeper.with_absolute_sweep_threshold(*proposal.absolute_sweep_threshold);
+    } else if (proposal.ordinary_sweep_budget) {
+        sweeper = settings->sweeper.with_ordinary_sweep_budget(*proposal.ordinary_sweep_budget);
+    }
+    std::unique_ptr<IntegratorBase> trial(this->clone());
+    trial->_apply_local_accuracy(proposal.step_maximum_error, sweeper);
+    return trial;
 }
 
 const ValidatedFunctionPatchFactory&
@@ -370,7 +413,7 @@ GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator(StepMaximumError err,
           DoublePrecision(), order, FloatDP(cast_exact(threshold.value()), DoublePrecision()))),
       _error_refinement_minimum_improvement_percentage(cast_exact(0.02)),
       _maximum_error_refinement_iterations(0u),
-      _order(order), _sweep_threshold(threshold.value()), _diagnostics(false) {}
+      _order(order), _diagnostics(false) {}
 
 FlowStepModelType
     GradedTaylorPicardIntegrator::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx, const StepSizeType& h, const UpperBoxType& bx) const {
@@ -546,10 +589,10 @@ GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator(StepMaximumError err)
     : GradedTaylorSeriesIntegrator(err, ThresholdSweeper<FloatDP>(DP(), err.value() * SWEEP_THRESHOLD_RATIO), DEFAULT_LIPSCHITZ_TOLERANCE) {}
 
 TaylorSeriesBounderIntegrator::TaylorSeriesBounderIntegrator(StepMaximumError err, const Sweeper<FloatDP>& swp, LipschitzTolerance lip, Order ord)
-    : TaylorSeriesIntegrator(err, swp, lip, ord), _step_maximum_error(cast_exact(err.value())) {}
+    : TaylorSeriesIntegrator(err, swp, lip, ord) {}
 
 TaylorSeriesBounderIntegrator::TaylorSeriesBounderIntegrator(StepMaximumError err, Order ord)
-    : TaylorSeriesIntegrator(err, ord), _step_maximum_error(cast_exact(err.value())) {}
+    : TaylorSeriesIntegrator(err, ord) {}
 
 GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator(StepMaximumError err, const Sweeper<FloatDP>& sweeper)
     : GradedTaylorSeriesIntegrator(err, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE) {}
@@ -1540,7 +1583,7 @@ inline decltype(auto) differential_flow(DS const&... ds) { return flow(ds...); }
 FlowStepModelType
     TaylorSeriesBounderIntegrator::flow_step(const ValidatedVectorMultivariateFunction& f,
                                              const ExactBoxType& domx, const Suggestion<StepSizeType>& hsug) const {
-    Dyadic max_err = Dyadic(this->_step_maximum_error);
+    Dyadic max_err = Dyadic(this->step_maximum_error());
     auto deg = this->order();
     auto swp = this->sweeper();
 
@@ -1588,7 +1631,7 @@ FlowStepModelType
 OutputStream& TaylorSeriesBounderIntegrator::_write(OutputStream& os) const {
     os << "TaylorSeriesBounderIntegrator"
        << "( function_factory = " << this->function_factory()
-       << ", step_maximum_error = " << this->_step_maximum_error
+       << ", step_maximum_error = " << this->step_maximum_error()
        << ", sweeper = " << this->sweeper()
        << ", order = " << this->order()
        << " )";

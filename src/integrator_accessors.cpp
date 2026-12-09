@@ -73,8 +73,8 @@ Void GradedTaylorPicardIntegrator::set_order(Nat m) {
     ARIADNE_PRECONDITION(m <= std::numeric_limits<DegreeType>::max());
     const DegreeType order = static_cast<DegreeType>(m);
     this->_order = order;
-    this->_sweeper = GradedThresholdSweeper<FloatDP>(DoublePrecision(), order, FloatDP(cast_exact(this->_sweep_threshold), DoublePrecision()));
-    this->set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(this->_sweeper)));
+    this->_sweeper = GradedThresholdSweeper<FloatDP>(dp, order, this->_sweeper.absolute_sweep_threshold().value());
+    this->_set_native_taylor_factory(this->_sweeper);
 }
 
 ExactDouble GradedTaylorPicardIntegrator::step_maximum_error() const { return this->_step_maximum_error; }
@@ -114,7 +114,7 @@ const Sweeper<FloatDP>& TaylorSeriesIntegrator::sweeper() const { return this->_
 
 Void TaylorSeriesIntegrator::set_sweeper(const Sweeper<FloatDP>& sweeper) {
     _sweeper = sweeper;
-    this->set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(_sweeper)));
+    this->_set_native_taylor_factory(_sweeper);
 }
 
 TaylorSeriesIntegrator* TaylorSeriesIntegrator::clone() const { return new TaylorSeriesIntegrator(*this); }
@@ -141,7 +141,7 @@ const Sweeper<FloatDP>& GradedTaylorSeriesIntegrator::sweeper() const { return t
 
 Void GradedTaylorSeriesIntegrator::set_sweeper(const Sweeper<FloatDP>& sweeper) {
     _sweeper = sweeper;
-    this->set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(_sweeper)));
+    this->_set_native_taylor_factory(_sweeper);
 }
 
 ExactDouble GradedTaylorSeriesIntegrator::step_maximum_error() const { return this->_step_maximum_error; }
@@ -149,6 +149,68 @@ ExactDouble GradedTaylorSeriesIntegrator::step_maximum_error() const { return th
 Void GradedTaylorSeriesIntegrator::set_step_maximum_error(ApproximateDouble e) { _step_maximum_error = cast_exact(e); }
 
 GradedTaylorSeriesIntegrator* GradedTaylorSeriesIntegrator::clone() const { return new GradedTaylorSeriesIntegrator(*this); }
+
+
+std::optional<LocalAccuracySettings> TaylorPicardIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_step_maximum_error, _sweeper};
+}
+
+Void TaylorPicardIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
+
+std::optional<LocalAccuracySettings> GradedTaylorPicardIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_step_maximum_error, _sweeper};
+}
+
+Void GradedTaylorPicardIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
+
+std::optional<LocalAccuracySettings> TaylorSeriesIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_has_step_maximum_error ? std::optional<ExactDouble>(_step_maximum_error) : std::nullopt, _sweeper};
+}
+
+Void TaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+        _has_step_maximum_error = true;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
+
+std::optional<LocalAccuracySettings> GradedTaylorSeriesIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_step_maximum_error, _sweeper};
+}
+
+Void GradedTaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
 
 Bool PreconditionedState::has_physical_mapping() const { return static_cast<Bool>(_physical_mapping != nullptr); }
 

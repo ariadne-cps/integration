@@ -237,6 +237,11 @@ class TaylorPicardIntegrator
     DegreeType _minimum_temporal_order;
     DegreeType _maximum_temporal_order;
 
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
+
   public:
     //! \brief Default constructor.
     TaylorPicardIntegrator(StepMaximumError err);
@@ -288,12 +293,16 @@ class TaylorPicardIntegrator
 class GradedTaylorPicardIntegrator
     : public SingleFlowIntegratorBase {
     ExactDouble _step_maximum_error;
-    GradedThresholdSweeper<FloatDP> _sweeper;
+    Sweeper<FloatDP> _sweeper;
     ExactDouble _error_refinement_minimum_improvement_percentage;
     Nat _maximum_error_refinement_iterations;
     DegreeType _order;
-    ApproximateDouble _sweep_threshold;
     Bool _diagnostics;
+
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
 
   public:
     //! \brief Construct with degree truncation only.
@@ -351,6 +360,11 @@ class TaylorSeriesIntegrator
     Bool _has_step_maximum_error;
     Sweeper<FloatDP> _sweeper;
     DegreeType _order;
+
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
 
   public:
     //! \brief Constructor with a maximum permissible single-step error.
@@ -418,9 +432,6 @@ class TaylorSeriesBounderIntegrator
                   const Suggestion<StepSizeType>& suggested_time_step) const;
 
     using TaylorSeriesIntegrator::flow_step;
-
-  private:
-    ExactDouble _step_maximum_error;
 };
 
 //! \brief Numerical error certification for graded Taylor series.
@@ -461,6 +472,11 @@ class GradedTaylorSeriesIntegrator
     DegreeType _gronwall_residual_evaluation_degree = 0u;
     GradedTaylorSeriesCandidate _candidate_construction = GradedTaylorSeriesCandidate::DIRECT;
     GradedTaylorSeriesAffineEvaluation _affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
+
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
 
   public:
     //! \brief Constructor.

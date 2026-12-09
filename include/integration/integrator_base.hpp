@@ -28,6 +28,7 @@
 #ifndef ARIADNE_INTEGRATOR_BASE_HPP
 #define ARIADNE_INTEGRATOR_BASE_HPP
 
+#include <memory>
 #include <optional>
 #include <variant>
 
@@ -46,6 +47,26 @@ namespace IntegrationDetail {
 class CoordinatedAccuracyController;
 struct CoordinatedAccuracyCandidate;
 }
+
+//! \brief Native solver accuracy settings, not a local flow certificate.
+//! \details An absent step tolerance means the backend has no configured
+//! acceptance tolerance. The sweeper controls individual arithmetic sweeps,
+//! not the aggregate local or trajectory error.
+struct LocalAccuracySettings {
+    std::optional<ExactDouble> step_maximum_error;
+    Sweeper<FloatDP> sweeper;
+};
+
+//! \brief Immutable trial changes to native solver accuracy.
+//! \details Absent entries retain the baseline settings. Specify at most
+//! one of the absolute threshold and ordinary budget. The sweeper family,
+//! degree cap, orders, precision, bounder and numerical method are unchanged.
+//! A requested native tolerance must be finite and strictly positive.
+struct LocalAccuracyProposal {
+    std::optional<ExactDouble> step_maximum_error;
+    std::optional<FloatDP> absolute_sweep_threshold;
+    std::optional<FloatDP> ordinary_sweep_budget;
+};
 
 //! \brief Shared configuration for every native validated integrator.
 //! \details The factory represents validated function patches; it does not
@@ -121,9 +142,26 @@ class IntegratorBase : public IntegratorInterface {
     Void set_affine_endpoint_evaluation(AffineEndpointEvaluation evaluation);
     AffineEndpointEvaluation affine_endpoint_evaluation() const;
     const ValidatedFunctionPatchFactory& function_factory() const override;
+    //! \brief Install an externally supplied factory; native retuning is disabled.
     Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
 
+    //! \brief Native local accuracy settings, or no capability for this backend/factory.
+    std::optional<LocalAccuracySettings> local_accuracy_settings() const;
+    //! \brief Clone and configure a native local accuracy trial.
+    //! \details Unsupported or invalid changes throw. Never modify this
+    //! solver or replace an externally supplied factory implicitly.
+    //! A successful clone still needs independent validation of its flow.
+    std::unique_ptr<IntegratorBase> with_local_accuracy(const LocalAccuracyProposal& proposal) const;
+
   protected:
+    //! \brief Install a factory generated from the backend's own native sweeper.
+    Void _set_native_taylor_factory(const Sweeper<FloatDP>& sweeper);
+    //! \brief Backend capability; unsupported by default.
+    virtual std::optional<LocalAccuracySettings> _local_accuracy_settings() const { return std::nullopt; }
+    //! \brief Apply validated trial settings to a private clone.
+    virtual Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                       const std::optional<Sweeper<FloatDP>>& sweeper);
+
     //! \brief Native numerical step without the common affine orchestration.
     virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
     virtual const BounderInterface& _default_affine_bounder() const;
@@ -183,6 +221,7 @@ class IntegratorBase : public IntegratorInterface {
         MinimumStepSize minimum_step;
     };
     ValidatedFunctionPatchFactory _function_factory;
+    bool _native_taylor_factory = false;
     RemainderPolicy _remainder_policy = IntervalRemainderPolicy{};
     ReconditioningStrategy _reconditioning_strategy = DEFAULT_RECONDITIONING_STRATEGY;
     std::optional<AffineConfiguration> _affine_configuration;
