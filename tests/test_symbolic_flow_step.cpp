@@ -1836,6 +1836,65 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Exact independent clock and parameter charts with rounded DP midpoints.
+    void test_coordinated_rounded_structural_coordinates() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp);
+        const FloatDP threshold(0.00000095367431640625_x, dp);
+        const FloatDP limit(0.0000152587890625_x, dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        // Binary64 endpoints from the failed second LALO20 timed step.
+        const StepSizeType start(FloatDP(ExactDouble(0.5302289774309308), dp));
+        const StepSizeType finish(FloatDP(ExactDouble(0.5453434661463962), dp));
+        const auto h = finish - start;
+        const IntervalDomainType clock(start, finish);
+        const ExactBoxType states{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{
+            IntervalDomainType(FloatDP(0.5_x, dp), FloatDP(ExactDouble(0.7500000000000001), dp))};
+        const auto domain = product(states, parameters);
+        const auto initial = P::identity(domain, carried);
+        const auto state = make_taylor_function_with_remainder(P({initial[0u]}), SymbolicRemainderPolicy(8u));
+        const auto local_domain = product(product(states, clock), parameters);
+        const auto coordinates = P::identity(local_domain, exact);
+        // Both independently reconstructed physical coordinates have a
+        // nonzero rounding radius, but their true values are exact axes.
+        ARIADNE_TESTING_PROVE(coordinates.model(1u).error().raw() > zero);
+        ARIADNE_TESTING_PROVE(coordinates.model(2u).error().raw() > zero);
+        const P reach({coordinates[0u] + (coordinates[1u] - X(start, dp)) * coordinates[2u]});
+        const auto endpoint_coordinates = P::identity(domain, exact);
+        const P endpoint({endpoint_coordinates[0u] + X(h, dp) * endpoint_coordinates[1u]});
+        const ValidatedVectorMultivariateFunctionPatch reach_patch(reach), endpoint_patch(endpoint);
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(reach_patch);
+        const ValidatedIntegrationStep local(h, UpperBoxType(reach_patch.range()), UpperBoxType(endpoint_patch.range()),
+                                             {}, reaches, endpoint_patch, start, 1u, true, parameters, StepSizeType(0u));
+        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{limit}, std::vector<FloatDP>{limit}};
+        CoordinatedAccuracyStepRecord record;
+        const auto controlled = CoordinatedSymbolicComposition::compose(local, state, targets, record);
+        const auto ordinary = compose_symbolic_flow_step(local, state);
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 1u);
+        ARIADNE_TESTING_PROVE(record.reaches.at(0u).certified_scalar_errors.at(0u) <= limit);
+        ARIADNE_TESTING_PROVE(record.endpoint.value().certified_scalar_errors.at(0u) <= limit);
+        for (const auto* result: {&controlled, &ordinary}) {
+            ARIADNE_TESTING_PROVE(result->has_explicit_time());
+            ARIADNE_TESTING_PROVE(result->constant_parameter_domain() == parameters);
+            ARIADNE_TESTING_PROVE(result->evolve_model().domain() == domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(result->reach_time_index(), 2u);
+            for (const auto& instant: {start, finish}) {
+                const auto section = result->reach_section(instant);
+                for (const auto& parameter_value: {X(0.5_x, dp), X(0.75_x, dp)}) {
+                    const Vector<X> point({X(zero), parameter_value});
+                    const X value = X(instant - start, dp) * parameter_value;
+                    ARIADNE_TESTING_PROVE(refines(value, section(point)[0u]));
+                    if (instant == finish) {
+                        ARIADNE_TESTING_PROVE(refines(value, result->evolve_model()(point)[0u]));
+                    }
+                }
+            }
+        }
+    }
+
     //! \brief Exercise Chen continuation through the common solver interface.
     //! \details The exponential local patches put time after parameters,
     //! unlike the existing Taylor test. A nonzero carried symbolic error
@@ -1922,6 +1981,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_timed_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_timed_slabs);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_rounded_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_exponential_solver);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

@@ -58,6 +58,27 @@ const P& taylor_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
     return *concrete;
 }
 
+//! \brief Lift an independent exact coordinate, normalizing its chart if necessary.
+//! \details Physical DP scaling can have a rounded midpoint or half-width.
+//! If source and outer intervals agree, use the exact unit coordinate and
+//! reinterpret the outer model on [-1,1]. Its stored normalized coefficients
+//! and uniform error are unchanged. This is a chart change, not extrapolation.
+S structural_coordinate(const BoxDomainType& domain, SizeType source, SizeType target,
+                        BoxDomainType& outer_domain, const Sweeper<Raw>& properties) {
+    auto coordinate = S::coordinate(domain, source, properties);
+    const auto& interval = domain[source];
+    if (interval == outer_domain[target] && interval.lower_bound() != interval.upper_bound()) {
+        const auto bounds = cast_singleton(coordinate.range());
+        if (coordinate.model().error().raw() != Raw(0u, dp) ||
+            Dyadic(bounds.lower_raw()) < Dyadic(interval.lower_bound()) ||
+            Dyadic(bounds.upper_raw()) > Dyadic(interval.upper_bound())) {
+            outer_domain[target] = IntervalDomainType(-1, 1);
+            return S(domain, S::ModelType::coordinate(domain.dimension(), source, properties));
+        }
+    }
+    return coordinate;
+}
+
 //! \brief Lift the carried state into the local flow's argument coordinates.
 //! \details Use ordinary polynomial embedding and coordinate construction;
 //! only the output-space remainder needs to be padded, without changing
@@ -66,7 +87,8 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
                                    const ExactBoxType& parameters,
                                    const std::optional<IntervalDomainType>& time,
                                    SizeType local_time_index,
-                                   const P* conditioning) {
+                                   const P* conditioning,
+                                   BoxDomainType& outer_domain) {
     const SizeType n = previous.result_size();
     const SizeType np = parameters.dimension();
     const SizeType m = previous.argument_size();
@@ -95,12 +117,12 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     SizeType parameter = 0u;
     for (SizeType i = n; i != count; ++i) {
         if (time && i == local_time_index) {
-            polynomial = join(polynomial, S::coordinate(argument_domain, m, properties));
+            polynomial = join(polynomial, structural_coordinate(argument_domain, m, i, outer_domain, properties));
         } else if (conditioning != nullptr) {
             const auto value = conditioning->get(parameter++);
             polynomial = join(polynomial, time ? embed(BoxDomainType(0u), value, BoxDomainType(1u, *time)) : value);
         } else {
-            polynomial = join(polynomial, S::coordinate(argument_domain, n + parameter++, properties));
+            polynomial = join(polynomial, structural_coordinate(argument_domain, n + parameter++, i, outer_domain, properties));
         }
     }
     return IntegrationDetail::pad_symbolic_flow_arguments(std::move(polynomial), previous);
@@ -331,14 +353,26 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
         const auto reach_domain = reach.domain();
         // These are restrictions of one local flow, not successive ODE steps.
         // Each patch starts from the same carried symbolic state.
-        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index], local_time_index, conditioning_patch);
-        reaches.push_back(compose_with_domain_context(compose_map, reach, reach_arguments, previous, "reach"));
+        auto composition_domain = reach_domain;
+        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index],
+                                                    local_time_index, conditioning_patch, composition_domain);
+        if (composition_domain == reach_domain) {
+            reaches.push_back(compose_with_domain_context(compose_map, reach, reach_arguments, previous, "reach"));
+        } else {
+            const P normalized(composition_domain, reach.models());
+            reaches.push_back(compose_with_domain_context(compose_map, normalized, reach_arguments, previous, "reach"));
+        }
     }
     // Keep the tighter endpoint error and linear image instead of reusing
     // any of the necessarily time-uniform propagated tube remainders.
     const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
-    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n, conditioning_patch);
-    return std::pair(std::move(reaches), compose_with_domain_context(compose_endpoint, endpoint, endpoint_arguments, previous, "endpoint"));
+    auto composition_domain = endpoint.domain();
+    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n, conditioning_patch, composition_domain);
+    if (composition_domain == endpoint.domain()) {
+        return std::pair(std::move(reaches), compose_with_domain_context(compose_endpoint, endpoint, endpoint_arguments, previous, "endpoint"));
+    }
+    const P normalized(composition_domain, endpoint.models());
+    return std::pair(std::move(reaches), compose_with_domain_context(compose_endpoint, normalized, endpoint_arguments, previous, "endpoint"));
 }
 
 } // namespace

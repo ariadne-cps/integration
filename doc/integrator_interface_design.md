@@ -3839,3 +3839,29 @@ graded-taylor-series):
 
 Benchmark build and numerical screening pending. No change to
 production arithmetic, controller policy, or autonomous defaults.
+
+### Activity 11a: exact structural coordinates in symbolic composition
+
+The first timed-parametric LALO20 Picard run (32/off, T=1, W001)
+accepted one step of duration 0.0302289774309307812671931969816796481609344482421875.
+The next native flow was certified on the absolute clock interval
+[0.5302289774309307812671931969816796481609344482421875,
+0.54534346614639617190078979547251947224140167236328125].
+The lifted DP physical clock coordinate produced a conservative segment
+outside that interval by about 2.22e-16 below and 1.11e-16 above.
+The strict Function domain check correctly rejected it. This is an
+Integration lifting defect, not an exhausted accuracy allowance.
+When an independent non-singleton structural coordinate has the same
+source and outer interval but its physical DP model has roundoff or
+a range outside that interval, retain the exact normalized coordinate
+and relabel only that axis of the outer patch to [-1,1]. The existing
+normalized coefficients and certified local scalar errors are copied
+without modification. The carried argument domain remains physical.
+Apply the same reasoning to fixed parameter axes, but never to general
+state maps or external conditioning maps. No tolerance on the domain
+check, no enlargement of the certified physical region, and no removal
+of genuine propagated remainder. Retain the old physical path for
+already exact in-domain coordinates. Add a regression with the logged
+clock endpoints and a parameter interval with a rounded midpoint;
+verify both ordinary and coordinated symbolic composition. CI and
+benchmark rerun pending.

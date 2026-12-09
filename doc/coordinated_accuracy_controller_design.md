@@ -294,8 +294,14 @@ continuation. All five functional workflows passed at 3f3bc3a.
 Representative performance validation uses opt-in rate-scaled LALO20
 timed and fixed-parameter variants with the original nonlinear state
 field, a nonzero initial clock and the same ordinary certificate
-telemetry. See the journal for commands and screening design. Benchmark
-build and results remain pending.
+telemetry. See the journal for commands and screening design. The initial timed-parametric Picard run exposed a structural-coordinate
+lifting defect for arbitrary binary64 time intervals. Where an exact
+independent axis would otherwise introduce a spurious physical rounding
+remainder, compose in that axis's identical normalized chart, retaining
+the stored outer polynomial and error. The same applies to fixed
+parameter coordinates; genuine uncertain maps remain unchanged. Strict
+domain and scalar budget checks are preserved. See the journal for the
+failure and regression. CI and benchmark rerun remain pending.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
