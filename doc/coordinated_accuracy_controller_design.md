@@ -537,3 +537,14 @@ heuristic is introduced. Defaults remain unchanged. Separate
 publication/reuse diagnostics and analytic regressions are added;
 see the interface journal for the benchmark and general validation
 criterion.
+
+Scalar QR Picard screening f4ff145: 16/16 continuations reuse scalar
+proposal; two local retunings total, none after step 2. At the common
+12-step horizon of the guard-only comparison, numerical time decreases
+24.72% and endpoint remainder 16.56%. All 238 printed accepted physical
+and final Horner certificates pass exact-rational consistency checks
+against their targets; accepted native radii also respect the local
+limit. This is a bounded single-example performance observation,
+not general dominance or evidence for a new default. Test constructor
+correction bc48c1f passes Ubuntu and macOS. Next paired SERIES QR and
+TRANSLATE experiments must use the current code for both variants.

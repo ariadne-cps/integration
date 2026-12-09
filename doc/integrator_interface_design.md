@@ -4641,3 +4641,48 @@ diverse comparative assessment in 13a. After the bounded scalar
 prediction screening, continue the pending SERIES/TRANSLATE and
 adaptive reconditioning validations, then 11c and 11d; avoid
 unbounded tuning of this single example.
+
+### Activity 11b: scalar prediction screening results and remaining validation
+
+The supplied Picard QR scalar-prediction run (f4ff145) stops at
+the numerical time limit after 17 accepted steps, T=0.15114488715465302
+in 31.348693791 combined numerical seconds. All 17 steps publish
+scalar proposals; 16 continuations reuse them. Full affine prediction
+remains disabled. The two native retunings occur in steps 1 and 2;
+the accepted solver tolerance is 5e-8 on step 1 and 2.5e-8 on all
+remaining steps (local limit 1e-7). There are 27 bound calls,
+2 reductions, 5 downward clock roundings, 8 native failures and 8
+internal halvings; zero legacy physical guard failures.
+Inclusive local-attempt time is 30.662827293 s, bounds 0.145577124 s,
+composition 0.408136707 s, transition 0.050683335 s.
+Compared with the preceding guard-only prefix, the exact accepted
+durations of the first 12 steps match. At their common T=0.11335866536598982,
+combined time decreases from 30.314590457 to 22.821136916 s
+(-24.72%), and materialized remainder from 1.8249960005434218e-6 to
+1.5226947400748259e-6 (-16.56%). Across the unequal completed prefixes,
+advancement per numerical second increases by 28.94%; this is not
+a full-horizon speedup. Scalar prefix final remainder is
+2.3111373321782480e-6. Exact-rational checks of printed diagnostics:
+238 accepted physical totals within their matching targets, all
+branch acceptance flags true, totals cover mapped scalar plus
+arithmetic plus conditioning and local plus Horner, 238 final
+Horner trials within their targets, all accepted native radii
+within the configured local limit. Maximum physical utilization
+reach 89.3696564%, endpoint 64.2140547%. The logs do not independently
+reconstruct all certificates from the affine matrices.
+The test-only FloatDP constructor correction bc48c1f passes
+Ubuntu and macOS; remaining functional workflows pending at inspection.
+Format stays deferred. Do not select scalar prediction as a default
+from a single problem/backend experiment.
+
+Next screen the original-Procedure graded-taylor-series QR backend
+on the current code, paired scalar off/on with exact-frame prediction
+off, identical prior W001 timed-parametric budgets and a 100-step/
+30 numerical-second cap. Compare accepted common prefixes as well as
+advancement per second; avoid attributing the earlier guard change
+to scalar prediction. Then run TRANSLATE full-horizon paired full
+prediction off/on (scalar off), keeping original Procedure for SERIES.
+Use independent analytic regressions and subsequent reconditioning
+screening to assess continuation and history invalidation, not another
+round of LALO-specific tuning. Keep physical bounding as a separate
+experiment if warranted by broader evidence. No new defaults.
