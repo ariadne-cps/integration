@@ -4148,3 +4148,30 @@ tests, prescribed failure, duration history transaction checks, and
 two successive native QR steps on a real TaylorSeries solver.
 Timed matrix, frame-aware history/explicit reconditioning restart,
 integrated benchmarking and CI remain open.
+
+### Activity 11b: native affine timed and fixed-parameter validation matrix
+
+At inspection cd30493 passes Ubuntu, macOS and Coverage; Windows and
+Sanitizers remain running, Format deferred. Reuse the existing 11a
+analytic matrix, without changing its ordinary case, for IDENTITY and
+QR on all seven native solvers. Each orientation exercises x'=t+p,
+x'=p and x'=t, nonzero start, inherited symbolic radius and independent
+physical reach/endpoint limits. Prescribed first step, adaptive
+result-based continuation (including fixed parameters) carries the
+accepted affine frame. Inspect native radii when retuning is supported,
+the local Horner allocation, mapped local contribution, actual physical
+total including arithmetic, zero conditioning charge, original domain,
+clock/parameter metadata and the analytic state samples. Confirm
+native threshold/tolerance proposals remain empty for affine steps
+and native solver settings are unchanged. The two nonretunable
+backends retain explicit rejection of local retuning requests.
+
+Add a two-dimensional timed translation with sheared initial map,
+oppositely correlated inherited generator, non-diagonal initial QR
+and a second accepted carried frame. Independently recompute the
+outward mapped local radii using the frame consumed by each step and
+verify analytic reach/endpoint samples. The scalar matrix alone cannot
+test cross-coordinate coupling. Planned additional coverage: 84 scalar
+affine steps plus two rotated timed steps. No production changes.
+Compilation and functional CI pending; reconditioning transaction
+integration, frame-aware history and benchmark remain open.

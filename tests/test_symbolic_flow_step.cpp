@@ -1778,6 +1778,17 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Timed equations with or without fixed parameters share the explicit controller.
     void test_coordinated_timed_solver() {
+        check_coordinated_timed_solver(std::nullopt);
+    }
+
+    //! \brief Run the same analytic matrix on both native affine orientations.
+    void test_coordinated_affine_timed_solvers() {
+        for (auto orientation: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+            check_coordinated_timed_solver(orientation);
+        }
+    }
+
+    void check_coordinated_timed_solver(std::optional<AffinePreconditioningStrategy> orientation) {
         using namespace IntegrationDetail;
         const FloatDP zero(0u, dp), radius(0.015625_x, dp);
         const FloatDP local_limit(0.0000152587890625_x, dp);
@@ -1813,6 +1824,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             CoordinatedLocalAccuracyConfiguration{local_limit, 2u, true}};
         for (auto* solver: solvers) {
             solver->set_remainder_policy(policy);
+            if (orientation) {
+                solver->set_affine_preconditioning(*orientation, ExactDouble(1e-5));
+            }
             const bool elapsed_chart = solver == &exponential || solver == &posterior;
             const auto baseline = solver->local_accuracy_settings();
             ARIADNE_TESTING_PROVE(baseline.has_value() == !elapsed_chart);
@@ -1884,7 +1898,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), domain.dimension());
                     ARIADNE_TESTING_PROVE(step.evolve_model().domain() == domain);
                     ARIADNE_TESTING_PROVE(attempt.local_duration.value() == step.time_step());
-                    ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), step.reach_models().size());
+                    ARIADNE_TESTING_PROVE(step.has_affine_continuation() == orientation.has_value());
+                    ARIADNE_TESTING_PROVE(attempt.affine_record.has_value() == orientation.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), orientation ? 0u : step.reach_models().size());
                     ARIADNE_TESTING_PROVE(attempt.local.has_value() == !elapsed_chart);
                     const auto check_record = [&](const CompositionAccuracyRecord& record, const FloatDP& limit) {
                         const auto native_radius = record.allocation.local_errors.at(0u);
@@ -1896,19 +1912,54 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) == (X(native_radius) + X(horner)).upper_raw());
                         ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= limit);
                     };
-                    for (SizeType i = 0u; i != step.reach_models().size(); ++i) {
-                        const auto& record = attempt.record.reaches.at(i);
-                        check_record(record, reach_limit);
-                        if (attempt.local) {
-                            const auto native_radius = attempt.local->reaches.at(i).at(0u);
-                            ARIADNE_TESTING_PROVE(native_radius <= local_limit && native_radius == record.allocation.local_errors.at(0u));
+                    if (orientation) {
+                        const auto& affine = attempt.affine_record.value();
+                        ARIADNE_TESTING_PROVE(!attempt.record.endpoint);
+                        ARIADNE_TESTING_EXPECT_EQUAL(affine.reaches.size(), step.reach_models().size());
+                        ARIADNE_TESTING_PROVE(step.affine_continuation()->strategy == *orientation);
+                        ARIADNE_TESTING_PROVE(step.affine_continuation()->state.parameter_domain() == domain);
+                        ARIADNE_TESTING_PROVE(step.affine_continuation()->state.symbolic_mapping() != nullptr);
+                        const auto check_affine_record = [&](const AffineCompositionAccuracyRecord& record,
+                                                              const FloatDP& limit,
+                                                              const std::vector<FloatDP>* inspected) {
+                            const auto& certificate = record.composition;
+                            ARIADNE_TESTING_PROVE(record.accepted && certificate.physical_certified);
+                            ARIADNE_TESTING_EXPECT_EQUAL(record.physical_targets.size(), 1u);
+                            ARIADNE_TESTING_EXPECT_EQUAL(record.native_local_errors.size(), 1u);
+                            ARIADNE_TESTING_PROVE(record.physical_targets.at(0u) == limit);
+                            ARIADNE_TESTING_PROVE(certificate.local.attempts.at(0u).back().raw() <= record.native_horner_targets.at(0u));
+                            ARIADNE_TESTING_PROVE(certificate.physical_local_error.at(0u) == record.mapped_local_errors.at(0u));
+                            ARIADNE_TESTING_PROVE(certificate.physical_conditioning_error.at(0u) == zero);
+                            ARIADNE_TESTING_PROVE(certificate.physical_total_error.at(0u) ==
+                                (X(certificate.physical_mapped_scalar_error.at(0u)) +
+                                 X(certificate.physical_output_arithmetic.at(0u))).upper_raw());
+                            ARIADNE_TESTING_PROVE(certificate.physical_total_error.at(0u) <= limit);
+                            if (inspected != nullptr) {
+                                ARIADNE_TESTING_PROVE(inspected->at(0u) <= local_limit &&
+                                                      inspected->at(0u) == record.native_local_errors.at(0u));
+                            }
+                        };
+                        for (SizeType i = 0u; i != step.reach_models().size(); ++i) {
+                            check_affine_record(affine.reaches.at(i), reach_limit,
+                                                attempt.local ? &attempt.local->reaches.at(i) : nullptr);
                         }
-                    }
-                    const auto& endpoint = attempt.record.endpoint.value();
-                    check_record(endpoint, endpoint_limit);
-                    if (attempt.local) {
-                        const auto native_radius = attempt.local->endpoint.at(0u);
-                        ARIADNE_TESTING_PROVE(native_radius <= local_limit && native_radius == endpoint.allocation.local_errors.at(0u));
+                        check_affine_record(affine.endpoint.value(), endpoint_limit,
+                                            attempt.local ? &attempt.local->endpoint : nullptr);
+                    } else {
+                        for (SizeType i = 0u; i != step.reach_models().size(); ++i) {
+                            const auto& record = attempt.record.reaches.at(i);
+                            check_record(record, reach_limit);
+                            if (attempt.local) {
+                                const auto native_radius = attempt.local->reaches.at(i).at(0u);
+                                ARIADNE_TESTING_PROVE(native_radius <= local_limit && native_radius == record.allocation.local_errors.at(0u));
+                            }
+                        }
+                        const auto& endpoint = attempt.record.endpoint.value();
+                        check_record(endpoint, endpoint_limit);
+                        if (attempt.local) {
+                            const auto native_radius = attempt.local->endpoint.at(0u);
+                            ARIADNE_TESTING_PROVE(native_radius <= local_limit && native_radius == endpoint.allocation.local_errors.at(0u));
+                        }
                     }
                     const auto* symbolic = step.symbolic_continuation();
                     ARIADNE_TESTING_PROVE(symbolic != nullptr);
@@ -1917,9 +1968,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                       step.initial_time() + hlf(step.time_step()));
                         check_section(symbolic->evolve_model(), step.final_time());
                     }
-                    ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value() == !elapsed_chart);
-                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), 1u);
-                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), 1u);
+                    ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value() == (!orientation && !elapsed_chart));
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), orientation ? 0u : 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), orientation ? 0u : 1u);
                 };
                 const ValidatedIntegrationRequest fixed(field, initial, start, h, parameters, bound);
                 if (elapsed_chart) {
@@ -1933,7 +1984,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 check_step(first);
                 // Also exercise the generic result-based continuation constructor
                 // for the zero-parameter timed chart.
-                const auto adaptive = parametric
+                // Affine continuation must carry the actual accepted frame,
+                // including for the parameter-only lifted timed signature.
+                const auto adaptive = parametric && !orientation
                                           ? ValidatedIntegrationRequest(field, first.symbolic_continuation()->evolve_model(),
                                                                         first.final_time(), suggest(h), parameters)
                                           : ValidatedIntegrationRequest(field, first, suggest(h));
@@ -1950,6 +2003,89 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    //! \brief A non-diagonal timed QR frame mixes native errors into physical rows.
+    void test_coordinated_rotated_timed_flow() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), radius(0.015625_x, dp);
+        const FloatDP reach_limit(0.001953125_x, dp), endpoint_limit(0.0009765625_x, dp);
+        const FloatDP threshold(0.00000095367431640625_x, dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
+        const SymbolicRemainderPolicy policy(32u);
+        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const P coordinates = P::identity(domain, carried);
+        const P polynomial({coordinates[0u], coordinates[1u] + X(0.5_x, dp) * coordinates[0u]});
+        Matrix<FloatDP> generators(2u, 1u, radius);
+        generators[1u][0u] = -radius;
+        const SymbolicTaylorState state(polynomial,
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), generators, Vector<FloatDP>(2u, zero)), policy);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field{time, -time};
+        const ExactBoxType parameters(0u);
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, order = 8);
+        solver.set_remainder_policy(policy);
+        solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{reach_limit, reach_limit},
+                                                 std::vector<FloatDP>{endpoint_limit, endpoint_limit}};
+        CoordinatedAccuracyController controller(targets, 2u, true);
+        const auto initial_frame = precondition_state(state.polynomial_part(), solver.function_factory(), AffinePreconditioningStrategy::QR);
+        ARIADNE_TESTING_PROVE(initial_frame.linear_map()[1u][0u] != zero);
+        const auto first = controller.step(solver, ValidatedIntegrationRequest(field, state, start, h, parameters, bound));
+        const auto& first_record = controller.last_attempt().affine_record->endpoint.value();
+        for (SizeType i = 0u; i != 2u; ++i) {
+            X mapped(zero);
+            for (SizeType j = 0u; j != 2u; ++j) {
+                mapped += abs(X(initial_frame.linear_map()[i][j])) * X(first_record.native_local_errors.at(j));
+            }
+            ARIADNE_TESTING_PROVE(mapped.upper_raw() == first_record.mapped_local_errors.at(i));
+            ARIADNE_TESTING_PROVE(first_record.composition.physical_total_error.at(i) <= endpoint_limit);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+        ARIADNE_TESTING_PROVE(first.has_affine_continuation());
+        const auto& frame = first.affine_continuation()->state;
+        // The freshly factored endpoint of this translation may have a
+        // different orientation from the initial sheared state. Audit the
+        // second-step mapping against exactly the frame it consumes.
+        const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& instant) {
+            ARIADNE_TESTING_PROVE(section.domain() == domain);
+            const Vector<X> point({X(0.0625_x, dp), X(-0.03125_x, dp)});
+            const X integral = (sqr(X(instant, dp)) - sqr(X(start, dp))) * X(0.5_x, dp);
+            const auto value = section(point);
+            for (const auto& perturbation: {X(-radius), X(radius)}) {
+                ARIADNE_TESTING_PROVE(refines(point[0u] + integral + perturbation, value[0u]));
+                ARIADNE_TESTING_PROVE(refines(point[1u] + X(0.5_x, dp) * point[0u] - integral - perturbation, value[1u]));
+            }
+        };
+        check_section(first.symbolic_continuation()->evolve_model(), first.final_time());
+        const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(h)));
+        ARIADNE_TESTING_PROVE(second.has_affine_continuation() && second.has_explicit_time() &&
+                              second.initial_time() == first.final_time());
+        ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index().value(), 2u);
+        const auto& attempt = controller.last_attempt();
+        ARIADNE_TESTING_PROVE(attempt.accepted && attempt.affine_record);
+        const auto check_record = [&](const AffineCompositionAccuracyRecord& record, const FloatDP& limit) {
+            ARIADNE_TESTING_PROVE(record.accepted && record.composition.physical_certified);
+            for (SizeType i = 0u; i != 2u; ++i) {
+                X mapped(zero);
+                for (SizeType j = 0u; j != 2u; ++j) {
+                    mapped += abs(X(frame.linear_map()[i][j])) * X(record.native_local_errors.at(j));
+                    ARIADNE_TESTING_PROVE(record.composition.local.attempts.at(j).back().raw() <= record.native_horner_targets.at(j));
+                }
+                ARIADNE_TESTING_PROVE(mapped.upper_raw() == record.mapped_local_errors.at(i));
+                ARIADNE_TESTING_PROVE(record.composition.physical_total_error.at(i) <= limit);
+            }
+        };
+        for (const auto& reach: attempt.affine_record->reaches) {
+            check_record(reach, reach_limit);
+        }
+        check_record(attempt.affine_record->endpoint.value(), endpoint_limit);
+        check_section(second.symbolic_continuation()->reach_section(second.initial_time() + hlf(second.time_step())),
+                      second.initial_time() + hlf(second.time_step()));
+        check_section(second.symbolic_continuation()->evolve_model(), second.final_time());
     }
 
     //! \brief Independent absolute/elapsed timed slabs and fixed-duration failure.
@@ -2197,6 +2333,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_timed_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_affine_timed_solvers);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_rotated_timed_flow);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_timed_slabs);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_rounded_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_exponential_solver);

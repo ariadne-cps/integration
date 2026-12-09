@@ -409,6 +409,17 @@ Frame-aware transfer, reconditioning transaction integration and
 performance validation remain open. External conditioning, specialized
 original-Procedure kernels, physical bounding and physical-flow-section
 certificates are explicitly unsupported by this controller extension.
+The native timed validation matrix reuses the ordinary analytic oracles
+for x'=t+p, x'=p and x'=t under both IDENTITY and QR, with prescribed
+then result-based adaptive continuation across all seven native
+backends. Local retuning is requested only for the five supporting it.
+Check every physical branch certificate separately from the native
+radii, unchanged time and parameter metadata, original domain,
+inherited error containment and cleared affine native proposals.
+A two-dimensional sheared initial state with timed translation tests
+non-diagonal QR mapping, independently recomputes physical local
+charges and checks the subsequent carried frame. Scalar QR alone is
+not evidence of cross-coordinate coupling. Matrix CI is pending.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
