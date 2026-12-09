@@ -4059,3 +4059,31 @@ error, exact sampled state/clock/dwell/parameter values, disjoint
 symbolic/auxiliary slots and incompatible map/trigger rejection.
 Compilation and functional CI pending. Next: affine/QR coupling,
 physical-coordinate acceptance and explicit prediction reset.
+
+### Activity 11b: explicit affine restart after physical reconditioning
+
+At inspection aed30b5 and 419c0cd pass Ubuntu, macOS, Coverage and
+Sanitizers; Windows remains in progress and Format is deferred.
+Introduce prepare_reconditioning overloads returning the decision,
+optional replacement physical state and optional fresh affine
+continuation. Select the plan on the accepted physical map, never on
+the old normalized representation, and construct any requested
+orientation only after applying that plan. IDENTITY, QR or no frame
+are independent choices. For symbolic input choose orientation from the
+replacement polynomial and construct the native symbolic frame without
+boxing its correlated remainder as the replacement state. Inactive and
+blocked decisions return no replacement or new frame. The caller
+supplies the carried factory and commits all auxiliary maps on the
+same new domain before starting another step. Discard old frame and
+prediction history after a committed chart change. This preparation
+boundary is opt-in; no automatic step reconditioning or controller
+mutation yet. A changed parameter prefix is not a valid legacy timed
+chart without remapping; use transformed conditioning maps.
+
+Add an ordinary and symbolic restart regression: one original parameter
+and one newly exposed error direction, two physical outputs, nonzero
+clock, optional no-frame and disabled cases, both affine orientations,
+analytic samples of the physical replacement and subsequent generic
+affine step, unchanged source maps. No change to fresh step budgets.
+Compilation and functional CI pending; coordinated physical-coordinate
+acceptance, history reset and integrated benchmarks remain open.

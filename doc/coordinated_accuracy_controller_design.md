@@ -363,9 +363,22 @@ order. Maps not requesting exposure retain their certified uniform
 errors. Fixed parameter dependencies remain protected by the caller's
 mask; vector-valued auxiliary maps can be supplied componentwise.
 The complete enclosure owner applies the same plan and allocated slots
-to every map and the reduced domain. No default stepping change, QR
-coupling or controller history mutation is enabled. Physical-coordinate
-affine certificates remain subsequent 11b work.
+to every map and the reduced domain. prepare_reconditioning now
+provides an explicit physical-endpoint preparation boundary for ordinary
+and symbolic states, optionally constructing a new IDENTITY or QR
+AffineContinuation on the replacement domain. Selection and abstraction
+are performed before orientation, on the accepted physical state, never
+on the old normalized map. For symbolic states choose the orientation
+from the new polynomial and construct the frame from the native
+symbolic replacement. Neither inactive nor blocked decisions return
+replacement maps or a frame. The caller commits the complete enclosure
+change atomically and invalidates the old frame and accepted predictions.
+Ordinary stepping and solver configuration defaults are unchanged.
+The generic affine flow API can consume the prepared frame. Fixed
+parameter positions in a changed domain must be handled through the
+transformed conditioning maps rather than assumed to retain a legacy
+state/parameter prefix. Integrated controller reset and physical-coordinate
+fresh accuracy certificates remain subsequent 11b work.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

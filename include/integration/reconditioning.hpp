@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "function/taylor_remainder_policy.hpp"
+#include "integration/preconditioning.hpp"
 
 namespace Ariadne {
 
@@ -484,6 +485,68 @@ class AdaptiveReconditioningPolicy {
         });
     }
 };
+
+//! \brief Prepared change of physical parameterization and optional affine frame.
+//! \details Only a Ready decision contains a replacement physical state.
+//! The caller commits the replacement together with all transformed auxiliary
+//! maps, then discards its old frame and numerical prediction history.
+//! A failed or inactive decision does not change any accepted continuation.
+template<class State>
+struct PreparedReconditioning {
+    ReconditioningDecision decision;
+    std::optional<State> physical;
+    std::optional<AffineContinuation> affine;
+};
+
+//! \brief Prepare ordinary physical reconditioning before optional refactorization.
+//! \details Use the accepted physical endpoint, never the normalized map of
+//! the old frame, to evaluate spatial pressure and rank discarded axes.
+//! The caller supplies the carried-map factory (not necessarily the solver's
+//! native factory). No affine arithmetic is performed for an inactive decision
+//! or when orientation is absent. Existing integration defaults are unchanged.
+inline PreparedReconditioning<ReconditioningPlan::VectorPatch> prepare_reconditioning(
+    const AdaptiveReconditioningPolicy& policy, const ReconditioningPlan::VectorPatch& physical,
+    const ValidatedFunctionPatchFactory& factory,
+    std::optional<AffinePreconditioningStrategy> orientation = std::nullopt,
+    const std::vector<bool>& protected_axes = {},
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) {
+    auto decision = policy.decide(physical, protected_axes, auxiliary);
+    if (decision.status != ReconditioningDecisionStatus::Ready) {
+        return {std::move(decision), std::nullopt, std::nullopt};
+    }
+    auto replacement = decision.plan->apply(physical, decision.state_error_slots);
+    std::optional<AffineContinuation> frame;
+    if (orientation) {
+        frame.emplace(AffineContinuation{*orientation, precondition_state(replacement, factory, *orientation)});
+    }
+    return {std::move(decision), std::move(replacement), std::move(frame)};
+}
+
+//! \brief Prepare symbolic physical reconditioning without materializing the remainder.
+//! \details Choose orientation from the new physical polynomial, then construct
+//! the frame from the native symbolic replacement. The replacement and frame
+//! retain the same parameter domain. Do not box inherited generators to
+//! construct the replacement. As with ordinary reconditioning, a changed
+//! domain requires a new request and coordinated transformation of all maps.
+inline PreparedReconditioning<ReconditioningPlan::SymbolicState> prepare_reconditioning(
+    const AdaptiveReconditioningPolicy& policy, const ReconditioningPlan::SymbolicState& physical,
+    const ValidatedFunctionPatchFactory& factory,
+    std::optional<AffinePreconditioningStrategy> orientation = std::nullopt,
+    const std::vector<bool>& protected_axes = {},
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) {
+    auto decision = policy.decide(physical, protected_axes, auxiliary);
+    if (decision.status != ReconditioningDecisionStatus::Ready) {
+        return {std::move(decision), std::nullopt, std::nullopt};
+    }
+    auto replacement = decision.plan->apply_symbolic(physical);
+    std::optional<AffineContinuation> frame;
+    if (orientation) {
+        const auto chosen = precondition_state(replacement.polynomial_part(), factory, *orientation);
+        frame.emplace(AffineContinuation{*orientation,
+            PreconditionedState(chosen.centre(), chosen.linear_map(), replacement)});
+    }
+    return {std::move(decision), std::move(replacement), std::move(frame)};
+}
 
 } // namespace Ariadne
 

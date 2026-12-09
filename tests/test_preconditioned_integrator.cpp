@@ -33,6 +33,7 @@
 #include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
+#include "integration/reconditioning.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "logging/logging.hpp"
 #include "logging/test_runner.hpp"
@@ -60,6 +61,83 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             }
             ARIADNE_TESTING_PROVE(refines(expected[i], reconstructed));
         }
+    }
+
+    //! \brief Physical reconditioning is independent of the affine orientation.
+    Void test_reconditioned_affine_restart() {
+        using Scalar = ReconditioningPlan::ScalarPatch;
+        using Patch = ReconditioningPlan::VectorPatch;
+        using State = ReconditioningPlan::SymbolicState;
+        using X = FloatDPBounds;
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(exact));
+        const BoxDomainType domain{{-1, 1}};
+        const auto x = Scalar::coordinate(domain, 0u, exact);
+        const Patch polynomial({x, x});
+        const FloatDP zero(0u, dp), radius(0.125_x, dp), limit(0.0625_x, dp);
+        auto ordinary = polynomial;
+        ordinary.model(1u).set_error(Scalar::ErrorType(radius));
+        Matrix<FloatDP> generators(2u, 1u, radius);
+        generators[1u][0u] = -radius;
+        const State symbolic(polynomial, State::Remainder(Vector<FloatDP>(2u, zero),
+                             generators, Vector<FloatDP>(2u, zero)), SymbolicRemainderPolicy(2u));
+        const AdaptiveReconditioningPolicy policy({limit});
+        const auto unframed = prepare_reconditioning(policy, symbolic, factory);
+        ARIADNE_TESTING_PROVE(unframed.physical.has_value() && !unframed.affine);
+        ARIADNE_TESTING_EXPECT_EQUAL(unframed.physical->argument_size(), 2u);
+        const AdaptiveReconditioningPolicy disabled({limit, std::nullopt, false});
+        const auto inactive = prepare_reconditioning(disabled, symbolic, factory, AffinePreconditioningStrategy::QR);
+        ARIADNE_TESTING_PROVE(inactive.decision.status == ReconditioningDecisionStatus::Disabled &&
+                              !inactive.physical && !inactive.affine);
+        const AdaptiveReconditioningPolicy quiet({FloatDP(0.25_x, dp)});
+        const auto not_required = prepare_reconditioning(quiet, ordinary, factory, AffinePreconditioningStrategy::QR);
+        ARIADNE_TESTING_PROVE(not_required.decision.status == ReconditioningDecisionStatus::NotRequired &&
+                              !not_required.physical && !not_required.affine);
+
+        TaylorPicardIntegrator solver(step_maximum_error = 1e-8);
+        const EffectiveVectorMultivariateFunction field{
+            EffectiveScalarMultivariateFunction::constant(2u, 1),
+            EffectiveScalarMultivariateFunction::constant(2u, -1)};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const Vector<X> point({X(0.5_x, dp), X(1u, dp)});
+        for (auto orientation: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+            const auto prepared = prepare_reconditioning(policy, ordinary, factory, orientation);
+            ARIADNE_TESTING_PROVE(prepared.decision.spatial_pressure && prepared.physical && prepared.affine);
+            ARIADNE_TESTING_EXPECT_EQUAL(prepared.physical->argument_size(), 2u);
+            ARIADNE_TESTING_PROVE(prepared.affine->strategy == orientation &&
+                                  prepared.affine->state.parameter_domain() == prepared.physical->domain());
+            check_factorisation(prepared.affine->state, *prepared.physical, point);
+            const auto ordinary_step = preconditioned_flow_step(solver, field, prepared.affine->state,
+                suggest(h), orientation, ExactDouble(1e-6), start);
+            ARIADNE_TESTING_PROVE(ordinary_step.physical.initial_time() == start);
+            const auto ordinary_value = ordinary_step.physical.evolve_model()(point);
+            const X ordinary_elapsed(ordinary_step.physical.time_step(), dp);
+            ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp) + ordinary_elapsed, ordinary_value[0u]));
+            ARIADNE_TESTING_PROVE(refines(X(0.625_x, dp) - ordinary_elapsed, ordinary_value[1u]));
+
+            const auto native = prepare_reconditioning(policy, symbolic, factory, orientation);
+            ARIADNE_TESTING_PROVE(native.decision.spatial_pressure && native.physical && native.affine);
+            ARIADNE_TESTING_PROVE(native.physical->domain() == unframed.physical->domain() &&
+                                  native.affine->state.parameter_domain() == native.physical->domain());
+            ARIADNE_TESTING_PROVE(native.affine->state.symbolic_mapping() != nullptr);
+            const auto native_value = (*native.physical)(point);
+            const auto unframed_value = (*unframed.physical)(point);
+            for (SizeType i = 0u; i != 2u; ++i) {
+                ARIADNE_TESTING_PROVE(refines(unframed_value[i], native_value[i]) &&
+                                      refines(native_value[i], unframed_value[i]));
+            }
+            const auto symbolic_step = preconditioned_flow_step(solver, field, native.affine->state,
+                suggest(h), orientation, ExactDouble(1e-6), start);
+            ARIADNE_TESTING_PROVE(symbolic_step.physical.initial_time() == start &&
+                                  symbolic_step.physical.symbolic_continuation() != nullptr);
+            const auto endpoint = symbolic_step.physical.evolve_model()(point);
+            const X elapsed(symbolic_step.physical.time_step(), dp);
+            ARIADNE_TESTING_PROVE(refines(X(0.625_x, dp) + elapsed, endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(X(0.375_x, dp) - elapsed, endpoint[1u]));
+            ARIADNE_TESTING_PROVE(symbolic_step.next.parameter_domain() == native.physical->domain());
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(ordinary.model(1u).error().raw(), radius);
+        ARIADNE_TESTING_EXPECT_EQUAL(symbolic.symbolic_remainder().number_of_generators(), 1u);
     }
 
     //! \brief Common preconditioning without invoking a graded solver.
@@ -1621,6 +1699,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_carried_sweeper);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_nested_affine_profile);
