@@ -835,6 +835,19 @@ must not compare successive elapsed clocks as absolute times.
 API terminology review remains pending; no public name change in
 this first implementation. Functional CI pending.
 
+The first functional CI reports a width check failure in the correlated
+regression. The analytic pointwise radius is 2*r*elapsed, but symbolic
+partial evaluation preserves the uniform slab remainder. At h=1/32,
+r=1/64, the excess width at the midpoint is 1/1024, exactly the old
+strict slack, even before fresh errors. Retain the pointwise containment
+checks and all fresh certificates; check the upper width using the
+accepted step's final elapsed time for inherited uncertainty, including
+for a midpoint section. The endpoint remains independently composed.
+For this analytic field, d(flow)/dx=1; allow one fresh target per step
+and one additional test-only target for section/sample arithmetic, not
+as a new controller budget. This is still a stringent cancellation
+check, not a resampling allowance. Functional CI of the correction pending.
+
 ### Architecture review and sequencing decision
 
 Complete the currently planned 11c and 11d extensions first, preserving

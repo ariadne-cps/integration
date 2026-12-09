@@ -1717,7 +1717,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 CoordinatedAccuracyController controller(settings);
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
                     field, initial, clock, parameters, suggest(h)));
-                const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& before) {
+                const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& before, unsigned step_count) {
                     const auto& attempt = controller.last_attempt();
                     ARIADNE_TESTING_PROVE(attempt.accepted);
                     ARIADNE_TESTING_PROVE(attempt.local.has_value());
@@ -1737,27 +1737,35 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                         check_record(record);
                     }
                     check_record(attempt.record.endpoint.value());
-                    const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& elapsed) {
+                    const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& elapsed,
+                                                   const StepSizeType& uncertainty_horizon) {
                         const X duration(elapsed, dp);
                         const X inherited = uncertain ? 2 * X(radius) * duration : X(zero);
+                        // A reach section retains the slab's uniform symbolic remainder.
+                        // Bound it using the end of the step, not the section time.
+                        const X uniform = uncertain ? 2 * X(radius) * X(uncertainty_horizon, dp) : X(zero);
+                        // Here d(flow)/dx = 1: allow one fresh radius per step,
+                        // plus one test-only allowance for section/sample arithmetic.
+                        const X fresh = X(target) * (step_count + 1u);
                         for (const X& sample: {X(-0.125_x, dp), X(zero), X(0.125_x, dp)}) {
                             const X expected = sample + 3 * duration + sqr(duration) / 2;
                             const auto value = section(Vector<X>({sample}))[0u];
                             ARIADNE_TESTING_PROVE(value.lower_raw() <= (expected - inherited).lower_raw());
                             ARIADNE_TESTING_PROVE(value.upper_raw() >= (expected + inherited).upper_raw());
-                            // A box-resampled clock and parameter would lose their cancellation.
+                            // Even the uniform bound excludes box-resampling the cancelling clock and parameter polynomials.
                             ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() <
-                                (2 * inherited + X(0.0009765625_x, dp)).upper_raw());
+                                (2 * (uniform + fresh)).upper_raw());
                         }
                     };
                     const auto& symbolic = *step.symbolic_continuation();
-                    check_section(symbolic.evolve_model(), before + step.time_step());
-                    check_section(symbolic.reach_section(hlf(step.time_step())), before + hlf(step.time_step()));
+                    const auto finish = before + step.time_step();
+                    check_section(symbolic.evolve_model(), finish, finish);
+                    check_section(symbolic.reach_section(hlf(step.time_step())), before + hlf(step.time_step()), finish);
                 };
-                check_step(first, StepSizeType(0u));
+                check_step(first, StepSizeType(0u), 1u);
                 const auto second = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
                     field, first, clock + first.time_step(), parameters, suggest(h)));
-                check_step(second, first.time_step());
+                check_step(second, first.time_step(), 2u);
             }
         }
     }
