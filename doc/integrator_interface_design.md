@@ -3766,3 +3766,11 @@ parameter, inherited radius, two-step analytic samples, parameter
 separation, per-slab directed-rounding certificates and reset rules.
 No production changes. Expanded matrix CI pending; the zero-parameter
 timed case and representative performance comparisons remain open.
+
+### Activity 11a: fix backend matrix shadow warnings
+
+The reported GCC 13 build of d9e5269 fails under -Werror=shadow:
+the two inspected native radii shadow the inherited symbolic radius.
+Rename only the two local variables and their uses. All certificate
+assertions, numerical settings and backend coverage are unchanged.
+Functional validation remains pending.

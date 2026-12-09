@@ -1656,15 +1656,15 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                         const auto& record = attempt.record.reaches.at(i);
                         check_record(record, reach_limit);
                         if (attempt.local) {
-                            const auto radius = attempt.local->reaches.at(i).at(0u);
-                            ARIADNE_TESTING_PROVE(radius <= local_limit && radius == record.allocation.local_errors.at(0u));
+                            const auto native_radius = attempt.local->reaches.at(i).at(0u);
+                            ARIADNE_TESTING_PROVE(native_radius <= local_limit && native_radius == record.allocation.local_errors.at(0u));
                         }
                     }
                     const auto& endpoint = attempt.record.endpoint.value();
                     check_record(endpoint, endpoint_limit);
                     if (attempt.local) {
-                        const auto radius = attempt.local->endpoint.at(0u);
-                        ARIADNE_TESTING_PROVE(radius <= local_limit && radius == endpoint.allocation.local_errors.at(0u));
+                        const auto native_radius = attempt.local->endpoint.at(0u);
+                        ARIADNE_TESTING_PROVE(native_radius <= local_limit && native_radius == endpoint.allocation.local_errors.at(0u));
                     }
                     const auto* symbolic = step.symbolic_continuation();
                     ARIADNE_TESTING_PROVE(symbolic != nullptr);
