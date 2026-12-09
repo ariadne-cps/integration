@@ -3600,3 +3600,65 @@ runs at the same certified budgets, using 1024 off and 32 off/on as
 reference points. No numerical code or Mermaid changes in this entry.
 At inspection, 7b2fba1 has Ubuntu, macOS, Coverage and Sanitizers
 passing; Windows pending and Format intentionally deferred.
+
+### Activity 11.3: long-horizon equal-budget screening, 2026-12-09
+
+User-provided LALO20_T20.tar.gz contains three complete W001 Picard
+logs at T=20, symbolic 32, carried degree-six threshold 1e-9, local
+limit 1e-7, both fresh branch totals 2e-7, history growth interval 4,
+carried prediction and early cutoff on. One profiled sample per
+configuration, no embedded revision SHA.
+
+| Metric | 1024 off | 32 off | 32 on |
+| --- | ---: | ---: | ---: |
+| Combined seconds | 13.808033755 | 7.699186910 | 8.037992216 |
+| Local-attempt seconds | 11.804453924 | 6.093478345 | 6.460096329 |
+| Composition seconds | 1.653145293 | 1.338303040 | 1.317050085 |
+| Assembly seconds | 0.332952868 | 0.249582257 | 0.242915280 |
+| Steps | 268 | 287 | 289 |
+| Local retunings | 0 | 1 | 6 |
+| Extra Horner trials | 29 | 23 | 22 |
+| Controller temporal retries | 0 | 0 | 0 |
+| Peak endpoint terms | 503 | 509 | 491 |
+| Final endpoint terms | 254 | 254 | 255 |
+| Final remainder | 4.5152181078034204e-5 | 6.9006655217584978e-5 | 7.6314826551904247e-5 |
+| Peak endpoint remainder | 6.798844836541917e-5 | 9.642878248827813e-5 | 9.387362707435898e-5 |
+| Final x4 width | 2.6461458613e-3 | 2.6936444528e-3 | 2.7080685110e-3 |
+| Reach x4 upper | 4.2535883507 | 4.2534865667 | 4.2534833960 |
+| Safety x4 < 4.5 | yes | yes | yes |
+
+Exact rational audit of every accepted step: 3752, 4018 and 4046
+component certificates respectively (11,816 total), with 3781, 4041
+and 4068 Horner attempts (11,890 total). Match candidate/branch/slab/
+output records and accepted composition details. Check L<=local limit,
+H=down(B-L), C<=H and certified=up(L+C)<=B. Every accepted duration
+is positive, within the dispatched/requested caps, matches local h,
+and the ordered exact durations sum to 20 in each run. Each finishes
+with a tiny positive residual-duration step to reach the exact horizon
+(approximately 3.47e-18 or 5.20e-18); not a controller temporal retry.
+The 841 inter-step initial proposal transitions match the configured
+baseline, prior and divisor caps, including the recovery headroom and
+5/4 downward-rounded growth. There are 21 effective initial tolerance
+increases in the recovery-on case. The six outer rejections occur at
+steps 1, 6, 30, 74, 109, 210, all local retunings. No rejected outer
+candidate escapes as an accepted result.
+
+| Maximum accepted radius | 1024 off | 32 off | 32 on |
+| --- | ---: | ---: | ---: |
+| Native local | 9.991694979747254e-8 | 9.717797200415428e-8 | 9.195232348049830e-8 |
+| Reach total | 1.9972431213387564e-7 | 1.9935241013170913e-7 | 1.9977978561371282e-7 |
+| Endpoint total | 1.4590369581887854e-7 | 1.9577491147197352e-7 | 1.503191404364431e-7 |
+
+32/off is 44.24% cheaper (1.79x ratio) than 1024/off in this sample,
+with a 52.83% larger final remainder and 1.80% larger final x4 width.
+32/on costs 4.40% more than 32/off and increases final remainder by
+10.59%. All three satisfy identical per-step certificates; these are
+not global trajectory-error limits. No statistical speedup claim.
+Recommend explicit 32/off for this Picard benchmark, retain generic
+1024 default, carried prediction on for the benchmark and recovery
+off. End the ordinary heuristic screening here; outer temporal retry
+remains covered by analytic regressions rather than this campaign.
+Next Activity 11.4: retire legacy numerical scopes without silently
+redefining old Horner-only limits or early-cutoff ablation semantics.
+At inspection all five functional workflows of ad07794 pass; Format
+is deliberately deferred. No code or Mermaid changes in this entry.

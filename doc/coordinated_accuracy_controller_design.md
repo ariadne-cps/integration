@@ -232,6 +232,21 @@ not a certificate failure. A longer-horizon equal-budget comparison
 should precede further tuning or selection of numerical defaults. See
 the journal.
 
+The equal-budget T=20 Picard campaign completes the ordinary numerical
+screening: 844 accepted steps and 11,816 component certificates across
+1024/off, 32/off and 32/on, checked by exact rational arithmetic.
+Divisor 32/off reduces measured cost by 44.24% relative to 1024/off,
+with a larger carried remainder but only 1.80% larger final x4 width.
+Recovery on adds five local retunings and increases both measured time
+and final remainder relative to 32/off. Retain recovery off; use 32/off
+as the preferred explicit LALO20 Picard configuration, not a universal
+default inferred from one system and single timing samples. Preserve the
+current default until broader evidence supports a change. The ordinary
+controller's certificates and history semantics are established; proceed
+to explicit ownership and retirement of the legacy numerical scopes
+(Activity 11.4), then extend the same architecture to other chart types.
+No additional heuristic tuning is required before these extensions.
+
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
 change. Keep commit-specific CI and benchmark evidence in the journal.
