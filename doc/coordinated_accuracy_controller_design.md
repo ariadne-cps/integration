@@ -184,6 +184,18 @@ support independent branch control, not a claim of optimal tuning.
 Real-backend recovery at the outer candidate level was not exercised;
 analytic regression coverage remains separate. See the journal.
 
+The subsequent prediction-off and uncontrolled TaylorPicard comparisons
+confirm the value of carried threshold history (13 extra Horner
+evaluations without prediction versus 4 with prediction, identical
+duration and endpoint records). The uncontrolled path is substantially
+cheaper but violates the coordinated local and branch limits when
+audited against them. Almost all measured incremental cost is in
+native local flow construction, not composition. The fixed 1/1024
+initial native sweep cap therefore needs an isolated sensitivity
+study before default selection. Do not equate unrestricted baseline
+performance with performance at the same certified accuracy.
+See the journal for exact checks and quantitative results.
+
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
 change. Keep commit-specific CI and benchmark evidence in the journal.

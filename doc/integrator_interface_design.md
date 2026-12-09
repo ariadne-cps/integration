@@ -3411,3 +3411,62 @@ heuristic. Outer recovery is already tested by analytic regressions;
 no claim of real-benchmark outer recovery is made. Preserve the old
 Horner-only semantics until migration is deliberately decided.
 No numerical policy or Mermaid changes in this evidence entry.
+
+### Activity 11.3: prediction ablation and unrestricted baseline, 2026-12-09
+
+User-provided LALO20_comparison.tar.gz contains complete W001 Picard
+logs at T=1, carried degree-six threshold 1e-9, symbolic 32, duration
+history, early cutoff on. One profiled sample per run; no embedded
+commit SHA. Compare against the earlier tight Picard log in
+LALO20_results.tar.gz, excluding macOS metadata entries.
+
+| Metric | Uncontrolled | Tight prediction on | Tight prediction off |
+| --- | ---: | ---: | ---: |
+| Steps / patches | 35 / 35 | 17 / 17 | 17 / 17 |
+| Combined seconds | 0.669467795 | 2.129356083 | 2.133869538 |
+| Native local attempt seconds | 0.538424290 | 1.985962830 | 1.984643583 |
+| Composition seconds | 0.105024374 | 0.114893461 | 0.120788837 |
+| Assembly seconds | 0.024322249 | 0.027497957 | 0.027466123 |
+| Extra Horner evaluations | n/a | 4 | 13 |
+| Peak endpoint terms | 316 | 344 | 344 |
+| Final remainder | 1.0437580315e-5 | 1.4870817573e-6 | 1.4870817573e-6 |
+| Maximum endpoint width | 0.038830149296 | 0.038813863417 | 0.038813863417 |
+| Reach x4 upper | 2.4107672581 | 2.4122912878 | 2.4122912878 |
+| Safety x4 < 4.5 | yes | yes | yes |
+
+Both new logs reach T=1 by exact summation of printed dyadic durations.
+Prediction-off: all 238 native radii, allocations and accepted scalar
+certificates match by step, branch, slab, candidate and output. All
+251 Horner attempts have exact downward-rounded allocations; all
+accepted results satisfy the residual and upward-rounded total bounds
+and the local limit. No rejected outer candidates. The 13 extra trials
+are confined to reach outputs (step 6: 2,3,4,6; step 12: 3,4,6;
+step 13: 3,4,6; steps 14,15,16: 3, zero-based). Prediction reduces
+extra evaluations by 69.23%. Reach accepted below baseline threshold:
+48/119 on versus 13/119 off. Accepted reach term counts summed over
+outputs/steps: 12734 on versus 12648 off. The maximum fresh reach
+scalar certificate is 1.9883032290e-7 on versus 1.9228641107e-7 off.
+The 17 step records, 374 endpoint/native coordinated records,
+238 endpoint symbolic composition records and 34 endpoint summary
+records match exactly as parsed key-value records. Prediction changes
+only reach composition in this comparison. Measured composition time
+is 4.88% lower on, total time 0.21% lower; single-sample timings are
+not statistical speedup evidence.
+
+Audit unrestricted baseline's 245 reach and 245 endpoint output
+records against the tight limits (counterfactual, not a bug in the
+uncontrolled path). Native radii exceed 1e-7 in 171/245 on each branch,
+with at least one violation on every one of the 35 steps. Fresh scalar
+errors exceed 2e-7 in 108/245 reach records (33 steps) and 70/245
+endpoint records (31 steps). Maximum native radii 2.5290634689e-7
+reach and 2.5290634709e-7 endpoint; maximum fresh totals
+3.5169140280e-7 reach and 2.8732119842e-7 endpoint. The coordinated
+path costs 3.18x the unrestricted baseline, but reduces final remainder
+by 85.75% (factor 7.02) and endpoint width by only 0.042% at T=1.
+99.15% of the measured incremental time is in local attempt stages.
+The baseline is not an equal-accuracy reference. Preserve carried
+prediction; investigate the native sweep proposal separately from
+local error acceptance. In particular, expose or ablate the fixed
+1/1024 initial sweep cap while preserving all certificates, budgets,
+retry semantics and duration history, then assess quality and cost at
+longer horizons. No algorithm or Mermaid changes in this evidence entry.
