@@ -35,6 +35,8 @@ struct CoordinatedLocalAccuracyConfiguration {
     FloatDP maximum_error;
     unsigned retry_limit = 2u;
     bool predict = true;
+    //! \brief Absent divisor retains the native initial sweep parameter (subject to accepted history).
+    std::optional<unsigned> initial_sweep_divisor = 1024u;
 };
 
 //! \brief Local trial settings and independently inspected patch radii.
@@ -152,7 +154,8 @@ class CoordinatedAccuracyController {
         if (_configuration.local) {
             const auto& local = *_configuration.local;
             if (!is_finite(local.maximum_error) || !(local.maximum_error > FloatDP(0u, dp)) ||
-                local.retry_limit > 16u) {
+                local.retry_limit > 16u ||
+                (local.initial_sweep_divisor && *local.initial_sweep_divisor == 0u)) {
                 throw std::invalid_argument("Invalid coordinated local accuracy configuration");
             }
         }

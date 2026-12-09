@@ -697,6 +697,35 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!no_retune.last_attempt().accepted);
         ARIADNE_TESTING_PROVE(!no_retune.local_suggestion().has_value());
         ARIADNE_TESTING_PROVE(no_retune.last_attempt().local->reaches.front().front() > local_limit);
+
+        // A native initial sweep parameter is still eligible for retuning;
+        // it does not disable independent local certificate checks.
+        const auto baseline_sweeper = inaccurate.local_accuracy_settings()->sweeper;
+        for (const auto& divisor: {std::optional<unsigned>(32u), std::optional<unsigned>(128u), std::optional<unsigned>{}}) {
+            auto config = local_configuration;
+            config.local->initial_sweep_divisor = divisor;
+            CoordinatedAccuracyController controlled(config);
+            const auto result = controlled.step(inaccurate, fixed_request);
+            ARIADNE_TESTING_PROVE(result.time_step() == h);
+            ARIADNE_TESTING_EXPECT_EQUAL(controlled.last_attempt().rejected_steps.size(), 1u);
+            const auto& initial_proposal = controlled.last_attempt().rejected_steps.front().local->proposal;
+            if (const auto baseline = baseline_sweeper.absolute_sweep_threshold()) {
+                auto expected = *baseline;
+                if (divisor) {
+                    const auto cap = (X(local_limit) / X(*divisor, dp)).lower_raw();
+                    if (cap < expected) {
+                        expected = cap;
+                    }
+                }
+                ARIADNE_TESTING_PROVE(initial_proposal.absolute_sweep_threshold.value() == expected);
+                ARIADNE_TESTING_PROVE(controlled.last_attempt().local->proposal.absolute_sweep_threshold.value() ==
+                                      (X(expected) * X(0.5_x, dp)).lower_raw());
+            }
+            ARIADNE_TESTING_PROVE(controlled.last_attempt().local->endpoint.front() <= local_limit);
+        }
+        auto invalid = local_configuration;
+        invalid.local->initial_sweep_divisor = 0u;
+        ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedAccuracyController(invalid));
     }
 
     //! \brief Exercise all three accuracy limits on the actual native Taylor solvers.

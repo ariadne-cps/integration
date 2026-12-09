@@ -101,6 +101,7 @@ struct Options {
     std::optional<FloatDP> coordinated_reach_total;
     std::optional<FloatDP> coordinated_endpoint_total;
     unsigned coordinated_local_retries = 2u;
+    std::optional<unsigned> coordinated_sweep_divisor = 1024u;
     unsigned coordinated_step_retries = 2u;
     bool coordinated_prediction = true;
     IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On;
@@ -309,6 +310,17 @@ int main(int argc, const char* argv[]) {
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const auto selected = parse_accuracy_limit(value, false);
                                                                                             return [&options, selected] { options.coordinated_endpoint_total = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "coordinated-sweep-divisor", "Initial native sweep cap: tolerance divided by a positive integer (default 1024), or native",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            std::optional<unsigned> divisor;
+                                                                                            if (std::string(value) != "native") {
+                                                                                                divisor = Bench::parse_unsigned<unsigned>(value);
+                                                                                                if (*divisor == 0u) {
+                                                                                                    throw std::invalid_argument("Coordinated sweep divisor must be positive");
+                                                                                                }
+                                                                                            }
+                                                                                            return [&options, divisor] { options.coordinated_sweep_divisor = divisor; };
                                                                                         }),
                                                             make_valued_argument_parser("", "coordinated-local-retries", "Maximum same-cap retunings per requested step (0..16, default 2)",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -522,7 +534,8 @@ int main(int argc, const char* argv[]) {
             }
             if (options.coordinated_local_limit) {
                 accuracy->local = IntegrationDetail::CoordinatedLocalAccuracyConfiguration{
-                    *options.coordinated_local_limit, options.coordinated_local_retries, options.coordinated_prediction};
+                    *options.coordinated_local_limit, options.coordinated_local_retries, options.coordinated_prediction,
+                    options.coordinated_sweep_divisor};
             }
         }
         const Bench::Runner runner(command_line, 2u);
@@ -547,6 +560,7 @@ int main(int argc, const char* argv[]) {
                                                  " | reach total=" + (options.coordinated_reach_total ? AffineBenchmark::number(options.coordinated_reach_total->get_d()) : "none") +
                                                  " | endpoint total=" + (options.coordinated_endpoint_total ? AffineBenchmark::number(options.coordinated_endpoint_total->get_d()) : "none") +
                                                  " | coordinated prediction=" + (options.coordinated_prediction ? "on" : "off") +
+                                                 " | initial sweep divisor=" + (options.coordinated_sweep_divisor ? std::to_string(*options.coordinated_sweep_divisor) : "native") +
                                                  " | local retries=" + std::to_string(options.coordinated_local_retries) +
                                                  " | step retries=" + std::to_string(options.coordinated_step_retries) : ""));
         auto quality = AffineBenchmark::quality_table();

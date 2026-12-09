@@ -122,8 +122,11 @@ The initial positive native tolerance is the minimum of the local
 limit, the native baseline if configured, half of each positive
 controlled branch allowance (downward rounded, ignoring underflow to
 zero), and a positive accepted prior proposal when present. The
-initial sweep parameter is capped by the baseline, the tolerance/1024
-rounded downward and any applicable prior proposal. Unsupported sweep
+initial sweep parameter is capped by the baseline, the tolerance divided
+by an optional positive integer (default 1024), rounded downward, and
+any applicable prior proposal. An absent divisor omits the tolerance-based
+cap but retains baseline and prior-history limits. Both paths permit
+subsequent bounded retuning; neither relaxes any certificate. Unsupported sweep
 retuning modes retain their baseline. A zero composition target is
 not converted to a zero native solver tolerance.
 
@@ -190,9 +193,10 @@ evaluations without prediction versus 4 with prediction, identical
 duration and endpoint records). The uncontrolled path is substantially
 cheaper but violates the coordinated local and branch limits when
 audited against them. Almost all measured incremental cost is in
-native local flow construction, not composition. The fixed 1/1024
-initial native sweep cap therefore needs an isolated sensitivity
-study before default selection. Do not equate unrestricted baseline
+native local flow construction, not composition. The formerly fixed
+1/1024 initial native sweep cap is now configurable for an isolated
+sensitivity study before default selection. LALO20 exposes
+--coordinated-sweep-divisor (positive integer or native). Do not equate unrestricted baseline
 performance with performance at the same certified accuracy.
 See the journal for exact checks and quantitative results.
 

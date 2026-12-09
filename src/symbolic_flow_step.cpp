@@ -478,7 +478,7 @@ namespace {
 //! \details Reserve half of each positive controlled branch allowance,
 //! respecting the native baseline and the independent local limit.
 //! A zero target is still certified exactly by composition. The historical
-//! 1/1024 ratio supplies a starting sweep cap, not an aggregate bound.
+//! configurable ratio supplies a starting sweep cap, not an aggregate bound.
 LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
                                              const IntegrationDetail::CoordinatedAccuracyCandidate& candidate) {
     const auto settings = integrator.local_accuracy_settings();
@@ -515,9 +515,16 @@ LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
     }
     LocalAccuracyProposal proposal;
     proposal.step_maximum_error = ExactDouble(goal.get_d());
-    const FloatDP sweep_goal = (FloatDPBounds(goal) / FloatDPBounds(1024u, dp)).lower_raw();
+    const auto divisor = candidate.configuration.local->initial_sweep_divisor;
+    std::optional<FloatDP> sweep_goal;
+    if (divisor) {
+        sweep_goal = (FloatDPBounds(goal) / FloatDPBounds(*divisor, dp)).lower_raw();
+    }
     const auto sweep_proposal = [&](const FloatDP& baseline, const std::optional<FloatDP>& prior) {
-        FloatDP next = baseline < sweep_goal ? baseline : sweep_goal;
+        FloatDP next = baseline;
+        if (sweep_goal && *sweep_goal < next) {
+            next = *sweep_goal;
+        }
         if (prior && *prior < next) {
             next = *prior;
         }

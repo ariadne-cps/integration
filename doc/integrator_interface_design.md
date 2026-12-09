@@ -3470,3 +3470,21 @@ local error acceptance. In particular, expose or ablate the fixed
 1/1024 initial sweep cap while preserving all certificates, budgets,
 retry semantics and duration history, then assess quality and cost at
 longer horizons. No algorithm or Mermaid changes in this evidence entry.
+
+### Activity 11.3: configurable initial native sweep cap, 2026-12-09
+
+Expose an optional positive integer initial_sweep_divisor in the local
+accuracy configuration, default 1024. When present, cap the initial
+native threshold or budget at down(tolerance/divisor), as before.
+When absent, start from the native parameter, still bounded by any
+accepted prior proposal. Both modes retain the same bounded retuning,
+local/branch certificates, duration history and transaction semantics.
+Reject zero divisors. No changes to defaults or acceptance rules.
+LALO20 exposes --coordinated-sweep-divisor with positive integer or
+native, and logs the choice in its parameter header. Add regression
+coverage of the alternative proposals, native initialization, subsequent
+retuning and invalid zero using the existing analytic local failure.
+Compare 32, 128 and native against the existing 1024 tight Picard run,
+with all other options unchanged. These are screening values, not
+optimized defaults. Design updated; Mermaid candidate loop unchanged.
+CI and experimental validation pending.
