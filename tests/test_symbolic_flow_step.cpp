@@ -1178,7 +1178,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         // Exercise scalar transfer across a genuinely rotated frame on an
         // independently implemented numerical backend and analytic system.
         CoordinatedAccuracyConfiguration rotating_settings{qr_targets, 2u, true, std::nullopt,
-            CoordinatedLocalAccuracyConfiguration{FloatDP(1e-6, dp), 2u, true}};
+            CoordinatedLocalAccuracyConfiguration{FloatDP(ExactDouble(1e-6), dp), 2u, true}};
         rotating_settings.predict_affine_scalar = true;
         CoordinatedAccuracyController rotating(rotating_settings);
         const auto rotating_first = rotating.step(series, ValidatedIntegrationRequest(coupled, state, suggest(h), start));
