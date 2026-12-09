@@ -286,11 +286,11 @@ class AdaptiveReconditioningPolicy {
                         ranking.emplace_back(_maximum_error(trial.apply(state)), axis);
                     }
                 }
-                std::sort(ranking.begin(), ranking.end(), [](const auto& left, const auto& right) {
+                std::sort(ranking.begin(), ranking.end(), [](const auto& left, const auto& right) -> bool {
                     if (left.first == right.first) {
                         return left.second < right.second;
                     }
-                    return left.first < right.first;
+                    return static_cast<bool>(left.first < right.first);
                 });
                 ranked = true;
             }

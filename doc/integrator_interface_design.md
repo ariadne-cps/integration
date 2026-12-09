@@ -3999,3 +3999,13 @@ parameter preservation, deterministic ties, blocked cap and invalid input.
 No changes to default integration or Evolution. Symbolic-state support,
 enclosure-wide slot planning, QR coupling and history reset remain open.
 CI pending.
+
+### Activity 11b: correct adaptive ranking comparator type
+
+The reported Clang 16 build of 1b3c6f0 fails because the ranking
+lambda deduces bool for source-index comparison and Ariadne::Boolean
+for FloatDP comparison. Specify bool as the comparator return type
+and explicitly convert the FloatDP ordering result. Scores are finite
+and nonnegative by construction; ordering and source-index tie breaking
+are unchanged. No change to numerical policy or test expectations.
+Compilation and functional CI remain pending.
