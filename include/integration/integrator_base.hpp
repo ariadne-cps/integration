@@ -44,6 +44,7 @@ struct PreconditionedFlowStep;
 
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
+struct CoordinatedAccuracyCandidate;
 }
 
 //! \brief Shared configuration for every native validated integrator.
@@ -165,7 +166,7 @@ class IntegratorBase : public IntegratorInterface {
     friend class IntegrationDetail::CoordinatedAccuracyController;
     ValidatedIntegrationStep _symbolic_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-        IntegrationDetail::CoordinatedAccuracyController* coordinated = nullptr) const;
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
 
     ValidatedIntegrationStep _conditioned_equation_step(
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy) const;

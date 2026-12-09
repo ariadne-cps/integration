@@ -2399,8 +2399,8 @@ been established; do not remove legacy paths prematurely.
   assess threshold-only, relative and degree-dependent thresholds
   separately. Preserve the optimized trivial and distinct null
   semantics. Audit public consumers before removing types.
-- [ ] 10. Function (ab1f92a, all five functional workflows successful;
-  formatted 3cd2b03, Format passed, remaining CI pending; gitlink updated): replace
+- [x] 10. Function (formatted 3cd2b03, all six CI workflows successful;
+  Integration pin verified): replace
   concrete sweeper RTTI queries with explicit
   numerical capabilities where appropriate (hard degree, optional
   policy, early-tail charging and construction of conservative
@@ -3066,3 +3066,39 @@ Implement activity 11 in dependency order within Integration:
 This is a handoff and implementation sequence, not a claim that the
 production controller is implemented. No new experiments are required
 for the already reported activity 8 validation.
+
+### Activity 11.1: separate configuration, candidate evidence and accepted history, 2026-12-09
+
+Function 3cd2b03 has now passed all six workflows; Integration
+6e79db2 pins that exact revision. Close activity 10. Begin activity 11
+on the existing ordinary autonomous physical symbolic controller.
+
+CoordinatedAccuracyConfiguration owns the branch targets, finite retry
+limit, threshold prediction flag and optional AdaptiveStepProposal
+configuration. The controller owns an immutable accepted-history
+snapshot and a separate last-attempt report. Its per-call candidate
+context borrows const configuration and accepted history and permits
+only candidate evidence mutation by the integrator. Do not retain
+this context in a step or solver. The report distinguishes requested,
+initial dispatched and last completed local durations; accepted is
+set only after full result assembly and successful construction of
+the replacement history. Rejected records remain diagnostic data.
+The original integrator/request/state remain immutable. Copying a
+controller forks history: immutable snapshots may be shared but
+replacement/reset is independent. Reset clears both predictors while
+retaining last-attempt evidence. The opt-in duration configuration
+reuses AdaptiveStepProposal, including its existing accepted-duration
+growth rule; without it the old numerical dispatch is preserved.
+Prescribed requests bypass the duration predictor and do not update
+it, including successful prescribed requests. All results are checked
+against the dispatched duration before history publication. Scalar
+threshold prediction now consumes Algebra capabilities rather than
+concrete sweeper RTTI. Native local-solver settings and numerical
+composition/retry algorithms are otherwise unchanged. Existing
+analytic mandatory-tail tests retain the old experiment comparisons
+and additionally check duration adaptation, request immutability,
+fork/reset isolation, failed and successful prescribed requests and
+transactional publication. Unsupported chart types remain explicit
+errors. This is the internal 11.1 contract, not the final public API
+or the local accuracy coordination of 11.2--11.3. CI pending;
+formatting remains deferred until the Integration block is complete.

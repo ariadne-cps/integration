@@ -538,21 +538,24 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             CoordinatedAccuracyController controller(targets, 2u, true);
             const auto accepted = controller.step(solver, request);
             ARIADNE_TESTING_PROVE(accepted.time_step() == hlf(h));
+            ARIADNE_TESTING_PROVE(controller.last_attempt().accepted);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().requested_duration.value() == h);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().dispatched_duration.value() == h);
             ARIADNE_TESTING_PROVE(accepted.initial_time() == start);
-            ARIADNE_TESTING_EXPECT_EQUAL(controller.rejected_steps.size(), 1u);
-            const auto& rejection = controller.rejected_steps.at(0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.last_attempt().rejected_steps.size(), 1u);
+            const auto& rejection = controller.last_attempt().rejected_steps.at(0u);
             ARIADNE_TESTING_PROVE(rejection.duration == h && rejection.next_cap == hlf(h));
             ARIADNE_TESTING_PROVE(rejection.reason == CompositionAccuracyFailure::HornerError);
             ARIADNE_TESTING_EXPECT_EQUAL(rejection.output, 0u);
-            ARIADNE_TESTING_PROVE(controller.local_duration.value() == hlf(h));
-            ARIADNE_TESTING_EXPECT_EQUAL(controller.record.reaches.size(), targets.reach ? 1u : 0u);
-            ARIADNE_TESTING_PROVE(controller.record.endpoint.has_value() == targets.endpoint.has_value());
+            ARIADNE_TESTING_PROVE(controller.last_attempt().local_duration.value() == hlf(h));
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.last_attempt().record.reaches.size(), targets.reach ? 1u : 0u);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().record.endpoint.has_value() == targets.endpoint.has_value());
             if (targets.reach) {
                 ARIADNE_TESTING_PROVE(!rejection.record.endpoint.has_value());
-                ARIADNE_TESTING_PROVE(controller.record.reaches.at(0u).certified_scalar_errors.at(0u) <= budget);
+                ARIADNE_TESTING_PROVE(controller.last_attempt().record.reaches.at(0u).certified_scalar_errors.at(0u) <= budget);
             }
             if (targets.endpoint) {
-                ARIADNE_TESTING_PROVE(controller.record.endpoint.value().certified_scalar_errors.at(0u) <= budget);
+                ARIADNE_TESTING_PROVE(controller.last_attempt().record.endpoint.value().certified_scalar_errors.at(0u) <= budget);
             }
             const Vector<X> point({X(0u, dp), X(0.125_x, dp)});
             const auto enclosed = accepted.evolve_model()(point);
@@ -565,6 +568,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(prior_suggestions.endpoint.size(), targets.endpoint ? 2u : 0u);
             ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step(
                 solver, ValidatedIntegrationRequest(field, state, h, bound, start)));
+            ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
             ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), prior_suggestions.reach.size());
             ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), prior_suggestions.endpoint.size());
             for (std::size_t i = 0u; i != prior_suggestions.reach.size(); ++i) {
@@ -575,19 +579,78 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             }
             controller.reset_history();
             ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty() && controller.suggestions().endpoint.empty());
-            ARIADNE_TESTING_PROVE(controller.rejected_steps.empty());
-            ARIADNE_TESTING_PROVE(controller.local_duration.value() == h);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
+            ARIADNE_TESTING_PROVE(controller.last_attempt().local_duration.value() == h);
         }
         const FloatDP tight(0.000244140625_x, dp);
         CoordinatedAccuracyController exhausted(
             CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{tight, tight}}, 1u);
         ARIADNE_TESTING_EXPECT_EXCEPTION(exhausted.step(solver, request));
-        ARIADNE_TESTING_EXPECT_EQUAL(exhausted.rejected_steps.size(), 1u);
-        ARIADNE_TESTING_PROVE(exhausted.record.endpoint.value().composition.failed_output.has_value());
+        ARIADNE_TESTING_PROVE(!exhausted.last_attempt().accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(exhausted.last_attempt().rejected_steps.size(), 1u);
+        ARIADNE_TESTING_PROVE(exhausted.last_attempt().record.endpoint.value().composition.failed_output.has_value());
         CoordinatedAccuracyController disabled(CoordinatedAccuracyTargets{});
         const auto ordinary = disabled.step(solver, request);
         ARIADNE_TESTING_PROVE(ordinary.time_step() == h);
-        ARIADNE_TESTING_PROVE(disabled.record.reaches.empty() && !disabled.record.endpoint.has_value());
+        ARIADNE_TESTING_PROVE(disabled.last_attempt().record.reaches.empty() && !disabled.last_attempt().record.endpoint.has_value());
+
+        // Duration and threshold proposals share a transaction boundary.
+        // Reuse the analytic request above to isolate the history policy
+        // from the changing state along a real trajectory.
+        const CoordinatedAccuracyConfiguration configuration{
+            CoordinatedAccuracyTargets{total_targets, total_targets}, 2u, true,
+            CoordinatedDurationConfiguration{h, 2u}};
+        CoordinatedAccuracyController adaptive(configuration);
+        ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == h);
+        const auto shortened = adaptive.step(solver, request);
+        ARIADNE_TESTING_PROVE(shortened.time_step() == hlf(h));
+        ARIADNE_TESTING_PROVE(adaptive.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == hlf(h));
+
+        // A fork can reset or grow its proposals without affecting its parent.
+        auto fork = adaptive;
+        fork.reset_history();
+        ARIADNE_TESTING_PROVE(fork.propose_maximum_duration(h) == h);
+        ARIADNE_TESTING_PROVE(fork.suggestions().reach.empty());
+        ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == hlf(h));
+        ARIADNE_TESTING_PROVE(!adaptive.suggestions().reach.empty());
+        const auto next = adaptive.step(solver, request);
+        ARIADNE_TESTING_PROVE(next.time_step() == hlf(h));
+        ARIADNE_TESTING_PROVE(adaptive.last_attempt().dispatched_duration.value() == hlf(h));
+        ARIADNE_TESTING_PROVE(adaptive.last_attempt().rejected_steps.empty());
+        ARIADNE_TESTING_PROVE(request.time_step() == h);
+
+        // A prescribed duration bypasses the heuristic, including failure:
+        // it must not be silently dispatched at the previously accepted cap.
+        ARIADNE_TESTING_EXPECT_EXCEPTION(adaptive.step(
+            solver, ValidatedIntegrationRequest(field, state, h, bound, start)));
+        ARIADNE_TESTING_PROVE(!adaptive.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(adaptive.last_attempt().dispatched_duration.value() == h);
+        ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == hlf(h));
+        const auto prescribed = adaptive.step(
+            solver, ValidatedIntegrationRequest(field, state, hlf(h), bound, start));
+        ARIADNE_TESTING_PROVE(prescribed.time_step() == hlf(h));
+        ARIADNE_TESTING_PROVE(adaptive.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == hlf(h));
+
+        // The second full maximum-duration proposal now triggers growth.
+        const auto full = adaptive.step(solver, request);
+        ARIADNE_TESTING_PROVE(full.time_step() == hlf(h));
+        ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == h);
+        ARIADNE_TESTING_PROVE(fork.propose_maximum_duration(h) == h);
+        adaptive.reset_history();
+        ARIADNE_TESTING_PROVE(adaptive.suggestions().reach.empty());
+        ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == h);
+        ARIADNE_TESTING_PROVE(adaptive.last_attempt().accepted);
+
+        // Explicit duration adaptation can be used without scalar targets.
+        CoordinatedAccuracyController duration_only(CoordinatedAccuracyConfiguration{
+            CoordinatedAccuracyTargets{}, 0u, false, CoordinatedDurationConfiguration{hlf(h), 2u}});
+        ARIADNE_TESTING_PROVE(duration_only.step(solver, request).time_step() == hlf(h));
+        ARIADNE_TESTING_PROVE(duration_only.last_attempt().record.reaches.empty());
+        ARIADNE_TESTING_PROVE(!duration_only.last_attempt().record.endpoint.has_value());
+        ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedAccuracyController(CoordinatedAccuracyConfiguration{
+            CoordinatedAccuracyTargets{}, 0u, false, CoordinatedDurationConfiguration{h, 0u}}));
     }
 
     //! \brief Separate residual allowances drive proposals, including the reach minimum.

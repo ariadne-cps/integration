@@ -473,9 +473,8 @@ SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedInteg
 
 ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
-    record = CoordinatedAccuracyStepRecord{};
-    rejected_steps.clear();
-    local_duration.reset();
+    _attempt = CoordinatedAccuracyAttemptReport{};
+    _attempt.requested_duration = request.time_step();
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     if (policy == nullptr || integrator._affine_configuration ||
         integrator.directional_continuation_enabled() || request.has_external_conditioning() ||
@@ -487,42 +486,59 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     if (ScopedEndpointCompositionBudget::current() != nullptr) {
         throw std::invalid_argument("Coordinated accuracy conflicts with the endpoint-only budget experiment");
     }
-    if (_targets.reach) {
-        validate_composition_accuracy_targets(request.initial().dimension(), *_targets.reach);
+    if (_configuration.targets.reach) {
+        validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.reach);
     }
-    if (_targets.endpoint) {
-        validate_composition_accuracy_targets(request.initial().dimension(), *_targets.endpoint);
+    if (_configuration.targets.endpoint) {
+        validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.endpoint);
     }
-    auto result = integrator._symbolic_step(request, *policy, this);
-    // Only the fully assembled successful step may publish new history.
-    // Retry attempts and failures leave the previous suggestions intact.
-    if (_predict) {
+    const auto dispatched = request.step_size_is_maximum()
+                                ? propose_maximum_duration(request.time_step())
+                                : request.time_step();
+    _attempt.dispatched_duration = dispatched;
+    const auto previous_history = _history;
+    CoordinatedAccuracyCandidate candidate{_configuration, *previous_history, _attempt};
+    auto result = integrator._symbolic_step(request, *policy, &candidate);
+
+    // Check duration semantics before publishing either kind of history.
+    const auto accepted = result.time_step();
+    if (!(accepted > StepSizeType(0u)) || accepted > dispatched ||
+        (!request.step_size_is_maximum() && accepted != dispatched)) {
+        throw std::logic_error("Invalid duration of coordinated accuracy result");
+    }
+    auto next = *previous_history;
+    if (_configuration.predict_thresholds) {
         const auto properties = result.symbolic_continuation()->evolve_model().properties();
-        const auto* sweeper = properties.raw_const_pointer();
-        std::optional<FloatDP> carried_threshold;
-        if (const auto* legacy = dynamic_cast<const GradedThresholdSweeper<FloatDP>*>(sweeper)) {
-            carried_threshold = legacy->sweep_threshold();
-        } else if (const auto* unified = dynamic_cast<const GradedPolicySweeper<FloatDP>*>(sweeper);
-                   unified != nullptr && unified->mode() == GradedSweepMode::Threshold) {
-            carried_threshold = unified->parameter();
-        }
-        if (carried_threshold) {
-            _suggestions = predict_coordinated_thresholds(record, *carried_threshold);
+        const auto carried_threshold = properties.absolute_sweep_threshold();
+        if (properties.supports_graded_threshold_trials() && carried_threshold) {
+            next.suggestions = predict_coordinated_thresholds(_attempt.record, *carried_threshold);
         } else {
-            reset_history();
+            next.suggestions = CoordinatedThresholdSuggestions{};
         }
     }
+    if (request.step_size_is_maximum() && next.duration) {
+        next.duration->accept(dispatched, accepted);
+    }
+    // Allocate the replacement snapshot before changing the current one.
+    // A failure in assembly, prediction or duration acceptance publishes
+    // neither proposals nor an accepted report.
+    _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(next));
+    _attempt.accepted = true;
     return result;
 }
 
 ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,
                                                         SymbolicRemainderPolicy policy,
-                                                        IntegrationDetail::CoordinatedAccuracyController* coordinated) const {
+                                                        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     const auto previous = this->_symbolic_initial_state(request, policy);
 
     // Certify a fresh local flow on all of the carried perturbation segments.
-    // The local solver receives the original numerical request and no history.
+    // The local solver receives a numerical request with the dispatched
+    // duration cap, not the controller or any accepted history.
     auto numerical = request;
+    if (coordinated != nullptr) {
+        numerical._time_step = coordinated->attempt.dispatched_duration.value();
+    }
     numerical._initial = symbolic_flow_domain(previous);
     if (request.has_bounding_box()) {
         check_symbolic_initial_bound(numerical._initial, request.bounding_box());
@@ -535,7 +551,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
 
     auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current();
     const unsigned retry_limit = request.step_size_is_maximum() && !request.has_external_conditioning()
-                                   ? (coordinated != nullptr ? coordinated->_retry_limit
+                                   ? (coordinated != nullptr ? coordinated->configuration.retry_limit
                                       : experiment != nullptr ? experiment->step_retry_limit() : 0u)
                                    : 0u;
     const StepSizeType minimum(DEFAULT_MINIMUM_STEP_SIZE.value());
@@ -549,7 +565,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
             experiment->local_duration = local.time_step();
         }
         if (coordinated != nullptr) {
-            coordinated->local_duration = local.time_step();
+            coordinated->attempt.local_duration = local.time_step();
         }
         // Both reach and endpoint are rebuilt from the same immutable
         // previous state. Only typed accuracy exceptions permit this extra
@@ -560,7 +576,8 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
             symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>(
                 coordinated != nullptr
                     ? IntegrationDetail::CoordinatedSymbolicComposition::compose(
-                          local, previous, coordinated->_targets, coordinated->record, coordinated->_suggestions)
+                          local, previous, coordinated->configuration.targets, coordinated->attempt.record,
+                          coordinated->history.suggestions)
                     : compose_symbolic_flow_step(local, previous));
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
             if (coordinated == nullptr || retries == retry_limit) {

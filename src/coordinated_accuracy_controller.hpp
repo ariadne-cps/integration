@@ -5,14 +5,18 @@
  ****************************************************************************/
 
 /** @file src/coordinated_accuracy_controller.hpp
- *  @brief Explicit bounded retry for ordinary physical symbolic steps.
+ *  @brief Explicit configuration, candidate evidence and continuation history.
  */
 #ifndef ARIADNE_COORDINATED_ACCURACY_CONTROLLER_HPP
 #define ARIADNE_COORDINATED_ACCURACY_CONTROLLER_HPP
 
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <utility>
 
 #include "coordinated_threshold_prediction.hpp"
+#include "integration/adaptive_step_proposal.hpp"
 
 namespace Ariadne {
 class IntegratorBase;
@@ -29,52 +33,128 @@ struct RejectedCoordinatedAccuracyStep {
     CoordinatedAccuracyStepRecord record;
 };
 
-//! \brief Trajectory-owned experimental controller, not mutable integrator configuration.
-//! \details Accepts ordinary autonomous symbolic equations in physical coordinates.
-//! A maximum-duration request can be retried at half the actual certified local
-//! duration. A prescribed-duration request is never shortened. The integrator,
-//! request and carried state remain immutable. Prediction is optional;
-//! use one controller per uninterrupted trajectory, resetting history after
-//! any change in field, coordinate ordering, carried policy or parameterization.
-class CoordinatedAccuracyController {
-    CoordinatedAccuracyTargets _targets;
-    unsigned _retry_limit;
-    bool _predict;
-    CoordinatedThresholdSuggestions _suggestions;
+//! \brief Optional duration proposal configuration for one continuation.
+//! \details The hard cap and growth interval have the same meaning as
+//! AdaptiveStepProposal. A prescribed-duration request bypasses this
+//! heuristic and does not update its history.
+struct CoordinatedDurationConfiguration {
+    StepSizeType cap;
+    unsigned growth_interval = 4u;
+};
 
-    friend class Ariadne::IntegratorBase;
+//! \brief Numerical configuration, independent of any trajectory history.
+//! \details An absent target leaves that branch's native validated
+//! composition unchanged. An absent duration configuration preserves the
+//! original dispatched maximum. No configuration is an error certificate.
+struct CoordinatedAccuracyConfiguration {
+    CoordinatedAccuracyTargets targets;
+    unsigned retry_limit = 0u;
+    bool predict_thresholds = false;
+    std::optional<CoordinatedDurationConfiguration> duration;
+};
 
-  public:
+//! \brief Evidence for the most recent attempted step, successful or not.
+//! \details The dispatched duration is the initial candidate cap, before
+//! retries. local_duration is the duration of the last completed local
+//! solve. record may be partial on failure. Only accepted=true certifies
+//! that the complete result was assembled and the history was published.
+struct CoordinatedAccuracyAttemptReport {
+    std::optional<StepSizeType> requested_duration;
+    std::optional<StepSizeType> dispatched_duration;
+    std::optional<StepSizeType> local_duration;
     CoordinatedAccuracyStepRecord record;
     std::vector<RejectedCoordinatedAccuracyStep> rejected_steps;
-    std::optional<StepSizeType> local_duration;
+    bool accepted = false;
+};
 
-    explicit CoordinatedAccuracyController(CoordinatedAccuracyTargets targets, unsigned retry_limit = 0u,
-                                           bool predict = false)
-        : _targets(std::move(targets)), _retry_limit(retry_limit), _predict(predict) {
-        if (_retry_limit > 16u || (_retry_limit != 0u && !_targets.reach && !_targets.endpoint)) {
+//! \brief Accepted proposals only; copied transactionally before publication.
+struct CoordinatedAccuracyHistory {
+    CoordinatedThresholdSuggestions suggestions;
+    std::optional<AdaptiveStepProposal> duration;
+};
+
+//! \brief Borrowed context for a single candidate loop.
+//! \details The integrator can write attempt evidence, but cannot mutate
+//! configuration or accepted history. This object never survives a step.
+struct CoordinatedAccuracyCandidate {
+    const CoordinatedAccuracyConfiguration& configuration;
+    const CoordinatedAccuracyHistory& history;
+    CoordinatedAccuracyAttemptReport& attempt;
+
+    //! \brief Archive the rejected candidate and clear its current evidence.
+    void reject_step(const StepSizeType& duration, const StepSizeType& next_cap,
+                     const CompositionAccuracyExceeded& failure) {
+        attempt.rejected_steps.push_back(
+            {duration, next_cap, failure.reason(), failure.output(), std::move(attempt.record)});
+        attempt.record = CoordinatedAccuracyStepRecord{};
+        attempt.local_duration.reset();
+    }
+};
+
+//! \brief Explicit controller owned by one uninterrupted continuation.
+//! \details The original integrator, request and carried state remain
+//! immutable. Ordinary autonomous physical symbolic equations are the
+//! initial supported contract. Optional duration adaptation reuses
+//! AdaptiveStepProposal; retries remain bounded and prescribed durations
+//! are never shortened. History is an immutable snapshot, replaced only
+//! after full assembly and successful proposal construction. Copying a
+//! controller forks its history by value (snapshots may be shared until
+//! one copy publishes a new one). Reset after changes of field, chart,
+//! carried policy or parameterization; failed attempts leave history intact.
+class CoordinatedAccuracyController {
+    CoordinatedAccuracyConfiguration _configuration;
+    std::shared_ptr<const CoordinatedAccuracyHistory> _history;
+    CoordinatedAccuracyAttemptReport _attempt;
+
+  public:
+    //! \brief Configure one independent controller, initially without history.
+    explicit CoordinatedAccuracyController(CoordinatedAccuracyConfiguration configuration)
+        : _configuration(std::move(configuration)) {
+        const auto& targets = _configuration.targets;
+        if (_configuration.retry_limit > 16u ||
+            (_configuration.retry_limit != 0u && !targets.reach && !targets.endpoint)) {
             throw std::invalid_argument("Coordinated accuracy retries require a target and a limit of 0..16");
         }
-        if (_predict && !_targets.reach && !_targets.endpoint) {
+        if (_configuration.predict_thresholds && !targets.reach && !targets.endpoint) {
             throw std::invalid_argument("Coordinated prediction requires an accuracy target");
         }
+        reset_history();
     }
 
-    //! \brief Last accepted threshold proposals; candidate attempts do not change them.
-    const CoordinatedThresholdSuggestions& suggestions() const { return _suggestions; }
+    //! \brief Compatibility constructor for the existing explicit experiment.
+    explicit CoordinatedAccuracyController(CoordinatedAccuracyTargets targets, unsigned retry_limit = 0u,
+                                           bool predict = false)
+        : CoordinatedAccuracyController(
+              CoordinatedAccuracyConfiguration{std::move(targets), retry_limit, predict, std::nullopt}) {}
 
-    //! \brief Discard prediction history when the caller changes continuation context.
-    void reset_history() { _suggestions = CoordinatedThresholdSuggestions{}; }
+    //! \brief Immutable numerical configuration.
+    const CoordinatedAccuracyConfiguration& configuration() const { return _configuration; }
+
+    //! \brief Last accepted threshold proposals.
+    const CoordinatedThresholdSuggestions& suggestions() const { return _history->suggestions; }
+
+    //! \brief Candidate evidence, not the accepted proposal history.
+    const CoordinatedAccuracyAttemptReport& last_attempt() const { return _attempt; }
+
+    //! \brief Propose an upper duration without changing the accepted history.
+    StepSizeType propose_maximum_duration(const StepSizeType& remaining) const {
+        if (!(remaining > StepSizeType(0u))) {
+            throw std::invalid_argument("Coordinated accuracy requires a positive maximum duration");
+        }
+        return _history->duration ? _history->duration->propose(remaining) : remaining;
+    }
+
+    //! \brief Reset all accepted proposals, retaining the last attempt for diagnosis.
+    void reset_history() {
+        CoordinatedAccuracyHistory initial;
+        if (_configuration.duration) {
+            initial.duration.emplace(_configuration.duration->cap, _configuration.duration->growth_interval);
+        }
+        _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(initial));
+    }
 
     //! \brief Perform one requested step; retain rejected records separately.
     ValidatedIntegrationStep step(const IntegratorBase& integrator, const ValidatedIntegrationRequest& request);
-
-  private:
-    void reject_step(const StepSizeType& duration, const StepSizeType& next_cap,
-                     const CompositionAccuracyExceeded& failure) {
-        rejected_steps.push_back({duration, next_cap, failure.reason(), failure.output(), std::move(record)});
-        record = CoordinatedAccuracyStepRecord{};
-    }
 };
 
 } // namespace Ariadne::IntegrationDetail
