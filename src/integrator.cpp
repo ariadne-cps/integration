@@ -1975,29 +1975,78 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
     const SizeType n = centre.size();
     ARIADNE_PRECONDITION(n != 0u && field.result_size() == n && field.argument_size() >= n);
     ARIADNE_PRECONDITION(linear_map.row_size() == n && linear_map.column_size() == n);
-    const Matrix<FloatDPBounds> inverse_map = inverse(linear_map);
+    const FloatDP zero(0u, dp), one(1u, dp), minus_one(-1, dp);
+    bool identity = true;
+    bool translated = false;
+    for (SizeType i = 0u; i != n; ++i) {
+        if (centre[i] != zero) {
+            translated = true;
+        }
+        for (SizeType j = 0u; j != n; ++j) {
+            if (linear_map[i][j] != (i == j ? one : zero)) {
+                identity = false;
+            }
+        }
+    }
+    // With no change of chart or signature there is nothing to compose.
+    if (identity && !translated && !insert_unused_time) {
+        return field;
+    }
     const SizeType offset = insert_unused_time ? 1u : 0u;
     const SizeType arity = field.argument_size() + offset;
     const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(arity);
-    List<ValidatedScalarMultivariateFunction> arguments;
-    for (SizeType i = 0u; i != n; ++i) {
-        auto value = ValidatedScalarMultivariateFunction::constant(arity, FloatDPBounds(centre[i]));
-        for (SizeType j = 0u; j != n; ++j) {
-            value = value + coordinates[j] * FloatDPBounds(linear_map[i][j]);
+    using ScalarFunction = ValidatedScalarMultivariateFunction;
+    // Keep exact structural zeros and units out of the expression graph.
+    // In particular, do not multiply a non-singleton inverse entry by
+    // an approximate zero or replace it by its midpoint.
+    const auto append_term = [&](std::optional<ScalarFunction>& sum,
+                                 const ScalarFunction& variable, const FloatDPBounds& weight) {
+        if (weight.lower_raw() == zero && weight.upper_raw() == zero) {
+            return;
         }
-        arguments.append(value);
+        const auto term = [&]() -> ScalarFunction {
+            if (weight.lower_raw() == one && weight.upper_raw() == one) {
+                return variable;
+            }
+            if (weight.lower_raw() == minus_one && weight.upper_raw() == minus_one) {
+                return -variable;
+            }
+            return variable * weight;
+        }();
+        if (sum) {
+            *sum = *sum + term;
+        } else {
+            sum.emplace(term);
+        }
+    };
+    List<ScalarFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        std::optional<ScalarFunction> value;
+        if (centre[i] != zero) {
+            value.emplace(ScalarFunction::constant(arity, FloatDPBounds(centre[i])));
+        }
+        for (SizeType j = 0u; j != n; ++j) {
+            append_term(value, coordinates[j], FloatDPBounds(linear_map[i][j]));
+        }
+        arguments.append(value ? *value : ScalarFunction::constant(arity, 0));
     }
     for (SizeType i = n; i != field.argument_size(); ++i) {
         arguments.append(coordinates[i + offset]);
     }
     const auto physical_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
-    List<ValidatedScalarMultivariateFunction> components;
+    // For IDENTITY the output coordinates are already the required ones;
+    // avoid a second layer of vector component extraction and composition.
+    if (identity) {
+        return physical_field;
+    }
+    const Matrix<FloatDPBounds> inverse_map = inverse(linear_map);
+    List<ScalarFunction> components;
     for (SizeType i = 0u; i != n; ++i) {
-        auto value = ValidatedScalarMultivariateFunction::constant(arity, 0);
+        std::optional<ScalarFunction> value;
         for (SizeType j = 0u; j != n; ++j) {
-            value = value + physical_field[j] * inverse_map[i][j];
+            append_term(value, physical_field[j], inverse_map[i][j]);
         }
-        components.append(value);
+        components.append(value ? *value : ScalarFunction::constant(arity, 0));
     }
     return ValidatedVectorMultivariateFunction(components);
 }

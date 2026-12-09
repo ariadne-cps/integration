@@ -2466,6 +2466,32 @@ been established; do not remove legacy paths prematurely.
   Retire obsolete experimental selectors/scopes after equivalent
   replacements; preserve reproducibility of reported campaigns and
   useful opt-in telemetry. Keep semantic tests, including failures.
+- [ ] 13a. Comparative integrator assessment and selective retirement:
+  before final Integration consolidation, benchmark every available
+  integrator on a diverse representative suite of systems, covering
+  different dimensions, nonlinearities, stiffness/time scales,
+  coupling, autonomous/timed/parametric equations and supported
+  differential inclusions as applicable. Include specialized methods
+  on their intended problem classes; record unsupported combinations
+  explicitly rather than treating them as numerical failures. Compare
+  validated methods at matched certified accuracy and problem scope,
+  with consistent initial sets, horizons, resource limits and carried
+  policies where supported; also assess reasonable method-specific
+  settings. Measure repeated unprofiled runtimes, completion and
+  certification rates, accepted step counts, enclosure tightness,
+  accumulated remainder and resource/representation cost. Distinguish
+  intrinsic inclusion uncertainty from numerical error; do not infer
+  equal global accuracy from equal local tolerances. Build accuracy/cost
+  trade-off curves and identify candidates dominated by alternatives
+  across their supported use cases, not merely slower on one benchmark
+  or at one tolerance. Preserve methods with unique capabilities,
+  robustness or meaningful performance advantages. Document reproducible
+  evidence, limitations and the retain/retire decision for every integrator.
+  Review public C++/Python APIs, downstream consumers, specialized
+  capabilities and migration paths before removing demonstrably redundant
+  implementations, with explicit approval of the retirement list and
+  regression verification. Complete the assessment and any approved
+  removals before activity 14 and final Evolution API adoption.
 - [ ] 14. Repository consolidation: review API documentation,
   Doxygen, tutorials, design journals, bindings, targeted/full tests
   and multiplatform CI; user runs apply-format. Propagate necessary
@@ -4275,3 +4301,42 @@ to suppress rejected plans. Compare with and without reconditioning
 and verify all changed domains and exact elapsed durations. A blocked
 plan is an outcome, not successful completion. Use repeated unprofiled
 samples for speed claims. Benchmark compilation and screening pending.
+
+### Activity 11b: affine screening and sparse field construction
+
+The first complete timed-parametric LALO20 W001 SERIES matrix at 2c9d4be
+reaches T=1 in every geometry, with 8 parameters and 32 carried generators.
+Reconditioning and compatible affine prediction are off. Requested
+divisor 32, native local limit 1e-7, both fresh physical targets 2e-7,
+degree-six carried threshold 1e-9. Single profiled samples:
+
+| Geometry | Steps | Combined s | Local s | Composition s | Final width | Final remainder |
+|---|---:|---:|---:|---:|---:|---:|
+| none | 48 | 4.540923 | 3.26414 | 1.15794 | 0.090167799282 | 9.6059886128e-6 |
+| identity | 48 | 20.148118 | 17.37777 | 2.10260 | 0.090164004440 | 6.7400307802e-6 |
+| QR | 142 | 764.553008 | 723.422206 | 38.079804 | 0.090225631084 | 4.5463482301e-5 |
+
+QR is 168 times slower in this sample, with larger accumulated remainder.
+The QR profile assigns 723.112919 s to series recurrence, nested within
+local attempts; do not sum nested timings as disjoint stages. There are
+12 physical reach rejections. Accepted certificate checks report no
+budget violations; the logs lack the full affine matrices for independent
+reconstruction of mapped contributions. This is not a general conclusion
+about QR or an equal-global-accuracy comparison.
+
+Inspect precondition_vector_field: it explicitly builds dense input and
+output linear combinations even when the coefficients are exact zeros
+or units. Return the original field for the exact identity chart without
+translation/signature insertion; bypass inverse and output reconstruction
+for a translated identity; omit singleton zeros and simplify singleton
++/-1 in the general chart. Retain all nonsingleton inverse coefficients
+as validated bounds, and all time and parameter arguments. No numerical
+budget, frame policy, recurrence algorithm or default changes. Add analytic
+nonlinear timed/parametric identity and signed sparse orientation checks
+alongside existing shear and lifted parameter-only checks. Compilation
+and short paired performance measurements pending. Existing
+ORIGINAL_PROCEDURE recurrence already avoids the dense transformed field
+for autonomous fixed-order SERIES; generalization to timed/parametric
+native bounds is the next optimization candidate, not yet implemented.
+Add the requested 13a comparative integrator dominance assessment to
+the roadmap before repository consolidation.

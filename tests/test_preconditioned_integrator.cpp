@@ -183,6 +183,33 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(X(7, dp), values[0u]));
         ARIADNE_TESTING_PROVE(refines(X(-1, dp), values[1u]));
 
+        // A genuinely nonlinear timed/parametric field: test the identity
+        // translation and the exact signed sparse orientation independently.
+        const ValidatedVectorMultivariateFunction nonlinear =
+            EffectiveVectorMultivariateFunction({v[0u] * v[1u] + v[2u] * v[3u],
+                                                  v[0u] * v[0u] - v[3u]});
+        const auto identity = Matrix<FloatDP>::identity(2u, dp);
+        const auto translated_field = precondition_vector_field(nonlinear, centre, identity);
+        Matrix<FloatDP> signed_map = identity;
+        signed_map[0u][0u] = FloatDP(-1, dp);
+        const auto reflected = precondition_vector_field(nonlinear, centre, signed_map);
+        const Vector<X> sample({X(1, dp), X(2, dp), X(3, dp), X(2, dp)});
+        const auto translated_values = translated_field(sample);
+        const auto reflected_values = reflected(sample);
+        ARIADNE_TESTING_EXPECT_EQUAL(translated_field.argument_size(), 4u);
+        ARIADNE_TESTING_PROVE(refines(X(14, dp), translated_values[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(2, dp), translated_values[1u]));
+        ARIADNE_TESTING_PROVE(refines(X(-6, dp), reflected_values[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(-2, dp), reflected_values[1u]));
+        const Vector<FloatDP> zero_centre(2u, FloatDP(0u, dp));
+        const auto unchanged = precondition_vector_field(nonlinear, zero_centre, identity);
+        const auto expected = nonlinear(sample);
+        const auto actual = unchanged(sample);
+        for (SizeType i = 0u; i != actual.size(); ++i) {
+            ARIADNE_TESTING_PROVE(refines(expected[i], actual[i]));
+            ARIADNE_TESTING_PROVE(refines(actual[i], expected[i]));
+        }
+
         // A parameter-only field may be lifted to a legacy timed signature,
         // with no change in its dependence on the parameter.
         const auto p = EffectiveScalarMultivariateFunction::coordinates(3u);

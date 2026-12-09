@@ -460,3 +460,12 @@ tracks the committed parameter domain and explicitly stops on blocked
 plans. Historical selectors retain their defaults. See the journal
 for the staged screening protocol; benchmark compilation and results
 remain pending.
+
+The first integrated LALO20 SERIES matrix shows a severe observed cost
+increase for QR (764.55 s versus 4.54 s ordinary), predominantly inside
+the local series recurrence, despite meeting accepted branch targets.
+Simplify exact structural affine coefficients in field construction,
+including the translated identity path. Preserve validated interval
+inverse entries, time/parameter signatures and all certification.
+Benchmark and CI validation of this change remain pending; do not
+infer a general QR performance conclusion or change defaults.
