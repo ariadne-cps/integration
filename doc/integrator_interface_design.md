@@ -485,12 +485,16 @@ The solver continues on the supplied parameter domain with the
 remaining correlations. Adaptive autonomous and prescribed equation
 steps support this entry point.
 
-Integration's `step` certifies the numerical step. Evolution owns the
-trigger and the operation on the complete enclosure. Its common-step
-migration connects the selector and the optional budget to that operation.
-The same parameter-domain change applies to the state and its remainder,
-clock, fixed parameters, dwell time, constraints and any carried
-directional data.
+Integration's `step` currently certifies the numerical step; the existing
+Evolution implementation owns the reconditioning trigger and operation.
+This ownership of the trigger is historical, not the target architecture.
+As decided on 2026-12-09 (activity 11b), Integration owns the numerical
+reconditioner policy, including `maximum_spacial_error` and the decision
+when and how to recondition in coordination with QR. Evolution executes
+the resulting operation consistently on the complete enclosure, including
+state and its remainder, clock, fixed parameters, dwell time, constraints
+and any carried directional data. Keep spatial reconditioning criteria
+distinct from temporal errors and new-step numerical accuracy budgets.
 
 ### Configured directional continuation
 
@@ -2365,9 +2369,17 @@ been established; do not remove legacy paths prematurely.
   controls. Compare accepted time intervals, term counts, actual
   error bounds, safety, retry accounting and timing separately.
   Investigate differences rather than assuming or forcing equivalence.
-- [ ] 8. Coordinated accuracy allocation: define separate, meaningful
-  certificates and allocations for local flow, reach and endpoint,
-  then implement a bounded controller. Distinguish mandatory degree
+  The diagnostic classification fix is already propagated via Algebra
+  be1401c, Geometry 43f397f and Function 075e4e7. Repeat targeted paired
+  LALO20 runs with profiling on and off before closing this activity.
+- [ ] 8. Validate the existing coordinated accuracy allocation and
+  experimental bounded controller for local flow, reach and endpoint.
+  Exercise independently optional reach/endpoint targets, retry,
+  transactional prediction, exact-duration failure and inactive controls
+  against the established numerical and performance references. Do not
+  extend the numerical controller or actively coordinate local solver
+  tolerances in this activity; defer production coordination to 11.
+  Distinguish mandatory degree
   truncation, optional sweeping, Horner evaluation, independent outer
   error and transported symbolic remainder; do not add diagnostic
   quantities as if they were disjoint error terms. Keep all accepted
@@ -2390,27 +2402,42 @@ been established; do not remove legacy paths prematurely.
   policy, early-tail charging and construction of conservative
   trials). Keep legacy analytic-series behavior unless separately
   reviewed. Keep Function stateless and independent of trajectories.
-- [ ] 11. Integration: promote the experimental endpoint/reach/local
-  controller to explicit production configuration and per-continuation
-  state. Remove thread-local numerical policy and experiment-specific
+- [ ] 11. Integration: implement the coordinated production numerical
+  controller, promoting the experimental endpoint/reach/local allocation
+  to explicit configuration and per-continuation state. Coordinate local
+  solver accuracy, carried composition, step selection and retries under
+  their distinct certified contracts. Remove thread-local numerical policy and experiment-specific
   exceptions/dispatch when replaced. Retain finite retry limits,
   independent re-certification and transactional publication of
   accepted history; separate policy from diagnostics. Define cloning,
   reset, subdivision, reconditioning and context-change semantics.
-  Complete the autonomous controller and its experimental validation
-  (activity 8), then consolidate Algebra and Function (9--10) before
-  extending the production controller. The following subactivities are
+  Validate the existing autonomous allocation/controller (activity 8),
+  then consolidate Algebra and Function (9--10) before implementing
+  and extending the production controller. The following subactivities are
   Integration prerequisites to final API stabilization and Evolution adoption:
   - [ ] 11a. Ordinary timed equations and fixed parameters: preserve
     time-coordinate placement, parameter correlations and independent
     reach/endpoint certificates. Validate multi-slab and exact-duration
     semantics and prediction reset rules.
-  - [ ] 11b. Affine/QR preconditioning: certify new numerical errors in
+  - [ ] 11b. Coordinated adaptive reconditioning and affine/QR
+    preconditioning: Integration owns the numerical reconditioner policy,
+    including `maximum_spacial_error`, and decides when and how to
+    recondition in coordination with QR. Keep this spatial criterion
+    distinct from new-step local/reach/endpoint accuracy budgets and
+    from clock or dwell-time errors. Preserve the independence of the
+    reconditioner strategy, integrator and remainder policy, including
+    disabled reconditioning. Define a reusable operation/contract for
+    applying the same parameter-domain change to all enclosure maps;
+    Evolution executes that operation on the complete enclosure, not
+    an independent numerical reconditioning heuristic. Preserve protected
+    parameter axes and correlations. Certify new numerical errors in
     physical output coordinates, including transformation arithmetic.
     For a local scalar error vector e, an outward bound |A|e is a
     starting point, not a complete physical certificate. Account for
     output mapping errors and distinguish transported history. Reset or
-    safely transform prediction history when the frame changes.
+    safely transform prediction history after changes of frame or
+    parameterization. Validate adaptive reconditioning and QR together
+    in Integration, independently of Evolution.
   - [ ] 11c. External conditioning: retain correlated clock, parameter
     and state maps in ordinary and supported affine paths. Distinguish
     new conditioning arithmetic from inherited uncertainty; avoid double
@@ -2426,7 +2453,8 @@ been established; do not remove legacy paths prematurely.
   must fail explicitly; no global trajectory error guarantee is implied.
 - [ ] 12. Public configuration and bindings: expose coherent accuracy
   tolerances, structural limits and adaptive strategy, with optional
-  advanced controls. Define units, scope and failure contracts.
+  advanced controls. Expose the Integration reconditioner configuration
+  including `maximum_spacial_error`. Define units, scope and failure contracts.
   Audit C++ and Python API parity, compatibility and defaults;
   do not promise an unimplemented global error bound.
 - [ ] 13. Benchmarks, diagnostics and tests: separate production
@@ -2441,7 +2469,7 @@ been established; do not remove legacy paths prematurely.
   into main in dependency order. Do not merge or update unrelated
   dependencies merely because this checklist exists.
 
-#### Phase C — Evolution adoption (after stable production contract)
+#### Phase C — Evolution migration and removal of duplicated numerical decisions (after stable production contract)
 
 - [ ] 15. Audit and migrate the continuous validated equation path in
   Evolution. Its current main 71e75d6 pins Integration b1d4f08 and
@@ -2464,10 +2492,15 @@ been established; do not remove legacy paths prematurely.
   time by the accepted duration and publish every certified reach slab
   and the independent endpoint only after success. Preserve
   horizon clipping and coordinate metadata. Evolution must not
-  independently implement Integration's numerical retry algorithm.
+  independently implement Integration's numerical retry or reconditioning
+  decisions. Apply Integration's reconditioning operation coherently to
+  state, time, dwell time, constraints, fixed parameters and other carried
+  maps; remove duplicate `maximum_spacial_error` ownership and checks in
+  the evolvers. Retain the enclosure lifecycle and event semantics.
 - [ ] 17. Adopt the supported timed/conditioned and QR equation
-  paths whose physical certificates have already been implemented and
-  validated in activities 11a--11c, and assess hybrid equation paths. Hybrid event analysis currently requires one structured
+  paths, including coordinated adaptive reconditioning, whose numerical
+  contracts have already been implemented and validated in activities
+  11a--11c, and assess hybrid equation paths. Hybrid event analysis currently requires one structured
   reach patch; multiple-slab guard/event analysis is separate work.
   Handle guards, shortened physical continuation, branching and
   resets without invalidating the numerical contract. Inclusion,
@@ -2484,8 +2517,10 @@ been established; do not remove legacy paths prematurely.
 
 The split of responsibility is deliberate: Algebra selects and charges
 removed terms; Function evaluates and certifies compositions; Integration
-allocates numerical accuracy and accepts or retries steps; Evolution
-manages reachable-set/orbit lifecycle, branching, events and time.
+decides how to continue numerically (accuracy allocation, step selection,
+acceptance, retries and coordinated reconditioning/QR); Evolution decides
+where to continue (reachable-set/orbit lifecycle, branching, events and
+horizon) and executes the enclosure-wide reconditioning operation.
 The local-to-carried bridge and lifecycle are genuine integration work,
 not merely a dependency bump. Completion of activities 1--14 does not
 by itself certify a full Evolution orbit or a hybrid trajectory.
@@ -2718,3 +2753,25 @@ support in Integration does not automatically authorize a change to
 Evolution's inclusion or LOWER semantics. Defer Integration apply-format
 until the handoff to Evolution, as agreed. This entry changes the roadmap
 only, not the numerical implementation or defaults.
+
+
+### Roadmap clarification and reconditioning ownership, 2026-12-09
+
+Decision: activity 8 validates the existing allocation and experimental
+controller, not further numerical coordination. Consolidate primitives in
+9--10 and implement the coordinated production controller in 11. Activity
+11b combines adaptive reconditioning and QR; no separate 11e is needed.
+Evolution decides where to continue evolution; Integration decides how to
+continue it numerically. `maximum_spacial_error` belongs to Integration's
+reconditioner, not to Evolution or the new-step accuracy controller.
+Evolution executes the reconditioning operation consistently on the whole
+enclosure, including dwell time and constraints. Activities 15--18 remove
+duplicate numerical decisions in Evolution. This clarifies the previous
+roadmap entry without changing implementation or defaults.
+
+At b59259c all five functional/coverage workflows passed; Format remains
+intentionally deferred. Codecov reported 83.70% project and 78.59% patch
+coverage, with 390 uncovered patch lines; address semantic gaps before
+handoff. Activity 7 remains open for measured performance after the
+already-propagated diagnostic fix; activity 8 remains open for validation.
+No code or gitlink changes in this entry.
