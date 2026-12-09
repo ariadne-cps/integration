@@ -454,7 +454,7 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
     const ValidatedIntegrationStep& local, const PreconditionedState& previous,
     const CoordinatedAccuracyTargets& targets, CoordinatedAffineAccuracyStepRecord& record,
     const CoordinatedThresholdSuggestions& suggestions,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    const ValidatedVectorMultivariateFunctionPatch* conditioning, bool first_order_inclusion) {
     record = CoordinatedAffineAccuracyStepRecord{};
     const auto* symbolic = previous.symbolic_mapping();
     if (symbolic == nullptr) {
@@ -488,7 +488,7 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
             symbolic->physical_policy, *targets.endpoint, *record.endpoint, suggestions.endpoint);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_reach, compose_endpoint,
-        AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
+        AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning, first_order_inclusion);
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
@@ -902,9 +902,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         throw std::invalid_argument("Coordinated accuracy requires a supported physical symbolic backend");
     }
     if (first_order_inclusion &&
-        (affine || request.has_external_conditioning() || request.step_size_is_maximum() ||
+        (request.has_external_conditioning() || request.step_size_is_maximum() ||
          !request.has_bounding_box() || _configuration.local)) {
-        throw std::invalid_argument("Coordinated first-order inclusions require ordinary prescribed steps with a bound and no native retuning");
+        throw std::invalid_argument("Coordinated first-order inclusions require prescribed steps with a bound and no native retuning");
     }
     if (request.has_external_conditioning() && (!request.step_size_is_maximum() || request.has_bounding_box())) {
         throw std::invalid_argument("Coordinated correlated equations require an adaptive symbolic request without a supplied bound");

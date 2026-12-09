@@ -1113,7 +1113,8 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     const PreconditionedState& previous,
     AffinePreconditioningStrategy strategy,
     const StepSizeType& initial_time,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) {
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Carried preconditioning requires structured inclusion certificates");
     }
@@ -1129,6 +1130,26 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
         raw_reaches.append(raw);
     }
     const auto stationary = stationary_inclusion_components(field, *raw_tube, local);
+    if (coordinated != nullptr) {
+        coordinated->inspect_local(local);
+        // Keep the native velocity coordinates in the symbolic chart.
+        // Reconstruction/translation arithmetic is certified in physical
+        // coordinates by the same budgeted affine composition as equations.
+        const auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
+            IntegrationDetail::CoordinatedSymbolicComposition::compose_affine(
+                local, previous, coordinated->configuration.targets,
+                coordinated->attempt.affine_record.emplace(),
+                coordinated->history.suggestions, conditioning, true));
+        auto physical = retain_symbolic_continuation(symbolic);
+        // Choose the next orientation from the fresh local transition;
+        // never use its independently rounded patch as the carried state.
+        auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
+        restore_local_stationary_components(endpoint, stationary, previous, factory);
+        specialize_carried_constants(endpoint, stationary, previous, factory);
+        const auto transition = factor_conditioned_endpoint(endpoint, factory, strategy);
+        PreconditionedState next(transition.centre(), transition.linear_map(), symbolic->evolve_model());
+        return PreconditionedFlowStep{std::move(physical), std::move(next)};
+    }
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
     for (const auto& raw: raw_reaches) {
@@ -2000,7 +2021,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     if (coordinated != nullptr) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if (symbolic_policy == nullptr ||
-            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
+             dynamic_cast<const TaylorMultifunctionIntegrator*>(this) == nullptr) ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
             (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
@@ -2015,7 +2037,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     const auto& patch_factory = this->function_factory();
     const auto parameters = request.constant_parameter_domain();
     const auto symbolic_initial = symbolic_policy != nullptr
-                                    ? std::optional(this->_symbolic_initial_state(request, *symbolic_policy))
+                                    ? std::optional(this->_symbolic_initial_state(
+                                          request, *symbolic_policy, coordinated != nullptr && field == nullptr))
                                     : std::nullopt;
     const auto mapping = [&]() -> ValidatedVectorMultivariateFunctionPatch {
         if (symbolic_initial) {
@@ -2134,6 +2157,20 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     const PreconditionedBoxMultifunction transformed(*autonomous, state.centre(),
                                                                      state.linear_map(), local_domain);
                     certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound));
+                    if (coordinated != nullptr) {
+                        // Preserve the actual absolute start in metadata;
+                        // the native mean-velocity patch uses elapsed time.
+                        const auto native = local->step(ValidatedIntegrationRequest(
+                            std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
+                            state.local_domain(), duration, bound, request.initial_time()));
+                        if (native.time_step() != duration || native.has_explicit_time() ||
+                            native.initial_time() != request.initial_time() ||
+                            native.constant_parameter_domain().dimension() != 0u) {
+                            throw std::invalid_argument("Inconsistent coordinated autonomous inclusion metadata");
+                        }
+                        return finish_preconditioned_inclusion(*local, *autonomous, native, state,
+                            strategy, request.initial_time(), nullptr, coordinated);
+                    }
                     return preconditioned_flow_step(*local, *autonomous, state, duration, bound,
                                                     strategy, request.initial_time());
                 }
@@ -2151,6 +2188,18 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     const PreconditionedTimedBoxMultifunction transformed(*timed, state.centre(),
                                                                           state.linear_map(), local_domain);
                     certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound, UpperIntervalType(request.initial_time(), request.initial_time() + duration), UpperBoxType(parameters)));
+                    if (coordinated != nullptr) {
+                        const auto native = local->step(ValidatedIntegrationRequest(
+                            std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
+                            state.local_domain(), request.initial_time(), duration, parameters, bound));
+                        if (native.time_step() != duration || !native.has_explicit_time() ||
+                            native.initial_time() != request.initial_time() ||
+                            !(native.constant_parameter_domain() == parameters)) {
+                            throw std::invalid_argument("Inconsistent coordinated timed inclusion metadata");
+                        }
+                        return finish_preconditioned_inclusion(*local, *timed, native, state,
+                            strategy, request.initial_time(), nullptr, coordinated);
+                    }
                     return preconditioned_flow_step(*local, *timed, state, request.initial_time(),
                                                     duration, parameters, bound, strategy);
                 }

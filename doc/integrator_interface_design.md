@@ -5138,3 +5138,33 @@ case and retain the default configuration as a negative case. This
 uses the existing composition contract without changing production
 defaults, numerical targets, or analytic checks. CI of the correction
 pending.
+
+### Activity 11d: native affine first-order inclusions
+
+The graded-factory correction 05ac8a1 passed Ubuntu, macOS, Coverage
+and Sanitizers; Windows was pending at the start of this extension.
+Format remains outstanding.
+
+Extend the ordinary first-order symbolic argument lift to native
+affine composition. Keep prescribed duration, full local continuation
+bound and final physical bound checks. Certify the native Taylor radii
+and fresh composition/reconstruction in physical row budgets using
+the existing affine composition records, without charging independent
+velocity axes or inherited remainder transport. Preserve the actual
+absolute start and elapsed-time offset for autonomous steps. Reuse
+the timed fixed-parameter local certificate when applicable. Select
+the next frame from the physical local transition, but carry the
+certified symbolic endpoint, not the independently rounded transition.
+The legacy uncoordinated paths and their stationary-row restoration
+are unchanged. For the coordinated path, stationarity specialization
+is used only to select the frame; no uncertified replacement of the
+budgeted output is performed.
+
+Extend the two-step constant inclusion regression to TRANSLATE and QR,
+including physical certificate checks, preserved input axes, sections
+and frame retention. The field domain is wider than the prescribed
+bound to accommodate outward affine geometry widening. This scalar
+regression does not test a nontrivial multidimensional rotation;
+timed and coupled physical tests remain to be added. Native retuning,
+correlated inclusion requests and high-order coordinated inclusion
+methods remain unsupported. Functional CI pending.

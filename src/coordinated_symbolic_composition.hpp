@@ -70,7 +70,8 @@ struct CoordinatedSymbolicComposition {
         const ValidatedIntegrationStep& local, const PreconditionedState& previous,
         const CoordinatedAccuracyTargets& targets, CoordinatedAffineAccuracyStepRecord& record,
         const CoordinatedThresholdSuggestions& suggestions = {},
-        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr);
+        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+        bool first_order_inclusion = false);
 };
 
 } // namespace Ariadne::IntegrationDetail

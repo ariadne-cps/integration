@@ -155,7 +155,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_coordinated_first_order_inclusion() {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
-        const BoxDomainType domain{{-1, 1}};
+        const BoxDomainType domain{{-2, 2}};
         const ExactBoxType initial{{-0.125_x, 0.125_x}};
         const UpperBoxType bound{{-1, 1}};
         const StepSizeType h(0.125_x);
@@ -175,45 +175,69 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
         integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
-        const auto first = controller.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound));
-        const auto check = [&](const ValidatedIntegrationStep& step, SizeType inputs) {
-            const auto& attempt = controller.last_attempt();
-            ARIADNE_TESTING_PROVE(attempt.accepted);
-            ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
-            ARIADNE_TESTING_PROVE(!attempt.local.has_value() && !attempt.affine_record.has_value());
-            ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps.size(), 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), 1u + inputs);
-            ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 1u + inputs);
-            ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().front().argument_size(), 2u + inputs);
-            ARIADNE_TESTING_PROVE(step.symbolic_continuation() != nullptr);
-            ARIADNE_TESTING_PROVE(attempt.record.endpoint->certified_scalar_errors.at(0u) <= target);
-            for (const auto& record: attempt.record.reaches) {
-                ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= target);
+        for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
+                                  std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                  std::optional{AffinePreconditioningStrategy::QR}}) {
+            if (strategy) {
+                integrator.set_affine_preconditioning(*strategy, ExactDouble(1e-5));
+            } else {
+                integrator.clear_affine_preconditioning();
             }
-            const auto& endpoint = step.symbolic_continuation()->evolve_model();
-            for (SizeType i = 1u; i != endpoint.argument_size(); ++i) {
-                ARIADNE_TESTING_PROVE(endpoint.domain()[i] == IntervalDomainType(-1, 1));
+            controller.reset_history();
+            const auto first = controller.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound));
+            const auto check = [&](const ValidatedIntegrationStep& step, SizeType inputs) {
+                const auto& attempt = controller.last_attempt();
+                ARIADNE_TESTING_PROVE(attempt.accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                ARIADNE_TESTING_PROVE(!attempt.local.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(attempt.affine_record.has_value(), strategy.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), strategy.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps.size(), 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), 1u + inputs);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 1u + inputs);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().front().argument_size(), 2u + inputs);
+                ARIADNE_TESTING_PROVE(step.symbolic_continuation() != nullptr);
+                if (strategy) {
+                    const auto check_physical = [&](const auto& record) {
+                        ARIADNE_TESTING_PROVE(record.accepted && record.composition.physical_certified);
+                        ARIADNE_TESTING_PROVE(record.composition.physical_total_error.at(0u) <= target);
+                    };
+                    for (const auto& record: attempt.affine_record->reaches) {
+                        check_physical(record);
+                    }
+                    check_physical(attempt.affine_record->endpoint.value());
+                } else {
+                    ARIADNE_TESTING_PROVE(attempt.record.endpoint->certified_scalar_errors.at(0u) <= target);
+                    for (const auto& record: attempt.record.reaches) {
+                        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= target);
+                    }
+                }
+                const auto& endpoint = step.symbolic_continuation()->evolve_model();
+                for (SizeType i = 1u; i != endpoint.argument_size(); ++i) {
+                    ARIADNE_TESTING_PROVE(endpoint.domain()[i] == IntervalDomainType(-1, 1));
+                }
+            };
+            check(first, 1u);
+            const auto second = controller.step(integrator, ValidatedIntegrationRequest(field, first, h, bound));
+            check(second, 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            const auto& symbolic = *second.symbolic_continuation();
+            for (const X& v1: {X(-1, dp), X(1, dp)}) {
+                for (const X& v2: {X(-1, dp), X(1, dp)}) {
+                    const Vector<X> point({X(0.0625_x, dp), v1, v2});
+                    const X expected = point[0u] + X(h, dp) * (v1 + v2);
+                    const auto endpoint = symbolic.evolve_model()(point)[0u];
+                    ARIADNE_TESTING_PROVE(refines(expected, endpoint));
+                    ARIADNE_TESTING_PROVE(endpoint.upper_raw() - endpoint.lower_raw() < FloatDP(0.0009765625_x, dp));
+                    const auto section = symbolic.reach_section(second.initial_time() + hlf(h));
+                    ARIADNE_TESTING_PROVE(section.domain() == symbolic.evolve_model().domain());
+                    ARIADNE_TESTING_PROVE(refines(point[0u] + X(h, dp) * v1 + X(hlf(h), dp) * v2, section(point)[0u]));
+                }
             }
-        };
-        check(first, 1u);
-        const auto second = controller.step(integrator, ValidatedIntegrationRequest(field, first, h, bound));
-        check(second, 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
-        const auto& symbolic = *second.symbolic_continuation();
-        for (const X& v1: {X(-1, dp), X(1, dp)}) {
-            for (const X& v2: {X(-1, dp), X(1, dp)}) {
-                const Vector<X> point({X(0.0625_x, dp), v1, v2});
-                const X expected = point[0u] + X(h, dp) * (v1 + v2);
-                const auto endpoint = symbolic.evolve_model()(point)[0u];
-                ARIADNE_TESTING_PROVE(refines(expected, endpoint));
-                ARIADNE_TESTING_PROVE(endpoint.upper_raw() - endpoint.lower_raw() < FloatDP(0.0009765625_x, dp));
-                const auto section = symbolic.reach_section(second.initial_time() + hlf(h));
-                ARIADNE_TESTING_PROVE(section.domain() == symbolic.evolve_model().domain());
-                ARIADNE_TESTING_PROVE(refines(point[0u] + X(h, dp) * v1 + X(hlf(h), dp) * v2, section(point)[0u]));
-            }
+            // The input width is far larger than either numerical budget.
+            ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({{-0.375_x, 0.375_x}}), cast_exact_box(second.evolve()))));
         }
-        // The input width is far larger than either numerical budget.
-        ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({{-0.375_x, 0.375_x}}), cast_exact_box(second.evolve()))));
+        integrator.clear_affine_preconditioning();
         auto unsupported_settings = controller.configuration();
         unsupported_settings.local = CoordinatedLocalAccuracyConfiguration{target, 1u, false};
         CoordinatedAccuracyController unsupported(unsupported_settings);
