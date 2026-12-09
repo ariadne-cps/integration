@@ -4530,3 +4530,62 @@ to a file. Retain all other previous settings. Compare the
 per-request counts with the actual durations before choosing
 the next bounding experiment. Keep TRANSLATE prediction and
 adaptive reconditioning screening pending.
+
+### Activity 11b: isolate the physical-local guard from coordinated branch budgets
+
+Diagnostic commit 5bb8927 passes all five functional workflows
+(Ubuntu, macOS, Windows, Sanitizers, Coverage); Format remains deferred.
+The supplied QR Picard diagnostic run stops at the 100-step limit:
+T=0.095882537788726796, combined numerical time 28.148841916 s,
+137 bound calls, 2 returned bound reductions, 7 downward clock
+roundings, 6 native backend rejections and 28 internal halvings.
+There are 22 legacy physical reach rejections and no physical endpoint
+rejections, in addition to 9 explicit coordinated retries. After the
+first two steps all internal halvings in this prefix are due to the
+legacy reach guard. Bounds take 0.81246842 s, inclusive local attempts
+26.183560915 s, reconstruction 0.144418958 s, composition 0.657305836 s,
+transition 0.220167622 s. These results identify a dominant mechanism
+for internal halvings, not the cost of each rejected candidate or the
+cause of every small step throughout the full trajectory.
+
+The old independent physical-local maximum error (1e-7 in this
+experiment) is checked on an intermediate reconstructed patch before
+the actual coordinated symbolic composition (reach and endpoint fresh
+physical targets 2e-7 each). This can reject valid native candidates
+before the physical row certificate is computed. In coordinated
+symbolic equations only, a configured physical branch target now
+supersedes the intermediate legacy physical-local radius guard on
+that branch. A branch without a target retains the guard, as do
+all noncoordinated paths. Retain native local accuracy inspection,
+validated reconstruction and stationary-component proof, exact
+duration and supplied physical bound checks, and the same frame
+construction and transactional publication. Actual symbolic physical
+outputs must pass the complete allocated certificate, including
+mapped native radius, Horner and affine arithmetic; transported
+history remains separate. This is a deliberate accuracy-contract
+change for targeted branches, not a weakening of mathematical
+enclosure validity, nor a claim that the intermediate patch meets
+the former limit. Existing public configuration documentation now
+states the precedence. A failing actual physical target enters
+the existing shared coordinated retry path, not an unconditional
+acceptance. No bounder or numerical tolerance changes.
+
+Regression cases reuse the analytic radius-controlled solver:
+a prescribed candidate exceeding the intermediate legacy cap but
+within both explicit targets must succeed; reach-only, endpoint-only
+and noncoordinated calls retain the untargeted guards; a stricter
+coordinated target rejects. Retain the prior independent local
+retuning, physical rejection and analytic containment tests.
+Compilation and functional CI of this change pending.
+
+Repeat the exact 100-step/30 numerical-second QR Picard diagnostic
+after rebuilding, with the same horizon, caps, local target,
+physical targets, prediction and remainder policies. Compare
+elapsed time, native failures, coordinated rejections and certified
+physical totals; zero legacy physical reach/endpoint rejection
+events on fully controlled branches is expected but is not by
+itself evidence of a useful speedup. If the prefix improves, assess
+completion with a finite resource limit and repeat the SERIES QR
+comparison. Do not change the default bounding coordinates based
+only on the old partial run. Independent physical bounding remains
+a candidate later experiment.

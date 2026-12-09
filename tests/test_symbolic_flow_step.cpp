@@ -1019,6 +1019,39 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
         ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
 
+        // A certified native patch may exceed the legacy intermediate
+        // physical radius cap while satisfying the actual fresh physical
+        // target. Only explicitly controlled branches bypass that cap.
+        RadiusFlowSolver guarded(false);
+        guarded.set_remainder_policy(policy);
+        guarded.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.015625));
+        const FloatDP loose(0.0625_x, dp);
+        const std::vector<FloatDP> loose_rows{loose, loose};
+        const std::vector<FloatDP> tight_rows{budget, budget};
+        const auto prescribed = ValidatedIntegrationRequest(field, state, h, bound, start);
+        CoordinatedAccuracyController controlled(CoordinatedAccuracyTargets{loose_rows, loose_rows});
+        const auto accepted = controlled.step(guarded, prescribed);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.time_step(), h);
+        ARIADNE_TESTING_PROVE(controlled.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(controlled.last_attempt().affine_record->endpoint->accepted);
+        ARIADNE_TESTING_PROVE(controlled.last_attempt().affine_record->reaches.front().accepted);
+        ARIADNE_TESTING_PROVE(controlled.last_attempt().affine_record->endpoint->composition.physical_total_error[0u]
+                              > FloatDP(0.015625_x, dp));
+        const auto accepted_value = accepted.evolve_model()(Vector<X>(2u, X(zero)));
+        ARIADNE_TESTING_PROVE(refines(X(h, dp), accepted_value[0u]) && refines(X(h, dp), accepted_value[1u]));
+        ARIADNE_TESTING_EXPECT_EQUAL(controlled.last_attempt().rejected_steps.size(), 0u);
+        CoordinatedAccuracyController reach_only(CoordinatedAccuracyTargets{loose_rows, std::nullopt});
+        CoordinatedAccuracyController endpoint_only(CoordinatedAccuracyTargets{std::nullopt, loose_rows});
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, reach_only.step(guarded, prescribed));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, endpoint_only.step(guarded, prescribed));
+        ARIADNE_TESTING_PROVE(!reach_only.last_attempt().accepted && !endpoint_only.last_attempt().accepted);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, guarded.step(prescribed));
+        CoordinatedAccuracyController tight(CoordinatedAccuracyTargets{tight_rows, loose_rows});
+        ARIADNE_TESTING_EXPECT_EXCEPTION(tight.step(guarded, prescribed));
+        ARIADNE_TESTING_PROVE(!tight.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(tight.last_attempt().affine_record.has_value());
+        ARIADNE_TESTING_PROVE(!tight.last_attempt().affine_record->reaches.front().accepted);
+
         RadiusFlowSolver inaccurate(true);
         inaccurate.set_remainder_policy(policy);
         inaccurate.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.25));

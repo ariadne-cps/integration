@@ -504,3 +504,21 @@ numerical timer. No changes to the controller decision policy.
 Physical-coordinate bounding remains unsupported in the coordinated
 timed path; generalizing the existing autonomous PHYSICAL policy
 is a candidate experiment, not yet implemented.
+
+The QR Picard diagnostic prefix identifies 22 legacy physical reach
+rejections versus 6 native backend failures, accounting for all 28
+internal halvings in the observed 100 accepted steps. Only two
+bounder calls reduce their input cap. The preexisting physical-local
+patch tolerance is independent of the coordinated physical row
+targets and can preempt evaluation of the actual symbolic output.
+
+For a coordinated symbolic affine equation, an explicit reach or
+endpoint target now supersedes the legacy intermediate physical-local
+radius guard on that branch only. Untargeted branches and all
+noncoordinated paths retain that guard. The native local allowance,
+validated intermediate geometry, stationary proof, actual allocated
+physical fresh-error certificate and transactional retry/publication
+are unchanged. No new accuracy guarantee for the intermediate
+patch is implied. See the interface journal for regression cases
+and the bounded repeat experiment. CI of the precedence change is
+pending.

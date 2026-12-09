@@ -1250,6 +1250,13 @@ PreconditionedFlowStep finish_preconditioned_flow(
     if (coordinated != nullptr) {
         coordinated->inspect_local(local);
     }
+    // A controlled branch is certified on the actual symbolic physical
+    // output by compose_affine below, including mapped native radii and
+    // reconstruction arithmetic. The intermediate physical patch is
+    // still validated and used for geometry, but its independent legacy
+    // radius limit must not preempt the coordinated certificate.
+    const bool controlled_reach = coordinated != nullptr && coordinated->configuration.targets.reach.has_value();
+    const bool controlled_endpoint = coordinated != nullptr && coordinated->configuration.targets.endpoint.has_value();
     List<ValidatedVectorMultivariateFunctionPatch> raw_reaches;
     std::optional<UpperBoxType> raw_tube;
     for (const auto& model: local.reach_models()) {
@@ -1264,7 +1271,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
     for (const auto& raw: raw_reaches) {
         auto physical = raw;
         restore_local_stationary_components(physical, stationary, previous, factory);
-        if (!definitely(physical.error() <= tolerance)) {
+        if (!controlled_reach && !definitely(physical.error() <= tolerance)) {
             IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::PhysicalReachRejected);
             throw FlowTimeStepException("Preconditioned local reach exceeds physical error tolerance");
         }
@@ -1301,7 +1308,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
         restore_local_stationary_components(reconstructed, stationary, previous, factory);
         return reconstructed;
     }();
-    if (!definitely(endpoint.error() <= tolerance)) {
+    if (!controlled_endpoint && !definitely(endpoint.error() <= tolerance)) {
         IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::PhysicalEndpointRejected);
         throw FlowTimeStepException("Preconditioned local endpoint exceeds physical error tolerance");
     }

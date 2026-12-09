@@ -76,8 +76,12 @@ struct CoordinatedDurationConfiguration {
 
 //! \brief Numerical configuration, independent of any trajectory history.
 //! \details An absent target leaves that branch's native validated
-//! composition unchanged. An absent duration configuration preserves the
-//! original dispatched maximum. No configuration is an error certificate.
+//! composition unchanged, including the legacy affine physical-local
+//! radius guard if affine. For a branch with a physical target, the
+//! coordinated fresh-error certificate replaces that intermediate guard;
+//! the independent native local allowance still applies if configured.
+//! An absent duration configuration preserves the original dispatched
+//! maximum. No configuration is an error certificate.
 struct CoordinatedAccuracyConfiguration {
     CoordinatedAccuracyTargets targets;
     unsigned retry_limit = 0u;

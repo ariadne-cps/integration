@@ -112,6 +112,9 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Configure affine preconditioning for common step requests.
     //! \details Disabled by default. TRANSLATE centres without rotating.
     //! The physical error budget is distinct from the numerical local budget.
+    //! For coordinated symbolic equations a configured physical branch
+    //! target supersedes this intermediate physical-local radius guard
+    //! on that branch. Uncontrolled branches retain the guard.
     //! Supported for common autonomous, timed and externally conditioned
     //! equations and structured inclusion requests. Unsupported numerical
     //! solver/field combinations are rejected, not silently replaced.
