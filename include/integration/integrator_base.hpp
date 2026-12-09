@@ -210,7 +210,15 @@ class IntegratorBase : public IntegratorInterface {
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
 
     ValidatedIntegrationStep _conditioned_equation_step(
-        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy) const;
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
+
+    //! \brief Common ordinary symbolic numerical solve, composition and accuracy retry transaction.
+    ValidatedIntegrationStep _symbolic_numerical_step(
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
+        const SymbolicTaylorState& previous,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
 
     //! \brief Common affine orchestration with optional coordinated native accuracy.
     ValidatedIntegrationStep _affine_step(

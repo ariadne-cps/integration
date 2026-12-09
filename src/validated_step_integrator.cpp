@@ -1887,7 +1887,8 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 } // namespace
 
 ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
-    const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy) const {
+    const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     const auto& field = *request.field_as<ValidatedVectorMultivariateFunction>();
     const auto& parameters = request.parameter_mapping();
     const auto conditioning = join(request.initial_clock(), parameters);
@@ -1897,8 +1898,18 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
                             ? std::optional(this->_symbolic_initial_state(request, *policy))
                             : std::nullopt;
     const auto physical = symbolic ? symbolic_flow_domain(*symbolic) : cast_exact_box(UpperBoxType(request.initial_mapping().range()));
+    const auto maximum = coordinated != nullptr ? coordinated->attempt.dispatched_duration.value() : request.time_step();
     const ValidatedIntegrationRequest numerical(clocked, physical, StepSizeType(0u),
-                                                suggest(request.time_step()), domain);
+                                                suggest(maximum), domain);
+    if (coordinated != nullptr) {
+        if (!symbolic || !request.step_size_is_maximum() || request.has_bounding_box()) {
+            throw std::invalid_argument("Coordinated correlated equations require an adaptive symbolic request without a supplied bound");
+        }
+        // The supplied clock/parameter map errors are inherited input
+        // uncertainty. The local numerical chart bounds their full ranges;
+        // the symbolic argument lift retains their common parameterization.
+        return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, coordinated);
+    }
     const auto local = this->_unconditioned_step(numerical);
     if (local.initial_time() != StepSizeType(0u) || local.time_step() > request.time_step() ||
         !local.has_explicit_time() || !(local.constant_parameter_domain() == domain)) {

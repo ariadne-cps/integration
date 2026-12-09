@@ -795,3 +795,70 @@ development item; evaluate it with diverse systems in the comparative
 phase, rather than tuning to LALO20. Independent physical bounding
 remains a separate deferred experiment. Next address 11c, correlated
 initial state, time and parameters, before 11d.
+
+### Activity 11c: ordinary coordinated correlated equations
+
+First extend the ordinary physical symbolic equation path, using the
+existing with_conditioning request factory and common parameter maps.
+Do not resample the clock or model parameters in the carried state.
+The existing conditioned field takes independent local bounding axes
+for initial absolute clock and model parameters and an elapsed-time
+axis; it evaluates the original field at clock plus elapsed time.
+Reuse that local chart, and route the local solve, native inspection,
+reach/endpoint composition, typed accuracy retries and transactional
+publication through the shared ordinary symbolic candidate loop.
+Preserve existing noncoordinated behavior. The result remains indexed
+by elapsed time, with the original carried parameter domain and no
+additional independent clock/parameter axes. Caller advances the
+clock map by the accepted duration for continuation. Local duration
+configuration and retry cap apply to the elapsed duration.
+
+Supplied scalar map radii are inherited uncertainty, not fresh local
+integration error. Native patch join and argument embedding copy
+models without numerical substitution; the symbolic argument lift
+moves input map radii to independent residuals. Native local and Horner
+fresh charges use the existing independent budgets, with inherited
+transport outside those totals. Do not silently drop input radii or
+charge them again. This stage does not introduce numerical clock-map
+updates inside the integrator or claim a certificate for arithmetic
+performed by the caller when constructing those maps.
+
+Add an independent analytic x'=t+p regression on Picard and Series,
+with x0(s)=s, t0(s)=2+s and p(s)=1-s, both exact and with supplied
+independent uniform clock/parameter radii. Verify reach sections,
+endpoint, two-step continuation, original domain, elapsed metadata,
+and fresh certificates separately from inherited uncertainty.
+Keep affine correlated equations, correlated-map reconditioning and
+inclusions explicitly unsupported in the coordinated path until their
+contracts and tests are implemented. Affine continuation time identity
+must not compare successive elapsed clocks as absolute times.
+API terminology review remains pending; no public name change in
+this first implementation. Functional CI pending.
+
+### Architecture review and sequencing decision
+
+Complete the currently planned 11c and 11d extensions first, preserving
+the existing numerical contracts and avoiding speculative architecture
+changes. Subsequently undertake a separate common-path refactoring.
+The target is one semantic continuation contract for Evolution,
+independent of autonomous/timed/parametric/correlated representations,
+with one jointly parameterized enclosure of state, clock and constant
+parameters (including their dependencies and validated uncertainty).
+Evolution must not select a different propagation algorithm or manually
+adapt numerical data solely because the integrator uses a different
+internal chart, remainder policy or affine strategy. In particular,
+clock advancement, persistent parameter maps and reconditioning must
+have consistent semantics. A scalar absolute-time section and an
+elapsed-time section of a correlated clock are genuinely different
+queries; do not identify them or conceal unsupported capabilities.
+Equation and inclusion certificates retain their mathematical
+distinctions (including fresh input axes and intrinsic uncertainty).
+Unify request/result semantics, argument lifting, composition,
+orchestration and reconditioning where possible. Retain or introduce
+specialized internal execution paths where they preserve the common
+contract, have validated equivalence tests and provide measurable
+benefits. Do not force augmented time/constant variables into numerical
+recurrences or sacrifice existing efficient kernels merely for uniformity.
+Add equivalence tests for alternative representations of the same
+problem and an Evolution-facing continuation regression. No broad
+refactor or API removal is undertaken in this implementation.

@@ -1683,6 +1683,85 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Shared clock/parameter dependence and inherited map errors survive coordinated composition.
+    void test_coordinated_correlated_initial_data() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), radius(0.015625_x, dp);
+        const FloatDP target(0.0000152587890625_x, dp);
+        const FloatDP threshold(0.000000000931322574615478515625_x, dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
+        const SymbolicRemainderPolicy policy(32u);
+        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const P coordinates = P::identity(domain, carried);
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field{t + p};
+        const StepSizeType h(0.03125_x);
+        const CoordinatedAccuracyConfiguration settings{
+            CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
+            2u, true, CoordinatedDurationConfiguration{h, 2u},
+            CoordinatedLocalAccuracyConfiguration{target, 2u, true}};
+        TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
+        TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
+        for (auto* solver: std::vector<IntegratorBase*>{&series, &picard}) {
+            solver->set_remainder_policy(policy);
+            for (const bool uncertain: {false, true}) {
+                auto clock = coordinates.get(0u) + X(2u, dp);
+                auto parameter = X(1u, dp) - coordinates.get(0u);
+                if (uncertain) {
+                    clock.model().set_error(P::ErrorType(radius));
+                    parameter.model().set_error(P::ErrorType(radius));
+                }
+                const ValidatedVectorMultivariateFunctionPatch parameters(P({parameter}));
+                const auto initial = make_taylor_function_with_remainder(coordinates, policy);
+                CoordinatedAccuracyController controller(settings);
+                const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field, initial, clock, parameters, suggest(h)));
+                const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& before) {
+                    const auto& attempt = controller.last_attempt();
+                    ARIADNE_TESTING_PROVE(attempt.accepted);
+                    ARIADNE_TESTING_PROVE(attempt.local.has_value());
+                    ARIADNE_TESTING_PROVE(!attempt.affine_record);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), StepSizeType(0u));
+                    ARIADNE_TESTING_PROVE(!step.has_explicit_time());
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.constant_parameter_domain().dimension(), 0u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 1u);
+                    ARIADNE_TESTING_PROVE(step.evolve_model().domain() == domain);
+                    ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), step.reach_models().size());
+                    const auto check_record = [&](const CompositionAccuracyRecord& record) {
+                        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= target);
+                        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) ==
+                            (X(record.allocation.local_errors.at(0u)) + X(record.composition.attempts.at(0u).back().raw())).upper_raw());
+                    };
+                    for (const auto& record: attempt.record.reaches) {
+                        check_record(record);
+                    }
+                    check_record(attempt.record.endpoint.value());
+                    const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& elapsed) {
+                        const X duration(elapsed, dp);
+                        const X inherited = uncertain ? 2 * X(radius) * duration : X(zero);
+                        for (const X& sample: {X(-0.125_x, dp), X(zero), X(0.125_x, dp)}) {
+                            const X expected = sample + 3 * duration + sqr(duration) / 2;
+                            const auto value = section(Vector<X>({sample}))[0u];
+                            ARIADNE_TESTING_PROVE(value.lower_raw() <= (expected - inherited).lower_raw());
+                            ARIADNE_TESTING_PROVE(value.upper_raw() >= (expected + inherited).upper_raw());
+                            // A box-resampled clock and parameter would lose their cancellation.
+                            ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() <
+                                (2 * inherited + X(0.0009765625_x, dp)).upper_raw());
+                        }
+                    };
+                    const auto& symbolic = *step.symbolic_continuation();
+                    check_section(symbolic.evolve_model(), before + step.time_step());
+                    check_section(symbolic.reach_section(hlf(step.time_step())), before + hlf(step.time_step()));
+                };
+                check_step(first, StepSizeType(0u));
+                const auto second = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field, first, clock + first.time_step(), parameters, suggest(h)));
+                check_step(second, first.time_step());
+            }
+        }
+    }
+
     //! \brief Transactional reconditioning of an accepted timed continuation.
     void test_coordinated_reconditioning_transaction() {
         using namespace IntegrationDetail;
@@ -2653,6 +2732,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_qr_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_externally_conditioned_equation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_correlated_initial_data);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_reconditioning_transaction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);

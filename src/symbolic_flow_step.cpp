@@ -395,7 +395,8 @@ SymbolicTaylorState compose_uncontrolled_accuracy(const P& outer, const Symbolic
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
     const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
     const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
-    const CoordinatedThresholdSuggestions& suggestions) {
+    const CoordinatedThresholdSuggestions& suggestions,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     record = CoordinatedAccuracyStepRecord{};
     if (targets.reach) {
         validate_composition_accuracy_targets(previous.result_size(), *targets.reach);
@@ -418,8 +419,8 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
         return compose_with_allocated_accuracy(outer, inner, *targets.endpoint, *record.endpoint, suggestions.endpoint);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
-                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT, nullptr);
-    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, false);
+                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose_affine(
@@ -865,10 +866,13 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     const bool affine = integrator._affine_configuration.has_value();
     if (policy == nullptr ||
-        integrator.directional_continuation_enabled() || request.has_external_conditioning() ||
+        integrator.directional_continuation_enabled() ||
         request.has_affine_local_bound() ||
         request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
-        throw std::invalid_argument("Coordinated accuracy requires physical symbolic equations without external conditioning or directional continuation");
+        throw std::invalid_argument("Coordinated accuracy requires physical symbolic equations without directional continuation");
+    }
+    if (affine && request.has_external_conditioning()) {
+        throw std::invalid_argument("Coordinated affine equations with correlated clock and parameters are not yet supported");
     }
     if (_configuration.targets.reach) {
         validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.reach);
@@ -924,7 +928,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     }
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
     auto result = affine ? integrator._affine_step(request, policy, &candidate)
-                         : integrator._symbolic_step(request, *policy, &candidate);
+                         : request.has_external_conditioning()
+                             ? integrator._conditioned_equation_step(request, policy, &candidate)
+                             : integrator._symbolic_step(request, *policy, &candidate);
 
     // Check duration semantics before publishing either kind of history.
     const auto accepted = result.time_step();
@@ -1098,7 +1104,15 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     numerical._symbolic_initial_mapping.reset();
     numerical.validate();
 
-    const unsigned retry_limit = coordinated != nullptr && request.step_size_is_maximum() && !request.has_external_conditioning()
+    return this->_symbolic_numerical_step(request, std::move(numerical), previous, nullptr, coordinated);
+}
+
+ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
+    const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
+    const SymbolicTaylorState& previous,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    const unsigned retry_limit = coordinated != nullptr && numerical.step_size_is_maximum()
                                    ? coordinated->configuration.retry_limit : 0u;
     const StepSizeType minimum(DEFAULT_MINIMUM_STEP_SIZE.value());
     unsigned retries = 0u;
@@ -1139,8 +1153,8 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
                 coordinated != nullptr
                     ? IntegrationDetail::CoordinatedSymbolicComposition::compose(
                           local, previous, coordinated->configuration.targets, coordinated->attempt.record,
-                          coordinated->history.suggestions)
-                    : compose_symbolic_flow_step(local, previous));
+                          coordinated->history.suggestions, conditioning)
+                    : compose_symbolic_flow_step(local, previous, conditioning));
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
             if (coordinated == nullptr ||
                 !coordinated->retry_accuracy(failure, numerical._time_step, minimum, retry_limit,
