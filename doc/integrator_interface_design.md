@@ -547,7 +547,7 @@ remain native numerical operations and do not carry the affine frame.
 | Geometry | Meaning |
 |---|---|
 | Disabled (default) | Ordinary numerical step |
-| `IDENTITY` | Centre the state without rotating it |
+| `TRANSLATE` | Centre the state without rotating it |
 | `QR` | Centre and choose an affine orientation from the parameterised state |
 
 The current factorisation uses native DP Taylor patches; rectangular or
@@ -4340,3 +4340,53 @@ for autonomous fixed-order SERIES; generalization to timed/parametric
 native bounds is the next optimization candidate, not yet implemented.
 Add the requested 13a comparative integrator dominance assessment to
 the roadmap before repository consolidation.
+
+### Activity 11b: sparse-field follow-up and original Procedure SERIES
+
+The supplied paired follow-up logs (historical selector IDENTITY/identity)
+reach exactly T=1 with the same reported final widths, remainders and
+accepted step counts as the preceding screening. Single profiled samples:
+
+| Geometry | Steps | Combined s | Local s | Recurrence s | Composition s |
+|---|---:|---:|---:|---:|---:|
+| IDENTITY | 48 | 5.640307 | 3.284463 | 3.279031 | 2.097285 |
+| QR | 142 | 755.834223 | 715.469051 | 715.161570 | 37.363123 |
+
+Relative to the preceding samples the translation time falls 72.0%,
+QR falls 1.14%. Native recurrence cost per attempt (56 versus 178)
+is 0.05855 s versus 4.01776 s, about 68.6 times greater for QR.
+Exact rational parsing of accepted-h and physical certificate records
+checks 672 and 1988 physical rows respectively, with no total-target
+violations, no undercharge relative to logged mapped-scalar plus output
+arithmetic plus conditioning, and exact elapsed horizons. Maximum reach
+and endpoint target utilization: 92.2664%/70.2306% translation,
+99.9376%/85.0141% QR. QR still has 12 rejected physical reach candidates,
+nine accepted steps with retries. Matrices are not logged, so this is not
+an independent reconstruction of native-to-physical mapped charges.
+These single samples do not establish equal global accuracy or a robust
+speedup estimate. No new ordinary reference run was supplied.
+
+Rename the public affine orientation IDENTITY to TRANSLATE (benchmark
+selector identity to translate); no alias and no numerical change due
+to the rename. Historical journal results retain their original names.
+TRANSLATE centres the state, while disabled preconditioning bypasses
+the entire affine chart. Do not confuse this with the identity matrix.
+
+Extend the existing fixed-order original-Procedure SERIES recurrence to
+absolute-time and fixed-parameter jets. The physical Procedure receives
+c+A*y in its state arguments, with unchanged time and parameters. Advance
+the clock jet by one and parameter jets by zero, preserving their spatial
+derivatives. Keep the validated inverse and physical bounding values;
+for native bounding conservatively map the complete certified local box
+to physical coordinates. Project the outputs to the state jet before
+flow assembly. Use the same native and physical error checks and common
+coordinated acceptance/retry transaction. Native direct SERIES supports
+both timed and autonomous coordinated paths. External conditioning,
+physical bounding/flow-section with the controller and timed Gronwall
+remain excluded. The pre-existing autonomous Gronwall fallback retains
+its explicit path. Add the original fixed-order solver to the existing
+analytic timed/parametric matrix, rotated timed regression and autonomous
+controller continuation. Add opt-in LALO20 --affine-evaluation
+transformed-function|original-procedure, default unchanged; use
+--affine-geometry translate|qr for the paired comparison. Compilation,
+functional CI and paired performance validation of the new kernel pending.

@@ -104,6 +104,7 @@ struct Options {
     bool coordinated_prediction = true;
     bool coordinated_local_recovery = false;
     std::string affine_geometry = "none";
+    GradedTaylorSeriesAffineEvaluation affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
     bool affine_prediction = false;
     std::optional<FloatDP> spatial_limit;
     std::optional<SizeType> parameter_cap;
@@ -346,13 +347,25 @@ int main(int argc, const char* argv[]) {
                                                                                             if (selected != "on" && selected != "off") { throw std::invalid_argument("Invalid coordinated prediction mode"); }
                                                                                             return [&options, selected] { options.coordinated_prediction = selected == "on"; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "affine-geometry", "Native coordinated geometry: none, identity, qr",
+                                                            make_valued_argument_parser("", "affine-geometry", "Native coordinated geometry: none, translate, qr",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
-                                                                                            if (selected != "none" && selected != "identity" && selected != "qr") {
+                                                                                            if (selected != "none" && selected != "translate" && selected != "qr") {
                                                                                                 throw std::invalid_argument("Invalid affine geometry");
                                                                                             }
                                                                                             return [&options, selected] { options.affine_geometry = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "affine-evaluation", "SERIES affine recurrence: transformed-function (default) or original-procedure",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "transformed-function" && selected != "original-procedure") {
+                                                                                                throw std::invalid_argument("Invalid affine SERIES evaluation");
+                                                                                            }
+                                                                                            return [&options, selected] {
+                                                                                                options.affine_evaluation = selected == "original-procedure"
+                                                                                                    ? GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+                                                                                                    : GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
+                                                                                            };
                                                                                         }),
                                                             make_valued_argument_parser("", "affine-prediction", "Reuse exactly compatible native affine predictions: on or off",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -560,6 +573,10 @@ int main(int argc, const char* argv[]) {
         if (extended && !accuracy) {
             throw std::invalid_argument("11b benchmark options require explicit coordinated symbolic control");
         }
+        if (options.affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
+            (options.affine_geometry == "none" || options.integrator != "graded-taylor-series" || !accuracy)) {
+            throw std::invalid_argument("Original Procedure screening requires coordinated affine graded-taylor-series");
+        }
         if (options.affine_prediction && (options.affine_geometry == "none" || !options.coordinated_prediction)) {
             throw std::invalid_argument("Affine prediction requires affine geometry and coordinated prediction");
         }
@@ -569,7 +586,7 @@ int main(int argc, const char* argv[]) {
         std::optional<AffinePreconditioningStrategy> orientation;
         if (options.affine_geometry != "none") {
             orientation = options.affine_geometry == "qr" ? AffinePreconditioningStrategy::QR
-                                                         : AffinePreconditioningStrategy::IDENTITY;
+                                                         : AffinePreconditioningStrategy::TRANSLATE;
         }
         if (accuracy) {
             accuracy->predict_compatible_affine = options.affine_prediction;
@@ -590,6 +607,8 @@ int main(int argc, const char* argv[]) {
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | early cutoff=on" +
                                      (extended ? " | affine geometry=" + options.affine_geometry +
+                                         " | affine evaluation=" + (options.affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+                                              ? "original-procedure" : "transformed-function") +
                                          " | affine prediction=" + (options.affine_prediction ? "on" : "off") +
                                          " | spatial limit=" + (options.spatial_limit ? AffineBenchmark::number(options.spatial_limit->get_d()) : "off") +
                                          " | parameter cap=" + (options.parameter_cap ? std::to_string(*options.parameter_cap) : "none") : "") +
@@ -622,7 +641,7 @@ int main(int argc, const char* argv[]) {
             // about the modified rate-scaled systems at the same horizon.
             AffineBenchmark::compare(problem, field, initial, options, runner, tolerance_value, false, timings, quality,
                                      timed_chart ? nullptr : &safety, unified_sweeper,
-                                     local_properties ? &*local_properties : nullptr, accuracy, timed_chart, orientation, reconditioning);
+                                     local_properties ? &*local_properties : nullptr, accuracy, timed_chart, orientation, reconditioning, options.affine_evaluation);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

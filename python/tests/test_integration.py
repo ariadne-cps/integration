@@ -217,7 +217,7 @@ class TestValidatedSteps(unittest.TestCase):
         solver = GradedTaylorSeriesIntegrator(1e-6)
         self.assertIsNone(solver.affine_preconditioning())
         self.assertIs(AffinePreconditioning, AffinePreconditioningStrategy)
-        for mode in (AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
+        for mode in (AffinePreconditioningStrategy.TRANSLATE, AffinePreconditioningStrategy.QR):
             solver.set_affine_preconditioning(mode, 1e-5)
             self.assertEqual(solver.affine_preconditioning(), mode)
             first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound))
@@ -366,7 +366,7 @@ class TestValidatedSteps(unittest.TestCase):
         h = Dyadic("0.03125")
         solver = TaylorPicardIntegrator(1e-6)
         solver.set_affine_bounder(EulerBounder())
-        for mode in (AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
+        for mode in (AffinePreconditioningStrategy.TRANSLATE, AffinePreconditioningStrategy.QR):
             solver.set_affine_preconditioning(mode, 1e-5)
             first = solver.step(ValidatedIntegrationRequest(field, initial, Dyadic("0.5"), h, parameters, bound))
             second = solver.step(ValidatedIntegrationRequest(field, first, h, bound))
@@ -406,7 +406,7 @@ class TestValidatedSteps(unittest.TestCase):
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         h = Dyadic("0.03125")
         solver = TaylorPicardIntegrator(1e-7)
-        for mode in (None, AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
+        for mode in (None, AffinePreconditioningStrategy.TRANSLATE, AffinePreconditioningStrategy.QR):
             if mode is None:
                 solver.clear_affine_preconditioning()
             else:
@@ -437,7 +437,7 @@ class TestValidatedSteps(unittest.TestCase):
         structured_solver = SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()))
         for solver in (taylor_solver, structured_solver):
-            for mode in (None, AffinePreconditioningStrategy.IDENTITY, AffinePreconditioningStrategy.QR):
+            for mode in (None, AffinePreconditioningStrategy.TRANSLATE, AffinePreconditioningStrategy.QR):
                 if mode is None:
                     solver.clear_affine_preconditioning()
                 else:

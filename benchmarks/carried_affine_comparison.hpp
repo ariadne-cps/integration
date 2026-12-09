@@ -540,7 +540,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
              const std::optional<TimedChart>& timed_chart = std::nullopt,
              const std::optional<AffinePreconditioningStrategy>& orientation = std::nullopt,
-             const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt) {
+             const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt,
+             GradedTaylorSeriesAffineEvaluation affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -619,10 +620,12 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             local->set_dynamic_directional_continuation(false);
             local->clear_directional_directions();
             const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
-            const std::string geometry = orientation ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "identity")
+            const std::string geometry = orientation ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "translate")
                                                      : controlled_qr ? "qr" : "none";
             const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/" + geometry + "/";
-            configurations.push_back(Configuration{std::move(local), method_name + remainder_name + "/ordinary",
+            const std::string evaluation_name = std::string(selector) == "graded-taylor-series" &&
+                affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "original-procedure/" : "";
+            configurations.push_back(Configuration{std::move(local), method_name + evaluation_name + remainder_name + "/ordinary",
                                                    orientation.has_value() || controlled_qr, symbolic_enabled, false});
         };
         const auto carried_properties = native(initial).properties();
@@ -644,7 +647,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         }
         graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
         if (controlled_qr || orientation) {
-            graded_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
+            graded_series.set_affine_evaluation(affine_evaluation);
             graded_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
             graded_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
         }

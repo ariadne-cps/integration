@@ -3448,3 +3448,22 @@ this same solver (carried QR, fixed spatial/temporal orders 5/5):
 
 The measured problem-specific settings and comparisons are recorded in the
 preceding journal entries; they are not universal defaults.
+
+### Activity 11b: original Procedure with timed and fixed-parameter jets
+
+The existing original-Procedure affine SERIES kernel now retains the
+complete argument signature: state jets are transformed by c+A*y,
+absolute time and fixed-parameter jets are copied unchanged, and the
+new output coefficient is mapped by the validated inverse. The clock
+receives one then zero temporal coefficients; parameter jets receive
+zero temporal coefficients while retaining spatial derivatives. Physical
+range differentiation keeps the gradient A on state columns and zero
+on parameter columns of the physical state map. Project the state
+outputs before assembly on the original state/time/parameter domain.
+For native bounding use the outward physical image of the certified
+local box. Keep the original fixed-order and direct SERIES restrictions
+for timed and coordinated use. The prior autonomous hybrid fallback is
+unchanged. TRANSLATE replaces the former IDENTITY strategy name without
+an alias; historical experiment records keep the old name. See the
+interface journal for the supplied sparse-field benchmark comparison.
+The new kernel is opt-in; compilation and paired validation pending.

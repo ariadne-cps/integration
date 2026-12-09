@@ -365,7 +365,7 @@ mask; vector-valued auxiliary maps can be supplied componentwise.
 The complete enclosure owner applies the same plan and allocated slots
 to every map and the reduced domain. prepare_reconditioning now
 provides an explicit physical-endpoint preparation boundary for ordinary
-and symbolic states, optionally constructing a new IDENTITY or QR
+and symbolic states, optionally constructing a new TRANSLATE or QR
 AffineContinuation on the replacement domain. Selection and abstraction
 are performed before orientation, on the accepted physical state, never
 on the old normalized map. For symbolic states choose the orientation
@@ -469,3 +469,14 @@ including the translated identity path. Preserve validated interval
 inverse entries, time/parameter signatures and all certification.
 Benchmark and CI validation of this change remain pending; do not
 infer a general QR performance conclusion or change defaults.
+
+The affine orientation formerly named IDENTITY is now TRANSLATE:
+centring without rotation, not the identity affine transformation.
+Original-Procedure fixed-order direct SERIES may use the common native
+coordinated path for autonomous and timed/fixed-parameter equations.
+Time and parameter jets are retained and advanced independently of the
+state transformation; the certified native flow box is mapped outward
+for physical Procedure range evaluation. No new tolerance or controller
+is introduced. Unsupported external conditioning and nonnative controller
+geometry remain rejected. See the interface journal for the paired sparse
+field screening and pending tests of the new kernel.

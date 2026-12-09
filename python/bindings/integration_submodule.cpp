@@ -71,7 +71,7 @@ Void export_integrators(pybind11::module& module) {
              pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
 
     pybind11::enum_<AffinePreconditioningStrategy>(module, "AffinePreconditioningStrategy")
-        .value("IDENTITY", AffinePreconditioningStrategy::IDENTITY)
+        .value("TRANSLATE", AffinePreconditioningStrategy::TRANSLATE)
         .value("QR", AffinePreconditioningStrategy::QR);
     module.attr("AffinePreconditioning") = module.attr("AffinePreconditioningStrategy");
     pybind11::enum_<AffineBoundingCoordinates>(module, "AffineBoundingCoordinates")

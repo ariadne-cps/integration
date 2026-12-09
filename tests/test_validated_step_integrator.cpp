@@ -1084,7 +1084,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const IntegratorInterface& common = selected;
         const auto& factory = common.function_factory();
         const auto original = factory.create_identity(initial);
-        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
             selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
             std::optional<ValidatedIntegrationStep> previous;
             const UpperBoxType bound{
@@ -1170,7 +1170,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             }
         };
 
-        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
             selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
             std::optional<ValidatedIntegrationStep> previous;
             const UpperBoxType bound{
@@ -1296,7 +1296,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_EXPECT_EQUAL(actual_model[it->index()], it->coefficient());
                     }
                 };
-                for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+                for (auto mode: {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
                     auto state = precondition_state(original, factory, mode);
                     auto time = origin;
                     for (SizeType k = 0u; k != 2u; ++k) {
@@ -1385,7 +1385,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             }
         };
 
-        for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+        for (auto mode: {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
             selected.set_affine_preconditioning(mode, ExactDouble(1e-6));
             std::optional<ValidatedIntegrationStep> previous;
             const UpperBoxType bound{
@@ -1499,7 +1499,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         for (bool timed: {false, true}) {
             const auto domain = timed ? product(initial, parameters) : initial;
             for (bool conditioned: {false, true}) {
-                for (auto mode: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+                for (auto mode: {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
                     if (conditioned) {
                         backend.set_affine_preconditioning(mode, ExactDouble(1e-6));
                     } else {

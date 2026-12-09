@@ -989,7 +989,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const UpperBoxType bound{{-1, 1}, {-1, 1}};
         RadiusFlowSolver solver(false);
         solver.set_remainder_policy(policy);
-        solver.set_affine_preconditioning(AffinePreconditioningStrategy::IDENTITY, ExactDouble(0.25));
+        solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.25));
         const CoordinatedAccuracyTargets targets{std::nullopt, std::vector<FloatDP>{budget, budget}};
         CoordinatedAccuracyController controller(CoordinatedAccuracyConfiguration{
             targets, 2u, true, CoordinatedDurationConfiguration{h, 2u}});
@@ -1021,7 +1021,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
         RadiusFlowSolver inaccurate(true);
         inaccurate.set_remainder_policy(policy);
-        inaccurate.set_affine_preconditioning(AffinePreconditioningStrategy::IDENTITY, ExactDouble(0.25));
+        inaccurate.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.25));
         CoordinatedAccuracyController local_control(CoordinatedAccuracyConfiguration{
             CoordinatedAccuracyTargets{}, 0u, false, std::nullopt,
             CoordinatedLocalAccuracyConfiguration{FloatDP(0.00390625_x, dp), 1u, true}});
@@ -1069,7 +1069,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(fork.last_attempt().rejected_steps.size(), 1u);
         // Exact matrix and chart checks reject even a small orientation
         // change, a sign flip, a changed parameter domain or strategy.
-        const auto key = AffinePredictionFrame::from(AffinePreconditioningStrategy::IDENTITY,
+        const auto key = AffinePredictionFrame::from(AffinePreconditioningStrategy::TRANSLATE,
                                                      predicted_first.affine_continuation()->state);
         auto different = key;
         different.linear[0u][1u] = FloatDP(0.0009765625_x, dp);
@@ -1110,6 +1110,28 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto value = second.evolve_model()(sample);
         const auto decay = X(0.125_x, dp) * exp(-X(second.final_time() - start, dp));
         ARIADNE_TESTING_PROVE(refines(decay, value[0u]) && refines(X(0.125_x, dp) - decay, value[1u]));
+
+        GradedTaylorSeriesIntegrator original(step_maximum_error = 1e-7);
+        original.set_minimum_spacial_order(5u);
+        original.set_maximum_spacial_order(5u);
+        original.set_minimum_temporal_order(5u);
+        original.set_maximum_temporal_order(5u);
+        original.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        original.set_remainder_policy(policy);
+        original.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+        CoordinatedAccuracyController original_controller(qr_targets, 2u, true);
+        const auto original_first = original_controller.step(original,
+            ValidatedIntegrationRequest(coupled, state, suggest(h), start));
+        const auto original_second = original_controller.step(original,
+            ValidatedIntegrationRequest(coupled, original_first, suggest(h)));
+        ARIADNE_TESTING_PROVE(original_second.has_affine_continuation() &&
+                              !original_second.has_explicit_time() &&
+                              original_second.initial_time() == original_first.final_time());
+        ARIADNE_TESTING_PROVE(original_controller.last_attempt().affine_record->endpoint->accepted);
+        const auto original_value = original_second.evolve_model()(sample);
+        const auto original_decay = X(0.125_x, dp) * exp(-X(original_second.final_time() - start, dp));
+        ARIADNE_TESTING_PROVE(refines(original_decay, original_value[0u]) &&
+                              refines(X(0.125_x, dp) - original_decay, original_value[1u]));
     }
 
     void test_coordinated_symbolic_composition() {
@@ -1975,7 +1997,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Run the same analytic matrix on both native affine orientations.
     void test_coordinated_affine_timed_solvers() {
-        for (auto orientation: {AffinePreconditioningStrategy::IDENTITY, AffinePreconditioningStrategy::QR}) {
+        for (auto orientation: {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
             check_coordinated_timed_solver(orientation);
         }
     }
@@ -2008,8 +2030,17 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
                                                 TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
         PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
-        const std::vector<IntegratorBase*> solvers{&picard, &graded_picard, &series, &bounder, &graded_series,
-                                                   &exponential, &posterior};
+        auto original_series = graded_series;
+        original_series.set_minimum_spacial_order(5u);
+        original_series.set_maximum_spacial_order(5u);
+        original_series.set_minimum_temporal_order(5u);
+        original_series.set_maximum_temporal_order(5u);
+        original_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        std::vector<IntegratorBase*> solvers{&picard, &graded_picard, &series, &bounder, &graded_series,
+                                            &exponential, &posterior};
+        if (orientation) {
+            solvers.push_back(&original_series);
+        }
         const CoordinatedAccuracyConfiguration configuration{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{reach_limit}, std::vector<FloatDP>{endpoint_limit}},
             2u, true, CoordinatedDurationConfiguration{h, 2u},
@@ -2199,6 +2230,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief A non-diagonal timed QR frame mixes native errors into physical rows.
     void test_coordinated_rotated_timed_flow() {
+        check_coordinated_rotated_timed_flow(false);
+        check_coordinated_rotated_timed_flow(true);
+    }
+
+    void check_coordinated_rotated_timed_flow(bool original_procedure) {
         using namespace IntegrationDetail;
         const FloatDP zero(0u, dp), radius(0.015625_x, dp);
         const FloatDP reach_limit(0.001953125_x, dp), endpoint_limit(0.0009765625_x, dp);
@@ -2217,7 +2253,15 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType parameters(0u);
         const StepSizeType start(0.5_x), h(0.125_x);
         const UpperBoxType bound{{-1, 1}, {-1, 1}};
-        TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, order = 8);
+        TaylorSeriesIntegrator transformed_solver(step_maximum_error = 1e-8, order = 8);
+        GradedTaylorSeriesIntegrator original_solver(step_maximum_error = 1e-8);
+        original_solver.set_minimum_spacial_order(5u);
+        original_solver.set_maximum_spacial_order(5u);
+        original_solver.set_minimum_temporal_order(5u);
+        original_solver.set_maximum_temporal_order(5u);
+        original_solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        IntegratorBase& solver = original_procedure ? static_cast<IntegratorBase&>(original_solver)
+                                                    : static_cast<IntegratorBase&>(transformed_solver);
         solver.set_remainder_policy(policy);
         solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
         const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{reach_limit, reach_limit},

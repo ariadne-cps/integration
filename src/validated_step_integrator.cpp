@@ -1362,6 +1362,28 @@ PreconditionedFlowStep native_preconditioned_flow_step(
             const auto local = [&] {
                 AffineProfileTimer local_attempt(AffineProfileStage::LocalAttempt);
                 const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::LocalFlow);
+                const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(&integrator);
+                if (graded != nullptr &&
+                    graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
+                    if (graded->correction() != GradedTaylorSeriesCorrection::SERIES ||
+                        graded->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) {
+                        throw std::invalid_argument("Native coordinated original Procedure requires direct SERIES");
+                    }
+                    const auto bounded = graded->affine_bounder().compute(
+                        transformed, previous.local_domain(), suggest(duration));
+                    if (!(bounded.first > StepSizeType(0u)) || bounded.first > duration) {
+                        throw FlowBoundsException("Invalid native affine flow bound duration");
+                    }
+                    if (!adaptive && bounded.first != duration) {
+                        throw FlowTimeStepException("Could not certify the prescribed native affine duration");
+                    }
+                    attempted = bounded.first;
+                    const UpperBoxType physical_bound(affine_physical_state_box(
+                        cast_exact_box(bounded.second), previous.centre(), previous.linear_map(),
+                        graded->function_factory()));
+                    return graded->original_affine_series_step(field, previous, attempted, bounded.second,
+                                                               physical_bound, initial_time, false, ExactBoxType(0u));
+                }
                 return integrator.step(ValidatedIntegrationRequest(
                     transformed, previous.local_domain(), suggest(duration), initial_time));
             }();
@@ -1421,8 +1443,26 @@ PreconditionedFlowStep timed_preconditioned_flow_step(
     const auto transformed = precondition_vector_field(equation, previous.centre(), previous.linear_map());
     return certify_timed_step(bounder, transformed, previous.local_domain(), initial_time, constant_parameters,
                               duration, adaptive, minimum_step, [&](const StepSizeType& accepted, const UpperBoxType& bound) {
-                                  const auto local = integrator.step(ValidatedIntegrationRequest(
-                                      transformed, previous.local_domain(), initial_time, accepted, constant_parameters, bound));
+                                  const auto local = [&] {
+                                      const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(&integrator);
+                                      if (graded != nullptr &&
+                                          graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
+                                          if (graded->correction() != GradedTaylorSeriesCorrection::SERIES ||
+                                              graded->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) {
+                                              throw std::invalid_argument("Timed original Procedure requires direct SERIES");
+                                          }
+                                          IntegrationDetail::AffineProfileTimer local_attempt(IntegrationDetail::AffineProfileStage::LocalAttempt);
+                                          const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::LocalFlow);
+                                          const UpperBoxType physical_bound(affine_physical_state_box(
+                                              cast_exact_box(bound), previous.centre(), previous.linear_map(),
+                                              graded->function_factory()));
+                                          return graded->original_affine_series_step(
+                                              equation, previous, accepted, bound, physical_bound,
+                                              initial_time, true, constant_parameters);
+                                      }
+                                      return integrator.step(ValidatedIntegrationRequest(
+                                          transformed, previous.local_domain(), initial_time, accepted, constant_parameters, bound));
+                                  }();
                                   if (local.time_step() != accepted || local.initial_time() != initial_time ||
                                       !local.has_explicit_time() || !(local.constant_parameter_domain() == constant_parameters)) {
                                       throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
@@ -1608,7 +1648,7 @@ OutputStream& SelectedParametricMultifunctionIntegrator::_write(OutputStream& os
 Void IntegratorBase::set_affine_preconditioning(
     AffinePreconditioningStrategy strategy, const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step) {
-    if ((strategy != AffinePreconditioningStrategy::IDENTITY &&
+    if ((strategy != AffinePreconditioningStrategy::TRANSLATE &&
          strategy != AffinePreconditioningStrategy::QR) ||
         !std::isfinite(physical_maximum_error.get_d()) ||
         !(physical_maximum_error > 0.0_x) ||
@@ -1881,7 +1921,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
-            (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE)) {
+            (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
+             graded->correction() != GradedTaylorSeriesCorrection::SERIES)) {
             throw std::invalid_argument("Coordinated affine accuracy requires native equation bounding and endpoint evaluation");
         }
     }

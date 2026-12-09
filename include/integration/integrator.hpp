@@ -452,10 +452,11 @@ enum class GradedTaylorSeriesCandidate { DIRECT,
                                          TAYLOR_PATCH,
                                          PHYSICAL_AFFINE_PATCH };
 
-//! \brief Evaluation of an autonomous affine SERIES recurrence.
+//! \brief Evaluation of an affine SERIES recurrence.
 //! \details ORIGINAL_PROCEDURE retains the actual original field and
 //! transforms the graded differential coefficients, not a surrogate patch.
-//! Supported for fixed orders. Independent of IDENTITY/QR and bounding.
+//! Supported for fixed orders. Timed and fixed-parameter equations require
+//! direct SERIES with native bounding and endpoint evaluation.
 enum class GradedTaylorSeriesAffineEvaluation { TRANSFORMED_FUNCTION,
                                                 ORIGINAL_PROCEDURE };
 
@@ -556,6 +557,15 @@ class GradedTaylorSeriesIntegrator
                   const UpperBoxType& bounding_box) const override;
 
     using BoundedIntegratorBase::flow_step;
+
+    //! \brief Evaluate the original-Procedure SERIES kernel on certified affine bounds.
+    //! \internal Numerical bridge; the caller owns bounding, retries and composition.
+    ValidatedIntegrationStep original_affine_series_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedState& previous,
+        const StepSizeType& duration, const UpperBoxType& local_bound,
+        const UpperBoxType& physical_bound, const StepSizeType& initial_time,
+        bool explicit_time, const ExactBoxType& parameters) const;
 
   protected:
     Void _validate_affine_request(const ValidatedIntegrationRequest& request) const override;

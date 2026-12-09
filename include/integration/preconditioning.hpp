@@ -46,9 +46,9 @@ using SymbolicTaylorState = TaylorRemainderDetail::SymbolicTaylorFunction<FloatD
 struct SymbolicPreconditionedMapping;
 
 //! \brief Orientation selection for affine state preconditioning.
-//! \details IDENTITY retains centring without rotating the coordinates.
+//! \details TRANSLATE retains centring without rotating the coordinates.
 //! No preconditioning is a separate choice: bypass this operation.
-enum class AffinePreconditioningStrategy { IDENTITY,
+enum class AffinePreconditioningStrategy { TRANSLATE,
                                            QR };
 // Source-compatible name for the previously exposed strategy type.
 using AffinePreconditioning = AffinePreconditioningStrategy;

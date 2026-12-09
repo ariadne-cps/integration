@@ -110,7 +110,7 @@ class IntegratorBase : public IntegratorInterface {
     }
 
     //! \brief Configure affine preconditioning for common step requests.
-    //! \details Disabled by default. IDENTITY centres without rotating.
+    //! \details Disabled by default. TRANSLATE centres without rotating.
     //! The physical error budget is distinct from the numerical local budget.
     //! Supported for common autonomous, timed and externally conditioned
     //! equations and structured inclusion requests. Unsupported numerical
