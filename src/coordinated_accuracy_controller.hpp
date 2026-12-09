@@ -37,6 +37,8 @@ struct CoordinatedLocalAccuracyConfiguration {
     bool predict = true;
     //! \brief Absent divisor retains the native initial sweep parameter (subject to accepted history).
     std::optional<unsigned> initial_sweep_divisor = 1024u;
+    //! \brief Permit bounded relaxation after an accepted step with adequate margin.
+    bool recover = false;
 };
 
 //! \brief Local trial settings and independently inspected patch radii.
@@ -101,6 +103,7 @@ struct CoordinatedAccuracyHistory {
     CoordinatedThresholdSuggestions suggestions;
     std::optional<AdaptiveStepProposal> duration;
     std::optional<LocalAccuracyProposal> local;
+    bool local_recovery_margin = false;
 };
 
 //! \brief Borrowed context for a single candidate loop.
@@ -154,7 +157,7 @@ class CoordinatedAccuracyController {
         if (_configuration.local) {
             const auto& local = *_configuration.local;
             if (!is_finite(local.maximum_error) || !(local.maximum_error > FloatDP(0u, dp)) ||
-                local.retry_limit > 16u ||
+                local.retry_limit > 16u || (local.recover && !local.predict) ||
                 (local.initial_sweep_divisor && *local.initial_sweep_divisor == 0u)) {
                 throw std::invalid_argument("Invalid coordinated local accuracy configuration");
             }

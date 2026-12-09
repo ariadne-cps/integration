@@ -104,6 +104,7 @@ struct Options {
     std::optional<unsigned> coordinated_sweep_divisor = 1024u;
     unsigned coordinated_step_retries = 2u;
     bool coordinated_prediction = true;
+    bool coordinated_local_recovery = false;
     IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On;
     unsigned progress = 0u;
     bool profile_enabled = false;
@@ -334,6 +335,12 @@ int main(int argc, const char* argv[]) {
                                                                                             if (selected > 16u) { throw std::invalid_argument("Invalid coordinated step retry limit"); }
                                                                                             return [&options, selected] { options.coordinated_step_retries = selected; };
                                                                                         }),
+                                                            make_valued_argument_parser("", "coordinated-local-recovery", "Recover native proposal gradually after certified headroom: on or off (default)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "on" && selected != "off") { throw std::invalid_argument("Invalid coordinated local recovery mode"); }
+                                                                                            return [&options, selected] { options.coordinated_local_recovery = selected == "on"; };
+                                                                                        }),
                                                             make_valued_argument_parser("", "coordinated-prediction", "Accepted local/carried proposal reuse on (default) or off",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
@@ -499,6 +506,9 @@ int main(int argc, const char* argv[]) {
                 throw std::invalid_argument("Endpoint composition budget requires ordinary symbolic Picard/Series and a carried graded-threshold sweeper");
             }
         }
+        if (options.coordinated_local_recovery && (!options.coordinated_local_limit || !options.coordinated_prediction)) {
+            throw std::invalid_argument("Coordinated local recovery requires local control and prediction");
+        }
         std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration> accuracy;
         if (options.coordinated_local_limit || options.coordinated_reach_total || options.coordinated_endpoint_total) {
             if (options.policy != "symbolic" ||
@@ -535,7 +545,7 @@ int main(int argc, const char* argv[]) {
             if (options.coordinated_local_limit) {
                 accuracy->local = IntegrationDetail::CoordinatedLocalAccuracyConfiguration{
                     *options.coordinated_local_limit, options.coordinated_local_retries, options.coordinated_prediction,
-                    options.coordinated_sweep_divisor};
+                    options.coordinated_sweep_divisor, options.coordinated_local_recovery};
             }
         }
         const Bench::Runner runner(command_line, 2u);
@@ -560,6 +570,7 @@ int main(int argc, const char* argv[]) {
                                                  " | reach total=" + (options.coordinated_reach_total ? AffineBenchmark::number(options.coordinated_reach_total->get_d()) : "none") +
                                                  " | endpoint total=" + (options.coordinated_endpoint_total ? AffineBenchmark::number(options.coordinated_endpoint_total->get_d()) : "none") +
                                                  " | coordinated prediction=" + (options.coordinated_prediction ? "on" : "off") +
+                                                 " | local recovery=" + (options.coordinated_local_recovery ? "on" : "off") +
                                                  " | initial sweep divisor=" + (options.coordinated_sweep_divisor ? std::to_string(*options.coordinated_sweep_divisor) : "native") +
                                                  " | local retries=" + std::to_string(options.coordinated_local_retries) +
                                                  " | step retries=" + std::to_string(options.coordinated_step_retries) : ""));

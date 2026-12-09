@@ -3500,3 +3500,46 @@ to void to force expression parsing. The same invalid configuration
 is still supplied to the same constructor; the exception expectation
 is unchanged. No production code, numerical defaults, certificates,
 other tests or Mermaid diagram changes. Revalidate functional CI.
+
+### Activity 11.3: divisor sensitivity and opt-in native recovery, 2026-12-09
+
+Reopened user archive LALO20_divisors.tar.gz. Exact rational audit of
+accepted records and directed binary64 rounding: 238, 266 and 588
+certificates (1,092 total), every H=down(B-L), C<=H,
+certified=up(L+C)<=B and L<=local limit. Each accepted duration is
+positive and within the dispatched/requested cap; sums exactly 1.
+Same tight W001 Picard budgets and carried settings as divisor 1024.
+
+| Metric | 1024 | 128 | 32 | native |
+| --- | ---: | ---: | ---: | ---: |
+| Steps | 17 | 17 | 19 | 42 |
+| Outer local retunings | 0 | 1 | 1 | 2 |
+| Extra Horner trials | 4 | 6 | 4 | 0 |
+| Local-attempt seconds | 1.985962830 | 1.577909084 | 0.991581998 | 1.148239960 |
+| Max accepted local radius | 5.5858255691e-8 | 9.2659189826e-8 | 9.5580922234e-8 | 6.1862337365e-8 |
+| Max accepted reach total | 1.9883032290e-7 | 1.9262098057e-7 | 1.9765077609e-7 | 1.5966017533e-7 |
+| Max accepted endpoint total | 1.1919983558e-7 | 1.0573013032e-7 | 1.3703508835e-7 | 9.8401534795e-8 |
+| Final remainder | 1.4870817573e-6 | 1.7796531080e-6 | 2.5668136998e-6 | 4.2433750163e-6 |
+| Maximum endpoint width | 0.038813863417 | 0.038814480225 | 0.038815931498 | 0.038818910132 |
+| Safety x4 < 4.5 | yes | yes | yes | yes |
+
+128 retunes at step 6, 32 at step 1, native twice at step 1. All
+rejections are typed local failures, with unchanged cap, and all
+subsequent steps accept. Final native tolerance proposals 5e-8, 5e-8,
+2.5e-8 respectively. No controller temporal retry. Single profiled
+samples, no embedded git SHA. Divisor 32 is a promising screening
+point, not a selected default. The corrected head e96c518 has Ubuntu,
+macOS, Coverage and Sanitizers green, Windows pending at inspection.
+
+Add opt-in recover to local configuration, requiring predict. On
+successful publication record headroom only if no outer candidate was
+rejected and all local and controlled fresh scalar certificates are
+within down(3/4 limit). At next initialization relax prior tolerance
+and supported sweep parameter by down(5/4 prior), then cap as before.
+No change to the actual acceptance checks, retry logic or initial
+caps. Preserve last accepted proposal semantics, immutable snapshot,
+fork and reset. Recovery defaults off; expose and log
+--coordinated-local-recovery on/off. Analytic regression exercises
+suppression after rejection, recovery at exact 3/4 margin, suppression
+at 15/16 margin, fork/reset and invalid configuration. Design and
+Mermaid updated. CI and comparative benchmark validation pending.

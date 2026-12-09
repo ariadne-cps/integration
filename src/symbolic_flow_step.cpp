@@ -507,8 +507,14 @@ LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
         }
     }
     const auto& history = candidate.history.local;
+    const auto relax_prior = [&](const FloatDP& value) {
+        if (candidate.configuration.local->recover && candidate.history.local_recovery_margin) {
+            return (FloatDPBounds(value) * FloatDPBounds(1.25_x, dp)).lower_raw();
+        }
+        return value;
+    };
     if (history && history->step_maximum_error) {
-        const FloatDP prior(*history->step_maximum_error, dp);
+        const FloatDP prior = relax_prior(FloatDP(*history->step_maximum_error, dp));
         if (prior > zero && prior < goal) {
             goal = prior;
         }
@@ -525,8 +531,11 @@ LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
         if (sweep_goal && *sweep_goal < next) {
             next = *sweep_goal;
         }
-        if (prior && *prior < next) {
-            next = *prior;
+        if (prior) {
+            const FloatDP recovered = relax_prior(*prior);
+            if (recovered < next) {
+                next = recovered;
+            }
         }
         return next;
     };
@@ -576,6 +585,60 @@ void certify_local_accuracy(const ValidatedIntegrationStep& local, const FloatDP
         check(reach);
     }
     check(evidence.endpoint);
+}
+
+//! \brief Establish headroom for a bounded, speculative next native proposal.
+//! \details Require every certified local and controlled branch radius to
+//! use at most three quarters of its own allowance. A rejected outer
+//! candidate suppresses immediate relaxation. The check is conservative,
+//! not a guarantee about the next flow or its duration.
+bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
+                           const FloatDP& limit) {
+    if (!attempt.local || !attempt.rejected_steps.empty()) {
+        return false;
+    }
+    const auto margin = [](const FloatDP& bound) {
+        return (FloatDPBounds(bound) * FloatDPBounds(0.75_x, dp)).lower_raw();
+    };
+    const FloatDP local_cap = margin(limit);
+    const auto local_fits = [&](const std::vector<FloatDP>& radii) {
+        for (const auto& radius: radii) {
+            if (radius > local_cap) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!local_fits(attempt.local->endpoint)) {
+        return false;
+    }
+    for (const auto& reach: attempt.local->reaches) {
+        if (!local_fits(reach)) {
+            return false;
+        }
+    }
+    const auto branch_fits = [&](const IntegrationDetail::CompositionAccuracyRecord& record) {
+        const auto& targets = record.allocation.total_targets;
+        const auto& errors = record.certified_scalar_errors;
+        if (errors.size() != targets.size()) {
+            throw std::logic_error("Cannot recover from incomplete composition certificates");
+        }
+        for (std::size_t i = 0u; i != targets.size(); ++i) {
+            if (errors[i] > margin(targets[i])) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (const auto& reach: attempt.record.reaches) {
+        if (!branch_fits(reach)) {
+            return false;
+        }
+    }
+    if (attempt.record.endpoint && !branch_fits(*attempt.record.endpoint)) {
+        return false;
+    }
+    return true;
 }
 
 //! \brief Retune only if a positive local radius could release allowance.
@@ -689,6 +752,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     }
     if (_configuration.local && _configuration.local->predict && _attempt.local) {
         next.local = _attempt.local->proposal;
+        next.local_recovery_margin = _configuration.local->recover &&
+                                     local_recovery_margin(_attempt, _configuration.local->maximum_error);
     }
     if (request.step_size_is_maximum() && next.duration) {
         next.duration->accept(dispatched, accepted);

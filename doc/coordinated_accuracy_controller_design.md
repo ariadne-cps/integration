@@ -47,7 +47,7 @@ are processed before the independently constructed endpoint.
 ```mermaid
 flowchart TD
     A[Request, configuration and accepted history] --> B[Validate supported request and targets]
-    B --> C[Select dispatched cap and optional native proposal]
+    B --> C[Select dispatched cap and native proposal with optional bounded recovery]
     C --> D[Prepare immutable carried state and numerical domain]
     D --> E[Native solver or retuned private clone]
     E --> F[Compute validated local flow]
@@ -66,7 +66,7 @@ flowchart TD
     T -->|Yes| U[Archive failure and halve actual duration downward]
     U --> E
     T -->|No| V[Propagate failure; preserve accepted history]
-    K --> L[Check accepted duration and prepare next history]
+    K --> L[Check duration and prepare next history including native headroom]
     L --> M[Publish history and mark attempt accepted]
     B -. Invalid request .-> V
     E -. Unsupported retuning .-> V
@@ -136,9 +136,22 @@ one parameter can be strictly reduced. Halve the native tolerance and
 supported sweep parameter downward; keep the tolerance positive, allow
 a zero sweep parameter. A Horner failure with zero local contribution
 does not trigger native retuning. This is a conservative heuristic,
-not a proof of improvement. Native prediction presently reuses accepted
-settings without automatic relaxation; the carried threshold predictor
-is independent and uses accepted Horner evidence. The duration predictor
+not a proof of improvement. Native prediction by default reuses accepted
+settings without automatic relaxation. Optional recovery requires native
+prediction and an accepted step without rejected outer candidates. Every
+actual local radius and every controlled fresh branch certificate must
+be at most down(3/4 of its own limit), including all reach slabs and the
+endpoint. Store this headroom decision in the immutable accepted history.
+At the next request, multiply each prior positive tolerance or supported
+sweep parameter by 5/4 downward before applying the existing initial
+caps. An exact zero sweep parameter remains zero. This never exceeds the
+initial tolerance cap, native sweep baseline or configured sweep ratio.
+Absent headroom, retain the previous conservative reuse. Failed attempts
+cannot publish a new margin decision; forks and reset obey the same
+transaction boundary. The factors are heuristics, not certificates or
+promises of a cheaper solve. Local recovery is off by default and
+LALO20 exposes --coordinated-local-recovery on/off. The carried threshold
+predictor is independent and uses accepted Horner evidence. The duration predictor
 is optional and bypassed for prescribed steps. These choices must be
 evaluated on real backends before numerical defaults are stabilized.
 
@@ -199,6 +212,15 @@ sensitivity study before default selection. LALO20 exposes
 --coordinated-sweep-divisor (positive integer or native). Do not equate unrestricted baseline
 performance with performance at the same certified accuracy.
 See the journal for exact checks and quantitative results.
+
+The divisor sensitivity study (128, 32, native against 1024) reached T=1
+with 1,092 newly accepted scalar certificates checked by exact arithmetic.
+It exercised four successful same-cap native retunings in total and
+no controller temporal retry. Divisor 32 was fastest in the single
+screening samples, but a retuned tolerance persisted through the rest
+of the trajectory. The new opt-in recovery addresses that persistence
+without changing acceptance or the default. Its performance and
+longer-horizon behavior remain to be established. See the journal.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

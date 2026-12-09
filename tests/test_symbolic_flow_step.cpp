@@ -723,8 +723,36 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             }
             ARIADNE_TESTING_PROVE(controlled.last_attempt().local->endpoint.front() <= local_limit);
         }
+        // Recovery uses accepted evidence, not the rejected candidate.
+        // The injected radius is exactly 3/2 of the proposed tolerance.
+        auto recovery_config = local_configuration;
+        recovery_config.local->recover = true;
+        CoordinatedAccuracyController recovery(recovery_config);
+        const auto check_recovery_step = [&](CoordinatedAccuracyController& controller, double tolerance,
+                                             std::size_t rejected) {
+            const auto result = controller.step(inaccurate, fixed_request);
+            ARIADNE_TESTING_PROVE(result.time_step() == h);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.last_attempt().rejected_steps.size(), rejected);
+            ARIADNE_TESTING_PROVE(controller.local_suggestion()->step_maximum_error.value() == ExactDouble(tolerance));
+            ARIADNE_TESTING_PROVE(controller.last_attempt().local->reaches.front().front() <= local_limit);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().local->endpoint.front() <= local_limit);
+        };
+        check_recovery_step(recovery, 0.001953125, 1u);
+        check_recovery_step(recovery, 0.001953125, 0u);
+        auto recovery_fork = recovery;
+        check_recovery_step(recovery, 0.00244140625, 0u);
+        // 15/16 of the local allowance: no further recovery.
+        check_recovery_step(recovery, 0.00244140625, 0u);
+        ARIADNE_TESTING_PROVE(recovery_fork.local_suggestion()->step_maximum_error.value() == ExactDouble(0.001953125));
+        check_recovery_step(recovery_fork, 0.00244140625, 0u);
+        recovery.reset_history();
+        check_recovery_step(recovery, 0.001953125, 1u);
         auto invalid = local_configuration;
         invalid.local->initial_sweep_divisor = 0u;
+        ARIADNE_TESTING_EXPECT_EXCEPTION((void)CoordinatedAccuracyController(invalid));
+        invalid = recovery_config;
+        invalid.local->predict = false;
         ARIADNE_TESTING_EXPECT_EXCEPTION((void)CoordinatedAccuracyController(invalid));
     }
 
