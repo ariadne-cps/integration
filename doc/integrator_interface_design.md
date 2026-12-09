@@ -2391,15 +2391,17 @@ been established; do not remove legacy paths prematurely.
 
 #### Phase B — Production consolidation (after activity 8)
 
-- [ ] 9. Algebra (initial 4f60604 verified; completed capability extension
-  bcfd8b1 awaiting CI):
+- [x] 9. Algebra (formatted 20787ff, all six CI workflows successful;
+  propagated through Geometry e51de03, also six workflows successful):
   consolidate common sweeping implementation and
   configuration; decide which old concrete types remain compatibility
   wrappers and which can be retired. Affine is degree-one truncation;
   assess threshold-only, relative and degree-dependent thresholds
   separately. Preserve the optimized trivial and distinct null
   semantics. Audit public consumers before removing types.
-- [ ] 10. Function: replace concrete sweeper RTTI queries with explicit
+- [ ] 10. Function (ab1f92a, all five functional workflows successful;
+  user formatting and final dependency propagation pending): replace
+  concrete sweeper RTTI queries with explicit
   numerical capabilities where appropriate (hard degree, optional
   policy, early-tail charging and construction of conservative
   trials). Keep legacy analytic-series behavior unless separately
@@ -2954,3 +2956,58 @@ Immediate next gate: verify Algebra bcfd8b1 and formatting, then
 propagate through Geometry and complete Function as a whole. Activity 8
 validation evidence remains a documentation gap, not an instruction to
 repeat the prior campaign. This entry changes the work plan only.
+
+### Activity 9 closure and Function handoff review, 2026-12-09
+
+Algebra 20787ff and Geometry e51de03 each passed Format, Ubuntu,
+macOS, Windows, Coverage and Sanitizers. Function 4de6d29 pins that
+Geometry revision. Close activity 9 with legacy/reference sweeper
+families retained deliberately; no retirement is required for the
+production controller. Function migrated the Taylor consumers in
+7cf6df8 (shadowing correction efd0665), introduced physical affine
+composition evidence in 2c2b7ef (all six workflows passed), common
+parameter changes in e39837e, and separated fresh conditioning error
+from inherited transport in 151aecd. The sanitizer defect in the
+ordinary conditioned path was fixed by ab1f92a, using a distinct null
+pointer guard. On ab1f92a, Ubuntu, macOS, Windows, Coverage and
+Sanitizers all completed successfully; Format is intentionally deferred
+until the user applies formatting. No source or dependency changes in
+this journal entry. Integration still pins the earlier Function.
+
+Handoff review: the existing ordinary componentwise allocation can use
+compose_with_budget without changing its established acceptance rule.
+The generic argument domain supports time and parameter coordinates;
+Integration remains responsible for ordering, lifting and segment
+construction. compose_conditioned_with_budget and
+compose_affine_with_budget report fresh physical totals independently
+of inherited transport. The caller must separate fresh input error from
+history before invoking either operation; the certificate is not a
+global trajectory bound. The physical report does not select local
+targets or accept a physical budget. Integration must do that, including
+output arithmetic, with explicit failure and bounded retries.
+
+TaylorParameterChange and reparameterize supply domain projection and
+scalar, vector and symbolic map transformations. Retained axes and
+protected coordinates are common; discarded dependencies are relaxed
+conservatively. Shared monomial directions within a symbolic vector are
+retained where representable. Independent exposed errors need distinct
+axis assignments, including across associated maps; this responsibility
+belongs to the Integration plan, applied enclosure-wide by Evolution.
+There is no claim of preserving arbitrary correlations between separate
+remainder objects. Existing symbolic exposure and transport are reused.
+The new low-level C++ primitives suffice for the currently scoped
+handoff; public configuration and binding parity are reviewed at 12.
+
+The next implementation is activity 11 in Integration, after user
+formatting and verification of Function. Use the existing explicit
+CoordinatedAccuracyController and AdaptiveStepProposal as starting
+points; establish one continuation-owned history with independent
+candidate evidence and accepted-state transactionality. Provide
+backend-local accuracy/retuning capability in Integration: current
+solver accessors differ (including TaylorPicard, GradedTaylorPicard
+and the TaylorSeries families), so the production controller must not
+assume a common concrete setter or silently claim unsupported accuracy
+control. Algebra supplies immutable policy retuning. Function supplies
+certified evaluation; no numerical controller is moved into Function.
+This review does not pre-empt the backend-specific inclusion audit in
+11d. Activity 8 remains an evidence gap, not a repeated campaign.
