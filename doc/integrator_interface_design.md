@@ -2400,7 +2400,7 @@ been established; do not remove legacy paths prematurely.
   separately. Preserve the optimized trivial and distinct null
   semantics. Audit public consumers before removing types.
 - [ ] 10. Function (ab1f92a, all five functional workflows successful;
-  user formatting and final dependency propagation pending): replace
+  formatted 3cd2b03, Format passed, remaining CI pending; gitlink updated): replace
   concrete sweeper RTTI queries with explicit
   numerical capabilities where appropriate (hard degree, optional
   policy, early-tail charging and construction of conservative
@@ -3011,3 +3011,58 @@ control. Algebra supplies immutable policy retuning. Function supplies
 certified evaluation; no numerical controller is moved into Function.
 This review does not pre-empt the backend-specific inclusion audit in
 11d. Activity 8 remains an evidence gap, not a repeated campaign.
+
+### Function formatted handoff and activity 11 implementation order, 2026-12-09
+
+The user applied Function formatting in 3cd2b03. The commit diff
+against ab1f92a changes only whitespace in taylor_parameter_change.hpp,
+taylor_remainder_policy.hpp and test_taylor_remainder_policy.cpp.
+Format passed on 3cd2b03; the five functional workflows passed on
+ab1f92a and are being rerun on the formatted commit. Pin Function
+3cd2b03 now, since the inspected change is formatting-only. Leave the
+activity 10 checkbox open until the exact formatted revision has
+passed all workflows. No other dependency or source changes here.
+
+Implement activity 11 in dependency order within Integration:
+
+1. Establish an explicit numerical configuration and continuation-owned
+   state on the existing CoordinatedAccuracyController and
+   AdaptiveStepProposal foundations. Keep the existing ordinary
+   componentwise allocation as the numerical reference. Separate
+   immutable configuration, candidate records and accepted history;
+   failed assembly must not publish history. Retain the native step
+   entry point when the controller is disabled. Start with ordinary
+   autonomous symbolic equations; reject unsupported combinations
+   explicitly. Design the record and reset contract for subsequent
+   time/parameter, affine, conditioning and inclusion extensions.
+2. Define backend-local accuracy capability and immutable trial
+   configuration at Integration's solver boundary. Review actual
+   step_maximum_error semantics in TaylorPicard, GradedTaylorPicard,
+   TaylorSeries, TaylorSeriesBounder and GradedTaylorSeries before
+   implementing overrides. A solver setting is a proposal, not proof
+   of local reach/endpoint radii. Keep the original solver, factory and
+   sweeper immutable; synchronize the trial sweeper and patch factory.
+   Unsupported retuning must fail explicitly. Use Algebra's capability
+   queries and retuning operations, not concrete sweeper RTTI.
+3. Coordinate local solve and carried composition within a single finite
+   candidate loop. Certify the actual local outer errors, allocate
+   residual Horner allowances downward, and independently check the
+   combined certificate upward for every reach slab and endpoint.
+   Permit bounded accuracy retuning before shortening a maximum-duration
+   request; prescribed-duration requests are never silently shortened.
+   Preserve native solver and domain failures unless their contract
+   explicitly permits a numerical retry. Keep rejection evidence and
+   only accept a step after full assembly. Do not retry merely to reduce
+   inherited uncertainty. Replace experimental numerical thread-local
+   scopes once the equivalent explicit configuration exists.
+4. Extend the same contract through 11a--11d; keep reconditioner
+   selection and spatial trigger separate from fresh error budgets,
+   use Function's physical composition evidence and parameter change
+   primitives, and account for inclusion uncertainty per backend.
+   Do not expose a parallel controller for each chart type. Then
+   stabilize public APIs, bindings and defaults in 12--14 after
+   numerical validation. Evolution migration remains downstream.
+
+This is a handoff and implementation sequence, not a claim that the
+production controller is implemented. No new experiments are required
+for the already reported activity 8 validation.
