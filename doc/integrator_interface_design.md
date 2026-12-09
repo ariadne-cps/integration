@@ -2391,7 +2391,8 @@ been established; do not remove legacy paths prematurely.
 
 #### Phase B — Production consolidation (after activity 8)
 
-- [ ] 9. Algebra: consolidate common sweeping implementation and
+- [ ] 9. Algebra (in progress, implementation 52be7af; CI pending):
+  consolidate common sweeping implementation and
   configuration; decide which old concrete types remain compatibility
   wrappers and which can be retired. Affine is degree-one truncation;
   assess threshold-only, relative and degree-dependent thresholds
@@ -2836,3 +2837,28 @@ Expose only the experimental benchmark routing and diagnostics needed
 for validation, including inactive, reach-only, endpoint-only and
 both-target cases. Do not change numerical coordination, defaults, or
 retire the reference path here. No code or gitlink changes in this entry.
+
+### Activity 9 implementation and validation handoff, 2026-12-09
+
+The user reports that the activity 8 validation passage was already
+performed in the previous conversation and explicitly requests moving
+on. Do not repeat that campaign without new evidence of a need. Its
+original numerical records are not accessible in this session; keep
+the activity 8 checkbox open as an evidence/documentation gap rather
+than inventing results. Operational work advances to activity 9.
+
+Algebra directional-slabs 52be7af consolidates the shared ordinary
+validated sweep and exposes optional hard_degree_cap,
+absolute_sweep_threshold and ordinary_sweep_budget capabilities.
+Retain legacy concrete types, constructors, default policies and
+stream labels; current Function consumers still require them.
+Preserve the relative, degree-dependent, trivial and null contracts.
+Add DP/MP capability and affine/trivial/null semantic tests. Details
+are in Algebra doc/sweeping_policy_design.md, stage 3.
+
+Next operational step: verify Algebra functional CI, address any
+regressions, user runs apply-format and verify formatting, then
+propagate only the necessary Algebra/Geometry pins and proceed to
+activity 10 Function consumer migration. Do not change the production
+controller or Evolution. No Integration source or dependency changes
+in this journal entry.
