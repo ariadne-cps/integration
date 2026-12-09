@@ -648,3 +648,77 @@ parameter prefix, history invalidation, blocked-plan behavior and
 fresh certificates. Choose a diagnostic spatial trigger 2e-6 and cap
 64, not production defaults. Compare against corresponding no-
 reconditioning baselines; no additional LALO-specific tuning.
+
+### Activity 11b: bounded adaptive reconditioning screening
+
+The supplied Picard TRANSLATE/QR logs use the same timed-parametric
+W001 chart and respective full/scalar prediction settings as the
+previous baselines, with spatial trigger 2e-6 and total parameter cap
+64. Before the first reconditioning all printed controller step,
+candidate and materialized endpoint records match the respective
+baseline exactly (first 19/16 steps). At that common prefix:
+TRANSLATE T=0.30228977430930781267, baseline/reconditioning times
+2.586488458/2.539409372 s; QR T=0.14358764279692037835,
+26.793574624/26.733909667 s. Single profiled runs do not establish
+a speedup from the inactive policy.
+
+Both first reconditionings retain all eight source axes and expose
+39 nonzero state-error directions, giving 47 parameters. TRANSLATE
+does so at step 20 and QR at step 17. Materialized endpoint remainder
+before/after the reconditioning step: TRANSLATE
+2.0541464906820295e-6/1.3067754567330780e-7, QR
+2.1496316624514122e-6/1.3144986377167100e-7. The reduction transfers
+uncertainty into explicit parameters, not removal of physical
+uncertainty. These endpoint comparisons also include the ensuing
+integration step. Both full/scalar proposals are correctly not reused
+on the changed chart and are republished; reuse resumes next step.
+Duration history is reset as well; dispatched cap returns to 1/8.
+The retained prefix includes the original state and fixed parameter.
+Logs report the counts, not the full parameter maps.
+
+TRANSLATE stops with reconditioning-blocked on attempt 34, with
+33 accepted steps at T=0.54103974316881453532, combined 8.434902829 s,
+remainder 2.0897379999773591e-6, 717 endpoint terms, 47 parameters.
+The blocked attempt has zero duration and no published prediction,
+and the last accepted endpoint remains the result. QR stops at
+the numerical time limit with 18 accepted steps at
+T=0.17152080175070272272, 32.108590417 s, remainder
+2.8903766158272504e-7, 551 terms, 47 parameters. Local-attempt
+inclusive times 4.803886583/31.055840375 s, composition
+3.426744918/0.755594872 s; unequal horizons and differing coordinate
+strategies, so no direct runtime ranking. Both have 12 native
+failures/halvings; bound calls 48/34 and explicit retunings 3/4.
+No legacy physical guard rejection.
+
+Exact-rational checks of all accepted durations and printed
+certificates: 462/252 physical rows, equal numbers of matching
+final Horner rows and native radii, no violations of targets,
+native limit or printed charge inequalities. All branch flags true.
+Maximum reach utilization 87.5091555%/88.4732979%, endpoint
+70.1771145%/64.2140547%; maximum native radius
+9.650380698663085e-8 in both. The checks do not reconstruct entire
+affine enclosures independently. The logs exercise successful
+reconditioning and the blocked policy; preservation of internal
+history after a blocked request is covered by code/test contracts,
+not inferred from a terminating trajectory alone.
+
+The cap is strict; the spatial limit is a trigger checked before
+a step, not an invariant on every subsequent endpoint. Current
+symbolic abstraction uses an unlimited intermediate generator policy
+and exposes every nonzero shared direction and residual coordinate.
+Discarding a parameter may introduce one or more generators, so it
+need not reduce the resulting dimension. The deterministic greedy
+prefix search has exhausted its candidates in the blocked case;
+this does not prove that no alternative certified reconditioning
+strategy could fit the cap. A future general constrained generator
+reduction or different abstraction strategy would need its own
+explicit accuracy/correlation contract; do not silently box, relax
+the cap, or tune a LALO-specific heuristic.
+
+For the remaining repeated-reconditioning positive-path check,
+repeat TRANSLATE Picard with the same trigger and omit the optional
+parameter cap, retaining the 100-step/30 numerical-second limits.
+This isolates repeated exposure from the strict-cap negative case.
+No production default or numerical algorithm change; record
+dimension growth and cost as limitations. Then proceed to 11c
+and 11d, with resource/accuracy tradeoffs revisited in 13a.
