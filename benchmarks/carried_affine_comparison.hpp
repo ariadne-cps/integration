@@ -78,6 +78,7 @@ struct Result {
     std::optional<FloatDP> reach_coordinate_upper;
     std::optional<ValidatedIntegrationStep> last;
     SizeType directional_steps = 0u;
+    SizeType reconditionings = 0u;
 };
 
 //! \brief Validate the full carried result, never reinterpret accumulated error
@@ -176,13 +177,14 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                   const CoordinateUpperLimit* safety = nullptr,
                   bool affine = true, bool symbolic = false, bool directional = false,
                   const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
-                  const std::optional<TimedChart>& timed_chart = std::nullopt) {
-    if (timed_chart && (affine || !symbolic || directional)) {
+                  const std::optional<TimedChart>& timed_chart = std::nullopt,
+                  const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt) {
+    if (timed_chart && (!symbolic || directional || (affine && !accuracy))) {
         throw std::invalid_argument("Timed benchmark requires ordinary symbolic continuation");
     }
     const StepSizeType initial_time = timed_chart ? timed_chart->initial_time : StepSizeType(0u);
     Result result(initial);
-    const auto original = initial.domain();
+    auto original = initial.domain();
     if (options.profile_enabled && options.progress >= 2u) {
         std::cerr << label << " initial-sweeper=" << native(initial).properties() << std::endl;
     }
@@ -196,7 +198,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
     std::optional<IntegrationDetail::CoordinatedAccuracyController> controller;
     if (accuracy) {
-        if (affine || !symbolic || directional) {
+        if (!symbolic || directional) {
             throw std::invalid_argument("Coordinated benchmark requires an ordinary symbolic trajectory");
         }
         controller.emplace(*accuracy);
@@ -221,6 +223,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         StepSizeType accepted(0u);
         SizeType patches = 0u;
         std::optional<ValidatedIntegrationStep> new_step;
+        std::optional<ReconditioningDecision> decision;
         if (options.progress >= 2u || result.steps == 0u) {
             std::cerr << label << " attempting step=" << result.steps + 1u
                       << " T=" << result.elapsed << " cap=" << proposal << std::endl;
@@ -233,7 +236,17 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                                        : timed_chart
                                              ? ValidatedIntegrationRequest(field, initial, initial_time, suggest(proposal), timed_chart->parameters)
                                              : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
-                new_step.emplace(controller ? controller->step(configured, request) : configured.step(request));
+                if (reconditioning) {
+                    auto prepared = controller->step_reconditioned(configured, request, *reconditioning);
+                    decision.emplace(std::move(prepared.decision));
+                    if (!prepared.step) {
+                        result.status = "reconditioning-blocked";
+                        return;
+                    }
+                    new_step.emplace(std::move(*prepared.step));
+                } else {
+                    new_step.emplace(controller ? controller->step(configured, request) : configured.step(request));
+                }
                 accepted = new_step->time_step();
                 patches = new_step->reach_models().size();
                 Bench::keep_alive(new_step->reach_models());
@@ -256,10 +269,33 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 std::cerr << label << ": " << error.what() << std::endl;
             }
         });
+        if (decision) {
+            const bool changed = decision->status == ReconditioningDecisionStatus::Ready;
+            if (options.progress >= 2u || changed || result.status != "ok") {
+                std::cerr << label << " reconditioning step=" << result.steps + 1u
+                          << " status=" << (changed ? "ready" : decision->status == ReconditioningDecisionStatus::ParameterLimitBlocked
+                                ? "blocked" : decision->status == ReconditioningDecisionStatus::Disabled ? "disabled" : "not-required")
+                          << " spatial-pressure=" << decision->spatial_pressure
+                          << " parameter-pressure=" << decision->parameter_pressure
+                          << " source-dimension=" << original.dimension()
+                          << " state-error-axes=" << decision->state_error_axes;
+                if (decision->plan) {
+                    std::cerr << " target-dimension=" << decision->plan->target_domain().dimension()
+                              << " retained=" << decision->plan->retained_axes().size()
+                              << " appended=" << decision->plan->error_axes();
+                }
+                std::cerr << std::endl;
+            }
+            if (changed) {
+                original = decision->plan->target_domain();
+                ++result.reconditionings;
+            }
+        }
         if (controller && (options.progress >= 2u || result.status != "ok")) {
             const auto& attempt = controller->last_attempt();
             const auto report_candidate = [&](const IntegrationDetail::CoordinatedAccuracyStepRecord& record,
                                               const std::optional<IntegrationDetail::CoordinatedLocalAccuracyEvidence>& local,
+                                              const std::optional<IntegrationDetail::CoordinatedAffineAccuracyStepRecord>& affine_record,
                                               std::size_t candidate_index, const char* status) {
                 const auto prefix = label + " coordinated-candidate step=" + std::to_string(result.steps + 1u) +
                                     " candidate=" + std::to_string(candidate_index) + " status=" + status;
@@ -317,6 +353,50 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 if (record.endpoint) {
                     report_branch(*record.endpoint, "endpoint", 0u);
                 }
+                const auto report_affine = [&](const IntegrationDetail::AffineCompositionAccuracyRecord& branch_record,
+                                               const char* branch, std::size_t slab) {
+                    const auto& evidence = branch_record.composition;
+                    const auto key = prefix + " branch=" + branch + " slab=" + std::to_string(slab);
+                    for (std::size_t j = 0u; j != branch_record.native_local_errors.size(); ++j) {
+                        std::cerr << key << " native-output=" << j
+                                  << " native-local=" << Dyadic(branch_record.native_local_errors[j])
+                                  << " native-horner-target=" << Dyadic(branch_record.native_horner_targets.at(j)) << std::endl;
+                    }
+                    for (std::size_t j = 0u; j != evidence.local.attempts.size(); ++j) {
+                        const auto& attempts = evidence.local.attempts[j];
+                        for (std::size_t k = 0u; k != attempts.size(); ++k) {
+                            std::cerr << key << " native-output=" << j << " horner-attempt=" << k
+                                      << " horner-error=" << Dyadic(attempts[k].raw())
+                                      << " threshold=" << Dyadic(evidence.local.thresholds.at(j).at(k))
+                                      << " terms=" << evidence.local.terms.at(j).at(k) << std::endl;
+                        }
+                    }
+                    for (std::size_t i = 0u; i != branch_record.mapped_local_errors.size(); ++i) {
+                        std::cerr << key << " physical-output=" << i
+                                  << " total-target=" << Dyadic(branch_record.physical_targets.at(i))
+                                  << " allocated-mapped-local=" << Dyadic(branch_record.mapped_local_errors[i]) << std::endl;
+                    }
+                    if (evidence.physical_certified) {
+                        for (std::size_t i = 0u; i != evidence.physical_total_error.size(); ++i) {
+                            std::cerr << key << " physical-output=" << i
+                                      << " physical-local=" << Dyadic(evidence.physical_local_error.at(i))
+                                      << " physical-horner=" << Dyadic(evidence.physical_horner_error.at(i))
+                                      << " physical-mapped-scalar=" << Dyadic(evidence.physical_mapped_scalar_error.at(i))
+                                      << " physical-arithmetic=" << Dyadic(evidence.physical_output_arithmetic.at(i))
+                                      << " physical-conditioning=" << Dyadic(evidence.physical_conditioning_error.at(i))
+                                      << " physical-total=" << Dyadic(evidence.physical_total_error[i])
+                                      << " branch-accepted=" << branch_record.accepted << std::endl;
+                        }
+                    }
+                };
+                if (affine_record) {
+                    for (std::size_t k = 0u; k != affine_record->reaches.size(); ++k) {
+                        report_affine(affine_record->reaches[k], "reach", k);
+                    }
+                    if (affine_record->endpoint) {
+                        report_affine(*affine_record->endpoint, "endpoint", 0u);
+                    }
+                }
             };
             for (std::size_t k = 0u; k != attempt.rejected_steps.size(); ++k) {
                 const auto& rejected = attempt.rejected_steps[k];
@@ -326,16 +406,19 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                           << " retry=" << (rejected.retry == IntegrationDetail::CoordinatedAccuracyRetry::LocalRetuning ? "retune" : "shorter")
                           << " reason=" << (rejected.reason == IntegrationDetail::CompositionAccuracyFailure::LocalError ? "local" :
                               rejected.reason == IntegrationDetail::CompositionAccuracyFailure::HornerError ? "horner" : "physical")
-                          << " output=" << rejected.output << std::endl;
-                report_candidate(rejected.record, rejected.local, k, "rejected");
+                          << " output=" << rejected.output
+                          << " coordinates=" << (rejected.coordinates == IntegrationDetail::CompositionAccuracyCoordinates::Native ? "native" : "physical") << std::endl;
+                report_candidate(rejected.record, rejected.local, rejected.affine_record, k, "rejected");
             }
             std::cerr << label << " coordinated-step step=" << result.steps + 1u
                       << " T=" << result.elapsed << " requested-cap=" << proposal
                       << " dispatched-cap=" << attempt.dispatched_duration.value_or(StepSizeType(0u))
                       << " local-h=" << attempt.local_duration.value_or(StepSizeType(0u))
                       << " accepted-h=" << accepted << " status=" << result.status
-                      << " retries=" << attempt.rejected_steps.size() << std::endl;
-            report_candidate(attempt.record, attempt.local, attempt.rejected_steps.size(),
+                      << " retries=" << attempt.rejected_steps.size()
+                      << " affine-prediction-reused=" << attempt.reused_affine_prediction
+                      << " affine-prediction-published=" << attempt.published_affine_prediction << std::endl;
+            report_candidate(attempt.record, attempt.local, attempt.affine_record, attempt.rejected_steps.size(),
                              attempt.accepted ? "accepted" : "failed");
         }
         if (options.profile_enabled && options.progress >= 2u && symbolic && !affine) {
@@ -359,7 +442,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         }
         if (affine) {
             const auto& frame = *new_step->affine_continuation();
-            if (frame.strategy != AffinePreconditioningStrategy::QR ||
+            if (frame.strategy != configured.affine_preconditioning().value() ||
                 !(frame.state.parameter_domain() == original)) {
                 throw std::runtime_error("Configured affine frame changed the carried domain");
             }
@@ -386,6 +469,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             }
             std::cerr << label << " endpoint step=" << result.steps + 1u
                       << " total-terms=" << terms << " max-total-degree=" << maximum_total_degree
+                      << " parameters=" << original.dimension()
                       << " remainder=" << endpoint.error().raw()
                       << " sweeper=" << endpoint.properties() << std::endl;
             if (affine) {
@@ -454,7 +538,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
              const Sweeper<FloatDP>* local_sweeper_override = nullptr,
              const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
-             const std::optional<TimedChart>& timed_chart = std::nullopt) {
+             const std::optional<TimedChart>& timed_chart = std::nullopt,
+             const std::optional<AffinePreconditioningStrategy>& orientation = std::nullopt,
+             const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -519,8 +605,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 return;
             }
             std::unique_ptr<IntegratorBase> local(solver.clone());
-            if (controlled_qr) {
-                local->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
+            if (orientation || controlled_qr) {
+                local->set_affine_preconditioning(orientation.value_or(AffinePreconditioningStrategy::QR), physical_error);
             } else {
                 local->clear_affine_preconditioning();
             }
@@ -533,9 +619,11 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             local->set_dynamic_directional_continuation(false);
             local->clear_directional_directions();
             const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
-            const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/none/";
+            const std::string geometry = orientation ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "identity")
+                                                     : controlled_qr ? "qr" : "none";
+            const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/" + geometry + "/";
             configurations.push_back(Configuration{std::move(local), method_name + remainder_name + "/ordinary",
-                                                   controlled_qr, symbolic_enabled, false});
+                                                   orientation.has_value() || controlled_qr, symbolic_enabled, false});
         };
         const auto carried_properties = native(initial).properties();
         const auto* local_properties = local_sweeper_override != nullptr
@@ -555,10 +643,12 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             graded_series.set_sweeper(*local_properties);
         }
         graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
-        if (controlled_qr) {
+        if (controlled_qr || orientation) {
             graded_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
             graded_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
             graded_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+        }
+        if (controlled_qr) {
             add("graded-taylor-series-qr", graded_series);
         } else {
             add("taylor-picard", picard);
@@ -659,12 +749,14 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
-                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy, timed_chart);
+                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy, timed_chart, reconditioning);
             }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||
                         expected->directional_steps != result.directional_steps ||
+                        expected->reconditionings != result.reconditionings ||
+                        !(expected->endpoint.domain() == result.endpoint.domain()) ||
                         expected->reach_coordinate_upper.has_value() != result.reach_coordinate_upper.has_value() ||
                         (result.reach_coordinate_upper.has_value() &&
                          expected->reach_coordinate_upper->get_d() != result.reach_coordinate_upper->get_d()) ||
@@ -675,7 +767,9 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 } else { expected = result; }
                 std::cerr << label << " round=" << round+1u << " status=" << result.status
                           << " T=" << result.elapsed << " steps=" << result.steps
-                          << " combined_s=" << result.nanoseconds/1e9 << std::endl;
+                          << " combined_s=" << result.nanoseconds/1e9
+                          << " reconditionings=" << result.reconditionings
+                          << " final-parameters=" << result.endpoint.argument_size() << std::endl;
                 if (round >= runner.warmups()) {
                     samples.add(result.nanoseconds);
                     if (options.profile_enabled) {
@@ -747,7 +841,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         endpoint_text << bounds;
         std::string mass_lower = "-", mass_upper = "-", mass_width = "-", verified = "-";
         if (check_mass) {
-            const auto values = native(result.endpoint)(Vector<FloatDPBounds>(initial.argument_size(), FloatDPBounds(0u, dp)));
+            const auto values = native(result.endpoint)(Vector<FloatDPBounds>(result.endpoint.argument_size(), FloatDPBounds(0u, dp)));
             const auto mass = values[0u] + values[1u] + values[2u];
             const auto mw = sub(up, mass.upper_raw(), mass.lower_raw());
             mass_lower = number(mass.lower_raw().get_d());

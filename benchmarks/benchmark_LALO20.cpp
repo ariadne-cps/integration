@@ -103,6 +103,10 @@ struct Options {
     unsigned coordinated_step_retries = 2u;
     bool coordinated_prediction = true;
     bool coordinated_local_recovery = false;
+    std::string affine_geometry = "none";
+    bool affine_prediction = false;
+    std::optional<FloatDP> spatial_limit;
+    std::optional<SizeType> parameter_cap;
     unsigned progress = 0u;
     bool profile_enabled = false;
     std::string step_strategy = "history";
@@ -342,6 +346,35 @@ int main(int argc, const char* argv[]) {
                                                                                             if (selected != "on" && selected != "off") { throw std::invalid_argument("Invalid coordinated prediction mode"); }
                                                                                             return [&options, selected] { options.coordinated_prediction = selected == "on"; };
                                                                                         }),
+                                                            make_valued_argument_parser("", "affine-geometry", "Native coordinated geometry: none, identity, qr",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "none" && selected != "identity" && selected != "qr") {
+                                                                                                throw std::invalid_argument("Invalid affine geometry");
+                                                                                            }
+                                                                                            return [&options, selected] { options.affine_geometry = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "affine-prediction", "Reuse exactly compatible native affine predictions: on or off",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "on" && selected != "off") {
+                                                                                                throw std::invalid_argument("Invalid affine prediction mode");
+                                                                                            }
+                                                                                            return [&options, selected] { options.affine_prediction = selected == "on"; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "maximum-spacial-error", "Enable adaptive reconditioning with this physical spatial trigger",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const auto selected = parse_accuracy_limit(value, false);
+                                                                                            return [&options, selected] { options.spatial_limit = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "reconditioning-parameter-cap", "Optional cap on all retained and exposed parameters",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const auto selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected == 0u) {
+                                                                                                throw std::invalid_argument("Positive reconditioning parameter cap required");
+                                                                                            }
+                                                                                            return [&options, selected] { options.parameter_cap = selected; };
+                                                                                        }),
                                                             make_valued_argument_parser("", "generator-budget", "Symbolic generator cap (default 32)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -522,6 +555,29 @@ int main(int argc, const char* argv[]) {
                     options.coordinated_sweep_divisor, options.coordinated_local_recovery};
             }
         }
+        const bool extended = options.affine_geometry != "none" || options.affine_prediction ||
+                              options.spatial_limit.has_value() || options.parameter_cap.has_value();
+        if (extended && !accuracy) {
+            throw std::invalid_argument("11b benchmark options require explicit coordinated symbolic control");
+        }
+        if (options.affine_prediction && (options.affine_geometry == "none" || !options.coordinated_prediction)) {
+            throw std::invalid_argument("Affine prediction requires affine geometry and coordinated prediction");
+        }
+        if (options.parameter_cap && !options.spatial_limit) {
+            throw std::invalid_argument("Parameter cap requires an enabled reconditioning policy");
+        }
+        std::optional<AffinePreconditioningStrategy> orientation;
+        if (options.affine_geometry != "none") {
+            orientation = options.affine_geometry == "qr" ? AffinePreconditioningStrategy::QR
+                                                         : AffinePreconditioningStrategy::IDENTITY;
+        }
+        if (accuracy) {
+            accuracy->predict_compatible_affine = options.affine_prediction;
+        }
+        std::optional<AdaptiveReconditioningPolicy> reconditioning;
+        if (options.spatial_limit) {
+            reconditioning.emplace(AdaptiveReconditioningConfiguration{*options.spatial_limit, options.parameter_cap, true});
+        }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());
         timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
@@ -533,6 +589,10 @@ int main(int argc, const char* argv[]) {
                                      " | sweeper implementation=" + (options.unified_implementation ? "unified" : "legacy") +
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | early cutoff=on" +
+                                     (extended ? " | affine geometry=" + options.affine_geometry +
+                                         " | affine prediction=" + (options.affine_prediction ? "on" : "off") +
+                                         " | spatial limit=" + (options.spatial_limit ? AffineBenchmark::number(options.spatial_limit->get_d()) : "off") +
+                                         " | parameter cap=" + (options.parameter_cap ? std::to_string(*options.parameter_cap) : "none") : "") +
                                      (timed_chart ? " | non-ARCH chart=" + options.equation_chart + " | initial clock=1/2" : "") +
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
@@ -562,7 +622,7 @@ int main(int argc, const char* argv[]) {
             // about the modified rate-scaled systems at the same horizon.
             AffineBenchmark::compare(problem, field, initial, options, runner, tolerance_value, false, timings, quality,
                                      timed_chart ? nullptr : &safety, unified_sweeper,
-                                     local_properties ? &*local_properties : nullptr, accuracy, timed_chart);
+                                     local_properties ? &*local_properties : nullptr, accuracy, timed_chart, orientation, reconditioning);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())

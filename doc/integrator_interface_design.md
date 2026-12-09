@@ -4246,3 +4246,32 @@ a carried frame, opt-in compatible continuation and a fresh request
 with accepted history. Preserve all those assertions and the
 transactional history semantics. No changes to budgets, defaults,
 retry rules or numerical acceptance. CI pending.
+
+### Activity 11b: integrated LALO20 screening driver
+
+At inspection 52038f5 passes Ubuntu, macOS, Coverage and Sanitizers;
+Windows remains running, Format deferred. Extend the existing explicit
+symbolic Picard/Series benchmark with --affine-geometry none|identity|qr
+and --affine-prediction on|off. Keep the native transformed-function,
+native bounding and native endpoint path. Add optional
+--maximum-spacial-error and --reconditioning-parameter-cap, using
+step_reconditioned before each step, checking its actual accepted
+target domain, and terminating explicitly if the plan is blocked.
+Without these selectors retain historical commands and settings.
+Log accepted and rejected native trial and physical row evidence,
+prediction reuse/publication, reconditioning decisions and parameter
+dimensions; report the number of committed reconditionings.
+No production arithmetic or numerical defaults changed.
+
+Screen first at T=1 W001 on the timed-parametric chart with the 11a
+budgets (native 1e-7, both fresh physical totals 2e-7), carried
+degree-six threshold 1e-9, generator cap 32 and requested divisor 32.
+Compare ordinary, IDENTITY and QR with reconditioning disabled and
+affine prediction off, then opt in to compatible prediction. Treat
+native tolerance versus physical branch targets distinctly. After this
+baseline, choose a spatial trigger and dimension cap using observed
+physical carried errors and parameter counts, not arbitrary tuning
+to suppress rejected plans. Compare with and without reconditioning
+and verify all changed domains and exact elapsed durations. A blocked
+plan is an outcome, not successful completion. Use repeated unprofiled
+samples for speed claims. Benchmark compilation and screening pending.

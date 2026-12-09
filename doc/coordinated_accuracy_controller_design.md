@@ -452,3 +452,11 @@ the Mermaid control flow and certificate definitions when their contracts
 change. Keep commit-specific CI and benchmark evidence in the journal.
 The extensions in 11a--11d should reuse the same transaction and retry
 architecture, not introduce independent controllers per chart type.
+
+The 11b LALO20 driver now exposes the native affine geometry, opt-in
+compatible prediction and separate adaptive reconditioning policy.
+It reports native trials and physical row certificates separately,
+tracks the committed parameter domain and explicitly stops on blocked
+plans. Historical selectors retain their defaults. See the journal
+for the staged screening protocol; benchmark compilation and results
+remain pending.
