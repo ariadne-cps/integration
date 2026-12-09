@@ -4686,3 +4686,44 @@ Use independent analytic regressions and subsequent reconditioning
 screening to assess continuation and history invalidation, not another
 round of LALO-specific tuning. Keep physical bounding as a separate
 experiment if warranted by broader evidence. No new defaults.
+
+### Activity 11b: paired SERIES QR scalar screening
+
+The paired current-code SERIES QR original-Procedure screening
+(scalar off/on, exact-frame prediction off, same W001 timed-parametric
+settings and 100-step/30 numerical-second cap) ends at 17/19 accepted
+steps, T=0.2116028420165151358/0.2267173307319804154 and
+31.107804749/30.808840876 combined seconds. The common first 17
+accepted durations and start times match exactly. At their common
+horizon the on run takes 28.218119209 s (-9.29%), with materialized
+remainder 2.1282583924087106e-6 versus 2.1246330250690448e-6
+(+0.17%), 444 endpoint terms, degree four and 32 generators in both.
+Advancement per second over the unequal prefixes increases 8.18%.
+Both runs have 27 bound calls, one returned reduction, three clock
+roundings, six native failures/halvings and zero legacy physical
+guard failures. Explicit physical retunings occur twice at step 12
+in both runs and twice at step 17 only with scalar off. The accepted
+tolerance changes from 1e-7 to 2.5e-8 at step 12; with scalar on it
+remains 2.5e-8 thereafter. Scalar on publishes 19 proposals and reuses
+18. The off/on total local-attempt times are 29.834405168/29.609343834 s
+(27 calls each, unequal horizons), recurrence 29.759086088/29.538264161 s,
+composition 0.975181292/0.898150581 s (21 calls each).
+Exact rational checks of printed diagnostics find zero violations
+across 238/266 accepted physical rows, matching final Horner trials
+and native radii. Maximum native radius is 3.0573370712481695e-8
+in both; maximum physical reach/endpoint utilization is
+96.4196281%/61.7590044% in both. All physical totals cover the
+printed mapped scalar, arithmetic and conditioning contributions,
+and physical local plus Horner. This verifies consistency of the
+recorded charges, not independent reconstruction of the full
+enclosure from its affine matrices. Accepted step duration equality
+does not imply equal arithmetic or certificates.
+The single profiled pair supports benefit across two backend
+implementations, not general performance dominance. Keep opt-in.
+
+Next validate full exact-frame prediction in TRANSLATE on both
+Picard and original-Procedure SERIES, paired off/on, scalar off,
+T=1, same budgets and settings, maximum 100 steps and 30 numerical
+seconds as protective limits. Compare complete horizons where
+available, actual prediction reuse and accepted quality, not just
+runtime. Then evaluate adaptive reconditioning and proceed to 11c/11d.
