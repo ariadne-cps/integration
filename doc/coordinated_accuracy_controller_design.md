@@ -5,12 +5,12 @@
 This is the living design reference for activity 11 and its extensions.
 The [integration interface design journal](integrator_interface_design.md)
 records the implementation history, validation evidence and roadmap.
-The present design describes the ordinary autonomous physical symbolic
-implementation at `cf8ccf6` (all five functional workflows passed).
-Local accuracy coordination is opt-in. The ordinary uncontrolled path
-remains available. Timed/parametric, affine/reconditioning, external
-conditioning and inclusion extensions are planned in 11a--11d;
-they are not yet supported by this controller.
+The ordinary autonomous physical symbolic implementation at `cf8ccf6`
+passed all five functional workflows. Activity 11a extends the same
+controller to ordinary timed and fixed-parameter equations; validation
+of the extension is pending. Local accuracy coordination is opt-in.
+The ordinary uncontrolled path remains available. Affine/reconditioning,
+external conditioning and inclusion extensions remain in 11b--11d.
 
 ## Responsibilities and state
 
@@ -32,7 +32,10 @@ they are not yet supported by this controller.
 One controller belongs to one uninterrupted continuation. Copying forks
 the history; reset discards the three predictors but retains attempt
 diagnostics. Changing field, chart, carried policy or parameterization
-requires resetting the history. Integration owns numerical decisions;
+requires resetting the history. In a timed continuation, advancing the
+same absolute clock does not require reset; changing the clock chart,
+field or fixed parameter domain does. The caller owns this reset.
+Integration owns numerical decisions;
 Function owns certified map arithmetic and Algebra owns sweep primitives.
 Evolution will own continuation/event semantics and execute enclosure-wide
 reparameterization plans selected by Integration.
@@ -265,6 +268,22 @@ Function retains its own internal on/off regression oracle. Neither the
 coordinated acceptance certificates nor the default numerical policy
 change. Historical ablations remain reproducible at their original
 revisions; the former --early-cutoff selector is no longer accepted.
+
+Activity 11a uses the same candidate loop for timed equations and
+parameter-only fields lifted by the request into the timed chart.
+Fixed parameters remain original-domain coordinates, not new independent
+choices at each step. Each slab lifts the carried polynomial and remainder
+into its native argument ordering (time before or after parameters);
+endpoint lifting appends parameters without time. The common output
+chart appends time to the original domain and preserves the native
+absolute/elapsed offset. Before scalar certification or retries, verify
+local initial time, explicit-time flag, constant parameter domain and
+duration against the dispatched numerical request. Metadata failures
+are not accuracy failures. The same independent scalar budgets and
+transaction semantics apply. Backend capabilities, including native
+retuning, remain unchanged; no new affine or conditioning support.
+Analytic real TaylorSeries and synthetic two-slab regressions are added;
+functional CI is pending.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

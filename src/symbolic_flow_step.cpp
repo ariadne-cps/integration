@@ -702,10 +702,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     if (policy == nullptr || integrator._affine_configuration ||
         integrator.directional_continuation_enabled() || request.has_external_conditioning() ||
-        request.has_affine_local_bound() || request.has_explicit_time() ||
-        request.constant_parameter_domain().dimension() != 0u ||
+        request.has_affine_local_bound() ||
         request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
-        throw std::invalid_argument("Coordinated accuracy requires ordinary autonomous physical symbolic equations");
+        throw std::invalid_argument("Coordinated accuracy requires ordinary physical symbolic equations");
     }
     if (_configuration.targets.reach) {
         validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.reach);
@@ -794,6 +793,17 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
         const auto local = trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
         if (coordinated != nullptr) {
             coordinated->attempt.local_duration = local.time_step();
+            // The local chart may put time before or after the parameters,
+            // and may use absolute or elapsed time. Its step metadata must
+            // nevertheless describe the same request, including every retry.
+            if (local.initial_time() != numerical.initial_time() ||
+                local.has_explicit_time() != numerical.has_explicit_time() ||
+                !(local.constant_parameter_domain() == numerical.constant_parameter_domain()) ||
+                !(local.time_step() > StepSizeType(0u)) ||
+                local.time_step() > numerical.time_step() ||
+                (!numerical.step_size_is_maximum() && local.time_step() != numerical.time_step())) {
+                throw std::invalid_argument("Incompatible coordinated local step metadata");
+            }
         }
         // Both reach and endpoint are rebuilt from the same immutable
         // previous state. Only typed accuracy exceptions permit this extra

@@ -3709,3 +3709,28 @@ submodule change. The existing Integration numerical and coordinated
 regressions remain unchanged. No change to acceptance, retry policy,
 numerical defaults or Mermaid topology. CI pending. Proceed to 11a
 after functional validation of this retirement; Format remains deferred.
+
+### Activity 11a: ordinary timed and fixed-parameter coordinated accuracy
+
+Lift the controller's autonomous-only guard for ordinary physical
+symbolic equations. The existing shared composition already inserts
+the fixed parameter coordinates and slab-local time at the backend's
+native index, then restores the original continuation domain with time
+appended to reach only. No duplicate controller, certificate or
+predictor is needed. Validate native local step metadata and prescribed
+or adaptive duration before any accuracy retry. Parameter-only requests
+retain the timed lifting used by the native solver. Retuning still
+requires native support; external conditioning, affine, directional
+and inclusion requests remain rejected. The caller resets history after
+field/chart/parameter-domain changes, not merely after advancing time.
+
+Add an analytic TaylorSeries regression for x'=t+a and x'=a with
+parameter-dependent initial polynomial, inherited symbolic radius,
+nonzero start, prescribed step then adaptive continuation, all local
+and composition certificates and history reset. Add a synthetic
+two-slab timed regression for both local time-axis orders, absolute
+and elapsed clocks, failure of only the second slab at the original
+cap, half-duration retry and fixed-duration rejection. Keep independent
+endpoint construction and existing autonomous tests. No changes to
+numerical defaults or retry topology. CI pending; wider backend and
+performance validation remain open under 11a.

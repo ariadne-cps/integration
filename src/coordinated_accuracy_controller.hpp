@@ -129,14 +129,17 @@ struct CoordinatedAccuracyCandidate {
 
 //! \brief Explicit controller owned by one uninterrupted continuation.
 //! \details The original integrator, request and carried state remain
-//! immutable. Ordinary autonomous physical symbolic equations are the
-//! initial supported contract. Optional duration adaptation reuses
+//! immutable. Ordinary physical symbolic equations include timed fields
+//! and trajectory-constant parameters on the original domain.
+//! Optional duration adaptation reuses
 //! AdaptiveStepProposal; retries remain bounded and prescribed durations
 //! are never shortened. History is an immutable snapshot, replaced only
 //! after full assembly and successful proposal construction. Copying a
 //! controller forks its history by value (snapshots may be shared until
 //! one copy publishes a new one). Reset after changes of field, chart,
-//! carried policy or parameterization; failed attempts leave history intact.
+//! carried policy or parameterization (including fixed parameter domains).
+//! Advancing the same absolute clock does not require reset. Failed
+//! attempts leave history intact.
 class CoordinatedAccuracyController {
     CoordinatedAccuracyConfiguration _configuration;
     std::shared_ptr<const CoordinatedAccuracyHistory> _history;
