@@ -17,19 +17,19 @@ namespace Ariadne::IntegrationDetail {
 //! \brief Predict independently from the accepted Horner allowance and error.
 //! \details Zero denotes the ordinary carried threshold, not degree-only.
 //! The proposal is never a certificate and is checked afresh by Function.
-inline std::vector<FloatDP> predict_composition_thresholds(
-    const CompositionAccuracyRecord& record, const FloatDP& carried_threshold) {
-    const auto& report = record.composition;
-    const auto count = record.allocation.horner_targets.size();
-    if (report.failed_output || record.certified_scalar_errors.size() != count ||
-        report.attempts.size() != count || report.thresholds.size() != count) {
+inline std::vector<FloatDP> predict_horner_thresholds(
+    const std::vector<FloatDP>& allowances,
+    const TaylorRemainderDetail::CompositionBudgetReport<FloatDP::PrecisionType>& report,
+    const FloatDP& carried_threshold) {
+    const auto count = allowances.size();
+    if (report.failed_output || report.attempts.size() != count || report.thresholds.size() != count) {
         throw std::logic_error("Cannot predict from incomplete composition accuracy evidence");
     }
     const FloatDP zero(0u, dp), half(0.5_x, dp), maximum_factor(2u, dp);
     std::vector<FloatDP> next;
     next.reserve(count);
     for (std::size_t i = 0u; i != count; ++i) {
-        const auto& allowance = record.allocation.horner_targets[i];
+        const auto& allowance = allowances[i];
         const auto& thresholds = report.thresholds[i];
         const auto& attempts = report.attempts[i];
         if (thresholds.empty() || thresholds.size() != attempts.size()) {
@@ -68,11 +68,37 @@ inline std::vector<FloatDP> predict_composition_thresholds(
     return next;
 }
 
+//! \brief Ordinary scalar certificate prediction.
+inline std::vector<FloatDP> predict_composition_thresholds(
+    const CompositionAccuracyRecord& record, const FloatDP& carried_threshold) {
+    if (record.certified_scalar_errors.size() != record.allocation.horner_targets.size()) {
+        throw std::logic_error("Cannot predict from incomplete ordinary composition evidence");
+    }
+    return predict_horner_thresholds(record.allocation.horner_targets, record.composition, carried_threshold);
+}
+
+//! \brief Affine prediction uses native Horner columns, never physical row errors.
+inline std::vector<FloatDP> predict_composition_thresholds(
+    const AffineCompositionAccuracyRecord& record, const FloatDP& carried_threshold) {
+    if (!record.accepted || !record.composition.physical_certified ||
+        record.composition.physical_total_error.size() != record.physical_targets.size()) {
+        throw std::logic_error("Cannot predict from an unaccepted affine certificate");
+    }
+    for (SizeType i = 0u; i != record.physical_targets.size(); ++i) {
+        const auto total = record.composition.physical_total_error[i];
+        if (!is_finite(total) || total < FloatDP(0u, dp) || total > record.physical_targets[i]) {
+            throw std::logic_error("Cannot predict from an uncertified physical row");
+        }
+    }
+    return predict_horner_thresholds(record.native_horner_targets, record.composition.local, carried_threshold);
+}
+
 //! \brief Use the smallest positive proposal over all accepted reach slabs.
 //! \details The zero sentinel represents the carried cap. Do not match slabs
 //! by index across steps: their number and time partition may change.
-inline CoordinatedThresholdSuggestions predict_coordinated_thresholds(
-    const CoordinatedAccuracyStepRecord& record, const FloatDP& carried_threshold) {
+template<class StepRecord>
+CoordinatedThresholdSuggestions predict_coordinated_thresholds(
+    const StepRecord& record, const FloatDP& carried_threshold) {
     CoordinatedThresholdSuggestions next;
     const FloatDP zero(0u, dp);
     for (const auto& slab: record.reaches) {

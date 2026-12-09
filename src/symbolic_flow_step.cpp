@@ -703,6 +703,28 @@ bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptRe
     if (attempt.record.endpoint && !branch_fits(*attempt.record.endpoint)) {
         return false;
     }
+    if (attempt.affine_record) {
+        const auto affine_fits = [&](const IntegrationDetail::AffineCompositionAccuracyRecord& record) {
+            if (!record.accepted || !record.composition.physical_certified ||
+                record.composition.physical_total_error.size() != record.physical_targets.size()) {
+                throw std::logic_error("Cannot recover from incomplete affine composition certificates");
+            }
+            for (SizeType i = 0u; i != record.physical_targets.size(); ++i) {
+                if (record.composition.physical_total_error[i] > margin(record.physical_targets[i])) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        for (const auto& reach: attempt.affine_record->reaches) {
+            if (!affine_fits(reach)) {
+                return false;
+            }
+        }
+        if (attempt.affine_record->endpoint && !affine_fits(*attempt.affine_record->endpoint)) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -861,10 +883,22 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const auto previous_history = _history;
     auto candidate_history = *previous_history;
     if (affine) {
-        // Native proposals cannot be carried across an unverified frame change.
-        candidate_history.suggestions = CoordinatedThresholdSuggestions{};
-        candidate_history.local.reset();
-        candidate_history.local_recovery_margin = false;
+        // Only a carried symbolic frame can be the continuation of the
+        // previous native chart. A freshly factored request starts clean.
+        const auto* frame = request._affine_continuation.get();
+        if (_configuration.predict_compatible_affine && candidate_history.affine_frame &&
+            candidate_history.affine_final_time && *candidate_history.affine_final_time == request.initial_time() &&
+            frame != nullptr && frame->strategy == *integrator.affine_preconditioning() &&
+            frame->state.symbolic_mapping() != nullptr &&
+            frame->state.symbolic_mapping()->physical_policy.max_generators == policy->max_generators &&
+            candidate_history.affine_frame->compatible(AffinePredictionFrame::from(frame->strategy, frame->state))) {
+            _attempt.reused_affine_prediction = !candidate_history.suggestions.reach.empty() ||
+                !candidate_history.suggestions.endpoint.empty() || candidate_history.local.has_value();
+        } else {
+            candidate_history.clear_native_predictions();
+        }
+    } else if (candidate_history.affine_frame) {
+        candidate_history.clear_native_predictions();
     }
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
     auto result = affine ? integrator._affine_step(request, policy, &candidate)
@@ -876,11 +910,25 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         (!request.step_size_is_maximum() && accepted != dispatched)) {
         throw std::logic_error("Invalid duration of coordinated accuracy result");
     }
-    auto next = *previous_history;
+    auto next = candidate_history;
+    bool publish_affine = false;
     if (affine) {
-        next.suggestions = CoordinatedThresholdSuggestions{};
-        next.local.reset();
-        next.local_recovery_margin = false;
+        next.clear_native_predictions();
+        const auto* frame = result.affine_continuation();
+        if (_configuration.predict_compatible_affine && _attempt.affine_input_frame &&
+            frame != nullptr && frame->state.symbolic_mapping() != nullptr) {
+            auto outgoing = AffinePredictionFrame::from(frame->strategy, frame->state);
+            if (_attempt.affine_input_frame->compatible(outgoing)) {
+                publish_affine = true;
+                next.affine_final_time = result.final_time();
+                next.affine_frame.emplace(std::move(outgoing));
+                const auto& input = *_attempt.affine_input_frame;
+                if (_configuration.predict_thresholds && input.graded_trials && input.carried_threshold &&
+                    _attempt.affine_record) {
+                    next.suggestions = predict_coordinated_thresholds(*_attempt.affine_record, *input.carried_threshold);
+                }
+            }
+        }
     } else if (_configuration.predict_thresholds) {
         const auto properties = result.symbolic_continuation()->evolve_model().properties();
         const auto carried_threshold = properties.absolute_sweep_threshold();
@@ -890,7 +938,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
             next.suggestions = CoordinatedThresholdSuggestions{};
         }
     }
-    if (!affine && _configuration.local && _configuration.local->predict && _attempt.local) {
+    if ((!affine || publish_affine) && _configuration.local && _configuration.local->predict && _attempt.local) {
         next.local = _attempt.local->proposal;
         next.local_recovery_margin = _configuration.local->recover &&
                                      local_recovery_margin(_attempt, _configuration.local->maximum_error);
@@ -901,7 +949,10 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     // Allocate the replacement snapshot before changing the current one.
     // A failure in assembly, prediction or duration acceptance publishes
     // neither proposals nor an accepted report.
+    const bool published_affine_prediction = publish_affine &&
+        (!next.suggestions.reach.empty() || !next.suggestions.endpoint.empty() || next.local.has_value());
     _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(next));
+    _attempt.published_affine_prediction = published_affine_prediction;
     _attempt.accepted = true;
     return result;
 }

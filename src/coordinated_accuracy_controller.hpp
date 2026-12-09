@@ -84,6 +84,50 @@ struct CoordinatedAccuracyConfiguration {
     bool predict_thresholds = false;
     std::optional<CoordinatedDurationConfiguration> duration;
     std::optional<CoordinatedLocalAccuracyConfiguration> local = std::nullopt;
+    //! \brief Opt in to native prediction on exactly compatible affine frames.
+    bool predict_compatible_affine = false;
+};
+
+//! \brief Native coordinate identity for heuristic transfer, not a certificate.
+//! \details Translation and local state bounds can change between steps.
+//! No tolerance-based matrix comparison or permutation is used.
+struct AffinePredictionFrame {
+    AffinePreconditioningStrategy strategy;
+    Matrix<FloatDP> linear;
+    ExactBoxType domain;
+    SizeType max_generators;
+    std::optional<FloatDP> carried_threshold;
+    bool graded_trials;
+
+    static AffinePredictionFrame from(AffinePreconditioningStrategy strategy, const PreconditionedState& state) {
+        const auto* symbolic = state.symbolic_mapping();
+        if (symbolic == nullptr) {
+            throw std::invalid_argument("Affine prediction requires a symbolic frame");
+        }
+        const auto properties = symbolic->local.properties();
+        return {strategy, state.linear_map(), state.parameter_domain(), symbolic->physical_policy.max_generators,
+                properties.absolute_sweep_threshold(), properties.supports_graded_threshold_trials()};
+    }
+
+    bool compatible(const AffinePredictionFrame& other) const {
+        if (strategy != other.strategy || !(domain == other.domain) ||
+            max_generators != other.max_generators || graded_trials != other.graded_trials ||
+            carried_threshold.has_value() != other.carried_threshold.has_value() ||
+            linear.row_size() != other.linear.row_size() || linear.column_size() != other.linear.column_size()) {
+            return false;
+        }
+        if (carried_threshold && *carried_threshold != *other.carried_threshold) {
+            return false;
+        }
+        for (SizeType i = 0u; i != linear.row_size(); ++i) {
+            for (SizeType j = 0u; j != linear.column_size(); ++j) {
+                if (!is_finite(linear[i][j]) || linear[i][j] != other.linear[i][j]) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 };
 
 //! \brief Evidence for the most recent attempted step, successful or not.
@@ -100,6 +144,9 @@ struct CoordinatedAccuracyAttemptReport {
     bool accepted = false;
     std::optional<CoordinatedLocalAccuracyEvidence> local;
     std::optional<CoordinatedAffineAccuracyStepRecord> affine_record = std::nullopt;
+    std::optional<AffinePredictionFrame> affine_input_frame = std::nullopt;
+    bool reused_affine_prediction = false;
+    bool published_affine_prediction = false;
 };
 
 //! \brief Accepted proposals only; copied transactionally before publication.
@@ -108,6 +155,16 @@ struct CoordinatedAccuracyHistory {
     std::optional<AdaptiveStepProposal> duration;
     std::optional<LocalAccuracyProposal> local;
     bool local_recovery_margin = false;
+    std::optional<AffinePredictionFrame> affine_frame = std::nullopt;
+    std::optional<StepSizeType> affine_final_time = std::nullopt;
+
+    void clear_native_predictions() {
+        suggestions = CoordinatedThresholdSuggestions{};
+        local.reset();
+        local_recovery_margin = false;
+        affine_frame.reset();
+        affine_final_time.reset();
+    }
 };
 
 //! \brief Borrowed context for a single candidate loop.
@@ -159,8 +216,9 @@ struct ReconditionedAccuracyStep {
 //! immutable. Ordinary physical symbolic equations include timed fields
 //! and trajectory-constant parameters on the original domain. The native
 //! affine equation path checks physical row budgets using the same retry
-//! policy. Native predictions are reset on affine transitions until a
-//! frame-aware transfer is available; duration history remains physical.
+//! policy. Native predictions are reset on affine transitions by default;
+//! opt-in transfer requires exact native frame compatibility. Duration
+//! history remains physical.
 //! Optional duration adaptation reuses
 //! AdaptiveStepProposal; retries remain bounded and prescribed durations
 //! are never shortened. History is an immutable snapshot, replaced only

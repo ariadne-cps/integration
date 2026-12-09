@@ -1943,6 +1943,10 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     }();
 
     const auto strategy = configuration.strategy;
+    if (coordinated != nullptr && coordinated->configuration.predict_compatible_affine) {
+        coordinated->attempt.affine_input_frame.emplace(
+            IntegrationDetail::AffinePredictionFrame::from(strategy, state));
+    }
     auto duration = coordinated != nullptr ? coordinated->attempt.dispatched_duration.value() : request.time_step();
     const unsigned retry_limit = coordinated != nullptr && request.step_size_is_maximum()
                                    ? coordinated->configuration.retry_limit : 0u;

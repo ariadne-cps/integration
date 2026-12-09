@@ -762,6 +762,27 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(predict_coordinated_thresholds(accepted, cap).reach.empty());
         accepted.endpoint->composition.failed_output = 0u;
         ARIADNE_TESTING_EXPECT_EXCEPTION(predict_coordinated_thresholds(accepted, cap));
+
+        // A physical row certificate can have a different size and
+        // allowance from the native Horner columns. Predict only columns.
+        AffineCompositionAccuracyRecord affine;
+        affine.accepted = true;
+        affine.physical_targets = {half, half};
+        affine.native_horner_targets = {eighth};
+        affine.composition.physical_certified = true;
+        affine.composition.physical_total_error = {quarter, quarter};
+        affine.composition.local = restrictive.composition;
+        CoordinatedAffineAccuracyStepRecord affine_step;
+        affine_step.reaches = {affine};
+        affine_step.endpoint = affine;
+        const auto affine_next = predict_coordinated_thresholds(affine_step, cap);
+        ARIADNE_TESTING_EXPECT_EQUAL(affine_next.reach.size(), 1u);
+        ARIADNE_TESTING_PROVE(affine_next.reach.at(0u) == proposal && affine_next.endpoint.at(0u) == proposal);
+        affine_step.endpoint->accepted = false;
+        ARIADNE_TESTING_EXPECT_EXCEPTION(predict_coordinated_thresholds(affine_step, cap));
+        affine_step.endpoint->accepted = true;
+        affine_step.endpoint->composition.physical_total_error[1u] = cap;
+        ARIADNE_TESTING_EXPECT_EXCEPTION(predict_coordinated_thresholds(affine_step, cap));
     }
 
     //! \brief Compose two exact local time slabs of the same flow, with overlap at their boundary.
@@ -1013,6 +1034,59 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                               retuned.duration == h && retuned.next_cap == h);
         ARIADNE_TESTING_PROVE(!local_control.local_suggestion());
         ARIADNE_TESTING_PROVE(inaccurate.step_maximum_error() == ExactDouble(0.125));
+
+        // Opt-in native prediction on the unchanged identity linear map.
+        // The centre changes under the constant vector field, but not the
+        // native component ordering. Retuning should be needed only once.
+        auto predictive_settings = local_control.configuration();
+        predictive_settings.predict_compatible_affine = true;
+        predictive_settings.targets = CoordinatedAccuracyTargets{
+            std::vector<FloatDP>{budget, budget}, std::vector<FloatDP>{budget, budget}};
+        predictive_settings.predict_thresholds = true;
+        CoordinatedAccuracyController predictive(predictive_settings);
+        const auto predicted_first = predictive.step(inaccurate, ValidatedIntegrationRequest(field, state, h, bound, start));
+        ARIADNE_TESTING_PROVE(predictive.last_attempt().published_affine_prediction);
+        ARIADNE_TESTING_PROVE(!predictive.last_attempt().reused_affine_prediction);
+        ARIADNE_TESTING_EXPECT_EQUAL(predictive.last_attempt().rejected_steps.size(), 1u);
+        ARIADNE_TESTING_PROVE(predictive.local_suggestion().has_value());
+        const auto prior = predictive.local_suggestion().value();
+        ARIADNE_TESTING_EXPECT_EQUAL(predictive.suggestions().reach.size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(predictive.suggestions().endpoint.size(), 2u);
+        auto fork = predictive;
+        const auto predicted_second = predictive.step(inaccurate,
+            ValidatedIntegrationRequest(field, predicted_first, h, bound));
+        ARIADNE_TESTING_PROVE(predictive.last_attempt().reused_affine_prediction &&
+                              predictive.last_attempt().published_affine_prediction);
+        ARIADNE_TESTING_EXPECT_EQUAL(predictive.last_attempt().rejected_steps.size(), 0u);
+        ARIADNE_TESTING_PROVE(predictive.last_attempt().local->proposal.step_maximum_error == prior.step_maximum_error);
+        ARIADNE_TESTING_PROVE(predicted_second.initial_time() == predicted_first.final_time());
+        ARIADNE_TESTING_PROVE(predictive.last_attempt().affine_record->endpoint->accepted);
+        // A fresh request at the same clock is not a carried frame.
+        const auto restarted = fork.step(inaccurate, ValidatedIntegrationRequest(
+            field, predicted_first.symbolic_continuation()->evolve_model(), h, bound, predicted_first.final_time()));
+        ARIADNE_TESTING_PROVE(restarted.initial_time() == predicted_first.final_time());
+        ARIADNE_TESTING_PROVE(!fork.last_attempt().reused_affine_prediction);
+        ARIADNE_TESTING_EXPECT_EQUAL(fork.last_attempt().rejected_steps.size(), 1u);
+        // Exact matrix and chart checks reject even a small orientation
+        // change, a sign flip, a changed parameter domain or strategy.
+        const auto key = AffinePredictionFrame::from(AffinePreconditioningStrategy::IDENTITY,
+                                                     predicted_first.affine_continuation()->state);
+        auto different = key;
+        different.linear[0u][1u] = FloatDP(0.0009765625_x, dp);
+        ARIADNE_TESTING_PROVE(!key.compatible(different));
+        different = key;
+        different.linear[0u][0u] = FloatDP(-1, dp);
+        ARIADNE_TESTING_PROVE(!key.compatible(different));
+        different = key;
+        different.strategy = AffinePreconditioningStrategy::QR;
+        ARIADNE_TESTING_PROVE(!key.compatible(different));
+        different = key;
+        different.domain = BoxDomainType{{-1, 1}, {-1, 1}};
+        ARIADNE_TESTING_PROVE(!key.compatible(different));
+        different = key;
+        ++different.max_generators;
+        ARIADNE_TESTING_PROVE(!key.compatible(different));
+        ARIADNE_TESTING_PROVE(key.compatible(key));
 
         TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
         series.set_remainder_policy(policy);

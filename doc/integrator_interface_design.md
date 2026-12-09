@@ -4203,3 +4203,30 @@ preparation, preservation of old proposals, new chart and clock/parameter
 metadata, sample containment, and restart of duration proposals.
 Compilation and functional CI pending. Frame-aware prediction transfer
 and integrated benchmark remain open.
+
+### Activity 11b: opt-in native predictions across exactly compatible affine frames
+
+At inspection 0ff4183 passes Ubuntu, macOS, Coverage and Sanitizers;
+Windows is running, Format deferred. Add predict_compatible_affine,
+default false, for an explicit comparison with the existing reset
+strategy. Record the actual consumed symbolic affine chart. Publish
+native predictions only if the outgoing chart has exactly the same
+linear map, strategy, parameter domain, physical generator budget and
+graded-trial threshold metadata. Reuse at the next request requires
+a carried symbolic frame with that key and the last accepted final
+clock. Translation/local bounds may change; a sign change, permutation,
+nonidentical rotation or fresh request restarts native proposals.
+The caller still resets for changed field/solver/carried policy.
+A successful reconditioning resets the entire history. Failed
+attempts do not publish a key or proposals.
+
+Share the ordinary Horner predictor's arithmetic using the accepted
+native Horner allowances/trial records; never use physical totals as
+native-index observations. Native tolerance recovery additionally
+checks physical branch margins. All candidate certificates remain
+mandatory, even with compatible predictions. Add synthetic unequal
+row/column predictor evidence, rejection of incomplete/unaccepted
+physical evidence, stable identity continuation with same-cap
+retuning only on its first step, fresh request reset and exact-key
+mismatch checks. No change to numerical defaults. Compilation,
+functional CI and representative performance comparisons pending.

@@ -402,9 +402,19 @@ failures explicitly distinguish native columns and physical rows.
 A mapped local failure or final physical failure can retune only if
 its row has positive mapped local charge; a native Horner failure can
 retune when positive native charge may release a coupled allowance.
-Do not feed physical rows into native-index predictors. Conservatively
-clear native threshold and tolerance proposals on affine transitions;
-physical duration history is still published only on full acceptance.
+Do not feed physical rows into native-index predictors. By default clear
+native threshold and tolerance proposals on affine transitions.
+Opt-in predict_compatible_affine uses accepted native Horner columns
+and independently inspected native local radii. Publish only if the
+consumed and outgoing symbolic frames have identical linear entries,
+strategy, parameter domain, physical generator policy and graded-trial
+threshold metadata. Reuse requires a carried compatible frame at the
+previous accepted final time. Translation and local bounds may change;
+the proposals are heuristic and all certificates are recomputed. No
+permutation, sign change, approximate rotation or fresh request is
+treated as a compatible continuation. Native recovery also checks
+the actual physical totals against their margins. Physical duration
+history is still published only on full acceptance.
 An explicit step_reconditioned operation prepares the physical input
 and all supplied auxiliary maps before the next step, retaining the
 old result and its reach certificates unchanged. A Ready plan replaces
@@ -418,8 +428,8 @@ equations protect the entire positional state/parameter prefix; more
 general remapping needs the external-conditioning contract. Auxiliary
 maps returned by this operation describe the reconditioned input domain,
 not automatically advanced clock, dwell or constraint values. The
-ordinary step API and numerical defaults remain unchanged. Frame-aware
-prediction transfer and performance validation remain open. External conditioning, specialized
+ordinary step API and numerical defaults remain unchanged. Exact-frame
+prediction transfer is opt-in; performance validation remains open. External conditioning, specialized
 original-Procedure kernels, physical bounding and physical-flow-section
 certificates are explicitly unsupported by this controller extension.
 The native timed validation matrix reuses the ordinary analytic oracles
