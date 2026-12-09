@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../src/affine_step_profile.hpp"
+#include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/early_cutoff_experiment.hpp"
 #include "../src/endpoint_composition_budget_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
@@ -166,9 +167,10 @@ inline void report_symbolic_samples(const std::string& label, SizeType step,
 template<class Options>
 Result trajectory(const ValidatedVectorMultivariateFunction& field,
                   const Patch& initial, const Options& options,
-                  const IntegratorInterface& configured, const std::string& label,
+                  const IntegratorBase& configured, const std::string& label,
                   const CoordinateUpperLimit* safety = nullptr,
-                  bool affine = true, bool symbolic = false, bool directional = false) {
+                  bool affine = true, bool symbolic = false, bool directional = false,
+                  const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt) {
     Result result(initial);
     const auto original = initial.domain();
     if (options.profile_enabled && options.progress >= 2u) {
@@ -182,6 +184,14 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         observe_coordinate(result, check_map(initial, original, n), safety);
     }
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
+    std::optional<IntegrationDetail::CoordinatedAccuracyController> controller;
+    if (accuracy) {
+        if (affine || !symbolic || directional ||
+            IntegrationDetail::ScopedEndpointCompositionBudget::current() != nullptr) {
+            throw std::invalid_argument("Coordinated benchmark requires an ordinary symbolic trajectory without the legacy budget experiment");
+        }
+        controller.emplace(*accuracy);
+    }
     std::optional<ValidatedIntegrationStep> previous;
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
         if (options.time_budget_seconds != 0u &&
@@ -190,8 +200,10 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             break;
         }
         const StepSizeType remaining = options.horizon - result.elapsed;
-        auto proposal = options.step_strategy == "history" ? history.propose(remaining)
-                                                           : min(remaining, options.maximum_step);
+        // In the coordinated path, only the controller owns adaptive
+        // duration history. This outer cap enforces the exact horizon.
+        auto proposal = !controller && options.step_strategy == "history" ? history.propose(remaining)
+                                                                          : min(remaining, options.maximum_step);
         proposal = StepSizeType(FloatDP(proposal, FloatDP::ROUND_DOWNWARD, dp));
         if (!(proposal > StepSizeType(0u))) {
             result.status = "unrepresentable-step";
@@ -210,7 +222,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 const auto request = previous
                                        ? ValidatedIntegrationRequest(field, *previous, suggest(proposal))
                                        : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
-                new_step.emplace(configured.step(request));
+                new_step.emplace(controller ? controller->step(configured, request) : configured.step(request));
                 accepted = new_step->time_step();
                 patches = new_step->reach_models().size();
                 Bench::keep_alive(new_step->reach_models());
@@ -221,6 +233,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                     }
                 }
                 previous = *new_step;
+            } catch (const IntegrationDetail::CompositionAccuracyExceeded& error) {
+                result.status = "coordinated-budget";
+                std::cerr << label << ": " << error.what() << std::endl;
             } catch (const IntegrationDetail::EndpointCompositionBudgetExceeded& error) {
                 result.status = "composition-budget";
                 std::cerr << label << ": " << error.what() << std::endl;
@@ -275,6 +290,87 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                                 experiment->local_duration.value_or(accepted), accepted, result.status);
             }
             experiment->clear_step_records();
+        }
+        if (controller && (options.progress >= 2u || result.status != "ok")) {
+            const auto& attempt = controller->last_attempt();
+            const auto report_candidate = [&](const IntegrationDetail::CoordinatedAccuracyStepRecord& record,
+                                              const std::optional<IntegrationDetail::CoordinatedLocalAccuracyEvidence>& local,
+                                              std::size_t candidate_index, const char* status) {
+                const auto prefix = label + " coordinated-candidate step=" + std::to_string(result.steps + 1u) +
+                                    " candidate=" + std::to_string(candidate_index) + " status=" + status;
+                if (local) {
+                    const auto& settings = local->proposal;
+                    std::cerr << prefix << " native-tolerance=" << settings.step_maximum_error.value()
+                              << " sweep-threshold=";
+                    if (settings.absolute_sweep_threshold) {
+                        std::cerr << Dyadic(*settings.absolute_sweep_threshold);
+                    } else {
+                        std::cerr << "none";
+                    }
+                    std::cerr << " sweep-budget=";
+                    if (settings.ordinary_sweep_budget) {
+                        std::cerr << Dyadic(*settings.ordinary_sweep_budget);
+                    } else {
+                        std::cerr << "none";
+                    }
+                    std::cerr << std::endl;
+                    const auto report_radii = [&](const std::vector<FloatDP>& radii, const char* branch, std::size_t slab) {
+                        for (std::size_t i = 0u; i != radii.size(); ++i) {
+                            std::cerr << prefix << " branch=" << branch << " slab=" << slab
+                                      << " output=" << i << " native-radius=" << Dyadic(radii[i]) << std::endl;
+                        }
+                    };
+                    for (std::size_t k = 0u; k != local->reaches.size(); ++k) {
+                        report_radii(local->reaches[k], "reach", k);
+                    }
+                    report_radii(local->endpoint, "endpoint", 0u);
+                }
+                const auto report_branch = [&](const IntegrationDetail::CompositionAccuracyRecord& branch_record,
+                                               const char* branch, std::size_t slab) {
+                    const auto& allocation = branch_record.allocation;
+                    for (std::size_t i = 0u; i != branch_record.composition.attempts.size(); ++i) {
+                        const auto& attempts = branch_record.composition.attempts[i];
+                        for (std::size_t k = 0u; k != attempts.size(); ++k) {
+                            std::cerr << prefix << " branch=" << branch << " slab=" << slab
+                                      << " output=" << i << " horner-attempt=" << k
+                                      << " total-target=" << Dyadic(allocation.total_targets.at(i))
+                                      << " local-radius=" << Dyadic(allocation.local_errors.at(i))
+                                      << " horner-target=" << Dyadic(allocation.horner_targets.at(i))
+                                      << " horner-error=" << Dyadic(attempts[k].raw())
+                                      << " threshold=" << Dyadic(branch_record.composition.thresholds.at(i).at(k))
+                                      << " terms=" << branch_record.composition.terms.at(i).at(k) << std::endl;
+                        }
+                    }
+                    for (std::size_t i = 0u; i != branch_record.certified_scalar_errors.size(); ++i) {
+                        std::cerr << prefix << " branch=" << branch << " slab=" << slab << " output=" << i
+                                  << " certified-total=" << Dyadic(branch_record.certified_scalar_errors[i]) << std::endl;
+                    }
+                };
+                for (std::size_t k = 0u; k != record.reaches.size(); ++k) {
+                    report_branch(record.reaches[k], "reach", k);
+                }
+                if (record.endpoint) {
+                    report_branch(*record.endpoint, "endpoint", 0u);
+                }
+            };
+            for (std::size_t k = 0u; k != attempt.rejected_steps.size(); ++k) {
+                const auto& rejected = attempt.rejected_steps[k];
+                std::cerr << label << " coordinated-reject step=" << result.steps + 1u
+                          << " candidate=" << k << " local-h=" << rejected.duration
+                          << " next-cap=" << rejected.next_cap
+                          << " retry=" << (rejected.retry == IntegrationDetail::CoordinatedAccuracyRetry::LocalRetuning ? "retune" : "shorter")
+                          << " reason=" << (rejected.reason == IntegrationDetail::CompositionAccuracyFailure::LocalError ? "local" : "horner")
+                          << " output=" << rejected.output << std::endl;
+                report_candidate(rejected.record, rejected.local, k, "rejected");
+            }
+            std::cerr << label << " coordinated-step step=" << result.steps + 1u
+                      << " T=" << result.elapsed << " requested-cap=" << proposal
+                      << " dispatched-cap=" << attempt.dispatched_duration.value_or(StepSizeType(0u))
+                      << " local-h=" << attempt.local_duration.value_or(StepSizeType(0u))
+                      << " accepted-h=" << accepted << " status=" << result.status
+                      << " retries=" << attempt.rejected_steps.size() << std::endl;
+            report_candidate(attempt.record, attempt.local, attempt.rejected_steps.size(),
+                             attempt.accepted ? "accepted" : "failed");
         }
         if (options.profile_enabled && options.progress >= 2u && symbolic && !affine) {
             report_symbolic_samples(label, result.steps + 1u, result.elapsed, proposal, accepted, result.status);
@@ -359,7 +455,7 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             }
         }
         result.last = std::move(new_step);
-        if (options.step_strategy == "history") {
+        if (!controller && options.step_strategy == "history") {
             history.accept(proposal, accepted);
         }
         result.elapsed += accepted;
@@ -392,7 +488,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              const Sweeper<FloatDP>* local_sweeper_override = nullptr,
              std::optional<FloatDP> endpoint_composition_budget = std::nullopt,
              bool endpoint_threshold_prediction = false,
-             unsigned endpoint_step_retries = 0u) {
+             unsigned endpoint_step_retries = 0u,
+             const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
     GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
@@ -565,7 +662,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             configurations.push_back(Configuration{std::unique_ptr<IntegratorBase>(solvers[method]->clone()), names[method], true, false, false});
         }
     for (const auto& configuration: configurations) {
-        const std::string label = problem + "/" + configuration.name;
+        const std::string label = problem + "/" + configuration.name + (accuracy ? "/coordinated" : "");
         if (options.profile_enabled && options.progress >= 2u) {
             // The local patch factory is distinct from an explicitly supplied
             // initial patch; expose both policies outside the measured rounds.
@@ -596,7 +693,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
-                                    configuration.affine, configuration.symbolic, configuration.directional);
+                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy);
                 if (endpoint_composition_budget) {
                     std::cerr << label << " endpoint-budget-summary round=" << round+1u
                               << " target=" << number(endpoint_composition_budget->get_d())

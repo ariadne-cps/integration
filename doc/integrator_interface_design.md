@@ -3252,3 +3252,50 @@ backend is used for this regression. Existing mock retuning, failure
 and slab regressions are unchanged. CI pending; do not infer performance
 or numerical-default readiness. Update the living controller design;
 its Mermaid graph is unchanged because this is validation only.
+
+### Activity 11.3: explicit coordinated LALO20 benchmark path, 2026-12-09
+
+Integration 8243390 was published; Ubuntu, macOS and Sanitizers passed
+its native solver regression, Windows and Coverage were still running.
+Expose the actual explicit controller in the carried LALO20 benchmark,
+without changing the historical endpoint-only Horner budget semantics.
+The three optional selectors are --coordinated-local-limit,
+--coordinated-reach-total and --coordinated-endpoint-total. Local limits
+must be positive; branch totals may be zero. The same scalar limit is
+expanded to the seven physical outputs for this benchmark. Use ordinary
+symbolic TaylorPicard or GradedTaylorSeries, a graded-threshold carried
+policy when composition is controlled, and no experimental numerical
+scope. Local and temporal retries default to 2 each and are independently
+set by --coordinated-local-retries and --coordinated-step-retries (0..16).
+--coordinated-prediction on/off controls accepted native and carried
+accuracy proposal reuse; --step-strategy history/maximum separately
+controls duration history. A fresh explicit controller is constructed
+per trajectory and per benchmark round. In coordinated mode, only its
+AdaptiveStepProposal owns duration history; the harness supplies the
+rounded remaining horizon cap and checks the actual accepted duration.
+
+Example short screening commands (from the built benchmark directory;
+use the existing B/T or T/T native policy selections as appropriate):
+
+```sh
+./benchmark_LALO20 --integrator taylor-picard --policy symbolic \\
+  --carried-sweeper graded-threshold-1e-9 --horizon 1 \\
+  --coordinated-local-limit 1e-7 --coordinated-reach-total 1e-6 \\
+  --coordinated-endpoint-total 1e-6 --progress 2 --profile 1
+./benchmark_LALO20 --integrator graded-taylor-series --policy symbolic \\
+  --carried-sweeper graded-threshold-1e-9 --horizon 1 \\
+  --coordinated-local-limit 1e-7 --coordinated-reach-total 1e-6 \\
+  --coordinated-endpoint-total 1e-6 --progress 2 --profile 1
+```
+
+The limits are candidate screening values, not tuned defaults. Report
+requested/dispatched/actual duration, each rejected candidate and reason,
+retune versus shorter cap, native settings and inspected radii, independent
+reach/endpoint Horner attempts and accepted scalar totals. Diagnostic
+logging is outside the measured step. Historical option names and output
+remain unchanged when the controller is disabled. Compare physical
+quality, safety, retries, cost and retained terms before retiring the
+legacy experiment; do not compare a Horner-only target to a fresh total
+as if they were equal. No benchmark measurements have been collected in
+this change. The controller algorithm and Mermaid flow are unchanged;
+update the design reference. CI and benchmark build/run validation pending.

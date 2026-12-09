@@ -154,8 +154,13 @@ allowance and inherited uncertainty larger than either fresh budget.
 It checks every actual radius and the directed-rounding certificate,
 analytic reach/endpoint samples through a prescribed step followed by
 an adaptive symbolic continuation, and preservation of both the native
-solver and carried sweeper configurations. This regression is pending
-CI; it is not a benchmark or evidence of optimal heuristics. Retirement
+solver and carried sweeper configurations. This regression passed on Ubuntu, macOS and Sanitizers at 8243390;
+Windows and Coverage were pending at the recorded check. It is not a
+benchmark or evidence of optimal heuristics. The LALO20 harness now
+offers a distinct opt-in coordinated mode (see the journal for commands).
+The legacy Horner-only endpoint experiment is not numerically equivalent
+to the new total fresh endpoint budget and is retained for comparison
+until the migration campaign. Retirement
 of experimental numerical thread-local scopes remains open. No global
 performance claim is made.
 

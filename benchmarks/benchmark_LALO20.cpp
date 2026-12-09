@@ -67,6 +67,18 @@ StepSizeType parse_duration(const String& value) {
     return result;
 }
 
+//! \brief Parse a finite nonnegative scalar budget (positive for native control).
+FloatDP parse_accuracy_limit(const String& value, bool positive) {
+    const std::string input(value);
+    std::size_t consumed = 0u;
+    const double selected = std::stod(input, &consumed);
+    if (consumed != input.size() || !std::isfinite(selected) || selected < 0.0 ||
+        (positive && selected == 0.0)) {
+        throw std::invalid_argument("Invalid coordinated accuracy limit");
+    }
+    return FloatDP(ExactDouble(selected), dp);
+}
+
 struct Options {
     std::string integrator = "affine-reference-comparison";
     StepSizeType horizon{20u};
@@ -85,6 +97,12 @@ struct Options {
     std::optional<FloatDP> endpoint_composition_budget;
     bool endpoint_threshold_prediction = false;
     unsigned endpoint_step_retries = 0u;
+    std::optional<FloatDP> coordinated_local_limit;
+    std::optional<FloatDP> coordinated_reach_total;
+    std::optional<FloatDP> coordinated_endpoint_total;
+    unsigned coordinated_local_retries = 2u;
+    unsigned coordinated_step_retries = 2u;
+    bool coordinated_prediction = true;
     IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On;
     unsigned progress = 0u;
     bool profile_enabled = false;
@@ -277,6 +295,39 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.endpoint_step_retries = selected; };
                                                                                         }),
+                                                            make_valued_argument_parser("", "coordinated-local-limit", "Uniform positive native reach/endpoint error limit",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const auto selected = parse_accuracy_limit(value, true);
+                                                                                            return [&options, selected] { options.coordinated_local_limit = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "coordinated-reach-total", "Total fresh scalar budget per reach output and slab",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const auto selected = parse_accuracy_limit(value, false);
+                                                                                            return [&options, selected] { options.coordinated_reach_total = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "coordinated-endpoint-total", "Total fresh scalar budget per endpoint output",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const auto selected = parse_accuracy_limit(value, false);
+                                                                                            return [&options, selected] { options.coordinated_endpoint_total = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "coordinated-local-retries", "Maximum same-cap retunings per requested step (0..16, default 2)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 16u) { throw std::invalid_argument("Invalid coordinated local retry limit"); }
+                                                                                            return [&options, selected] { options.coordinated_local_retries = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "coordinated-step-retries", "Maximum shorter-cap retries per requested step (0..16, default 2)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 16u) { throw std::invalid_argument("Invalid coordinated step retry limit"); }
+                                                                                            return [&options, selected] { options.coordinated_step_retries = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "coordinated-prediction", "Accepted local/carried proposal reuse on (default) or off",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "on" && selected != "off") { throw std::invalid_argument("Invalid coordinated prediction mode"); }
+                                                                                            return [&options, selected] { options.coordinated_prediction = selected == "on"; };
+                                                                                        }),
                                                             make_valued_argument_parser("", "early-cutoff", "Experimental: on (default), local-off, off; symbolic ordinary Picard/Series only",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             using Mode = IntegrationDetail::EarlyCutoffExperiment;
@@ -436,6 +487,44 @@ int main(int argc, const char* argv[]) {
                 throw std::invalid_argument("Endpoint composition budget requires ordinary symbolic Picard/Series and a carried graded-threshold sweeper");
             }
         }
+        std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration> accuracy;
+        if (options.coordinated_local_limit || options.coordinated_reach_total || options.coordinated_endpoint_total) {
+            if (options.policy != "symbolic" ||
+                (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series") ||
+                options.endpoint_composition_budget ||
+                options.early_cutoff != IntegrationDetail::EarlyCutoffExperiment::On) {
+                throw std::invalid_argument("Coordinated accuracy requires ordinary symbolic Picard/Series without numerical ablation scopes");
+            }
+            const auto make_targets = [](const std::optional<FloatDP>& target) -> std::optional<std::vector<FloatDP>> {
+                if (target) {
+                    return std::vector<FloatDP>(7u, *target);
+                }
+                return std::nullopt;
+            };
+            const IntegrationDetail::CoordinatedAccuracyTargets targets{
+                make_targets(options.coordinated_reach_total), make_targets(options.coordinated_endpoint_total)};
+            const bool composition_control = targets.reach.has_value() || targets.endpoint.has_value();
+            if (composition_control && options.carried_sweeper != "graded-threshold-1e-9" &&
+                options.carried_sweeper != "graded-threshold-1e-10" &&
+                options.carried_sweeper != "graded-threshold-picard" &&
+                options.carried_sweeper != "unified-graded-threshold" &&
+                options.carried_sweeper != "unified-graded-threshold-series" &&
+                options.carried_sweeper != "unified-graded-threshold-1e-9" &&
+                options.carried_sweeper != "unified-graded-threshold-1e-10") {
+                throw std::invalid_argument("Coordinated composition requires a carried graded-threshold policy");
+            }
+            accuracy.emplace(IntegrationDetail::CoordinatedAccuracyConfiguration{
+                targets, options.coordinated_step_retries, composition_control && options.coordinated_prediction,
+                std::nullopt, std::nullopt});
+            if (options.step_strategy == "history") {
+                accuracy->duration = IntegrationDetail::CoordinatedDurationConfiguration{
+                    options.maximum_step, options.growth_interval};
+            }
+            if (options.coordinated_local_limit) {
+                accuracy->local = IntegrationDetail::CoordinatedLocalAccuracyConfiguration{
+                    *options.coordinated_local_limit, options.coordinated_local_retries, options.coordinated_prediction};
+            }
+        }
         const Bench::Runner runner(command_line, 2u);
         Bench::Report timings("Common continuation comparison: combined step cost", command_line.summary_fields());
         timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
@@ -453,7 +542,13 @@ int main(int argc, const char* argv[]) {
                                      (options.endpoint_composition_budget ? " | endpoint composition budget=" + AffineBenchmark::number(options.endpoint_composition_budget->get_d()) +
                                                                                 " | endpoint threshold prediction=" + (options.endpoint_threshold_prediction ? "on" : "off") +
                                                                                 " | endpoint step retries=" + std::to_string(options.endpoint_step_retries)
-                                                                          : ""));
+                                                                          : "") +
+                                     (accuracy ? " | coordinated local limit=" + (options.coordinated_local_limit ? AffineBenchmark::number(options.coordinated_local_limit->get_d()) : "none") +
+                                                 " | reach total=" + (options.coordinated_reach_total ? AffineBenchmark::number(options.coordinated_reach_total->get_d()) : "none") +
+                                                 " | endpoint total=" + (options.coordinated_endpoint_total ? AffineBenchmark::number(options.coordinated_endpoint_total->get_d()) : "none") +
+                                                 " | coordinated prediction=" + (options.coordinated_prediction ? "on" : "off") +
+                                                 " | local retries=" + std::to_string(options.coordinated_local_retries) +
+                                                 " | step retries=" + std::to_string(options.coordinated_step_retries) : ""));
         auto quality = AffineBenchmark::quality_table();
         const auto field = laub_loomis();
         for (unsigned instance = 1u; instance <= 3u; ++instance) {
@@ -464,7 +559,7 @@ int main(int argc, const char* argv[]) {
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
                                      initial_state(instance, options.carried_sweeper, options.sweep_budget, options.unified_implementation), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
                                      local_properties ? &*local_properties : nullptr, options.endpoint_composition_budget,
-                                     options.endpoint_threshold_prediction, options.endpoint_step_retries);
+                                     options.endpoint_threshold_prediction, options.endpoint_step_retries, accuracy);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())
