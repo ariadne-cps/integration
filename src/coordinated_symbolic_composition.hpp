@@ -37,6 +37,13 @@ struct CoordinatedAccuracyStepRecord {
     std::optional<CompositionAccuracyRecord> endpoint;
 };
 
+//! \brief Separate affine branch evidence; native proposals and physical totals
+//! must not be interpreted as ordinary physical scalar records.
+struct CoordinatedAffineAccuracyStepRecord {
+    std::vector<AffineCompositionAccuracyRecord> reaches;
+    std::optional<AffineCompositionAccuracyRecord> endpoint;
+};
+
 //! \brief Read-only starting threshold proposals for each controlled branch.
 //! \details Empty means no history, zero requests the carried baseline.
 struct CoordinatedThresholdSuggestions {
@@ -46,13 +53,19 @@ struct CoordinatedThresholdSuggestions {
 
 //! \brief Compose an ordinary physical symbolic candidate with explicit targets.
 //! \details Reuse the common symbolic argument lifting, domain checks, and
-//! independent endpoint construction. No affine frame or external conditioning
-//! support is claimed, and no retry, history, or global error bound is implied.
+//! independent endpoint construction. The affine overload certifies native
+//! endpoint composition in physical coordinates. No external conditioning,
+//! retry, history, or global error bound is implied.
 //! On failure the record retains attempted branches, but no step is returned.
 struct CoordinatedSymbolicComposition {
     static SymbolicTaylorFlowStep compose(
         const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
         const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
+        const CoordinatedThresholdSuggestions& suggestions = {});
+
+    static SymbolicTaylorFlowStep compose_affine(
+        const ValidatedIntegrationStep& local, const PreconditionedState& previous,
+        const CoordinatedAccuracyTargets& targets, CoordinatedAffineAccuracyStepRecord& record,
         const CoordinatedThresholdSuggestions& suggestions = {});
 };
 

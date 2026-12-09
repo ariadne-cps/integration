@@ -4087,3 +4087,30 @@ analytic samples of the physical replacement and subsequent generic
 affine step, unchanged source maps. No change to fresh step budgets.
 Compilation and functional CI pending; coordinated physical-coordinate
 acceptance, history reset and integrated benchmarks remain open.
+
+### Activity 11b: affine physical composition candidate certificates
+
+At inspection a03b2a2 passes Ubuntu, macOS and Coverage; Windows and
+Sanitizers remain running, Format deferred. Function already supplies
+compose_affine_with_budget with separately reported physical local,
+Horner, mapped combined scalar, output arithmetic, conditioning and
+transport evidence. Reuse it rather than reconstructing errors from
+the accumulated remainder. Integration allocates native Horner targets
+conservatively from each physical row's downward residual after the
+upward mapped native charge, reserving half for output arithmetic.
+The final acceptance checks actual physical totals, not the proposal.
+Separate native trial indices from physical row evidence by retaining
+a dedicated affine record; no ordinary predictor consumes it. Local
+Horner failures index the native output, while mapped-local and final
+physical failures index the physical row.
+
+Compose each reach slab and the independent native endpoint through
+the shared lifting path, with independent physical targets and an
+unchanged uncontrolled branch path. Regression uses a nonunit diagonal
+frame, independent slab radii, nonzero translation, inherited shared
+uncertainty larger than the endpoint target, exact durations, a later
+slab failure and a zero-budget translation-rounding failure.
+No changes to ordinary controller dispatch, retry or defaults. Next
+wire this candidate into the affine solver loop and define native
+retuning, physical rejection and frame-aware history publication.
+Compilation and functional CI pending.

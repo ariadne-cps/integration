@@ -422,6 +422,47 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, false);
 }
 
+SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose_affine(
+    const ValidatedIntegrationStep& local, const PreconditionedState& previous,
+    const CoordinatedAccuracyTargets& targets, CoordinatedAffineAccuracyStepRecord& record,
+    const CoordinatedThresholdSuggestions& suggestions) {
+    record = CoordinatedAffineAccuracyStepRecord{};
+    const auto* symbolic = previous.symbolic_mapping();
+    if (symbolic == nullptr) {
+        throw std::invalid_argument("Coordinated affine composition requires a native symbolic frame");
+    }
+    const Matrix<X> physical_output(previous.linear_map());
+    if (targets.reach) {
+        validate_composition_accuracy_targets(physical_output.row_size(), *targets.reach);
+    }
+    if (targets.endpoint) {
+        validate_composition_accuracy_targets(physical_output.row_size(), *targets.endpoint);
+    }
+    const auto uncontrolled = [&](const P& outer, const SymbolicTaylorState& inner) {
+        return translate_symbolic_mapping(compose_linear_image(physical_output, outer, inner),
+                                          previous.centre(), symbolic->physical_policy);
+    };
+    const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
+        if (!targets.reach) {
+            return uncontrolled(outer, inner);
+        }
+        record.reaches.emplace_back();
+        return compose_affine_with_allocated_accuracy(physical_output, previous.centre(), outer, inner,
+            symbolic->physical_policy, *targets.reach, record.reaches.back(), suggestions.reach);
+    };
+    const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
+        if (!targets.endpoint) {
+            return uncontrolled(outer, inner);
+        }
+        record.endpoint.emplace();
+        return compose_affine_with_allocated_accuracy(physical_output, previous.centre(), outer, inner,
+            symbolic->physical_policy, *targets.endpoint, *record.endpoint, suggestions.endpoint);
+    };
+    auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_reach, compose_endpoint,
+        AffineEndpointEvaluation::NATIVE_ENDPOINT, nullptr);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, false);
+}
+
 SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                          const PreconditionedState& previous,
                                                          AffineEndpointEvaluation endpoint_evaluation,

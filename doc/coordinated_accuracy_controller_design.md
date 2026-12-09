@@ -377,8 +377,24 @@ Ordinary stepping and solver configuration defaults are unchanged.
 The generic affine flow API can consume the prepared frame. Fixed
 parameter positions in a changed domain must be handled through the
 transformed conditioning maps rather than assumed to retain a legacy
-state/parameter prefix. Integrated controller reset and physical-coordinate
-fresh accuracy certificates remain subsequent 11b work.
+state/parameter prefix. Integrated controller reset remains subsequent 11b work.
+The affine composition candidate now allocates native Horner allowances
+from physical row targets. Reserve the upward mapped native radius
+sum_j |A_ij| e_j, then allocate half the downward residual divided by
+max(1,sum_j |A_ij|) to each affected native output, taking the minimum
+over its rows (and the maximum physical target as an initial ceiling).
+This is a conservative proposal, not an optimal allocation. Function's
+compose_affine_with_budget returns the actual mapped combined scalar
+error, output arithmetic including translation, and inherited transport
+separately. Check every actual fresh physical total against its target;
+the transported remainder is not charged again. The affine branch
+record is separate from ordinary scalar evidence; a completed numerical
+certificate is not an accepted budget certificate until all rows pass.
+Independent reach slabs and native endpoint are supported, with optional
+uncontrolled branches. Full controller dispatch, affine local retuning,
+temporal retries and frame-aware prediction remain open; the ordinary
+controller still rejects affine requests. No external conditioning or
+physical-flow-section certificate is enabled by this increment.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

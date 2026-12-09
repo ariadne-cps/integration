@@ -823,6 +823,113 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Certify independent reach slabs and an independent physical endpoint.
+    //! \brief Physical row budgets, independent slab certificates and inherited transport.
+    void test_coordinated_affine_composition() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), threshold(0.0009765625_x, dp);
+        const FloatDP first_radius(0.015625_x, dp), second_radius(0.03125_x, dp);
+        const FloatDP end_radius(0.00390625_x, dp);
+        const auto initial = initial_state();
+        auto polynomial = initial.polynomial_part();
+        polynomial.set_properties(GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold));
+        const SymbolicTaylorState carried(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        Matrix<FloatDP> output = Matrix<FloatDP>::identity(2u, dp);
+        output[0u][0u] = FloatDP(2u, dp);
+        const Vector<FloatDP> offset({FloatDP(0.5_x, dp), zero});
+        const PreconditionedState frame(offset, output, carried);
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const ExactBoxType state_domain{{-1, 1}, {-1, 1}};
+        const StepSizeType start(0.5_x), duration(0.125_x), middle(0.0625_x);
+        const P coordinates = P::identity(state_domain, exact);
+        P endpoint({coordinates[0u] + X(duration, dp), coordinates[1u] - X(duration, dp)});
+        endpoint.model(0u).set_error(P::ErrorType(end_radius));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        for (const auto& times: {IntervalDomainType(StepSizeType(0u), middle),
+                                 IntervalDomainType(middle, duration)}) {
+            const P local_coordinates = P::identity(product(state_domain, times), exact);
+            const auto time = local_coordinates[2u];
+            P patch({local_coordinates[0u] + time, local_coordinates[1u] - time});
+            patch.model(0u).set_error(P::ErrorType(reaches.size() == 0u ? first_radius : second_radius));
+            reaches.append(ValidatedVectorMultivariateFunctionPatch(patch));
+        }
+        const UpperBoxType reach_box = hull(UpperBoxType(reaches[0u].range()), UpperBoxType(reaches[1u].range()));
+        const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
+        const ValidatedIntegrationStep local(duration, reach_box, UpperBoxType(end_patch.range()),
+                                             {}, reaches, end_patch, start, 2u, false, ExactBoxType(0u), start);
+        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{FloatDP(0.0625_x, dp), zero},
+                                                 std::vector<FloatDP>{FloatDP(0.0078125_x, dp), zero}};
+        CoordinatedAffineAccuracyStepRecord record;
+        const auto result = CoordinatedSymbolicComposition::compose_affine(local, frame, targets, record);
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
+        ARIADNE_TESTING_PROVE(record.endpoint.has_value() && record.endpoint->accepted);
+        for (const auto& slab: record.reaches) {
+            ARIADNE_TESTING_PROVE(slab.accepted && slab.composition.physical_certified);
+            ARIADNE_TESTING_PROVE(slab.composition.physical_total_error[0u] <= slab.physical_targets[0u]);
+            ARIADNE_TESTING_EXPECT_EQUAL(slab.composition.physical_total_error[1u], zero);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches[0u].mapped_local_errors[0u], second_radius);
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches[1u].mapped_local_errors[0u], FloatDP(0.0625_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches[0u].native_horner_targets[0u], FloatDP(0.0078125_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches[1u].native_horner_targets[0u], zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(record.endpoint->composition.physical_total_error[0u], FloatDP(0.0078125_x, dp));
+        ARIADNE_TESTING_PROVE(record.endpoint->composition.transported[0u].upper_raw() >= second_radius);
+        ARIADNE_TESTING_PROVE(result.evolve_model().domain() == carried.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(result.final_time(), start + duration);
+        const Vector<X> centre(2u, X(0u, dp));
+        const auto sections = result.reach_sections(start + middle);
+        ARIADNE_TESTING_EXPECT_EQUAL(sections.size(), 2u);
+        for (const auto& section: sections) {
+            const auto value = section(centre);
+            ARIADNE_TESTING_PROVE(refines(X(0.09375_x, 0.15625_x, dp), value[0u]));
+            ARIADNE_TESTING_PROVE(refines(X(-0.09375_x, -0.03125_x, dp), value[1u]));
+        }
+        const auto end = result.evolve_model()(centre);
+        ARIADNE_TESTING_PROVE(refines(X(0.21875_x, 0.28125_x, dp), end[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(-0.15625_x, -0.09375_x, dp), end[1u]));
+
+        // The second slab passes the native-radius limit but fails the
+        // physical limit. The independent endpoint is not attempted.
+        bool rejected = false;
+        try {
+            (void)CoordinatedSymbolicComposition::compose_affine(local, frame,
+                CoordinatedAccuracyTargets{std::vector<FloatDP>{second_radius, zero}, targets.endpoint}, record);
+        } catch (const CompositionAccuracyExceeded& failure) {
+            rejected = failure.reason() == CompositionAccuracyFailure::LocalError && failure.output() == 0u;
+        }
+        ARIADNE_TESTING_PROVE(rejected);
+        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
+        ARIADNE_TESTING_PROVE(record.reaches[0u].accepted && !record.reaches[1u].accepted && !record.endpoint);
+        ARIADNE_TESTING_PROVE(record.reaches[1u].composition.local.attempts.empty());
+
+        const auto endpoint_only = CoordinatedSymbolicComposition::compose_affine(local, frame,
+            CoordinatedAccuracyTargets{std::nullopt, targets.endpoint}, record);
+        ARIADNE_TESTING_PROVE(record.reaches.empty() && record.endpoint->accepted);
+        const auto uncontrolled = compose_affine_symbolic_flow_step(local, frame, AffineEndpointEvaluation::NATIVE_ENDPOINT);
+        const auto old_value = uncontrolled.reach_section(start + middle)(centre);
+        const auto new_value = endpoint_only.reach_section(start + middle)(centre);
+        for (SizeType i = 0u; i != 2u; ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(old_value[i].lower_raw(), new_value[i].lower_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(old_value[i].upper_raw(), new_value[i].upper_raw());
+        }
+
+        // An exact local constant can still incur physical translation
+        // error. The physical certificate must reject a zero total.
+        const P constant({coordinates[0u] * X(0u, dp) + X(1u, dp),
+                          coordinates[1u] * X(0u, dp)});
+        const Matrix<X> identity(Matrix<FloatDP>::identity(2u, dp));
+        const Vector<FloatDP> large_offset({FloatDP(9007199254740992.0_x, dp), zero});
+        AffineCompositionAccuracyRecord arithmetic;
+        bool arithmetic_failure = false;
+        try {
+            (void)compose_affine_with_allocated_accuracy(identity, large_offset, constant,
+                carried, carried.remainder_policy(), std::vector<FloatDP>{zero, zero}, arithmetic);
+        } catch (const CompositionAccuracyExceeded& failure) {
+            arithmetic_failure = failure.reason() == CompositionAccuracyFailure::HornerError && failure.output() == 0u;
+        }
+        ARIADNE_TESTING_PROVE(arithmetic_failure && !arithmetic.accepted && arithmetic.composition.physical_certified);
+        ARIADNE_TESTING_PROVE(arithmetic.composition.physical_output_arithmetic[0u] > zero);
+    }
+
     void test_coordinated_symbolic_composition() {
         check_coordinated_symbolic_composition(false);
         check_coordinated_symbolic_composition(true);
@@ -1970,6 +2077,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_affine_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_symbolic_continuation);

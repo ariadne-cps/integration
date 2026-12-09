@@ -133,6 +133,119 @@ State compose_with_allocated_accuracy(
     return result;
 }
 
+//! \brief Allocation and independent physical certificate for one affine branch.
+//! \details Physical rows and native columns are distinct coordinate systems.
+//! Function's physical_certified indicates a complete numerical certificate;
+//! accepted additionally requires every requested physical target to hold.
+//! A native Horner failure indexes a local output, whereas a physical budget
+//! failure indexes a physical row. No prediction consumes this record yet.
+struct AffineCompositionAccuracyRecord {
+    std::vector<FloatDP> physical_targets;
+    std::vector<FloatDP> native_local_errors;
+    std::vector<FloatDP> mapped_local_errors;
+    std::vector<FloatDP> native_horner_targets;
+    TaylorRemainderDetail::PhysicalCompositionBudgetReport<FloatDP::PrecisionType> composition;
+    bool accepted = false;
+};
+
+//! \brief Reserve mapped native radii and propose conservative local Horner targets.
+//! \details Each physical row reserves half of its remaining allowance for
+//! output arithmetic; the other half is divided by max(1, sum_j |A_ij|).
+//! Take the smallest row proposal affecting each native output. This is a
+//! deliberately conservative initial allocation, not an optimal allocation
+//! or a certificate for output arithmetic. All sums are rounded outward.
+template<class Patch>
+void allocate_affine_composition_accuracy(
+    const Matrix<FloatDPBounds>& output, const Patch& outer,
+    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record) {
+    record = AffineCompositionAccuracyRecord{};
+    validate_composition_accuracy_targets(output.row_size(), targets);
+    if (output.column_size() != outer.result_size() || output.row_size() == 0u) {
+        throw std::invalid_argument("Invalid affine accuracy output dimensions");
+    }
+    const FloatDP zero(0u, dp), one(1u, dp);
+    record.physical_targets = targets;
+    FloatDP maximum_target(zero);
+    for (const auto& target: targets) {
+        maximum_target = max(maximum_target, target);
+    }
+    record.native_horner_targets.assign(outer.result_size(), maximum_target);
+    for (SizeType j = 0u; j != outer.result_size(); ++j) {
+        const FloatDP radius = outer.model(j).error().raw();
+        if (!is_finite(radius) || radius < zero) {
+            throw std::invalid_argument("Invalid native affine local error");
+        }
+        record.native_local_errors.push_back(radius);
+    }
+    for (SizeType i = 0u; i != output.row_size(); ++i) {
+        FloatDPBounds local(zero), row_sum(zero);
+        for (SizeType j = 0u; j != output.column_size(); ++j) {
+            const FloatDPBounds entry = output[i][j];
+            if (!is_finite(entry.lower_raw()) || !is_finite(entry.upper_raw()) ||
+                entry.lower_raw() > entry.upper_raw()) {
+                throw std::invalid_argument("Invalid affine accuracy matrix entry");
+            }
+            const auto weight = abs(entry);
+            row_sum += weight;
+            local += weight * FloatDPBounds(record.native_local_errors[j]);
+        }
+        const FloatDP mapped = local.upper_raw();
+        record.mapped_local_errors.push_back(mapped);
+        if (!is_finite(mapped) || mapped > targets[i]) {
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, i);
+        }
+        if (!is_finite(row_sum.upper_raw())) {
+            throw std::overflow_error("Nonfinite affine accuracy row norm");
+        }
+        const FloatDP remainder = (FloatDPBounds(targets[i]) - FloatDPBounds(mapped)).lower_raw();
+        const FloatDP proposal = ((FloatDPBounds(remainder) / FloatDPBounds(2u, dp)) /
+                                  FloatDPBounds(max(one, row_sum.upper_raw()))).lower_raw();
+        for (SizeType j = 0u; j != output.column_size(); ++j) {
+            const FloatDPBounds entry = output[i][j];
+            if (entry.lower_raw() != zero || entry.upper_raw() != zero) {
+                record.native_horner_targets[j] = min(record.native_horner_targets[j], proposal);
+            }
+        }
+    }
+}
+
+//! \brief Compose an affine candidate and check the actual physical fresh total.
+//! \details The actual mapped combined scalar charge and validated output
+//! arithmetic are supplied by Function. The inherited transported remainder
+//! is not counted again. No local or temporal retry is owned here.
+template<class Patch, class State>
+State compose_affine_with_allocated_accuracy(
+    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Patch& outer, const State& inner, SymbolicRemainderPolicy physical_policy,
+    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
+    const std::vector<FloatDP>& suggestions = {}) {
+    allocate_affine_composition_accuracy(output, outer, targets, record);
+    const auto result = [&] {
+        try {
+            return compose_affine_with_budget(output, offset, outer, inner,
+                record.native_horner_targets, physical_policy, record.composition, suggestions);
+        } catch (const std::runtime_error&) {
+            if (record.composition.local.failed_output) {
+                throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError,
+                    *record.composition.local.failed_output);
+            }
+            throw;
+        }
+    }();
+    if (!record.composition.physical_certified ||
+        record.composition.physical_total_error.size() != targets.size()) {
+        throw std::logic_error("Incomplete affine physical accuracy certificate");
+    }
+    for (SizeType i = 0u; i != targets.size(); ++i) {
+        const auto total = record.composition.physical_total_error[i];
+        if (!is_finite(total) || total > targets[i]) {
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, i);
+        }
+    }
+    record.accepted = true;
+    return result;
+}
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif
