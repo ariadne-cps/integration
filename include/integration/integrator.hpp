@@ -261,22 +261,22 @@ class TaylorPicardIntegrator
     ExactDouble step_maximum_error() const;
     Void set_step_maximum_error(ApproximateDouble e);
 
-    virtual TaylorPicardIntegrator* clone() const;
+    TaylorPicardIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using SingleFlowIntegratorBase::flow_step;
 
@@ -324,22 +324,22 @@ class GradedTaylorPicardIntegrator
     Nat maximum_error_refinement_iterations() const;
     Void set_diagnostics(Bool diagnostics);
 
-    virtual GradedTaylorPicardIntegrator* clone() const;
+    GradedTaylorPicardIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using SingleFlowIntegratorBase::flow_step;
 
@@ -388,22 +388,22 @@ class TaylorSeriesIntegrator
     /** @brief Configure or reset the integration state. */
     Void set_sweeper(const Sweeper<FloatDP>& sweeper);
 
-    virtual TaylorSeriesIntegrator* clone() const;
+    TaylorSeriesIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using BoundedIntegratorBase::flow_step;
 

@@ -3144,3 +3144,16 @@ absent tolerance, unsupported and conflicting proposals, and the bounder
 subclass's inherited tolerance. No changes to the candidate loop yet;
 11.3 will consume this capability with finite retuning, actual local
 certificate checks and separate accepted proposal history. CI pending.
+
+### Activity 11.2: explicit overrides for Clang, 2026-12-09
+
+On e9f6ab5 the new local-accuracy overrides exposed existing implicit
+overrides in TaylorPicardIntegrator, GradedTaylorPicardIntegrator and
+TaylorSeriesIntegrator under Clang's -Winconsistent-missing-override
+with -Werror. Add override to clone, _write and both native flow_step
+signatures in each affected class (12 declarations). The signatures and
+virtual dispatch are otherwise unchanged. Windows passed on e9f6ab5;
+Ubuntu's GCC jobs passed, while its Clang build jobs failed. macOS,
+Sanitizers and Coverage also failed in build stages involving Clang.
+Revalidate on the corrected revision; no test, dependency, numerical
+policy or formatting changes in this correction.
