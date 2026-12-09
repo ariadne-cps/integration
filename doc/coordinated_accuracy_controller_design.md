@@ -350,9 +350,22 @@ residual axes. The original generator budget is restored after exposure;
 the centre remains in the remainder. The dimension cap counts all
 these directions, and failure to fit the chosen prefix returns a blocked
 decision, never implicit boxing. Ordinary and symbolic decisions share
-the same ranking and cap loop. No default stepping change, QR coupling
-or controller history mutation is enabled. Enclosure-wide slot planning
-and physical-coordinate affine certificates remain subsequent 11b work.
+the same ranking and cap loop. ReconditioningAuxiliaryMap extends that
+loop to any ordinary scalar map of the same enclosure. An auxiliary map
+can request exposure and independently specify a strict uniform-error
+trigger; a trigger requires exposure. No auxiliary tolerance inherits
+the state's spatial threshold. Rank discarded axes using only state
+radii (different maps can have different physical units), but count
+all requested post-abstraction nonzero auxiliary errors in the common
+cap at every prefix. State slots or shared symbolic directions occupy
+the first appended coordinates; auxiliary slots follow in caller
+order. Maps not requesting exposure retain their certified uniform
+errors. Fixed parameter dependencies remain protected by the caller's
+mask; vector-valued auxiliary maps can be supplied componentwise.
+The complete enclosure owner applies the same plan and allocated slots
+to every map and the reduced domain. No default stepping change, QR
+coupling or controller history mutation is enabled. Physical-coordinate
+affine certificates remain subsequent 11b work.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

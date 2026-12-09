@@ -4034,3 +4034,28 @@ protected parameter map, analytic samples, cap blocked without boxing,
 input immutability and deterministic-centre nontrigger. No stepping
 default changes. Full enclosure-wide slots, QR and history coordination
 remain open. Compilation and CI pending.
+
+### Activity 11b: enclosure-wide error-slot planning
+
+At inspection 419c0cd functional workflows remain in progress; Format
+is deferred. Extend ordinary and symbolic decisions with an ordered
+list of scalar auxiliary maps. Every map shares the original domain.
+Each can independently request exposure and optionally specify its own
+strict uniform-error trigger (which requires exposure). Clock and dwell
+do not inherit maximum_spacial_error; constraints and fixed parameter
+components can retain uniform errors or request explicit exposure.
+Rank using state radii alone, preserving the existing heuristic and
+avoiding comparisons across physical units. At each joint abstraction,
+allocate state slots or shared symbolic directions first, then distinct
+nonzero auxiliary slots in input order. Include all slots in the
+parameter cap; no auxiliary request is silently omitted to meet it.
+The caller supplies the protected mask for all fixed dependencies.
+A blocked decision contains no plan or allocation. No changes to
+the enclosure owner or default integrator paths.
+
+Regression covers auxiliary-only activation, equality, disabled
+policy, protection, complete cap accounting, retained constraint
+error, exact sampled state/clock/dwell/parameter values, disjoint
+symbolic/auxiliary slots and incompatible map/trigger rejection.
+Compilation and functional CI pending. Next: affine/QR coupling,
+physical-coordinate acceptance and explicit prediction reset.

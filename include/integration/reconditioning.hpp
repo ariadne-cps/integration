@@ -254,18 +254,35 @@ enum class ReconditioningDecisionStatus {
     Disabled, NotRequired, Ready, ParameterLimitBlocked
 };
 
+//! \brief One ordinary scalar map of the same enclosure.
+//! \details Supply clock, dwell, constraints or fixed-parameter components
+//! in a stable caller-defined order. Exposure is opt-in. An optional
+//! independent uniform-error trigger requires exposure; it never uses the
+//! physical state's maximum_spacial_error. The caller must protect every
+//! fixed-parameter dependency using the common protection mask.
+struct ReconditioningAuxiliaryMap {
+    ReconditioningPlan::ScalarPatch map;
+    bool expose_error = false;
+    std::optional<FloatDP> maximum_error = std::nullopt;
+};
+
 //! \brief Evidence and a common plan; only Ready contains an operation.
 //! \details Ordinary slots are relative to the appended axes, one per
 //! nonzero uniform state error after abstraction. For a symbolic decision
 //! the slots vector is empty: apply_symbolic assigns shared directions in
 //! Function's generator/residual order. Other enclosure maps can use the
-//! same plan retaining their own uniform errors.
+//! same plan retaining their own uniform errors or their assigned slots.
+//! State directions occupy the first state_error_axes appended coordinates.
+//! Auxiliary slots follow in input order and never alias state directions.
 struct ReconditioningDecision {
     ReconditioningDecisionStatus status;
     bool spatial_pressure;
     bool parameter_pressure;
     std::optional<ReconditioningPlan> plan;
     std::vector<std::optional<SizeType>> state_error_slots;
+    bool auxiliary_pressure = false;
+    SizeType state_error_axes = 0u;
+    std::vector<std::optional<SizeType>> auxiliary_error_slots = {};
 };
 
 //! \brief Select a certified parameter plan for a physical DP state.
@@ -274,7 +291,9 @@ struct ReconditioningDecision {
 //! certified uniform radius after discarding that axis alone (ascending,
 //! ties by source index). This is a deterministic heuristic, not a
 //! globally optimal subset search. Recompute the actual joint abstraction
-//! for every prefix, rather than adding the ranking scores.
+//! for every prefix, rather than adding the ranking scores. Rank using
+//! physical state radii only (auxiliary maps may have different units),
+//! but include every requested auxiliary exposure in the common cap.
 //! The target cap includes explicit nonzero-error slots, and is never
 //! silently violated. A blocked decision leaves the input unchanged.
 //! This is an opt-in decision primitive; it does not execute a
@@ -318,9 +337,53 @@ class AdaptiveReconditioningPolicy {
         return result;
     }
 
+    //! \brief Validate auxiliary metadata and evaluate independent triggers.
+    static bool _auxiliary_pressure(const BoxDomainType& domain,
+                                    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) {
+        bool pressure = false;
+        const FloatDP zero(0u, dp);
+        for (const auto& entry: auxiliary) {
+            const auto radius = entry.map.model().error().raw();
+            if (!(entry.map.domain() == domain) || !is_finite(radius) || radius < zero) {
+                throw std::invalid_argument("Invalid auxiliary reconditioning map");
+            }
+            if (entry.maximum_error) {
+                if (!entry.expose_error || !is_finite(*entry.maximum_error) || *entry.maximum_error < zero) {
+                    throw std::invalid_argument("Invalid auxiliary reconditioning trigger");
+                }
+                if (radius > *entry.maximum_error) {
+                    pressure = true;
+                }
+            }
+        }
+        return pressure;
+    }
+
+    //! \brief Allocate distinct auxiliary slots after the state directions.
+    static std::vector<std::optional<SizeType>> _allocate_auxiliary(
+        const ReconditioningPlan& abstraction, const std::vector<ReconditioningAuxiliaryMap>& auxiliary,
+        SizeType& count) {
+        std::vector<std::optional<SizeType>> slots(auxiliary.size());
+        for (SizeType i = 0u; i != auxiliary.size(); ++i) {
+            const auto reduced = abstraction.apply(auxiliary[i].map);
+            const auto radius = reduced.model().error().raw();
+            if (!is_finite(radius) || radius < FloatDP(0u, dp)) {
+                throw std::invalid_argument("Invalid abstracted auxiliary reconditioning error");
+            }
+            if (auxiliary[i].expose_error && radius > FloatDP(0u, dp)) {
+                if (count == std::numeric_limits<SizeType>::max()) {
+                    throw std::invalid_argument("Reconditioning slot count overflow");
+                }
+                slots[i] = count++;
+            }
+        }
+        return slots;
+    }
+
     template<class Assess>
     ReconditioningDecision _decide(const BoxDomainType& domain, const FloatDP& initial_error,
-                                    const std::vector<bool>& protected_axes, Assess assess) const {
+                                    const std::vector<bool>& protected_axes,
+                                    const std::vector<ReconditioningAuxiliaryMap>& auxiliary, Assess assess) const {
         const SizeType dimension = domain.dimension();
         if (!protected_axes.empty() && protected_axes.size() != dimension) {
             throw std::invalid_argument("Invalid reconditioning protection mask");
@@ -328,23 +391,27 @@ class AdaptiveReconditioningPolicy {
         const bool spatial = initial_error > _configuration.maximum_spacial_error;
         const auto cap = _configuration.maximum_parameters;
         const bool pressure = cap && dimension > *cap;
+        const bool auxiliary_pressure = _auxiliary_pressure(domain, auxiliary);
         if (!_configuration.enabled) {
-            return {ReconditioningDecisionStatus::Disabled, spatial, pressure, std::nullopt, {}};
+            return {ReconditioningDecisionStatus::Disabled, spatial, pressure, std::nullopt, {}, auxiliary_pressure, 0u, {}};
         }
-        if (!spatial && !pressure) {
-            return {ReconditioningDecisionStatus::NotRequired, spatial, pressure, std::nullopt, {}};
+        if (!spatial && !pressure && !auxiliary_pressure) {
+            return {ReconditioningDecisionStatus::NotRequired, spatial, pressure, std::nullopt, {}, auxiliary_pressure, 0u, {}};
         }
 
         std::vector<SizeType> discarded;
         std::vector<std::pair<FloatDP, SizeType>> ranking;
         bool ranked = false;
         while (true) {
-            auto candidate = assess(ReconditioningPlan(domain, discarded, 0u, protected_axes));
+            const ReconditioningPlan abstraction(domain, discarded, 0u, protected_axes);
+            auto candidate = assess(abstraction);
+            SizeType count = candidate.error_axes;
+            auto auxiliary_slots = _allocate_auxiliary(abstraction, auxiliary, count);
             const SizeType retained = dimension - discarded.size();
-            if (!cap || (retained <= *cap && candidate.error_axes <= *cap - retained)) {
+            if (!cap || (retained <= *cap && count <= *cap - retained)) {
                 return {ReconditioningDecisionStatus::Ready, spatial, pressure,
-                        ReconditioningPlan(domain, discarded, candidate.error_axes, protected_axes),
-                        std::move(candidate.slots)};
+                        ReconditioningPlan(domain, discarded, count, protected_axes),
+                        std::move(candidate.slots), auxiliary_pressure, candidate.error_axes, std::move(auxiliary_slots)};
             }
 
             // Only compute scores when a dimension constraint actually
@@ -365,7 +432,8 @@ class AdaptiveReconditioningPolicy {
                 ranked = true;
             }
             if (discarded.size() == ranking.size()) {
-                return {ReconditioningDecisionStatus::ParameterLimitBlocked, spatial, pressure, std::nullopt, {}};
+                return {ReconditioningDecisionStatus::ParameterLimitBlocked, spatial, pressure, std::nullopt, {},
+                        auxiliary_pressure, 0u, {}};
             }
             const auto axis = ranking[discarded.size()].second;
             discarded.insert(std::lower_bound(discarded.begin(), discarded.end(), axis), axis);
@@ -385,8 +453,9 @@ class AdaptiveReconditioningPolicy {
 
     //! \brief Decide whether and how to recondition; do not mutate the input.
     ReconditioningDecision decide(const ReconditioningPlan::VectorPatch& state,
-                                  const std::vector<bool>& protected_axes = {}) const {
-        return _decide(state.domain(), _maximum_error(state), protected_axes,
+                                  const std::vector<bool>& protected_axes = {},
+                                  const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) const {
+        return _decide(state.domain(), _maximum_error(state), protected_axes, auxiliary,
                        [&](const ReconditioningPlan& abstraction) {
             const auto reduced = abstraction.apply(state);
             Candidate candidate{_maximum_error(reduced), 0u,
@@ -406,8 +475,9 @@ class AdaptiveReconditioningPolicy {
     //! spatial uncertainty. A blocked cap never causes implicit boxing or
     //! premature generator reduction.
     ReconditioningDecision decide(const ReconditioningPlan::SymbolicState& state,
-                                  const std::vector<bool>& protected_axes = {}) const {
-        return _decide(state.domain(), _maximum_error(state), protected_axes,
+                                  const std::vector<bool>& protected_axes = {},
+                                  const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) const {
+        return _decide(state.domain(), _maximum_error(state), protected_axes, auxiliary,
                        [&](const ReconditioningPlan& abstraction) {
             const auto reduced = abstraction.abstract_symbolic(state);
             return Candidate{_maximum_error(reduced), ReconditioningPlan::symbolic_error_axes(reduced), {}};

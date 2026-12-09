@@ -304,6 +304,98 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(policy.decide(shifted).status == ReconditioningDecisionStatus::NotRequired);
     }
 
+    //! \brief Enclosure-wide slots and independent auxiliary error criteria.
+    Void test_enclosure_reconditioning_policy() {
+        using Scalar = ReconditioningPlan::ScalarPatch;
+        using Patch = ReconditioningPlan::VectorPatch;
+        using State = ReconditioningPlan::SymbolicState;
+        using X = FloatDPBounds;
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType domain{{-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const auto x = Scalar::coordinate(domain, 0u, exact);
+        const auto y = Scalar::coordinate(domain, 1u, exact);
+        const auto parameter = Scalar::coordinate(domain, 2u, exact);
+        const FloatDP zero(0u, dp), radius(0.125_x, dp), limit(0.0625_x, dp);
+        const Patch state({x + parameter, x + parameter});
+        auto clock = x + y;
+        clock.model().set_error(Scalar::ErrorType(radius));
+        auto dwell = x;
+        dwell.model().set_error(Scalar::ErrorType(radius));
+        const auto constraint = y * X(0.5_x, dp);
+        const std::vector<ReconditioningAuxiliaryMap> auxiliary{
+            {clock, true, limit}, {dwell, true}, {parameter, true}, {constraint, false}};
+        const std::vector<bool> protection{true, false, true};
+
+        const AdaptiveReconditioningPolicy policy({FloatDP(1u, dp)});
+        const auto decision = policy.decide(state, protection, auxiliary);
+        ARIADNE_TESTING_PROVE(decision.status == ReconditioningDecisionStatus::Ready);
+        ARIADNE_TESTING_PROVE(!decision.spatial_pressure && !decision.parameter_pressure && decision.auxiliary_pressure);
+        ARIADNE_TESTING_EXPECT_EQUAL(decision.state_error_axes, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(decision.plan->error_axes(), 2u);
+        ARIADNE_TESTING_PROVE(decision.auxiliary_error_slots[0u] == 0u && decision.auxiliary_error_slots[1u] == 1u);
+        ARIADNE_TESTING_PROVE(!decision.auxiliary_error_slots[2u] && !decision.auxiliary_error_slots[3u]);
+
+        // Count slots after abstraction, not just inherited errors.
+        // Dropping y adds a clock radius but not an extra clock slot.
+        const AdaptiveReconditioningPolicy capped({FloatDP(1u, dp), 4u});
+        const auto reduced = capped.decide(state, protection, auxiliary);
+        ARIADNE_TESTING_PROVE(reduced.status == ReconditioningDecisionStatus::Ready);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.plan->retained_axes().size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.plan->retained_axes()[0u], 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.plan->retained_axes()[1u], 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.plan->target_domain().dimension(), 4u);
+        const auto new_state = reduced.plan->apply(state, reduced.state_error_slots);
+        const auto new_clock = reduced.plan->apply(clock, reduced.auxiliary_error_slots[0u]);
+        const auto new_dwell = reduced.plan->apply(dwell, reduced.auxiliary_error_slots[1u]);
+        const auto new_parameter = reduced.plan->apply(parameter, reduced.auxiliary_error_slots[2u]);
+        const auto new_constraint = reduced.plan->apply(constraint, reduced.auxiliary_error_slots[3u]);
+        ARIADNE_TESTING_PROVE(new_state.domain() == new_clock.domain() && new_clock.domain() == new_dwell.domain() &&
+                              new_dwell.domain() == new_parameter.domain() && new_parameter.domain() == new_constraint.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(new_clock.model().error().raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(new_dwell.model().error().raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(new_constraint.model().error().raw(), FloatDP(0.5_x, dp));
+        const Vector<X> point({X(0.5_x, dp), X(0.375_x, dp), X(1u, dp), X(-1, dp)});
+        ARIADNE_TESTING_PROVE(refines(X(1.625_x, dp), new_clock(point)));
+        ARIADNE_TESTING_PROVE(refines(X(0.375_x, dp), new_dwell(point)));
+        ARIADNE_TESTING_PROVE(refines(X(0.375_x, dp), new_parameter(point)));
+        ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp), new_constraint(point)));
+        ARIADNE_TESTING_EXPECT_EQUAL(clock.model().error().raw(), radius);
+        const AdaptiveReconditioningPolicy impossible({FloatDP(1u, dp), 3u});
+        const auto blocked = impossible.decide(state, protection, auxiliary);
+        ARIADNE_TESTING_PROVE(blocked.status == ReconditioningDecisionStatus::ParameterLimitBlocked && !blocked.plan);
+
+        // A shared generator occupies the first axis; clock and dwell
+        // must never alias that generator or one another.
+        const State symbolic(state, State::Remainder(Vector<FloatDP>(2u, zero),
+                              Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
+                              SymbolicRemainderPolicy(1u));
+        const auto symbolic_decision = policy.decide(symbolic, protection, auxiliary);
+        ARIADNE_TESTING_PROVE(symbolic_decision.status == ReconditioningDecisionStatus::Ready);
+        ARIADNE_TESTING_EXPECT_EQUAL(symbolic_decision.state_error_axes, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(symbolic_decision.plan->error_axes(), 3u);
+        ARIADNE_TESTING_PROVE(symbolic_decision.auxiliary_error_slots[0u] == 1u &&
+                              symbolic_decision.auxiliary_error_slots[1u] == 2u);
+        const auto new_symbolic = symbolic_decision.plan->apply_symbolic(symbolic);
+        const auto symbolic_clock = symbolic_decision.plan->apply(clock, symbolic_decision.auxiliary_error_slots[0u]);
+        const auto symbolic_dwell = symbolic_decision.plan->apply(dwell, symbolic_decision.auxiliary_error_slots[1u]);
+        const Vector<X> symbolic_point({X(0.5_x, dp), X(0u, dp), X(0.375_x, dp), X(-1, dp), X(1u, dp), X(0u, dp)});
+        const auto value = new_symbolic(symbolic_point);
+        ARIADNE_TESTING_PROVE(refines(X(0.75_x, dp), value[0u]) && refines(X(0.75_x, dp), value[1u]));
+        ARIADNE_TESTING_PROVE(refines(X(0.625_x, dp), symbolic_clock(symbolic_point)));
+        ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp), symbolic_dwell(symbolic_point)));
+        ARIADNE_TESTING_PROVE(new_symbolic.domain() == symbolic_clock.domain() && new_symbolic.domain() == symbolic_dwell.domain());
+
+        const std::vector<ReconditioningAuxiliaryMap> equality{{clock, true, radius}};
+        ARIADNE_TESTING_PROVE(policy.decide(state, protection, equality).status == ReconditioningDecisionStatus::NotRequired);
+        const std::vector<ReconditioningAuxiliaryMap> invalid{{clock, false, limit}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, policy.decide(state, protection, invalid));
+        const std::vector<ReconditioningAuxiliaryMap> wrong_domain{{new_clock, true}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, policy.decide(state, protection, wrong_domain));
+        const AdaptiveReconditioningPolicy disabled({FloatDP(1u, dp), std::nullopt, false});
+        const auto inactive = disabled.decide(state, protection, auxiliary);
+        ARIADNE_TESTING_PROVE(inactive.status == ReconditioningDecisionStatus::Disabled && inactive.auxiliary_pressure && !inactive.plan);
+    }
+
     Void test_picard_configuration() {
         TaylorPicardIntegrator integrator(StepMaximumError(1e-6));
         integrator.set_minimum_temporal_order(2u);
@@ -515,6 +607,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_parameter_plan);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_adaptive_reconditioning_policy);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_symbolic_reconditioning_policy);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_enclosure_reconditioning_policy);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_graded_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_series_configuration);
