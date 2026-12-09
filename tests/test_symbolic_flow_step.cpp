@@ -1561,24 +1561,22 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    //! \brief Timed and parameter-only equations share the explicit controller.
+    //! \brief Timed equations with or without fixed parameters share the explicit controller.
     void test_coordinated_timed_solver() {
         using namespace IntegrationDetail;
         const FloatDP zero(0u, dp), radius(0.015625_x, dp);
         const FloatDP local_limit(0.0000152587890625_x, dp);
         const FloatDP reach_limit(0.001953125_x, dp), endpoint_limit(0.0009765625_x, dp);
         const FloatDP threshold(0.00000095367431640625_x, dp);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const BoxDomainType parametric_domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
+        const BoxDomainType state_domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType fixed_parameters{{0.25_x, 0.5_x}};
+        const ExactBoxType no_parameters(0u);
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, threshold);
-        const P coordinates = P::identity(domain, carried);
-        const SymbolicTaylorState initial(P({coordinates[0u] + coordinates[1u] - X(0.375_x, dp)}),
-                                          SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
-                                                                         Vector<FloatDP>(1u, zero)),
-                                          SymbolicRemainderPolicy(32u));
+        const SymbolicRemainderPolicy policy(32u);
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
-        const auto parameter_only = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const auto second_argument = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const StepSizeType start(0.5_x), h(0.125_x);
         const UpperBoxType bound{{-1, 1}};
         const Sweeper<FloatDP> native = GradedPolicySweeper<FloatDP>(dp, 8u, GradedSweepMode::Threshold, threshold);
@@ -1599,7 +1597,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             2u, true, CoordinatedDurationConfiguration{h, 2u},
             CoordinatedLocalAccuracyConfiguration{local_limit, 2u, true}};
         for (auto* solver: solvers) {
-            solver->set_remainder_policy(initial.remainder_policy());
+            solver->set_remainder_policy(policy);
             const bool elapsed_chart = solver == &exponential || solver == &posterior;
             const auto baseline = solver->local_accuracy_settings();
             ARIADNE_TESTING_PROVE(baseline.has_value() == !elapsed_chart);
@@ -1610,15 +1608,44 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 settings.local.reset();
             }
             CoordinatedAccuracyController controller(settings);
-            for (const bool timed: {true, false}) {
-                // A change of vector field requires an explicit history reset.
+            for (const unsigned scenario: {0u, 1u, 2u}) {
+                // Preserve both existing parameterized cases and exercise a
+                // third field with an explicit clock but no fixed parameters.
+                const bool timed = scenario != 1u;
+                const bool parametric = scenario != 2u;
+                const auto& domain = parametric ? parametric_domain : state_domain;
+                const auto& parameters = parametric ? fixed_parameters : no_parameters;
+                const P coordinates = P::identity(domain, carried);
+                const P polynomial = parametric ? P({coordinates[0u] + coordinates[1u] - X(0.375_x, dp)})
+                                                : P({coordinates[0u]});
+                const SymbolicTaylorState initial(polynomial,
+                                                  SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
+                                                                                 Vector<FloatDP>(1u, zero)),
+                                                  policy);
+                // Changing the field or parameter domain requires an explicit history reset.
                 controller.reset_history();
                 ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty());
                 ARIADNE_TESTING_PROVE(!controller.local_suggestion().has_value());
                 ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == h);
-                const EffectiveVectorMultivariateFunction field = {timed ? time + parameter : parameter_only};
+                const EffectiveVectorMultivariateFunction field = {timed && parametric ? time + parameter : second_argument};
                 const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& instant) {
                     ARIADNE_TESTING_PROVE(section.domain() == domain);
+                    if (!parametric) {
+                        // x'=t: x(t)=x0+(t^2-t0^2)/2, with the original
+                        // inherited symbolic radius and no parameter axis.
+                        const X integral = (sqr(X(instant, dp)) - sqr(X(start, dp))) * X(0.5_x, dp);
+                        const X left(-0.125_x, dp), right(0.125_x, dp);
+                        const auto left_value = section(Vector<X>({left}));
+                        const auto right_value = section(Vector<X>({right}));
+                        ARIADNE_TESTING_PROVE(left_value[0u].upper_raw() < right_value[0u].lower_raw());
+                        for (const auto& x0: {left, X(zero), right}) {
+                            const auto value = section(Vector<X>({x0}));
+                            const X exact = x0 + integral;
+                            ARIADNE_TESTING_PROVE(value[0u].lower_raw() <= (exact - X(radius)).lower_raw());
+                            ARIADNE_TESTING_PROVE(value[0u].upper_raw() >= (exact + X(radius)).upper_raw());
+                        }
+                        return;
+                    }
                     const X elapsed(instant - start, dp);
                     const auto low = section(Vector<X>({X(zero), X(0.25_x, dp)}));
                     const auto high = section(Vector<X>({X(zero), X(0.5_x, dp)}));
@@ -1639,7 +1666,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_PROVE(step.has_explicit_time());
                     ARIADNE_TESTING_PROVE(step.constant_parameter_domain() == parameters);
                     ARIADNE_TESTING_PROVE(step.reach_time_offset() == (elapsed_chart ? step.initial_time() : StepSizeType(0u)));
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), domain.dimension());
+                    ARIADNE_TESTING_PROVE(step.evolve_model().domain() == domain);
+                    ARIADNE_TESTING_PROVE(attempt.local_duration.value() == step.time_step());
                     ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), step.reach_models().size());
                     ARIADNE_TESTING_PROVE(attempt.local.has_value() == !elapsed_chart);
                     const auto check_record = [&](const CompositionAccuracyRecord& record, const FloatDP& limit) {
@@ -1687,8 +1716,14 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 const auto first = controller.step(*solver, fixed);
                 ARIADNE_TESTING_PROVE(first.time_step() == h && first.initial_time() == start);
                 check_step(first);
-                const ValidatedIntegrationRequest adaptive(field, first.symbolic_continuation()->evolve_model(),
-                                                           first.final_time(), suggest(h), parameters);
+                // Also exercise the generic result-based continuation constructor
+                // for the zero-parameter timed chart.
+                const auto adaptive = parametric
+                                          ? ValidatedIntegrationRequest(field, first.symbolic_continuation()->evolve_model(),
+                                                                        first.final_time(), suggest(h), parameters)
+                                          : ValidatedIntegrationRequest(field, first, suggest(h));
+                ARIADNE_TESTING_PROVE(adaptive.has_explicit_time());
+                ARIADNE_TESTING_PROVE(adaptive.constant_parameter_domain() == parameters);
                 const auto second = controller.step(*solver, adaptive);
                 ARIADNE_TESTING_PROVE(second.time_step() > StepSizeType(0u) && second.time_step() <= h);
                 ARIADNE_TESTING_PROVE(second.initial_time() == first.final_time());

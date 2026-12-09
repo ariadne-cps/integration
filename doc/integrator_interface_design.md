@@ -3774,3 +3774,21 @@ the two inspected native radii shadow the inherited symbolic radius.
 Rename only the two local variables and their uses. All certificate
 assertions, numerical settings and backend coverage are unchanged.
 Functional validation remains pending.
+
+### Activity 11a: zero-parameter timed backend matrix
+
+At inspection 4185631 passes Ubuntu, macOS, Sanitizers and Coverage;
+Windows is still running and Format remains deferred. The expanded
+seven-backend timed/parameter-only matrix passes these four workflows.
+Extend that matrix with a third analytic case, x'=t, on a one-dimensional
+original state domain and an empty fixed-parameter domain. Keep the two
+previous cases and all native settings, certificate checks and analytic
+oracles. The third case retains the inherited symbolic radius, nonzero
+initial clock, independent reach/endpoint allowances and the prescribed
+then adaptive sequence. Check three original-state samples, separation of
+the extreme state samples, time coordinate placement, endpoint domain
+and local accepted duration. Use the common result-based adaptive request
+constructor for this case and verify its timed metadata. Explicitly reset
+history after changing field and parameter domain, not between the two
+steps of one continuation. No production changes. Expanded matrix CI
+and representative performance comparisons remain open.

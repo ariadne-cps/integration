@@ -286,7 +286,11 @@ Analytic real TaylorSeries and synthetic two-slab regressions passed
 all five functional workflows at c8373b0. The expanded regression matrix
 covers the five retunable Taylor backends and the two native posterior/
 exponential backends with composition control only. Local retuning on
-the latter remains explicitly unsupported. Expanded matrix CI is pending.
+the latter remains explicitly unsupported. The parameterized matrix
+passed Ubuntu, macOS, Sanitizers and Coverage at 4185631, with Windows
+still running at inspection. The same matrix now also exercises timed
+equations with an empty fixed-parameter domain and result-based adaptive
+continuation. Validation of the added case is pending.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
