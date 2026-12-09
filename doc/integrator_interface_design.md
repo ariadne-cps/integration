@@ -4887,3 +4887,57 @@ inherited uncertainty. Historical references to external conditioning
 and current API names retain their existing meaning. Review public
 API naming and compatibility as part of 11c implementation; this
 terminology change does not rename API symbols or alter numerical code.
+
+### Activity 11b: repeated uncapped reconditioning screening
+
+The supplied Picard TRANSLATE run with full affine prediction and
+spatial trigger 2e-6, no parameter cap, completes three reconditionings
+and 49 accepted steps at T=0.8287088292673896461337790242396295070648193359375.
+The exact rational accepted durations sum to this value and all start
+times are contiguous. Reconditioning at steps 20, 34 and 49 retains
+all source axes and appends 39 state-error axes each time, so dimension
+grows 8 -> 47 -> 86 -> 125. Before/after endpoint materialized remainders:
+2.0541464906820295e-6 / 1.3067754567330780e-7;
+2.0897379999773591e-6 / 1.1178008629819658e-7;
+2.0483420049011158e-6 / 1.2745852973061744e-7.
+These comparisons include the subsequent integration step and do not
+imply reduction of the underlying physical uncertainty. Final endpoint
+has 1170 polynomial terms, degree five, 32 symbolic generators, width
+0.089867095273 and 125 parameters. Full prediction is published on
+every accepted step; reused on 45, with no reuse on the initial step
+or the three reconditioned steps. Ten controller retries: six local
+retunings, two physical retunings and two physical shorter-duration
+retries. Bound calls 79, reductions 12, clock roundings 19, native
+failures/halvings 20, no legacy physical guard failures.
+
+The trajectory terminates at the numerical time limit, but the
+limit is checked between accepted steps and is not a hard deadline.
+Combined time 208.079556293 s, first 48 steps 23.82005646 s,
+last step 184.259499833 s. Composition takes 199.24895754 s
+(53 calls, 95.76% of combined time), inclusive local attempts
+8.528264289 s (79 calls), bounds 0.01899875 s. Step 49 includes two
+native retunings and a physical reach rejection followed by a
+shorter-duration accepted candidate. The last-step cost cannot be
+assigned exclusively to reconditioning or to one particular trial.
+The uncontrolled dimension increase and expensive composition
+are a practical limitation, not evidence that the enclosure is invalid.
+
+Exact-rational checks of 686 accepted physical totals, 686 final
+Horner trials and 686 native radii find no violations of matching
+targets or native 1e-7 limit. All physical branch flags true, all
+physical totals cover mapped scalar plus arithmetic and conditioning,
+and physical local plus Horner. Maximum native radius
+9.650380698663085e-8; maximum reach/endpoint utilization
+92.8451323% / 70.1771145%. These are consistency checks of the printed
+charges, not independent reconstruction of full affine enclosures.
+
+Close the 11b functional screening: successful repeated exposure,
+strict-cap blocking, affine continuation and prediction reset are
+exercised. Retain the opt-in policy and document its practical
+limitation. Do not select uncapped repeated reconditioning as a default.
+A general dimension-constrained, certified generator reduction strategy
+with explicit accounting for loss of correlation is a separate
+development item; evaluate it with diverse systems in the comparative
+phase, rather than tuning to LALO20. Independent physical bounding
+remains a separate deferred experiment. Next address 11c, correlated
+initial state, time and parameters, before 11d.
