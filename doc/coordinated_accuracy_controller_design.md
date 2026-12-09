@@ -282,8 +282,11 @@ duration against the dispatched numerical request. Metadata failures
 are not accuracy failures. The same independent scalar budgets and
 transaction semantics apply. Backend capabilities, including native
 retuning, remain unchanged; no new affine or conditioning support.
-Analytic real TaylorSeries and synthetic two-slab regressions are added;
-functional CI is pending.
+Analytic real TaylorSeries and synthetic two-slab regressions passed
+all five functional workflows at c8373b0. The expanded regression matrix
+covers the five retunable Taylor backends and the two native posterior/
+exponential backends with composition control only. Local retuning on
+the latter remains explicitly unsupported. Expanded matrix CI is pending.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

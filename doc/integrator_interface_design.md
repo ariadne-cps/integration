@@ -3747,3 +3747,22 @@ exact local maps, injected radii, independent budgets, both time charts
 and duration expectations. Require the prescribed-duration failure to
 be the typed LocalError at output zero, not an arbitrary exception.
 No production change or relaxation of the oracle. CI pending.
+
+### Activity 11a: timed backend matrix
+
+At inspection c8373b0 passes Ubuntu, macOS, Windows, Sanitizers and
+Coverage; Format remains deferred. The synthetic two-slab regression
+and real TaylorSeries timed/parameter-only continuation are validated.
+Extend the same real analytic oracle to TaylorPicard, GradedTaylorPicard,
+TaylorSeriesBounder and ordinary GradedTaylorSeries, preserving the
+local/reach/endpoint targets and checking that retuning does not change
+the native solver settings. Exercise ExponentialSeries and
+PosteriorTaylor with the same reach/endpoint targets and their own
+native tolerance: both use elapsed time in local patches, and neither
+exposes native retuning through the controller. Check explicit rejection
+of local retuning for both, then validate their supported composition
+control. All seven retain nonzero initial clock, correlated fixed
+parameter, inherited radius, two-step analytic samples, parameter
+separation, per-slab directed-rounding certificates and reset rules.
+No production changes. Expanded matrix CI pending; the zero-parameter
+timed case and representative performance comparisons remain open.
