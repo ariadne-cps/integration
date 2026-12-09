@@ -4230,3 +4230,19 @@ physical evidence, stable identity continuation with same-cap
 retuning only on its first step, fresh request reset and exact-key
 mismatch checks. No change to numerical defaults. Compilation,
 functional CI and representative performance comparisons pending.
+
+### Activity 11b: guard nullable affine prediction history
+
+The reported Sanitizers run at 98be7f3 fails in the existing
+test_coordinated_affine_controller on the first request:
+symbolic_flow_step.cpp:891 dereferences a null AffineContinuation.
+The mixed logical expression includes nullable frame/history guards
+and the exact numeric clock comparison. Replace it with sequential
+existence checks using built-in bool operands, then compare the clock,
+strategy, symbolic policy and exact frame key separately. This avoids
+relying on short-circuit behavior of overloaded numerical logic.
+The existing regression already exercises an initial request without
+a carried frame, opt-in compatible continuation and a fresh request
+with accepted history. Preserve all those assertions and the
+transactional history semantics. No changes to budgets, defaults,
+retry rules or numerical acceptance. CI pending.

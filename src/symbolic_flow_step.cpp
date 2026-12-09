@@ -886,12 +886,31 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         // Only a carried symbolic frame can be the continuation of the
         // previous native chart. A freshly factored request starts clean.
         const auto* frame = request._affine_continuation.get();
-        if (_configuration.predict_compatible_affine && candidate_history.affine_frame &&
-            candidate_history.affine_final_time && *candidate_history.affine_final_time == request.initial_time() &&
-            frame != nullptr && frame->strategy == *integrator.affine_preconditioning() &&
-            frame->state.symbolic_mapping() != nullptr &&
-            frame->state.symbolic_mapping()->physical_policy.max_generators == policy->max_generators &&
-            candidate_history.affine_frame->compatible(AffinePredictionFrame::from(frame->strategy, frame->state))) {
+        // Do not mix nullable-object guards with Ariadne numeric comparisons
+        // in one logical expression: overloaded logical operators need not
+        // short-circuit. Establish existence before inspecting a frame.
+        const bool compatible = [&]() -> bool {
+            if (!_configuration.predict_compatible_affine || frame == nullptr ||
+                !candidate_history.affine_frame.has_value() ||
+                !candidate_history.affine_final_time.has_value()) {
+                return false;
+            }
+            if (*candidate_history.affine_final_time != request.initial_time()) {
+                return false;
+            }
+            if (frame->strategy != integrator.affine_preconditioning().value()) {
+                return false;
+            }
+            const auto* symbolic = frame->state.symbolic_mapping();
+            if (symbolic == nullptr) {
+                return false;
+            }
+            if (symbolic->physical_policy.max_generators != policy->max_generators) {
+                return false;
+            }
+            return candidate_history.affine_frame->compatible(AffinePredictionFrame::from(frame->strategy, frame->state));
+        }();
+        if (compatible) {
             _attempt.reused_affine_prediction = !candidate_history.suggestions.reach.empty() ||
                 !candidate_history.suggestions.endpoint.empty() || candidate_history.local.has_value();
         } else {

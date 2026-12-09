@@ -409,7 +409,10 @@ and independently inspected native local radii. Publish only if the
 consumed and outgoing symbolic frames have identical linear entries,
 strategy, parameter domain, physical generator policy and graded-trial
 threshold metadata. Reuse requires a carried compatible frame at the
-previous accepted final time. Translation and local bounds may change;
+previous accepted final time. Establish presence of the request frame
+and history before any numerical clock comparison; do not rely on mixed
+overloaded logical expressions to guard nullable objects.
+Translation and local bounds may change;
 the proposals are heuristic and all certificates are recomputed. No
 permutation, sign change, approximate rotation or fresh request is
 treated as a compatible continuation. Native recovery also checks
