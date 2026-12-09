@@ -2391,7 +2391,8 @@ been established; do not remove legacy paths prematurely.
 
 #### Phase B — Production consolidation (after activity 8)
 
-- [ ] 9. Algebra (in progress, implementation 52be7af; CI pending):
+- [ ] 9. Algebra (initial 4f60604 verified; completed capability extension
+  bcfd8b1 awaiting CI):
   consolidate common sweeping implementation and
   configuration; decide which old concrete types remain compatibility
   wrappers and which can be retired. Affine is degree-one truncation;
@@ -2862,3 +2863,94 @@ propagate only the necessary Algebra/Geometry pins and proceed to
 activity 10 Function consumer migration. Do not change the production
 controller or Evolution. No Integration source or dependency changes
 in this journal entry.
+
+### Dependency-ordered architecture plan, 2026-12-09
+
+The user requires clean architectural boundaries, not avoidance of
+repository revisits at the cost of duplicated or misplaced operations.
+The earlier activity 9 closure was premature: inspect downstream
+consumers and planned numerical capabilities before declaring a layer
+complete, then validate, format and propagate once its scoped contract
+is complete. If an actual upstream defect or missing abstraction is
+found, fix it at its proper layer. No convenience-driven workaround.
+
+Audited branch heads: Algebra 4f60604 and Geometry 95081d8 (both six
+workflows green), Function f22115e, Integration 37dd82c, Evolution main
+71e75d6. Integration still pins Function 075e4e7. No source changes
+in Geometry or Evolution are made in this entry.
+
+**Algebra (9, revised):** the previously verified read-only capability
+queries do not express immutable retuning or certified early-tail
+consumption. Commit bcfd8b1 implements same-family absolute threshold
+and budget retuning, graded threshold support and degree-only trial,
+budgeted early-tail operation, and separate legacy analytic-series
+hints. These are needed for Function's multiplication, series and
+Horner evaluation, and Integration's adaptive proposals. The original
+policy remains immutable; unsupported operations fail. Keep the
+legacy/unified reference types until numerical comparison and public
+consumer review justify retirement. Functional CI and user formatting
+are required before the new pin is propagated.
+
+**Geometry:** reuse AffineRemainder's certified linear_image, support,
+Minkowski sum, and reduction. The audited QR/conditioning needs do not
+currently identify a missing geometric primitive. Propagate Algebra
+only after validation, without unrelated changes.
+
+**Function (10 plus numerical prerequisites of 11):** first migrate
+hard-degree, early-tail, tolerance and analytic-series queries and
+Horner trial construction to the Algebra contract. Preserve existing
+analytic-series defaults and original family in conservative trials.
+Existing DP/MP and product-oracle tests remain mandatory. Then establish
+stateless composition evidence for ordinary, timed and externally
+conditioned argument maps, and mapped-output composition. Distinguish
+outer/local scalar charge, Horner charge, new output transformation
+arithmetic, and transported remainder. For affine maps certify physical
+output budgets including the arithmetic of the output map; |A|e alone
+is not sufficient. Reuse certified Geometry transport, avoiding early
+compression before the physical output map. Evaluate proposals from
+immutable inputs; no trajectory policy or accepted history in Function.
+
+Also provide reusable validated parameter-map operations required by
+reconditioning: inspect existing discard_variables, embed_error,
+restriction, embedding, symbolic exposure and term discard before
+adding APIs. Preserve sorted retained axes, common domain extension,
+protected parameter coordinates, error charging and cross-component
+correlation where representable. Integration chooses which axes and
+error directions to expose or discard; Function performs the certified
+map transformation. Evolution applies that same plan to all enclosure
+maps. Test exact examples, bounds, protected axes, independent versus
+shared error axes, and DP/MP where supported. Do not copy the existing
+Evolution Kuhn selection heuristic into Function. Finish these Function
+prerequisites and validation before advancing to Integration.
+
+**Integration (11--14):** own explicit per-continuation accuracy
+configuration/history, bounded retries, solver-local proposals,
+reach and endpoint allowances, and separate independent reconditioner
+configuration/plan including maximum_spacial_error. Integrate with
+existing AdaptiveStepProposal without duplicate history. Existing
+request/step interfaces already represent timed, parameterized,
+externally conditioned, affine and inclusion charts; extend their
+certification rather than introducing parallel system-specific APIs.
+Define accepted versus rejected evidence, physical-coordinate budgets,
+exact duration, failure and reset semantics before public bindings.
+Coordinate QR and reconditioning without treating historical error as
+new-step error. Preserve independent endpoint and all reach slabs.
+For inclusions distinguish intrinsic uncertainty from controllable
+numerical error. Complete C++/Python APIs, diagnostics, benchmark
+reproducibility and full validation before Evolution adoption.
+
+**Evolution (15--18):** retain ownership of work items, events,
+subdivision, horizon and constraints; use Integration's numerical
+controller and reconditioning plan. Execute a common parameter-domain
+change on state, absolute time, dwell, constraints, fixed parameter
+maps and applicable auxiliary maps; preserve reduced domains and
+variable-kind metadata. Avoid duplicate numerical decisions, double
+composition of carried maps, loss of symbolic remainder and stale
+history. Ordinary continuous UPPER first; timed/conditioned/QR next;
+hybrid event and inclusion support require their own verified contracts.
+The spatial threshold is Integration-owned and is not a time threshold.
+
+Immediate next gate: verify Algebra bcfd8b1 and formatting, then
+propagate through Geometry and complete Function as a whole. Activity 8
+validation evidence remains a documentation gap, not an instruction to
+repeat the prior campaign. This entry changes the work plan only.
