@@ -5021,3 +5021,28 @@ recurrences or sacrifice existing efficient kernels merely for uniformity.
 Add equivalence tests for alternative representations of the same
 problem and an Evolution-facing continuation regression. No broad
 refactor or API removal is undertaken in this implementation.
+
+### Activity 11c: native affine correlated equations
+
+Extend the existing native physical-budget composition with the same
+conditioning argument lift as the ordinary path. The timed numerical
+chart uses elapsed time starting at zero and bounds the full initial
+clock and parameter ranges; their supplied radii are inherited, not
+fresh physical conditioning charges. Use the existing timed native
+candidate and bounder, including original Procedure direct SERIES where
+configured, then independently compose each reach and endpoint in
+physical coordinates and retain the affine continuation. Noncoordinated
+conditioned stepping retains its existing behavior. Keep the adaptive,
+no supplied bound and native bounding/endpoint restrictions.
+
+Do not compare final elapsed time from the previous step against zero
+of the next step as an absolute clock identity. Disable both affine
+native-column and scalar prediction publication/reuse for correlated
+clock requests until the common continuation contract can carry that
+identity. Duration prediction and certified retries remain available.
+This conservative restriction does not reset or discard the actual
+carried frame. The analytic correlated regression now also exercises
+TRANSLATE and QR on Picard and Series, with exact and uncertain maps,
+physical row certificates, elapsed metadata, and two-step continuation.
+The ordinary regression is retained. Functional CI pending. Correlated
+map reconditioning remains the next activity before inclusions.

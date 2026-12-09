@@ -426,7 +426,8 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose_affine(
     const ValidatedIntegrationStep& local, const PreconditionedState& previous,
     const CoordinatedAccuracyTargets& targets, CoordinatedAffineAccuracyStepRecord& record,
-    const CoordinatedThresholdSuggestions& suggestions) {
+    const CoordinatedThresholdSuggestions& suggestions,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     record = CoordinatedAffineAccuracyStepRecord{};
     const auto* symbolic = previous.symbolic_mapping();
     if (symbolic == nullptr) {
@@ -460,8 +461,8 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
             symbolic->physical_policy, *targets.endpoint, *record.endpoint, suggestions.endpoint);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_reach, compose_endpoint,
-        AffineEndpointEvaluation::NATIVE_ENDPOINT, nullptr);
-    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, false);
+        AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
 SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrationStep& local,
@@ -871,8 +872,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
         throw std::invalid_argument("Coordinated accuracy requires physical symbolic equations without directional continuation");
     }
-    if (affine && request.has_external_conditioning()) {
-        throw std::invalid_argument("Coordinated affine equations with correlated clock and parameters are not yet supported");
+    if (request.has_external_conditioning() && (!request.step_size_is_maximum() || request.has_bounding_box())) {
+        throw std::invalid_argument("Coordinated correlated equations require an adaptive symbolic request without a supplied bound");
     }
     if (_configuration.targets.reach) {
         validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.reach);
@@ -894,7 +895,10 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         // in one logical expression: overloaded logical operators need not
         // short-circuit. Establish existence before inspecting a frame.
         const bool compatible = [&]() -> bool {
-            if ((!_configuration.predict_compatible_affine && !_configuration.predict_affine_scalar) || frame == nullptr ||
+            // Elapsed clocks restart at zero. Until history carries a
+            // correlated clock identity, do not transfer affine proposals.
+            if (request.has_external_conditioning() ||
+                (!_configuration.predict_compatible_affine && !_configuration.predict_affine_scalar) || frame == nullptr ||
                 !candidate_history.affine_frame.has_value() ||
                 !candidate_history.affine_final_time.has_value()) {
                 return false;
@@ -944,7 +948,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     if (affine) {
         next.clear_native_predictions();
         const auto* frame = result.affine_continuation();
-        if ((_configuration.predict_compatible_affine || _configuration.predict_affine_scalar) &&
+        if (!request.has_external_conditioning() &&
+            (_configuration.predict_compatible_affine || _configuration.predict_affine_scalar) &&
             _attempt.affine_input_frame && frame != nullptr && frame->state.symbolic_mapping() != nullptr) {
             auto outgoing = AffinePredictionFrame::from(frame->strategy, frame->state);
             const auto& input = *_attempt.affine_input_frame;

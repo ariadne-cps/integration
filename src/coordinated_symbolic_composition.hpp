@@ -54,7 +54,7 @@ struct CoordinatedThresholdSuggestions {
 //! \brief Compose an ordinary physical symbolic candidate with explicit targets.
 //! \details Reuse the common symbolic argument lifting, domain checks, and
 //! independent endpoint construction. The affine overload certifies native
-//! endpoint composition in physical coordinates. The ordinary overload can
+//! endpoint composition in physical coordinates. Both overloads can
 //! append supplied correlated clock/parameter maps as inherited arguments.
 //! No retry, history, or global error bound is implied.
 //! On failure the record retains attempted branches, but no step is returned.
@@ -68,7 +68,8 @@ struct CoordinatedSymbolicComposition {
     static SymbolicTaylorFlowStep compose_affine(
         const ValidatedIntegrationStep& local, const PreconditionedState& previous,
         const CoordinatedAccuracyTargets& targets, CoordinatedAffineAccuracyStepRecord& record,
-        const CoordinatedThresholdSuggestions& suggestions = {});
+        const CoordinatedThresholdSuggestions& suggestions = {},
+        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr);
 };
 
 } // namespace Ariadne::IntegrationDetail

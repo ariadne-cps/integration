@@ -234,10 +234,11 @@ struct ReconditionedAccuracyStep {
 //! \brief Explicit controller owned by one uninterrupted continuation.
 //! \details The original integrator, request and carried state remain
 //! immutable. Ordinary physical symbolic equations include timed fields
-//! and trajectory-constant parameters on the original domain. Ordinary
-//! adaptive equations may also carry correlated clock and parameter maps;
-//! their supplied radii are inherited uncertainty. Correlated affine
-//! equations and reconditioning of correlated maps remain unsupported.
+//! and trajectory-constant parameters on the original domain. Ordinary and
+//! native affine adaptive equations may carry correlated clock and parameter
+//! maps; their supplied radii are inherited uncertainty. For correlated
+//! affine clocks, native prediction transfer is disabled. Reconditioning
+//! of correlated maps remains unsupported.
 //! The native affine equation path checks physical row budgets using the same retry
 //! policy. Native predictions are reset on affine transitions by default;
 //! opt-in native-column transfer requires exact frame compatibility.

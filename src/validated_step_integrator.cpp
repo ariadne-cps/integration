@@ -1323,7 +1323,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
             coordinated != nullptr
                 ? IntegrationDetail::CoordinatedSymbolicComposition::compose_affine(
                     local, previous, coordinated->configuration.targets,
-                    coordinated->attempt.affine_record.emplace(), coordinated->history.suggestions)
+                    coordinated->attempt.affine_record.emplace(), coordinated->history.suggestions, conditioning)
                 : compose_affine_symbolic_flow_step(local, previous, endpoint_evaluation, conditioning));
         auto physical = retain_symbolic_continuation(symbolic);
         affine_phase.switch_to(AffineProfileStage::Transition);
@@ -1465,9 +1465,12 @@ PreconditionedFlowStep timed_preconditioned_flow_step(
     AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error,
     bool adaptive, const MinimumStepSize& minimum_step,
-    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) {
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
     const auto equation = timed_equation_field(field, previous.centre().size(), constant_parameters.dimension());
-    check_preconditioned_arguments(equation, previous, constant_parameters, true, physical_maximum_error);
+    if (conditioning == nullptr) {
+        check_preconditioned_arguments(equation, previous, constant_parameters, true, physical_maximum_error);
+    }
     if (!(duration > StepSizeType(0u))) {
         throw std::invalid_argument("Preconditioned timed duration must be positive");
     }
@@ -1499,7 +1502,7 @@ PreconditionedFlowStep timed_preconditioned_flow_step(
                                       throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
                                   }
                                   return finish_preconditioned_flow(integrator, equation, local, previous, strategy, physical_maximum_error,
-                                      nullptr, AffineEndpointEvaluation::NATIVE_ENDPOINT, coordinated);
+                                      conditioning, AffineEndpointEvaluation::NATIVE_ENDPOINT, coordinated);
                               });
 }
 
@@ -1520,7 +1523,9 @@ PreconditionedFlowStep preconditioned_flow_step(
                                           false, DEFAULT_MINIMUM_STEP_SIZE);
 }
 
-PreconditionedFlowStep preconditioned_flow_step(
+namespace {
+
+PreconditionedFlowStep conditioned_preconditioned_flow_step(
     const IntegratorInterface& integrator,
     const BounderInterface& bounder,
     const ValidatedVectorMultivariateFunction& field,
@@ -1530,7 +1535,8 @@ PreconditionedFlowStep preconditioned_flow_step(
     const Suggestion<StepSizeType>& maximum_step,
     AffinePreconditioningStrategy strategy,
     const ExactDouble& physical_maximum_error,
-    const MinimumStepSize& minimum_step) {
+    const MinimumStepSize& minimum_step,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) {
     const SizeType n = previous.centre().size();
     if (!(initial_clock.domain() == previous.parameter_domain()) ||
         !(parameters.domain() == previous.parameter_domain())) {
@@ -1547,6 +1553,14 @@ PreconditionedFlowStep preconditioned_flow_step(
         conditioning_domain.is_empty() || !conditioning_domain.is_bounded() ||
         !(physical_maximum_error > 0.0_x)) {
         throw std::invalid_argument("Invalid preconditioned geometry or conditioning domain");
+    }
+    if (coordinated != nullptr) {
+        // The numerical clock is elapsed time; initial absolute time and
+        // model parameters are local axes composed with their carried maps.
+        return timed_preconditioned_flow_step(integrator, bounder, clocked, previous,
+                                              StepSizeType(0u), maximum_step.suggestion(), conditioning_domain,
+                                              strategy, physical_maximum_error, true, minimum_step,
+                                              coordinated, &conditioning);
     }
     const auto transformed = precondition_vector_field(clocked, previous.centre(), previous.linear_map());
     auto duration = maximum_step.suggestion();
@@ -1579,6 +1593,24 @@ PreconditionedFlowStep preconditioned_flow_step(
             }
         }
     }
+}
+
+} // namespace
+
+PreconditionedFlowStep preconditioned_flow_step(
+    const IntegratorInterface& integrator,
+    const BounderInterface& bounder,
+    const ValidatedVectorMultivariateFunction& field,
+    const PreconditionedState& previous,
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock,
+    const ValidatedVectorMultivariateFunctionPatch& parameters,
+    const Suggestion<StepSizeType>& maximum_step,
+    AffinePreconditioningStrategy strategy,
+    const ExactDouble& physical_maximum_error,
+    const MinimumStepSize& minimum_step) {
+    return conditioned_preconditioned_flow_step(integrator, bounder, field, previous, initial_clock,
+                                                parameters, maximum_step, strategy, physical_maximum_error,
+                                                minimum_step, nullptr);
 }
 
 PreconditionedFlowStep preconditioned_flow_step(
@@ -1959,7 +1991,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     this->_validate_affine_request(request);
     if (coordinated != nullptr) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
-        if (symbolic_policy == nullptr || request.has_external_conditioning() ||
+        if (symbolic_policy == nullptr ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
@@ -2055,9 +2087,10 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                         throw std::invalid_argument("Equation affine bounds are computed by the numerical bounder");
                     }
                     if (request.has_external_conditioning()) {
-                        return preconditioned_flow_step(*local, affine_bounder(), *field, state,
-                                                        request.initial_clock(), request.parameter_mapping(), suggest(duration),
-                                                        strategy, configuration.physical_maximum_error, configuration.minimum_step);
+                        return conditioned_preconditioned_flow_step(
+                            *local, affine_bounder(), *field, state, request.initial_clock(),
+                            request.parameter_mapping(), suggest(duration), strategy,
+                            configuration.physical_maximum_error, configuration.minimum_step, coordinated);
                     }
                     if (request.has_explicit_time()) {
                         return timed_preconditioned_flow_step(*local, affine_bounder(), *field, state,

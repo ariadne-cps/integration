@@ -1697,75 +1697,102 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto p = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const EffectiveVectorMultivariateFunction field{t + p};
         const StepSizeType h(0.03125_x);
-        const CoordinatedAccuracyConfiguration settings{
+        CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
             2u, true, CoordinatedDurationConfiguration{h, 2u},
             CoordinatedLocalAccuracyConfiguration{target, 2u, true}};
+        settings.predict_compatible_affine = true;
+        settings.predict_affine_scalar = true;
         TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
         TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
         for (auto* solver: std::vector<IntegratorBase*>{&series, &picard}) {
             solver->set_remainder_policy(policy);
-            for (const bool uncertain: {false, true}) {
-                auto clock = coordinates.get(0u) + X(2u, dp);
-                auto parameter = X(1u, dp) - coordinates.get(0u);
-                if (uncertain) {
-                    clock.model().set_error(P::ErrorType(radius));
-                    parameter.model().set_error(P::ErrorType(radius));
+            for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
+                                      std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                      std::optional{AffinePreconditioningStrategy::QR}}) {
+                if (strategy) {
+                    solver->set_affine_preconditioning(*strategy, ExactDouble(1e-5));
+                } else {
+                    solver->clear_affine_preconditioning();
                 }
-                const ValidatedVectorMultivariateFunctionPatch parameters(P({parameter}));
-                const auto initial = make_taylor_function_with_remainder(coordinates, policy);
-                CoordinatedAccuracyController controller(settings);
-                const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field, initial, clock, parameters, suggest(h)));
-                const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& before, unsigned step_count) {
-                    const auto& attempt = controller.last_attempt();
-                    ARIADNE_TESTING_PROVE(attempt.accepted);
-                    ARIADNE_TESTING_PROVE(attempt.local.has_value());
-                    ARIADNE_TESTING_PROVE(!attempt.affine_record);
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), StepSizeType(0u));
-                    ARIADNE_TESTING_PROVE(!step.has_explicit_time());
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.constant_parameter_domain().dimension(), 0u);
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 1u);
-                    ARIADNE_TESTING_PROVE(step.evolve_model().domain() == domain);
-                    ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), step.reach_models().size());
-                    const auto check_record = [&](const CompositionAccuracyRecord& record) {
-                        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= target);
-                        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) ==
-                            (X(record.allocation.local_errors.at(0u)) + X(record.composition.attempts.at(0u).back().raw())).upper_raw());
-                    };
-                    for (const auto& record: attempt.record.reaches) {
-                        check_record(record);
+                for (const bool uncertain: {false, true}) {
+                    auto clock = coordinates.get(0u) + X(2u, dp);
+                    auto parameter = X(1u, dp) - coordinates.get(0u);
+                    if (uncertain) {
+                        clock.model().set_error(P::ErrorType(radius));
+                        parameter.model().set_error(P::ErrorType(radius));
                     }
-                    check_record(attempt.record.endpoint.value());
-                    const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& elapsed,
-                                                   const StepSizeType& uncertainty_horizon) {
-                        const X duration(elapsed, dp);
-                        const X inherited = uncertain ? 2 * X(radius) * duration : X(zero);
-                        // A reach section retains the slab's uniform symbolic remainder.
-                        // Bound it using the end of the step, not the section time.
-                        const X uniform = uncertain ? 2 * X(radius) * X(uncertainty_horizon, dp) : X(zero);
-                        // Here d(flow)/dx = 1: allow one fresh radius per step,
-                        // plus one test-only allowance for section/sample arithmetic.
-                        const X fresh = X(target) * (step_count + 1u);
-                        for (const X& sample: {X(-0.125_x, dp), X(zero), X(0.125_x, dp)}) {
-                            const X expected = sample + 3 * duration + sqr(duration) / 2;
-                            const auto value = section(Vector<X>({sample}))[0u];
-                            ARIADNE_TESTING_PROVE(value.lower_raw() <= (expected - inherited).lower_raw());
-                            ARIADNE_TESTING_PROVE(value.upper_raw() >= (expected + inherited).upper_raw());
-                            // Even the uniform bound excludes box-resampling the cancelling clock and parameter polynomials.
-                            ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() <
-                                (2 * (uniform + fresh)).upper_raw());
+                    const ValidatedVectorMultivariateFunctionPatch parameters(P({parameter}));
+                    const auto initial = make_taylor_function_with_remainder(coordinates, policy);
+                    CoordinatedAccuracyController controller(settings);
+                    const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                        field, initial, clock, parameters, suggest(h)));
+                    const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& before, unsigned step_count) {
+                        const auto& attempt = controller.last_attempt();
+                        ARIADNE_TESTING_PROVE(attempt.accepted);
+                        ARIADNE_TESTING_PROVE(attempt.local.has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(attempt.affine_record.has_value(), strategy.has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), strategy.has_value());
+                        ARIADNE_TESTING_PROVE(!attempt.reused_affine_prediction && !attempt.reused_affine_scalar);
+                        ARIADNE_TESTING_PROVE(!attempt.published_affine_prediction && !attempt.published_affine_scalar);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), StepSizeType(0u));
+                        ARIADNE_TESTING_PROVE(!step.has_explicit_time());
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.constant_parameter_domain().dimension(), 0u);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 1u);
+                        ARIADNE_TESTING_PROVE(step.evolve_model().domain() == domain);
+                        if (strategy) {
+                            const auto& affine = attempt.affine_record.value();
+                            ARIADNE_TESTING_EXPECT_EQUAL(affine.reaches.size(), step.reach_models().size());
+                            const auto check_physical = [&](const auto& record) {
+                                ARIADNE_TESTING_PROVE(record.accepted && record.composition.physical_certified);
+                                ARIADNE_TESTING_PROVE(record.composition.physical_total_error.at(0u) <= target);
+                            };
+                            for (const auto& record: affine.reaches) {
+                                check_physical(record);
+                            }
+                            check_physical(affine.endpoint.value());
+                        } else {
+                            ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), step.reach_models().size());
+                            const auto check_record = [&](const CompositionAccuracyRecord& record) {
+                                ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= target);
+                                ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) ==
+                                    (X(record.allocation.local_errors.at(0u)) + X(record.composition.attempts.at(0u).back().raw())).upper_raw());
+                            };
+                            for (const auto& record: attempt.record.reaches) {
+                                check_record(record);
+                            }
+                            check_record(attempt.record.endpoint.value());
                         }
+                        const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& elapsed,
+                                                       const StepSizeType& uncertainty_horizon) {
+                            const X duration(elapsed, dp);
+                            const X inherited = uncertain ? 2 * X(radius) * duration : X(zero);
+                            // A reach section retains the slab's uniform symbolic remainder.
+                            // Bound it using the end of the step, not the section time.
+                            const X uniform = uncertain ? 2 * X(radius) * X(uncertainty_horizon, dp) : X(zero);
+                            // Here d(flow)/dx = 1: allow one fresh radius per step,
+                            // plus one test-only allowance for section/sample arithmetic.
+                            const X fresh = X(target) * (step_count + 1u);
+                            for (const X& sample: {X(-0.125_x, dp), X(zero), X(0.125_x, dp)}) {
+                                const X expected = sample + 3 * duration + sqr(duration) / 2;
+                                const auto value = section(Vector<X>({sample}))[0u];
+                                ARIADNE_TESTING_PROVE(value.lower_raw() <= (expected - inherited).lower_raw());
+                                ARIADNE_TESTING_PROVE(value.upper_raw() >= (expected + inherited).upper_raw());
+                                // Even the uniform bound excludes box-resampling the cancelling clock and parameter polynomials.
+                                ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() <
+                                    (2 * (uniform + fresh)).upper_raw());
+                            }
+                        };
+                        const auto& symbolic = *step.symbolic_continuation();
+                        const auto finish = before + step.time_step();
+                        check_section(symbolic.evolve_model(), finish, finish);
+                        check_section(symbolic.reach_section(hlf(step.time_step())), before + hlf(step.time_step()), finish);
                     };
-                    const auto& symbolic = *step.symbolic_continuation();
-                    const auto finish = before + step.time_step();
-                    check_section(symbolic.evolve_model(), finish, finish);
-                    check_section(symbolic.reach_section(hlf(step.time_step())), before + hlf(step.time_step()), finish);
-                };
-                check_step(first, StepSizeType(0u), 1u);
-                const auto second = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field, first, clock + first.time_step(), parameters, suggest(h)));
-                check_step(second, first.time_step(), 2u);
+                    check_step(first, StepSizeType(0u), 1u);
+                    const auto second = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                        field, first, clock + first.time_step(), parameters, suggest(h)));
+                    check_step(second, first.time_step(), 2u);
+                }
             }
         }
     }
