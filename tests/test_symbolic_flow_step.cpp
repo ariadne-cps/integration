@@ -699,6 +699,145 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(no_retune.last_attempt().local->reaches.front().front() > local_limit);
     }
 
+    //! \brief Exercise all three accuracy limits on the actual native Taylor solvers.
+    //! \details x'=y^2,y'=0. The carried degree-two policy forces a cubic
+    //! reach tail (time times y squared), whereas the endpoint can retain
+    //! the quadratic term. A shared inherited remainder is larger than
+    //! either fresh budget and must not be charged as new scalar error.
+    void test_coordinated_native_solvers() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        const FloatDP local_limit(0.0000152587890625_x, dp);
+        const FloatDP reach_limit(0.001953125_x, dp), endpoint_limit(0.0009765625_x, dp);
+        const FloatDP native_threshold(0.000244140625_x, dp);
+        const FloatDP carried_threshold(0.00000095367431640625_x, dp);
+        const StepSizeType h(0.0625_x), start(2u);
+        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const auto initial = initial_state();
+        auto polynomial = initial.polynomial_part();
+        polynomial.set_properties(GradedPolicySweeper<FloatDP>(dp, 2u, GradedSweepMode::Threshold, carried_threshold));
+        const SymbolicTaylorState carried(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction field = {
+            sqr(y), EffectiveScalarMultivariateFunction::constant(2u, 0)};
+        const StepMaximumError native_error(0.0009765625);
+        const Sweeper<FloatDP> native = GradedPolicySweeper<FloatDP>(dp, 8u, GradedSweepMode::Threshold, native_threshold);
+        TaylorPicardIntegrator picard(native_error, native, lipschitz_tolerance = 0.5_x,
+                                      minimum_temporal_order = 0, maximum_temporal_order = 16);
+        GradedTaylorPicardIntegrator graded_picard(native_error, Order(8u), StepSweepThreshold(0.000244140625));
+        TaylorSeriesIntegrator series(native_error, native, lipschitz_tolerance = 0.5_x, Order(8u));
+        TaylorSeriesBounderIntegrator bounder(native_error, native, lipschitz_tolerance = 0.5_x, Order(8u));
+        GradedTaylorSeriesIntegrator graded_series(native_error, native);
+        const std::vector<IntegratorBase*> solvers{&picard, &graded_picard, &series, &bounder, &graded_series};
+        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{reach_limit, reach_limit},
+                                                 std::vector<FloatDP>{endpoint_limit, endpoint_limit}};
+        const CoordinatedAccuracyConfiguration configuration{
+            targets, 2u, true, CoordinatedDurationConfiguration{h, 2u},
+            CoordinatedLocalAccuracyConfiguration{local_limit, 2u, true}};
+
+        // Cross-check each certificate with the independently inspected
+        // native radius and directed-rounding allocation. Check every slab,
+        // not an aggregate radius or the final endpoint alone.
+        const auto check_record = [&](const CompositionAccuracyRecord& record,
+                                      const std::vector<FloatDP>& radii, const FloatDP& budget) {
+            ARIADNE_TESTING_EXPECT_EQUAL(radii.size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.certified_scalar_errors.size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.allocation.total_targets.size(), 2u);
+            bool positive_horner = false;
+            for (SizeType i = 0u; i != 2u; ++i) {
+                const auto local_radius = radii.at(i);
+                const auto horner = record.composition.attempts.at(i).back().raw();
+                ARIADNE_TESTING_PROVE(local_radius <= local_limit);
+                ARIADNE_TESTING_PROVE(record.allocation.local_errors.at(i) == local_radius);
+                ARIADNE_TESTING_PROVE(record.allocation.total_targets.at(i) == budget);
+                ARIADNE_TESTING_PROVE(record.allocation.horner_targets.at(i) == (X(budget) - X(local_radius)).lower_raw());
+                ARIADNE_TESTING_PROVE(horner <= record.allocation.horner_targets.at(i));
+                ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(i) == (X(local_radius) + X(horner)).upper_raw());
+                ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(i) <= budget);
+                if (horner > zero) {
+                    positive_horner = true;
+                }
+            }
+            return positive_horner;
+        };
+        const auto check_attempt = [&](const CoordinatedAccuracyController& controller,
+                                       const ValidatedIntegrationStep& step) {
+            const auto& attempt = controller.last_attempt();
+            ARIADNE_TESTING_PROVE(attempt.accepted);
+            ARIADNE_TESTING_PROVE(attempt.local_duration.value() == step.time_step());
+            const auto& local = attempt.local.value();
+            ARIADNE_TESTING_EXPECT_EQUAL(local.reaches.size(), step.reach_models().size());
+            ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), local.reaches.size());
+            bool reach_horner = false;
+            for (std::size_t k = 0u; k != local.reaches.size(); ++k) {
+                if (check_record(attempt.record.reaches.at(k), local.reaches.at(k), reach_limit)) {
+                    reach_horner = true;
+                }
+            }
+            (void)check_record(attempt.record.endpoint.value(), local.endpoint, endpoint_limit);
+            ARIADNE_TESTING_PROVE(FloatDP(local.proposal.step_maximum_error.value(), dp) <= local_limit);
+            ARIADNE_TESTING_PROVE(local.proposal.absolute_sweep_threshold.value() < native_threshold);
+            ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), 2u);
+            return reach_horner;
+        };
+
+        // Analytic samples from the original centre with either extreme
+        // of the shared inherited generator: (r+t*r^2,r) for r=+/-1/32.
+        const auto check_section = [&](const SymbolicTaylorState& section, const StepSizeType& elapsed) {
+            const auto value = section(Vector<X>(2u, X(zero)));
+            for (const auto& r: {neg(radius), radius}) {
+                const X exact_x = X(r) + X(elapsed, dp) * sqr(X(r));
+                ARIADNE_TESTING_PROVE(value[0u].lower_raw() <= exact_x.lower_raw());
+                ARIADNE_TESTING_PROVE(value[0u].upper_raw() >= exact_x.upper_raw());
+                ARIADNE_TESTING_PROVE(value[1u].lower_raw() <= r);
+                ARIADNE_TESTING_PROVE(value[1u].upper_raw() >= r);
+            }
+            ARIADNE_TESTING_PROVE(section.domain() == carried.domain());
+        };
+
+        for (auto* solver: solvers) {
+            solver->set_remainder_policy(carried.remainder_policy());
+            const auto baseline = solver->local_accuracy_settings().value();
+            CoordinatedAccuracyController controller(configuration);
+            const ValidatedIntegrationRequest fixed_request(field, carried, h, bound, start);
+            const auto first = controller.step(*solver, fixed_request);
+            ARIADNE_TESTING_PROVE(first.time_step() == h);
+            ARIADNE_TESTING_PROVE(first.initial_time() == start);
+            ARIADNE_TESTING_PROVE(check_attempt(controller, first));
+            const auto* symbolic = first.symbolic_continuation();
+            ARIADNE_TESTING_PROVE(symbolic != nullptr);
+            if (symbolic == nullptr) {
+                continue;
+            }
+            check_section(symbolic->reach_section(start + hlf(h)), hlf(h));
+            check_section(symbolic->evolve_model(), h);
+            ARIADNE_TESTING_PROVE(symbolic->evolve_model().properties().hard_degree_cap().value() == DegreeType{2u});
+            ARIADNE_TESTING_PROVE(symbolic->evolve_model().properties().absolute_sweep_threshold().value() == carried_threshold);
+
+            // Continue from the native symbolic endpoint, not a boxed restart.
+            const ValidatedIntegrationRequest adaptive_request(field, symbolic->evolve_model(), suggest(h), first.final_time());
+            const auto second = controller.step(*solver, adaptive_request);
+            ARIADNE_TESTING_PROVE(second.time_step() > StepSizeType(0u));
+            ARIADNE_TESTING_PROVE(second.time_step() <= h);
+            ARIADNE_TESTING_PROVE(second.initial_time() == first.final_time());
+            (void)check_attempt(controller, second);
+            const auto* next = second.symbolic_continuation();
+            ARIADNE_TESTING_PROVE(next != nullptr);
+            if (next != nullptr) {
+                check_section(next->reach_section(second.initial_time() + hlf(second.time_step())),
+                              h + hlf(second.time_step()));
+                check_section(next->evolve_model(), h + second.time_step());
+            }
+            ARIADNE_TESTING_PROVE(solver->local_accuracy_settings()->step_maximum_error.value() == baseline.step_maximum_error.value());
+            ARIADNE_TESTING_PROVE(solver->local_accuracy_settings()->sweeper.absolute_sweep_threshold().value() == native_threshold);
+            ARIADNE_TESTING_PROVE(solver->local_accuracy_settings()->sweeper.hard_degree_cap().value() == DegreeType{8u});
+            ARIADNE_TESTING_PROVE(fixed_request.time_step() == h);
+            ARIADNE_TESTING_PROVE(adaptive_request.time_step() == h);
+        }
+    }
+
     //! \brief Separate residual allowances drive proposals, including the reach minimum.
     void test_coordinated_threshold_prediction() {
         using namespace IntegrationDetail;
@@ -1637,6 +1776,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget_accounting);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);

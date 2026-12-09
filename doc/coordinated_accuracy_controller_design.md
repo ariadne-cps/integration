@@ -6,7 +6,7 @@ This is the living design reference for activity 11 and its extensions.
 The [integration interface design journal](integrator_interface_design.md)
 records the implementation history, validation evidence and roadmap.
 The present design describes the ordinary autonomous physical symbolic
-implementation at `cf8ccf6` (functional CI pending on that revision).
+implementation at `cf8ccf6` (all five functional workflows passed).
 Local accuracy coordination is opt-in. The ordinary uncontrolled path
 remains available. Timed/parametric, affine/reconditioning, external
 conditioning and inclusion extensions are planned in 11a--11d;
@@ -146,9 +146,18 @@ certification, mandatory Horner tails, adaptive and prescribed durations,
 fork/reset isolation, same-cap local retuning, rejected candidate reports
 and accepted-proposal reuse. The native solver capability is tested for
 the five Taylor solver classes. The new local controller tests use an
-analytic mock with deliberately conservative local radii; real-backend
-joint-budget validation and retirement of experimental numerical
-thread-local scopes remain open. No global performance claim is made.
+analytic mock with deliberately conservative local radii. A new
+`test_coordinated_native_solvers` exercises all five real Taylor solver
+classes with simultaneous local/reach/endpoint limits, a deliberately
+nonzero mandatory reach Horner tail, a tighter independent endpoint
+allowance and inherited uncertainty larger than either fresh budget.
+It checks every actual radius and the directed-rounding certificate,
+analytic reach/endpoint samples through a prescribed step followed by
+an adaptive symbolic continuation, and preservation of both the native
+solver and carried sweeper configurations. This regression is pending
+CI; it is not a benchmark or evidence of optimal heuristics. Retirement
+of experimental numerical thread-local scopes remains open. No global
+performance claim is made.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

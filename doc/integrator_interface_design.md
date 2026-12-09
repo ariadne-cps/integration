@@ -3228,3 +3228,27 @@ candidate loop, explicit history transaction boundary, local and branch
 certificate rules, implemented heuristics and outstanding validation.
 Document the current implementation at cf8ccf6, not future chart support.
 This is a documentation-only change; no numerical or dependency changes.
+
+### Activity 11.3: real native solver joint-budget regression, 2026-12-09
+
+All five functional workflows on cf8ccf6 passed; Format remains
+intentionally deferred. The documentation-only successor ec4d9cf was
+still in CI. Add test_coordinated_native_solvers to test_symbolic_flow_step.
+Exercise TaylorPicard, GradedTaylorPicard, TaylorSeries,
+TaylorSeriesBounder and GradedTaylorSeries on x'=y^2,y'=0. Use the same
+shared inherited remainder as the existing symbolic tests, a degree-two
+carried threshold policy and a separate degree-eight native policy. The
+reach has a nonzero mandatory cubic Horner tail (time times y squared);
+the independent endpoint can retain the quadratic term. All three
+fresh allowances are enabled, with separate reach and endpoint targets
+smaller than the inherited error. Inspect each native radius and verify
+the exact directed-rounding allocation and upward scalar certificate
+for every reach and the endpoint. Check analytic samples for both
+extremes of the inherited generator at intermediate and final times,
+first with a prescribed step and then an adaptive symbolic continuation.
+Check native baseline immutability, carried degree and threshold,
+original request duration and accepted predictor evidence. No mock
+backend is used for this regression. Existing mock retuning, failure
+and slab regressions are unchanged. CI pending; do not infer performance
+or numerical-default readiness. Update the living controller design;
+its Mermaid graph is unchanged because this is validation only.
