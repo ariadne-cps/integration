@@ -167,6 +167,14 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
         const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}};
         CoordinatedAccuracyController controller(targets, 2u);
+        // The default threshold-only factory cannot certify graded Horner
+        // trials. Keep that unsupported configuration explicit.
+        ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step(integrator,
+            ValidatedIntegrationRequest(field, initial, h, bound)));
+        ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
+        integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
         const auto first = controller.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound));
         const auto check = [&](const ValidatedIntegrationStep& step, SizeType inputs) {
             const auto& attempt = controller.last_attempt();

@@ -983,3 +983,12 @@ endpoint and reach-section containment, small fresh budgets despite
 large intrinsic uncertainty, and explicit rejection of native
 retuning. Functional CI pending. Further affine/correlated first-order
 and high-order inclusion work remains in 11d.
+
+The first functional run of the first-order regression rejected the
+threshold-only default IntegratorBase factory: graded Horner budget
+trials require a carried sweeper supporting them. Configure an explicit
+native DP Taylor patch factory with GradedPolicySweeper for the positive
+case and retain the default configuration as a negative case. This
+uses the existing composition contract without changing production
+defaults, numerical targets, or analytic checks. CI of the correction
+pending.
