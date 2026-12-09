@@ -3662,3 +3662,28 @@ Next Activity 11.4: retire legacy numerical scopes without silently
 redefining old Horner-only limits or early-cutoff ablation semantics.
 At inspection all five functional workflows of ad07794 pass; Format
 is deliberately deferred. No code or Mermaid changes in this entry.
+
+### Activity 11.4a: retire the legacy endpoint-only numerical scope
+
+Delete ScopedEndpointCompositionBudget and its separate composition,
+retry, prediction and benchmark telemetry paths. Uncontrolled symbolic
+composition now always calls ordinary compose; accuracy retries belong
+only to the explicit controller. Remove the three LALO20 endpoint-only
+CLI selectors (endpoint-composition-budget, endpoint-threshold-prediction,
+endpoint-step-retries). They are intentionally not aliases: Horner-only
+limits differ from fresh local-plus-Horner total certificates. Historical
+runs and commands above refer to their original revisions. The new
+controller's diagnostic records retain individual scalar attempts,
+thresholds, terms and rejected candidates; remove duplicate legacy
+aggregate accounting and its scope-specific test. Migrate the analytic
+endpoint-only zero-local-error test to CoordinatedSymbolicComposition
+with equivalent allowance, preserving unchanged reach, baseline trials,
+endpoint values and correlated remainder oracle for both sweepers.
+The existing explicit retry regression retains the mandatory-tail oracle,
+fixed-duration failure, exhaustion and transaction/fork/reset checks;
+add a no-retry failure case and zero-Horner-error prediction growth
+coverage. Delete only scope-specific checks and duplicate legacy retry
+and prediction paths. No change to numerical defaults or controlled
+acceptance, no changes to Mermaid topology. Early cutoff ablation is a
+separate Function-owned mechanism; retire it independently after auditing
+its callers and regression coverage. CI pending.

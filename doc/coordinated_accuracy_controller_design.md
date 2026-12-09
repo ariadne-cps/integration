@@ -39,8 +39,8 @@ reparameterization plans selected by Integration.
 
 ## Candidate loop and transaction boundary
 
-The following diagram describes the current coordinated path, not the
-legacy experimental endpoint-only path. Reach slabs are independent
+The following diagram describes the coordinated path. The historical
+Horner-only endpoint experiment was retired in Activity 11.4. Reach slabs are independent
 restrictions of the same flow, not successive integration steps. They
 are processed before the independently constructed endpoint.
 
@@ -246,6 +246,16 @@ controller's certificates and history semantics are established; proceed
 to explicit ownership and retirement of the legacy numerical scopes
 (Activity 11.4), then extend the same architecture to other chart types.
 No additional heuristic tuning is required before these extensions.
+
+Activity 11.4 retires the endpoint-only numerical scope and its
+benchmark selectors. The former --endpoint-composition-budget meant
+Horner error alone; --coordinated-endpoint-total includes the native
+outer radius and is deliberately not an alias. Historical experiments
+remain reproducible from the archived revisions and commands. Ordinary
+uncontrolled composition has no numerical scope. Only the explicit
+controller can perform accuracy-driven local or temporal retries.
+Component attempt records remain available for diagnostics. Profiling
+does not select numerical policy.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

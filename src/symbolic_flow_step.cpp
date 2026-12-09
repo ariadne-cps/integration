@@ -36,7 +36,6 @@
 #include "coordinated_accuracy_controller.hpp"
 #include "coordinated_symbolic_composition.hpp"
 #include "early_cutoff_experiment.hpp"
-#include "endpoint_composition_budget_experiment.hpp"
 #include "integration/integrator_base.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
@@ -349,10 +348,7 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
                                                   const SymbolicTaylorState& previous,
                                                   const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     const auto compose_reach = [](const P& outer, const SymbolicTaylorState& inner) { return compose(outer, inner); };
-    const auto compose_endpoint = [](const P& outer, const SymbolicTaylorState& inner) {
-        return IntegrationDetail::compose_experimental_endpoint(outer, inner);
-    };
-    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
+    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_reach,
                                                      AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
@@ -373,11 +369,6 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
     }
     if (targets.endpoint) {
         validate_composition_accuracy_targets(previous.result_size(), *targets.endpoint);
-    }
-    // Never silently combine the old endpoint-only experiment with the
-    // coordinated controller; their contracts are different.
-    if (ScopedEndpointCompositionBudget::current() != nullptr) {
-        throw std::invalid_argument("Coordinated accuracy conflicts with the endpoint-only budget experiment");
     }
     const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
         if (!targets.reach) {
@@ -717,9 +708,6 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
         throw std::invalid_argument("Coordinated accuracy requires ordinary autonomous physical symbolic equations");
     }
-    if (ScopedEndpointCompositionBudget::current() != nullptr) {
-        throw std::invalid_argument("Coordinated accuracy conflicts with the endpoint-only budget experiment");
-    }
     if (_configuration.targets.reach) {
         validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.reach);
     }
@@ -788,11 +776,8 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     numerical._symbolic_initial_mapping.reset();
     numerical.validate();
 
-    auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current();
-    const unsigned retry_limit = request.step_size_is_maximum() && !request.has_external_conditioning()
-                                   ? (coordinated != nullptr ? coordinated->configuration.retry_limit
-                                      : experiment != nullptr ? experiment->step_retry_limit() : 0u)
-                                   : 0u;
+    const unsigned retry_limit = coordinated != nullptr && request.step_size_is_maximum() && !request.has_external_conditioning()
+                                   ? coordinated->configuration.retry_limit : 0u;
     const StepSizeType minimum(DEFAULT_MINIMUM_STEP_SIZE.value());
     unsigned retries = 0u;
     unsigned local_retries = 0u;
@@ -811,9 +796,6 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
             const IntegrationDetail::ScopedLocalEarlyCutoff cutoff;
             return trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
         }();
-        if (experiment != nullptr) {
-            experiment->local_duration = local.time_step();
-        }
         if (coordinated != nullptr) {
             coordinated->attempt.local_duration = local.time_step();
         }
@@ -866,27 +848,6 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
             numerical._time_step = smaller;
             numerical.validate();
             continue;
-        } catch (const IntegrationDetail::EndpointCompositionBudgetExceeded&) {
-            if (experiment == nullptr || retries == retry_limit) {
-                throw;
-            }
-            const auto failed_duration = local.time_step();
-            const StepSizeType smaller(FloatDP(hlf(failed_duration), FloatDP::ROUND_DOWNWARD, dp));
-            if (!(smaller > StepSizeType(0u)) || !(smaller < failed_duration) ||
-                !(smaller < numerical.time_step()) || smaller < minimum) {
-                throw;
-            }
-            experiment->reject_step(failed_duration, smaller);
-            ++retries;
-            // Keep aggregate profiling costs, but never label a rejected
-            // candidate's pointwise reach samples as the accepted step.
-            if (auto* profile = IntegrationDetail::ScopedSweepingStepProfile::current()) {
-                profile->composition(IntegrationDetail::SweepingStage::Reach).symbolic_samples.clear();
-                profile->composition(IntegrationDetail::SweepingStage::Endpoint).symbolic_samples.clear();
-            }
-            numerical._time_step = smaller;
-            numerical.validate();
-            continue;
         }
         auto result = [&] {
             IntegrationDetail::AffineProfileTimer assembly_timer(IntegrationDetail::AffineProfileStage::FlowAssembly);
@@ -895,9 +856,6 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
         }();
         if (this->directional_continuation_enabled()) {
             this->_attach_directional_continuation(request, result, &previous);
-        }
-        if (experiment != nullptr && retries != 0u) {
-            ++experiment->recovered_steps;
         }
         return result;
     }

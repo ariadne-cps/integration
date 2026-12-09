@@ -23,7 +23,6 @@
 #include "../src/affine_step_profile.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/early_cutoff_experiment.hpp"
-#include "../src/endpoint_composition_budget_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
@@ -186,9 +185,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
     std::optional<IntegrationDetail::CoordinatedAccuracyController> controller;
     if (accuracy) {
-        if (affine || !symbolic || directional ||
-            IntegrationDetail::ScopedEndpointCompositionBudget::current() != nullptr) {
-            throw std::invalid_argument("Coordinated benchmark requires an ordinary symbolic trajectory without the legacy budget experiment");
+        if (affine || !symbolic || directional) {
+            throw std::invalid_argument("Coordinated benchmark requires an ordinary symbolic trajectory");
         }
         controller.emplace(*accuracy);
     }
@@ -227,17 +225,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 patches = new_step->reach_models().size();
                 Bench::keep_alive(new_step->reach_models());
                 Bench::keep_alive(new_step->evolve_model());
-                if (auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current()) {
-                    if (const auto* symbolic_step = new_step->symbolic_continuation()) {
-                        experiment->accept_step(symbolic_step->evolve_model().properties());
-                    }
-                }
                 previous = *new_step;
             } catch (const IntegrationDetail::CompositionAccuracyExceeded& error) {
                 result.status = "coordinated-budget";
-                std::cerr << label << ": " << error.what() << std::endl;
-            } catch (const IntegrationDetail::EndpointCompositionBudgetExceeded& error) {
-                result.status = "composition-budget";
                 std::cerr << label << ": " << error.what() << std::endl;
             } catch (const IncompleteFlowException&) {
                 result.status = "incomplete";
@@ -253,44 +243,6 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 std::cerr << label << ": " << error.what() << std::endl;
             }
         });
-        if (auto* experiment = IntegrationDetail::ScopedEndpointCompositionBudget::current()) {
-            if (options.progress >= 2u || result.status != "ok") {
-                const auto report_attempts = [&](const auto& records, std::size_t temporal_attempt,
-                                                 const StepSizeType& duration, const StepSizeType& accepted_duration,
-                                                 const std::string& status) {
-                    for (std::size_t k = 0u; k != records.size(); ++k) {
-                        const auto& record = records[k];
-                        for (std::size_t i = 0u; i != record.attempts.size(); ++i) {
-                            for (std::size_t a = 0u; a != record.attempts[i].size(); ++a) {
-                                const auto& bound = record.attempts[i][a].raw();
-                                std::cerr << label << " endpoint-budget-attempt step=" << result.steps + 1u
-                                          << " T=" << result.elapsed << " proposal=" << proposal
-                                          << " accepted-h=" << accepted_duration << " status=" << status
-                                          << " temporal-attempt=" << temporal_attempt << " local-h=" << duration
-                                          << " composition=" << k << " output=" << i << " attempt=" << a
-                                          << " target=" << number(experiment->target().get_d())
-                                          << " horner-error=" << number(bound.get_d())
-                                          << " within-budget=" << (is_finite(bound) && bound <= experiment->target())
-                                          << " kind=" << (a == 0u ? (record.suggested_start[i] ? "predicted" : "baseline") : (record.thresholds[i][a] == FloatDP(0u, dp) ? "fallback" : "calibrated"))
-                                          << " threshold=" << Dyadic(record.thresholds[i][a])
-                                          << " terms=" << record.terms[i][a]
-                                          << std::endl;
-                            }
-                        }
-                    }
-                };
-                for (std::size_t k = 0u; k != experiment->rejected_steps.size(); ++k) {
-                    const auto& rejected = experiment->rejected_steps[k];
-                    std::cerr << label << " endpoint-step-reject step=" << result.steps + 1u
-                              << " T=" << result.elapsed << " temporal-attempt=" << k
-                              << " local-h=" << rejected.duration << " next-cap=" << rejected.next_cap << std::endl;
-                    report_attempts(rejected.records, k, rejected.duration, StepSizeType(0u), "rejected");
-                }
-                report_attempts(experiment->records, experiment->rejected_steps.size(),
-                                experiment->local_duration.value_or(accepted), accepted, result.status);
-            }
-            experiment->clear_step_records();
-        }
         if (controller && (options.progress >= 2u || result.status != "ok")) {
             const auto& attempt = controller->last_attempt();
             const auto report_candidate = [&](const IntegrationDetail::CoordinatedAccuracyStepRecord& record,
@@ -486,9 +438,6 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
              const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
              IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On,
              const Sweeper<FloatDP>* local_sweeper_override = nullptr,
-             std::optional<FloatDP> endpoint_composition_budget = std::nullopt,
-             bool endpoint_threshold_prediction = false,
-             unsigned endpoint_step_retries = 0u,
              const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt) {
     const StepMaximumError error(tolerance);
     const ExactDouble physical_error(tolerance);
@@ -688,31 +637,11 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                           << " horizon=" << options.horizon << " early-cutoff=" << IntegrationDetail::early_cutoff_experiment_name(early_cutoff)
                           << " starting" << std::endl; }, [&] {
                 const IntegrationDetail::ScopedEarlyCutoffExperiment cutoff_scope(early_cutoff);
-                IntegrationDetail::ScopedEndpointCompositionBudget endpoint_scope(endpoint_composition_budget, endpoint_threshold_prediction,
-                                                                                      endpoint_step_retries);
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
                                     configuration.affine, configuration.symbolic, configuration.directional, accuracy);
-                if (endpoint_composition_budget) {
-                    std::cerr << label << " endpoint-budget-summary round=" << round+1u
-                              << " target=" << number(endpoint_composition_budget->get_d())
-                              << " outputs=" << endpoint_scope.outputs
-                              << " retries=" << endpoint_scope.retries
-                              << " failures=" << endpoint_scope.failures
-                              << " retry-evaluations=" << endpoint_scope.retry_evaluations
-                              << " baseline-accepts=" << endpoint_scope.baseline_accepts
-                              << " prediction=" << (endpoint_threshold_prediction ? "on" : "off")
-                              << " temporal-retry-limit=" << endpoint_step_retries
-                              << " temporal-retries=" << endpoint_scope.temporal_retries
-                              << " recovered-steps=" << endpoint_scope.recovered_steps
-                              << " predicted-attempts=" << endpoint_scope.predicted_attempts
-                              << " predicted-accepts=" << endpoint_scope.predicted_accepts
-                              << " calibrated-attempts=" << endpoint_scope.calibrated_attempts
-                              << " calibrated-accepts=" << endpoint_scope.calibrated_accepts
-                              << " fallback-attempts=" << endpoint_scope.fallback_attempts
-                              << " fallback-accepts=" << endpoint_scope.fallback_accepts << std::endl;
-                } }, [&] {
+            }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||

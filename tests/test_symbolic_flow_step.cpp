@@ -28,7 +28,6 @@
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/coordinated_symbolic_composition.hpp"
 #include "../src/early_cutoff_experiment.hpp"
-#include "../src/endpoint_composition_budget_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "../src/symbolic_flow_arguments.hpp"
 #include "integration/affine_exponential_step.hpp"
@@ -161,12 +160,12 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief The budget is scoped, endpoint-only and preserves the reach enclosure.
-    void test_endpoint_composition_budget() {
-        check_endpoint_composition_budget(false);
-        check_endpoint_composition_budget(true);
+    void test_coordinated_endpoint_only() {
+        check_coordinated_endpoint_only(false);
+        check_coordinated_endpoint_only(true);
     }
 
-    void check_endpoint_composition_budget(bool unified) {
+    void check_coordinated_endpoint_only(bool unified) {
         using namespace IntegrationDetail;
         const auto initial = initial_state();
         auto polynomial = initial.polynomial_part();
@@ -188,46 +187,37 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.125_x), t0(0.5_x);
         const auto local = validated_integration_step(flow, Interval<StepSizeType>(StepSizeType(0u), h), t0);
         const auto ordinary = compose_symbolic_flow_step(local, state);
-        {
-            ScopedEndpointCompositionBudget experiment(FloatDP(0.0009765625_x, dp));
-            ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == &experiment);
-            {
-                const ScopedEndpointCompositionBudget disabled(std::nullopt);
-                ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == nullptr);
-            }
-            ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == &experiment);
-            const auto budgeted = compose_symbolic_flow_step(local, state);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.records.size(), 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.outputs, 2u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.retries, 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.failures, 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.baseline_accepts, 2u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.retry_evaluations, 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.calibrated_attempts, 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.calibrated_accepts, 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.fallback_attempts, 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.fallback_accepts, 0u);
-            if (experiment.records.size() == 1u) {
-                const auto& report = experiment.records.front();
-                ARIADNE_TESTING_EXPECT_EQUAL(report.thresholds.size(), 2u);
-                ARIADNE_TESTING_EXPECT_EQUAL(report.terms.size(), 2u);
-                for (std::size_t i = 0u; i != report.attempts.size(); ++i) {
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.thresholds.at(i).size(), 1u);
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.terms.at(i).size(), 1u);
-                    ARIADNE_TESTING_PROVE(report.thresholds.at(i).at(0u) == FloatDP(0.0009765625_x, dp));
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.terms.at(i).at(0u), budgeted.evolve_model().polynomial_part().model(i).number_of_terms());
-                }
-            }
-            ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(budgeted.reach_model().materialize().range())) ==
-                                  cast_exact_box(UpperBoxType(ordinary.reach_model().materialize().range())));
-            const Vector<X> centre(2u, X(0u, dp));
-            const auto endpoint = budgeted.evolve_model()(centre);
-            ARIADNE_TESTING_PROVE(endpoint[0u].lower_raw() == FloatDP(0.09375_x, dp));
-            ARIADNE_TESTING_PROVE(endpoint[0u].upper_raw() == FloatDP(0.15625_x, dp));
-            const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
-            ARIADNE_TESTING_PROVE(budgeted.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
+        CoordinatedAccuracyStepRecord record;
+        const auto budgeted = CoordinatedSymbolicComposition::compose(
+            local, state, CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{threshold, threshold}}, record);
+        ARIADNE_TESTING_PROVE(record.reaches.empty());
+        ARIADNE_TESTING_PROVE(record.endpoint.has_value());
+        const auto& endpoint_record = record.endpoint.value();
+        const auto& report = endpoint_record.composition;
+        ARIADNE_TESTING_PROVE(!report.failed_output.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(report.attempts.size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(report.thresholds.size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(report.terms.size(), 2u);
+        for (std::size_t i = 0u; i != report.attempts.size(); ++i) {
+            // The analytic local flow has zero fresh error; the new total
+            // allowance is therefore exactly the original Horner allowance.
+            ARIADNE_TESTING_PROVE(endpoint_record.allocation.local_errors.at(i) == FloatDP(0u, dp));
+            ARIADNE_TESTING_PROVE(endpoint_record.allocation.horner_targets.at(i) == threshold);
+            ARIADNE_TESTING_EXPECT_EQUAL(report.attempts.at(i).size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(report.thresholds.at(i).size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(report.terms.at(i).size(), 1u);
+            ARIADNE_TESTING_PROVE(!report.suggested_start.at(i));
+            ARIADNE_TESTING_PROVE(report.thresholds.at(i).at(0u) == threshold);
+            ARIADNE_TESTING_EXPECT_EQUAL(report.terms.at(i).at(0u), budgeted.evolve_model().polynomial_part().model(i).number_of_terms());
         }
-        ARIADNE_TESTING_PROVE(ScopedEndpointCompositionBudget::current() == nullptr);
+        ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(budgeted.reach_model().materialize().range())) ==
+                              cast_exact_box(UpperBoxType(ordinary.reach_model().materialize().range())));
+        const Vector<X> centre(2u, X(0u, dp));
+        const auto endpoint = budgeted.evolve_model()(centre);
+        ARIADNE_TESTING_PROVE(endpoint[0u].lower_raw() == FloatDP(0.09375_x, dp));
+        ARIADNE_TESTING_PROVE(endpoint[0u].upper_raw() == FloatDP(0.15625_x, dp));
+        const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
+        ARIADNE_TESTING_PROVE(budgeted.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
     }
 
     //! \brief Allocate each independent local radius before bounded Horner composition.
@@ -307,117 +297,6 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(record.certified_scalar_errors.empty());
     }
 
-    //! \brief Distinguish the attempted output count from additional evaluations.
-    void test_endpoint_composition_budget_accounting() {
-        using namespace IntegrationDetail;
-        using E = FloatError<FloatDP::PrecisionType>;
-        const FloatDP zero(0u, dp), one(1u, dp), half(0.5_x, dp), quarter(0.25_x, dp);
-        ScopedEndpointCompositionBudget experiment(half);
-        EndpointCompositionBudgetRecord report;
-        // Baseline acceptance, calibrated acceptance, fallback acceptance,
-        // then failure after both retries.
-        report.attempts = {
-            {E(quarter)},
-            {E(one), E(quarter)},
-            {E(one), E(one), E(quarter)},
-            {E(one), E(one), E(one)}
-        };
-        report.thresholds = {
-            {half},
-            {half, quarter},
-            {half, quarter, zero},
-            {half, quarter, zero}
-        };
-        report.terms = {
-            {1u},
-            {1u, 2u},
-            {1u, 2u, 3u},
-            {1u, 2u, 3u}
-        };
-        report.failed_output = 3u;
-        report.suggested_start = {false, false, false, false};
-        experiment.record(std::move(report));
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.outputs, 4u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.retries, 3u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.retry_evaluations, 5u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.baseline_accepts, 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.calibrated_attempts, 3u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.calibrated_accepts, 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.fallback_attempts, 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.fallback_accepts, 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.failures, 1u);
-    }
-
-    //! \brief Prediction is scoped and only publishes accepted history.
-    void test_endpoint_threshold_prediction() {
-        using namespace IntegrationDetail;
-        using E = FloatError<FloatDP::PrecisionType>;
-        const FloatDP zero(0u, dp), one(1u, dp), half(0.5_x, dp), quarter(0.25_x, dp);
-        const FloatDP eighth(0.125_x, dp);
-        ScopedEndpointCompositionBudget experiment(half, true);
-        EndpointCompositionBudgetRecord first;
-        first.attempts = {
-            {E(quarter)},
-            {E(one), E(eighth)},
-            {E(one), E(one), E(quarter)}
-        };
-        first.thresholds = {
-            {one},
-            {one, quarter},
-            {one, quarter, zero}
-        };
-        first.terms = {
-            {1u},
-            {1u, 2u},
-            {1u, 2u, 3u}
-        };
-        first.suggested_start = {false, false, false};
-        experiment.record(std::move(first));
-        ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
-        experiment.accept_step(one);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.suggestions().size(), 3u);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().at(0u) == zero);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().at(1u) == half);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().at(2u) == eighth);
-        const auto saved = experiment.suggestions();
-        experiment.records.clear();
-
-        EndpointCompositionBudgetRecord rejected;
-        rejected.attempts = {
-            {E(one), E(one)}
-        };
-        rejected.thresholds = {
-            {half, zero}
-        };
-        rejected.terms = {
-            {2u, 3u}
-        };
-        rejected.suggested_start = {true};
-        rejected.failed_output = 0u;
-        experiment.record(std::move(rejected));
-        for (std::size_t i = 0u; i != saved.size(); ++i) {
-            ARIADNE_TESTING_PROVE(experiment.suggestions().at(i) == saved[i]);
-        }
-        experiment.records.clear();
-
-        EndpointCompositionBudgetRecord second;
-        second.attempts = {{E(quarter)}, {E(half)}, {E(zero)}};
-        second.thresholds = {{one}, {half}, {eighth}};
-        second.terms = {{1u}, {2u}, {2u}};
-        second.suggested_start = {false, true, true};
-        experiment.record(std::move(second));
-        experiment.accept_step(one);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().at(0u) == zero);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().at(1u) < half);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().at(1u) >= quarter);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().at(2u) == quarter);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.predicted_attempts, 3u);
-        ARIADNE_TESTING_EXPECT_EQUAL(experiment.predicted_accepts, 2u);
-        experiment.records.clear();
-        experiment.accept_step(one);
-        ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
-    }
-
     //! \brief Exercise the public symbolic step with an analytic local backend.
     //! \details x'=y^2,y'=0. A degree-one carried polynomial has a mandatory
     //! quadratic tail h/64 on [-1/8,1/8]^2. The budget 3/2048 lies
@@ -477,71 +356,20 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             {-1, 1}
         };
         const ValidatedIntegrationRequest request(field, state, suggest(h), start);
-        {
-            ScopedEndpointCompositionBudget experiment(budget);
-            bool failed = false;
-            try {
-                (void)solver.step(request);
-            } catch (const EndpointCompositionBudgetExceeded&) {
-                failed = true;
-            }
-            ARIADNE_TESTING_PROVE(failed);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 0u);
-        }
-        {
-            ScopedEndpointCompositionBudget experiment(budget, true, 2u);
-            const auto result = solver.step(request);
-            ARIADNE_TESTING_PROVE(result.time_step() == hlf(h));
-            ARIADNE_TESTING_PROVE(result.initial_time() == start);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.recovered_steps, 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.rejected_steps.size(), 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.records.size(), 1u);
-            ARIADNE_TESTING_PROVE(experiment.rejected_steps.at(0u).duration == h);
-            ARIADNE_TESTING_PROVE(experiment.rejected_steps.at(0u).next_cap == hlf(h));
-            ARIADNE_TESTING_PROVE(experiment.rejected_steps.at(0u).records.at(0u).failed_output.has_value());
-            ARIADNE_TESTING_PROVE(!experiment.records.at(0u).failed_output.has_value());
-            ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
-            const Vector<X> point({X(0u, dp), X(0.125_x, dp)});
-            const auto endpoint = result.evolve_model()(point);
-            const FloatDP expected(0.0009765625_x, dp);
-            ARIADNE_TESTING_PROVE(endpoint[0u].lower_raw() <= expected && endpoint[0u].upper_raw() >= expected);
-            ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
-            ARIADNE_TESTING_PROVE(request.time_step() == h);
-            experiment.accept_step(result.symbolic_continuation()->evolve_model().properties());
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.suggestions().size(), 2u);
-        }
-        {
-            // Fixed-duration request: even an enabled retry must not shorten it.
-            ScopedEndpointCompositionBudget experiment(budget, false, 2u);
-            bool failed = false;
-            try {
-                (void)solver.step(ValidatedIntegrationRequest(field, state, h, bound, start));
-            } catch (const EndpointCompositionBudgetExceeded&) {
-                failed = true;
-            }
-            ARIADNE_TESTING_PROVE(failed);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 0u);
-        }
-        {
-            // Both the original and the one allowed half-step are over budget.
-            ScopedEndpointCompositionBudget experiment(FloatDP(0.000244140625_x, dp), true, 1u);
-            bool failed = false;
-            try {
-                (void)solver.step(request);
-            } catch (const EndpointCompositionBudgetExceeded&) {
-                failed = true;
-            }
-            ARIADNE_TESTING_PROVE(failed);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.temporal_retries, 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(experiment.recovered_steps, 0u);
-            ARIADNE_TESTING_PROVE(experiment.records.at(0u).failed_output.has_value());
-            ARIADNE_TESTING_PROVE(experiment.suggestions().empty());
-        }
-
-        // Exercise the new explicit controller using the same analytic
-        // mandatory-tail oracle, not the endpoint-only experiment.
+        // With zero local error, the mandatory-tail oracle has exactly
+        // the same allowance under the explicit total-error controller.
         const std::vector<FloatDP> total_targets{budget, budget};
+        CoordinatedAccuracyController no_retry(CoordinatedAccuracyTargets{std::nullopt, total_targets});
+        bool failed = false;
+        try {
+            (void)no_retry.step(solver, request);
+        } catch (const CompositionAccuracyExceeded& failure) {
+            failed = failure.reason() == CompositionAccuracyFailure::HornerError;
+        }
+        ARIADNE_TESTING_PROVE(failed);
+        ARIADNE_TESTING_PROVE(!no_retry.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(no_retry.last_attempt().rejected_steps.empty());
+        ARIADNE_TESTING_PROVE(no_retry.suggestions().endpoint.empty());
         for (const auto& targets: {CoordinatedAccuracyTargets{std::nullopt, total_targets},
                                    CoordinatedAccuracyTargets{total_targets, std::nullopt},
                                    CoordinatedAccuracyTargets{total_targets, total_targets}}) {
@@ -919,6 +747,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(predict_composition_thresholds(loose, cap).at(0u) == half);
         const auto proposal = predict_composition_thresholds(restrictive, cap).at(0u);
         ARIADNE_TESTING_PROVE(proposal > eighth && proposal < quarter);
+        // A zero accepted Horner radius permits bounded growth.
+        const auto exact = evidence(half, zero, {eighth});
+        ARIADNE_TESTING_PROVE(predict_composition_thresholds(exact, cap).at(0u) == quarter);
         const auto fallback = evidence(eighth, eighth, {cap, quarter, zero});
         ARIADNE_TESTING_PROVE(predict_composition_thresholds(fallback, cap).at(0u) == eighth);
         CoordinatedAccuracyStepRecord accepted;
@@ -1129,11 +960,6 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
             local, carried, CoordinatedAccuracyTargets{targets.reach, std::vector<FloatDP>{zero}}, record));
         ARIADNE_TESTING_PROVE(record.reaches.empty() && !record.endpoint.has_value());
-        {
-            ScopedEndpointCompositionBudget old_experiment(threshold);
-            ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(local, carried, targets, record));
-            ARIADNE_TESTING_PROVE(record.reaches.empty() && !record.endpoint.has_value());
-        }
     }
 
     //! \brief Continue actual certified affine exponential steps with a correlated initial remainder.
@@ -1828,10 +1654,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
-    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
-    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_composition_budget_accounting);
-    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);

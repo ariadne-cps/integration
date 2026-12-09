@@ -94,9 +94,6 @@ struct Options {
     std::optional<double> sweep_budget;
     std::string local_sweeper;
     std::optional<double> local_sweep_budget;
-    std::optional<FloatDP> endpoint_composition_budget;
-    bool endpoint_threshold_prediction = false;
-    unsigned endpoint_step_retries = 0u;
     std::optional<FloatDP> coordinated_local_limit;
     std::optional<FloatDP> coordinated_reach_total;
     std::optional<FloatDP> coordinated_endpoint_total;
@@ -270,32 +267,6 @@ int main(int argc, const char* argv[]) {
                                                                                                 throw std::invalid_argument("Local sweep budget must be finite and nonnegative");
                                                                                             }
                                                                                             return [&options, selected] { options.local_sweep_budget = selected; };
-                                                                                        }),
-                                                            make_valued_argument_parser("", "endpoint-composition-budget", "Experimental absolute physical Horner budget per endpoint output",
-                                                                                        [&options](const String& value) -> VoidFunction {
-                                                                                            const std::string input(value);
-                                                                                            std::size_t consumed = 0u;
-                                                                                            const double selected = std::stod(input, &consumed);
-                                                                                            if (consumed != input.size() || !std::isfinite(selected) || selected < 0.0) {
-                                                                                                throw std::invalid_argument("Endpoint composition budget must be finite and nonnegative");
-                                                                                            }
-                                                                                            return [&options, selected] { options.endpoint_composition_budget = FloatDP(ExactDouble(selected), dp); };
-                                                                                        }),
-                                                            make_valued_argument_parser("", "endpoint-threshold-prediction", "Experimental endpoint threshold memory: on or off (default)",
-                                                                                        [&options](const String& value) -> VoidFunction {
-                                                                                            const std::string selected(value);
-                                                                                            if (selected != "on" && selected != "off") {
-                                                                                                throw std::invalid_argument("Endpoint threshold prediction must be on or off");
-                                                                                            }
-                                                                                            return [&options, selected] { options.endpoint_threshold_prediction = selected == "on"; };
-                                                                                        }),
-                                                            make_valued_argument_parser("", "endpoint-step-retries", "Maximum additional halved local steps after endpoint budget failure (0..16, default 0)",
-                                                                                        [&options](const String& value) -> VoidFunction {
-                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                                                                                            if (selected > 16u) {
-                                                                                                throw std::invalid_argument("Endpoint step retry limit must be 0..16");
-                                                                                            }
-                                                                                            return [&options, selected] { options.endpoint_step_retries = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "coordinated-local-limit", "Uniform positive native reach/endpoint error limit",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -491,21 +462,6 @@ int main(int argc, const char* argv[]) {
              (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series"))) {
             throw std::invalid_argument("Early-cutoff ablation requires an explicit ordinary TaylorPicard or GradedTaylorSeries symbolic configuration");
         }
-        if (options.endpoint_step_retries != 0u && !options.endpoint_composition_budget) {
-            throw std::invalid_argument("Endpoint step retries require --endpoint-composition-budget");
-        }
-        if (options.endpoint_threshold_prediction && !options.endpoint_composition_budget) {
-            throw std::invalid_argument("Endpoint threshold prediction requires --endpoint-composition-budget");
-        }
-        if (options.endpoint_composition_budget) {
-            if (options.policy != "symbolic" ||
-                (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series") ||
-                (options.carried_sweeper != "graded-threshold-1e-9" &&
-                 options.carried_sweeper != "graded-threshold-1e-10" &&
-                 options.carried_sweeper != "graded-threshold-picard")) {
-                throw std::invalid_argument("Endpoint composition budget requires ordinary symbolic Picard/Series and a carried graded-threshold sweeper");
-            }
-        }
         if (options.coordinated_local_recovery && (!options.coordinated_local_limit || !options.coordinated_prediction)) {
             throw std::invalid_argument("Coordinated local recovery requires local control and prediction");
         }
@@ -513,7 +469,6 @@ int main(int argc, const char* argv[]) {
         if (options.coordinated_local_limit || options.coordinated_reach_total || options.coordinated_endpoint_total) {
             if (options.policy != "symbolic" ||
                 (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series") ||
-                options.endpoint_composition_budget ||
                 options.early_cutoff != IntegrationDetail::EarlyCutoffExperiment::On) {
                 throw std::invalid_argument("Coordinated accuracy requires ordinary symbolic Picard/Series without numerical ablation scopes");
             }
@@ -562,10 +517,6 @@ int main(int argc, const char* argv[]) {
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
                                      (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : "") +
-                                     (options.endpoint_composition_budget ? " | endpoint composition budget=" + AffineBenchmark::number(options.endpoint_composition_budget->get_d()) +
-                                                                                " | endpoint threshold prediction=" + (options.endpoint_threshold_prediction ? "on" : "off") +
-                                                                                " | endpoint step retries=" + std::to_string(options.endpoint_step_retries)
-                                                                          : "") +
                                      (accuracy ? " | coordinated local limit=" + (options.coordinated_local_limit ? AffineBenchmark::number(options.coordinated_local_limit->get_d()) : "none") +
                                                  " | reach total=" + (options.coordinated_reach_total ? AffineBenchmark::number(options.coordinated_reach_total->get_d()) : "none") +
                                                  " | endpoint total=" + (options.coordinated_endpoint_total ? AffineBenchmark::number(options.coordinated_endpoint_total->get_d()) : "none") +
@@ -583,8 +534,7 @@ int main(int argc, const char* argv[]) {
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
                                      initial_state(instance, options.carried_sweeper, options.sweep_budget, options.unified_implementation), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
-                                     local_properties ? &*local_properties : nullptr, options.endpoint_composition_budget,
-                                     options.endpoint_threshold_prediction, options.endpoint_step_retries, accuracy);
+                                     local_properties ? &*local_properties : nullptr, accuracy);
         }
         timings.print();
         LOGGING_PRINTLN(quality.str())
