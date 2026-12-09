@@ -90,6 +90,10 @@ struct CoordinatedAccuracyConfiguration {
     std::optional<CoordinatedLocalAccuracyConfiguration> local = std::nullopt;
     //! \brief Opt in to native prediction on exactly compatible affine frames.
     bool predict_compatible_affine = false;
+    //! \brief Reuse only a uniform solver tolerance across affine orientations.
+    //! \details Never transfer native Horner columns or sweep proposals on
+    //! this basis. Every candidate must pass the same independent certificates.
+    bool predict_affine_scalar = false;
 };
 
 //! \brief Native coordinate identity for heuristic transfer, not a certificate.
@@ -113,7 +117,8 @@ struct AffinePredictionFrame {
                 properties.absolute_sweep_threshold(), properties.supports_graded_threshold_trials()};
     }
 
-    bool compatible(const AffinePredictionFrame& other) const {
+    //! \brief Same continuation context, independent of orientation.
+    bool same_context(const AffinePredictionFrame& other) const {
         if (strategy != other.strategy || !(domain == other.domain) ||
             max_generators != other.max_generators || graded_trials != other.graded_trials ||
             carried_threshold.has_value() != other.carried_threshold.has_value() ||
@@ -121,6 +126,13 @@ struct AffinePredictionFrame {
             return false;
         }
         if (carried_threshold && *carried_threshold != *other.carried_threshold) {
+            return false;
+        }
+        return true;
+    }
+
+    bool compatible(const AffinePredictionFrame& other) const {
+        if (!same_context(other)) {
             return false;
         }
         for (SizeType i = 0u; i != linear.row_size(); ++i) {
@@ -151,6 +163,8 @@ struct CoordinatedAccuracyAttemptReport {
     std::optional<AffinePredictionFrame> affine_input_frame = std::nullopt;
     bool reused_affine_prediction = false;
     bool published_affine_prediction = false;
+    bool reused_affine_scalar = false;
+    bool published_affine_scalar = false;
 };
 
 //! \brief Accepted proposals only; copied transactionally before publication.
@@ -161,6 +175,7 @@ struct CoordinatedAccuracyHistory {
     bool local_recovery_margin = false;
     std::optional<AffinePredictionFrame> affine_frame = std::nullopt;
     std::optional<StepSizeType> affine_final_time = std::nullopt;
+    bool scalar_only = false;
 
     void clear_native_predictions() {
         suggestions = CoordinatedThresholdSuggestions{};
@@ -168,6 +183,7 @@ struct CoordinatedAccuracyHistory {
         local_recovery_margin = false;
         affine_frame.reset();
         affine_final_time.reset();
+        scalar_only = false;
     }
 };
 
@@ -221,8 +237,9 @@ struct ReconditionedAccuracyStep {
 //! and trajectory-constant parameters on the original domain. The native
 //! affine equation path checks physical row budgets using the same retry
 //! policy. Native predictions are reset on affine transitions by default;
-//! opt-in transfer requires exact native frame compatibility. Duration
-//! history remains physical.
+//! opt-in native-column transfer requires exact frame compatibility.
+//! A separate scalar tolerance proposal can cross an orientation change
+//! in the same continuation context. Duration history remains physical.
 //! Optional duration adaptation reuses
 //! AdaptiveStepProposal; retries remain bounded and prescribed durations
 //! are never shortened. History is an immutable snapshot, replaced only
@@ -256,6 +273,10 @@ class CoordinatedAccuracyController {
                 (local.initial_sweep_divisor && *local.initial_sweep_divisor == 0u)) {
                 throw std::invalid_argument("Invalid coordinated local accuracy configuration");
             }
+        }
+        if (_configuration.predict_affine_scalar &&
+            (!_configuration.local || !_configuration.local->predict)) {
+            throw std::invalid_argument("Affine scalar prediction requires local accuracy prediction");
         }
         reset_history();
     }

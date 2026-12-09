@@ -890,7 +890,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         // in one logical expression: overloaded logical operators need not
         // short-circuit. Establish existence before inspecting a frame.
         const bool compatible = [&]() -> bool {
-            if (!_configuration.predict_compatible_affine || frame == nullptr ||
+            if ((!_configuration.predict_compatible_affine && !_configuration.predict_affine_scalar) || frame == nullptr ||
                 !candidate_history.affine_frame.has_value() ||
                 !candidate_history.affine_final_time.has_value()) {
                 return false;
@@ -911,8 +911,11 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
             return candidate_history.affine_frame->compatible(AffinePredictionFrame::from(frame->strategy, frame->state));
         }();
         if (compatible) {
-            _attempt.reused_affine_prediction = !candidate_history.suggestions.reach.empty() ||
-                !candidate_history.suggestions.endpoint.empty() || candidate_history.local.has_value();
+            _attempt.reused_affine_scalar = _configuration.predict_affine_scalar &&
+                candidate_history.local.has_value() && candidate_history.local->step_maximum_error.has_value();
+            _attempt.reused_affine_prediction = _configuration.predict_compatible_affine &&
+                (!candidate_history.suggestions.reach.empty() || !candidate_history.suggestions.endpoint.empty() ||
+                 (candidate_history.local.has_value() && !candidate_history.scalar_only));
         } else {
             candidate_history.clear_native_predictions();
         }
@@ -931,17 +934,22 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     }
     auto next = candidate_history;
     bool publish_affine = false;
+    bool publish_scalar = false;
     if (affine) {
         next.clear_native_predictions();
         const auto* frame = result.affine_continuation();
-        if (_configuration.predict_compatible_affine && _attempt.affine_input_frame &&
-            frame != nullptr && frame->state.symbolic_mapping() != nullptr) {
+        if ((_configuration.predict_compatible_affine || _configuration.predict_affine_scalar) &&
+            _attempt.affine_input_frame && frame != nullptr && frame->state.symbolic_mapping() != nullptr) {
             auto outgoing = AffinePredictionFrame::from(frame->strategy, frame->state);
-            if (_attempt.affine_input_frame->compatible(outgoing)) {
-                publish_affine = true;
+            const auto& input = *_attempt.affine_input_frame;
+            publish_affine = _configuration.predict_compatible_affine && input.compatible(outgoing);
+            publish_scalar = _configuration.predict_affine_scalar && input.same_context(outgoing) &&
+                _attempt.local.has_value() && _attempt.local->proposal.step_maximum_error.has_value();
+            if (publish_affine || publish_scalar) {
                 next.affine_final_time = result.final_time();
                 next.affine_frame.emplace(std::move(outgoing));
-                const auto& input = *_attempt.affine_input_frame;
+            }
+            if (publish_affine) {
                 if (_configuration.predict_thresholds && input.graded_trials && input.carried_threshold &&
                     _attempt.affine_record) {
                     next.suggestions = predict_coordinated_thresholds(*_attempt.affine_record, *input.carried_threshold);
@@ -961,6 +969,13 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         next.local = _attempt.local->proposal;
         next.local_recovery_margin = _configuration.local->recover &&
                                      local_recovery_margin(_attempt, _configuration.local->maximum_error);
+    } else if (publish_scalar) {
+        // Retain only the uniform tolerance. Recompute sweep settings
+        // from the next solver baseline and divisor; do not infer a
+        // recovery margin from the previous orientation.
+        next.local.emplace();
+        next.local->step_maximum_error = _attempt.local->proposal.step_maximum_error;
+        next.scalar_only = true;
     }
     if (request.step_size_is_maximum() && next.duration) {
         next.duration->accept(dispatched, accepted);
@@ -972,6 +987,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         (!next.suggestions.reach.empty() || !next.suggestions.endpoint.empty() || next.local.has_value());
     _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(next));
     _attempt.published_affine_prediction = published_affine_prediction;
+    _attempt.published_affine_scalar = publish_scalar;
     _attempt.accepted = true;
     return result;
 }

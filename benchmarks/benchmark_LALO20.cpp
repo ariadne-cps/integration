@@ -106,6 +106,7 @@ struct Options {
     std::string affine_geometry = "none";
     GradedTaylorSeriesAffineEvaluation affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
     bool affine_prediction = false;
+    bool affine_scalar_prediction = false;
     std::optional<FloatDP> spatial_limit;
     std::optional<SizeType> parameter_cap;
     unsigned progress = 0u;
@@ -375,6 +376,14 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.affine_prediction = selected == "on"; };
                                                                                         }),
+                                                            make_valued_argument_parser("", "affine-scalar-prediction", "Reuse a scalar native tolerance across affine orientations: on or off",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "on" && selected != "off") {
+                                                                                                throw std::invalid_argument("Invalid affine scalar prediction mode");
+                                                                                            }
+                                                                                            return [&options, selected] { options.affine_scalar_prediction = selected == "on"; };
+                                                                                        }),
                                                             make_valued_argument_parser("", "maximum-spacial-error", "Enable adaptive reconditioning with this physical spatial trigger",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const auto selected = parse_accuracy_limit(value, false);
@@ -568,7 +577,7 @@ int main(int argc, const char* argv[]) {
                     options.coordinated_sweep_divisor, options.coordinated_local_recovery};
             }
         }
-        const bool extended = options.affine_geometry != "none" || options.affine_prediction ||
+        const bool extended = options.affine_geometry != "none" || options.affine_prediction || options.affine_scalar_prediction ||
                               options.spatial_limit.has_value() || options.parameter_cap.has_value();
         if (extended && !accuracy) {
             throw std::invalid_argument("11b benchmark options require explicit coordinated symbolic control");
@@ -580,6 +589,10 @@ int main(int argc, const char* argv[]) {
         if (options.affine_prediction && (options.affine_geometry == "none" || !options.coordinated_prediction)) {
             throw std::invalid_argument("Affine prediction requires affine geometry and coordinated prediction");
         }
+        if (options.affine_scalar_prediction &&
+            (options.affine_geometry == "none" || !options.coordinated_prediction || !options.coordinated_local_limit)) {
+            throw std::invalid_argument("Affine scalar prediction requires affine geometry and coordinated local prediction");
+        }
         if (options.parameter_cap && !options.spatial_limit) {
             throw std::invalid_argument("Parameter cap requires an enabled reconditioning policy");
         }
@@ -590,6 +603,7 @@ int main(int argc, const char* argv[]) {
         }
         if (accuracy) {
             accuracy->predict_compatible_affine = options.affine_prediction;
+            accuracy->predict_affine_scalar = options.affine_scalar_prediction;
         }
         std::optional<AdaptiveReconditioningPolicy> reconditioning;
         if (options.spatial_limit) {
@@ -610,6 +624,7 @@ int main(int argc, const char* argv[]) {
                                          " | affine evaluation=" + (options.affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
                                               ? "original-procedure" : "transformed-function") +
                                          " | affine prediction=" + (options.affine_prediction ? "on" : "off") +
+                                         " | affine scalar prediction=" + (options.affine_scalar_prediction ? "on" : "off") +
                                          " | spatial limit=" + (options.spatial_limit ? AffineBenchmark::number(options.spatial_limit->get_d()) : "off") +
                                          " | parameter cap=" + (options.parameter_cap ? std::to_string(*options.parameter_cap) : "none") : "") +
                                      (timed_chart ? " | non-ARCH chart=" + options.equation_chart + " | initial clock=1/2" : "") +

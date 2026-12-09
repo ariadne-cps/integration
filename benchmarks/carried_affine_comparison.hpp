@@ -437,7 +437,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                       << " accepted-h=" << accepted << " status=" << result.status
                       << " retries=" << attempt.rejected_steps.size()
                       << " affine-prediction-reused=" << attempt.reused_affine_prediction
-                      << " affine-prediction-published=" << attempt.published_affine_prediction << std::endl;
+                      << " affine-prediction-published=" << attempt.published_affine_prediction
+                      << " affine-scalar-reused=" << attempt.reused_affine_scalar
+                      << " affine-scalar-published=" << attempt.published_affine_scalar << std::endl;
             report_candidate(attempt.record, attempt.local, attempt.affine_record, attempt.rejected_steps.size(),
                              attempt.accepted ? "accepted" : "failed");
         }

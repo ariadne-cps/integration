@@ -522,3 +522,18 @@ are unchanged. No new accuracy guarantee for the intermediate
 patch is implied. See the interface journal for regression cases
 and the bounded repeat experiment. CI of the precedence change is
 pending.
+
+Add independent opt-in predict_affine_scalar: an accepted uniform
+solver tolerance may survive a change of orientation between input
+and outgoing affine frames in the same continuation context.
+The history is still keyed to the exact outgoing frame and final
+time on consumption. Scalar-only transfer excludes native Horner
+columns, sweeping proposals and recovery margins. Same-frame full
+prediction remains independently configurable. Fresh requests,
+context changes and reconditioning reset proposals as before.
+The existing local and physical certificates and bounded retry
+policy apply to every candidate. No solver-specific or problem-specific
+heuristic is introduced. Defaults remain unchanged. Separate
+publication/reuse diagnostics and analytic regressions are added;
+see the interface journal for the benchmark and general validation
+criterion.

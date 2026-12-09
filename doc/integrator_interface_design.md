@@ -4589,3 +4589,55 @@ completion with a finite resource limit and repeat the SERIES QR
 comparison. Do not change the default bounding coordinates based
 only on the old partial run. Independent physical bounding remains
 a candidate later experiment.
+
+### Activity 11b: independent scalar affine prediction
+
+The controlled-branch guard comparison on LALO20 W001 Picard QR
+stops at the numerical time limit after 12 steps, T=0.11335866536598982,
+combined time 30.314590457 s. There are 35 bound calls, 2 bound
+reductions, 5 clock roundings, 10 native backend failures and 10
+internal halvings; no legacy physical reconstruction rejections.
+Local attempts take 29.795455502 s, bounds 0.191827254 s. The previous
+100-step prefix reached only T=0.095882537788726796 in 28.148841916 s.
+The evidence supports removal of the redundant guard, but does not
+establish competitive QR performance or long-horizon behavior.
+Repeated local retuning remains costly when the native frame changes.
+
+Add opt-in predict_affine_scalar to the common coordinated controller.
+The existing predict_compatible_affine retains its exact-frame contract.
+The scalar alternative publishes only the accepted uniform numerical
+step tolerance across an orientation change within the same continuation
+context (strategy, parameter domain, dimensions, carried generator cap
+and threshold metadata). It binds the proposal to the outgoing frame
+and accepted final time. On consumption require a matching carried
+frame, not merely a fresh request at the same clock. Reset on a new
+context, reconditioning or transition to nonaffine continuation.
+Without exact-frame prediction, do not transfer the sweep threshold,
+sweep budget, native Horner columns or previous recovery margin.
+Recompute sweep settings using the existing baseline and divisor.
+If both options are enabled, exact-frame prediction can retain its
+existing full proposal; otherwise only scalar transfer is permitted.
+The original solver baseline still bounds the proposal. This is a
+heuristic, never a reused numerical certificate. All native and physical
+budgets are freshly inspected and retries/history publication remain
+transactional. Default off. Independent benchmark selector
+--affine-scalar-prediction on/off requires coordinated local prediction
+and affine geometry; report reuse and publication separately.
+
+Regression coverage includes the controlled analytic-radius solver
+(accepted tolerance reuse, absence of Horner/sweep transfer, fresh
+restart and reset) and a coupled analytic SERIES equation with a
+nonidentity QR transition and independent containment checks.
+No LALO20 or Picard-specific decision logic, coefficients or thresholds
+are introduced in the controller. Functional CI pending.
+
+General development criterion: use LALO20 as a diagnostic example,
+not as an optimization objective. Implement solver-independent
+mechanisms in shared infrastructure whenever the mathematical contract
+permits; keep backend-specific numerical algorithms separate. A
+general mechanism does not imply a general performance benefit.
+Do not enable new production defaults or retire methods until the
+diverse comparative assessment in 13a. After the bounded scalar
+prediction screening, continue the pending SERIES/TRANSLATE and
+adaptive reconditioning validations, then 11c and 11d; avoid
+unbounded tuning of this single example.

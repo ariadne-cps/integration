@@ -2015,7 +2015,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     }();
 
     const auto strategy = configuration.strategy;
-    if (coordinated != nullptr && coordinated->configuration.predict_compatible_affine) {
+    if (coordinated != nullptr &&
+        (coordinated->configuration.predict_compatible_affine || coordinated->configuration.predict_affine_scalar)) {
         coordinated->attempt.affine_input_frame.emplace(
             IntegrationDetail::AffinePredictionFrame::from(strategy, state));
     }

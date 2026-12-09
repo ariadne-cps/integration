@@ -1107,6 +1107,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         auto different = key;
         different.linear[0u][1u] = FloatDP(0.0009765625_x, dp);
         ARIADNE_TESTING_PROVE(!key.compatible(different));
+        ARIADNE_TESTING_PROVE(key.same_context(different));
         different = key;
         different.linear[0u][0u] = FloatDP(-1, dp);
         ARIADNE_TESTING_PROVE(!key.compatible(different));
@@ -1116,10 +1117,40 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         different = key;
         different.domain = BoxDomainType{{-1, 1}, {-1, 1}};
         ARIADNE_TESTING_PROVE(!key.compatible(different));
+        ARIADNE_TESTING_PROVE(!key.same_context(different));
         different = key;
         ++different.max_generators;
         ARIADNE_TESTING_PROVE(!key.compatible(different));
         ARIADNE_TESTING_PROVE(key.compatible(key));
+
+        // Scalar-only mode retains the accepted solver tolerance, but
+        // neither the per-column Horner predictions nor the sweep setting.
+        auto scalar_settings = predictive_settings;
+        scalar_settings.predict_compatible_affine = false;
+        scalar_settings.predict_affine_scalar = true;
+        CoordinatedAccuracyController scalar(scalar_settings);
+        const auto scalar_first = scalar.step(inaccurate, prescribed);
+        ARIADNE_TESTING_PROVE(scalar.last_attempt().published_affine_scalar);
+        ARIADNE_TESTING_PROVE(!scalar.last_attempt().reused_affine_scalar);
+        ARIADNE_TESTING_PROVE(!scalar.last_attempt().published_affine_prediction);
+        ARIADNE_TESTING_PROVE(scalar.suggestions().reach.empty() && scalar.suggestions().endpoint.empty());
+        ARIADNE_TESTING_PROVE(scalar.local_suggestion().has_value());
+        ARIADNE_TESTING_PROVE(!scalar.local_suggestion()->absolute_sweep_threshold &&
+                              !scalar.local_suggestion()->ordinary_sweep_budget);
+        auto scalar_fork = scalar;
+        const auto scalar_second = scalar.step(inaccurate,
+            ValidatedIntegrationRequest(field, scalar_first, h, bound));
+        ARIADNE_TESTING_PROVE(scalar_second.initial_time() == scalar_first.final_time());
+        ARIADNE_TESTING_PROVE(scalar.last_attempt().reused_affine_scalar);
+        ARIADNE_TESTING_EXPECT_EQUAL(scalar.last_attempt().rejected_steps.size(), 0u);
+        ARIADNE_TESTING_PROVE(scalar.last_attempt().affine_record->endpoint->accepted);
+        const auto scalar_restart = scalar_fork.step(inaccurate, ValidatedIntegrationRequest(
+            field, scalar_first.symbolic_continuation()->evolve_model(), h, bound, scalar_first.final_time()));
+        ARIADNE_TESTING_PROVE(scalar_restart.initial_time() == scalar_first.final_time());
+        ARIADNE_TESTING_PROVE(!scalar_fork.last_attempt().reused_affine_scalar);
+        ARIADNE_TESTING_EXPECT_EQUAL(scalar_fork.last_attempt().rejected_steps.size(), 1u);
+        scalar.reset_history();
+        ARIADNE_TESTING_PROVE(!scalar.local_suggestion());
 
         TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
         series.set_remainder_policy(policy);
@@ -1143,6 +1174,31 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto value = second.evolve_model()(sample);
         const auto decay = X(0.125_x, dp) * exp(-X(second.final_time() - start, dp));
         ARIADNE_TESTING_PROVE(refines(decay, value[0u]) && refines(X(0.125_x, dp) - decay, value[1u]));
+
+        // Exercise scalar transfer across a genuinely rotated frame on an
+        // independently implemented numerical backend and analytic system.
+        CoordinatedAccuracyConfiguration rotating_settings{qr_targets, 2u, true, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{FloatDP(1e-6, dp), 2u, true}};
+        rotating_settings.predict_affine_scalar = true;
+        CoordinatedAccuracyController rotating(rotating_settings);
+        const auto rotating_first = rotating.step(series, ValidatedIntegrationRequest(coupled, state, suggest(h), start));
+        const auto& rotating_attempt = rotating.last_attempt();
+        ARIADNE_TESTING_PROVE(rotating_attempt.published_affine_scalar && !rotating_attempt.published_affine_prediction);
+        const auto rotating_frame = AffinePredictionFrame::from(AffinePreconditioningStrategy::QR,
+                                                                 rotating_first.affine_continuation()->state);
+        ARIADNE_TESTING_PROVE(rotating_attempt.affine_input_frame->same_context(rotating_frame));
+        ARIADNE_TESTING_PROVE(!rotating_attempt.affine_input_frame->compatible(rotating_frame));
+        const auto rotating_second = rotating.step(series, ValidatedIntegrationRequest(coupled, rotating_first, suggest(h)));
+        ARIADNE_TESTING_PROVE(rotating.last_attempt().reused_affine_scalar);
+        ARIADNE_TESTING_PROVE(!rotating.last_attempt().reused_affine_prediction);
+        ARIADNE_TESTING_PROVE(rotating.last_attempt().affine_record->endpoint->accepted);
+        for (const auto& reach: rotating.last_attempt().affine_record->reaches) {
+            ARIADNE_TESTING_PROVE(reach.accepted && reach.composition.physical_certified);
+        }
+        const auto rotating_decay = X(0.125_x, dp) * exp(-X(rotating_second.final_time() - start, dp));
+        const auto rotating_value = rotating_second.evolve_model()(sample);
+        ARIADNE_TESTING_PROVE(refines(rotating_decay, rotating_value[0u]) &&
+                              refines(X(0.125_x, dp) - rotating_decay, rotating_value[1u]));
 
         GradedTaylorSeriesIntegrator original(step_maximum_error = 1e-7);
         original.set_minimum_spacial_order(5u);
