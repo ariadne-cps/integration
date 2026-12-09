@@ -33,6 +33,7 @@
 
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
+#include "integration/reconditioning.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "logging/test_runner.hpp"
 
@@ -87,6 +88,76 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(selected.evolve_model().domain() == domain);
         ARIADNE_TESTING_PROVE(cast_exact_box(selected.evolve()) == cast_exact_box(ordinary.evolve()));
         ARIADNE_TESTING_PROVE(cast_exact_box(selected.reach()) == cast_exact_box(ordinary.reach()));
+    }
+
+    //! \brief Shared abstraction of state, clock and protected parameter maps.
+    Void test_reconditioning_parameter_plan() {
+        using Scalar = ReconditioningPlan::ScalarPatch;
+        using Patch = ReconditioningPlan::VectorPatch;
+        using X = FloatDPBounds;
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType domain{{-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const auto x = Scalar::coordinate(domain, 0u, exact);
+        const auto y = Scalar::coordinate(domain, 1u, exact);
+        const auto parameter = Scalar::coordinate(domain, 2u, exact);
+        const Patch state({x + y + parameter, x - y + parameter});
+        const auto clock = x + y * X(0.5_x, dp) + parameter;
+        const ReconditioningPlan plan(domain, {1u}, 2u, {false, false, true});
+        const BoxDomainType target{{-1, 1}, {0.25_x, 0.5_x}, {-1, 1}, {-1, 1}};
+        ARIADNE_TESTING_PROVE(plan.target_domain() == target);
+        ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes().size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes()[0u], 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes()[1u], 2u);
+        const auto reduced = plan.transform_domain(BoxDomainType{{-0.5_x, 0.5_x}, {-0.25_x, 0.25_x}, {0.375_x, 0.5_x}});
+        ARIADNE_TESTING_PROVE(reduced == BoxDomainType({{-0.5_x, 0.5_x}, {0.375_x, 0.5_x}, {-1, 1}, {-1, 1}}));
+
+        const auto new_state = plan.apply(state, {0u, 1u});
+        const auto new_clock = plan.apply(clock);
+        const auto new_parameter = plan.apply(parameter);
+        ARIADNE_TESTING_PROVE(new_state.domain() == target);
+        ARIADNE_TESTING_PROVE(new_clock.domain() == target);
+        ARIADNE_TESTING_PROVE(new_parameter.domain() == target);
+        const FloatDP zero(0u, dp);
+        ARIADNE_TESTING_EXPECT_EQUAL(new_state.model(0u).error().raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(new_state.model(1u).error().raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(new_clock.model().error().raw(), FloatDP(0.5_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(new_parameter.model().error().raw(), zero);
+        for (const auto& initial: {X(-0.5_x, dp), X(0.5_x, dp)}) {
+            for (const auto& removed: {X(-1, dp), X(0, dp), X(1, dp)}) {
+                for (const auto& fixed: {X(0.25_x, dp), X(0.5_x, dp)}) {
+                    const Vector<X> original({initial, removed, fixed});
+                    const Vector<X> transformed({initial, fixed, removed, -removed});
+                    const auto old_value = state(original);
+                    const auto new_value = new_state(transformed);
+                    for (SizeType i = 0u; i != state.result_size(); ++i) {
+                        ARIADNE_TESTING_PROVE(refines(old_value[i], new_value[i]));
+                    }
+                    ARIADNE_TESTING_PROVE(refines(clock(original), new_clock(transformed)));
+                    ARIADNE_TESTING_PROVE(refines(fixed, new_parameter(transformed)));
+                }
+            }
+        }
+        // Uniform exposure alone must preserve the old parameter axes.
+        const ReconditioningPlan exposure(domain, {}, 1u);
+        auto uncertain = state.model(0u);
+        uncertain.set_error(Scalar::ErrorType(FloatDP(0.125_x, dp)));
+        const auto exposed = exposure.apply(Scalar(domain, uncertain), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(exposed.model().error().raw(), zero);
+        const Vector<X> point({X(0, dp), X(0, dp), X(0.375_x, dp), X(1, dp)});
+        ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp), exposed(point)));
+        const ReconditioningPlan identity(domain, {}, 0u);
+        ARIADNE_TESTING_PROVE(identity.apply(state).domain() == domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(identity.apply(Scalar(domain, uncertain)).model().error().raw(), uncertain.error().raw());
+
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, ReconditioningPlan(domain, {2u}, 1u, {false, false, true}));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, ReconditioningPlan(domain, {1u, 0u}, 1u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, ReconditioningPlan(domain, {1u, 1u}, 1u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, ReconditioningPlan(domain, {3u}, 1u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, ReconditioningPlan(domain, {}, 1u, {false}));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(parameter, 2u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(state, {0u, 0u}));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(state, {0u}));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(new_state));
     }
 
     Void test_picard_configuration() {
@@ -297,6 +368,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_integrator_configuration");
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_strategy_selection);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_parameter_plan);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_graded_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_series_configuration);

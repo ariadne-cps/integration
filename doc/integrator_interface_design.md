@@ -3942,3 +3942,30 @@ clock/parameter axes and representative nonlinear screening. Retain
 production defaults (divisor 1024, prediction on, local recovery off).
 Proceed to 11b (coordinated adaptive reconditioning and affine/QR
 preconditioning); no further heuristic screening is needed first.
+
+### Activity 11b: shared parameter-domain operation
+
+Inspection of Evolution's Enclosure::kuhn_recondition shows duplicated
+Taylor term abstraction, explicit uniform-error exposure and construction
+of common domains for state, clock, dwell, constraints and fixed parameter
+maps. Function already implements discard_variables, embed_error and
+structural embed with upward error charging. Start 11b in Integration
+with an immutable ReconditioningPlan (native DP scalar/vector Taylor
+patches). Accept sorted discarded indices and an optional protected-axis
+mask; retain other indices in original order. Project the source or
+reduced domain and append independent [-1,1] error axes. Use Function's
+primitives to transform each map with an optional explicit error slot.
+The operation never changes a retained interval, and does not rescale
+the retained coefficients. A vector rejects duplicate error slots;
+allocation of distinct slots across maps is the enclosure-wide caller's
+contract. Errors not exposed remain uniform, including discarded-term
+charges. This preserves retained correlations while deliberately
+enlarging dependencies on discarded axes; it does not claim exact
+correlation of independent exposed uncertainties. No implicit decision
+to discard protected axes, no change to default stepping, and no
+Evolution modification. Add regression coverage for common state/clock/
+parameter domains, reduced-domain projection, analytic samples, retained
+fixed axes, exposure-only, identity and invalid plans.
+CI pending. Next: independent numerical spatial policy and selection of
+discard/slot plans, native symbolic-state handling, then coordination
+with the affine frame and physical-coordinate fresh error certificates.

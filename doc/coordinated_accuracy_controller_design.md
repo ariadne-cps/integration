@@ -315,6 +315,21 @@ to 11b without further heuristic tuning. Repeated unprofiled timing
 measurements remain future performance characterization, not a gate
 for the next architectural extension.
 
+Activity 11b begins with a separate immutable ReconditioningPlan for
+native DP Taylor maps. It has one source domain, sorted retained and
+discarded axes, a protection mask at construction, and a common appended
+unit-error domain. It delegates term abstraction and error exposure to
+Function's existing certified primitives; state, time, dwell, parameter
+and constraint maps can use the same plan with independent error slots
+or retain their uniform errors. Projection of the reduced domain retains
+the original restrictions on surviving axes. The caller must protect
+all fixed-parameter dependencies and assign distinct error slots across
+the complete enclosure. This is a conservative enlargement, not a
+correlation-preserving invertible transformation on discarded axes.
+No adaptive trigger, symbolic reconditioning, QR coupling or controller
+history change is enabled by this initial operation. The spatial policy
+and physical-coordinate affine certificates remain subsequent 11b work.
+
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
 change. Keep commit-specific CI and benchmark evidence in the journal.
