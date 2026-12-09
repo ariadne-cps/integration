@@ -301,7 +301,19 @@ remainder, compose in that axis's identical normalized chart, retaining
 the stored outer polynomial and error. The same applies to fixed
 parameter coordinates; genuine uncertain maps remain unchanged. Strict
 domain and scalar budget checks are preserved. See the journal for the
-failure and regression. CI and benchmark rerun remain pending.
+failure and regression. All five functional workflows pass at 1011e9e.
+The completed rate-scaled screening contains eight coordinated runs,
+353 accepted steps and 4,942 scalar certificates checked by exact
+rational arithmetic, with no budget violations and exact elapsed
+horizons. Both backends pass each of the three chart variants. The
+uncontrolled Picard reference reaches the same horizon but exceeds
+reference total limits on 232 of 265 steps. Prediction is beneficial
+in the combined Picard chart; divisor 32 remains an explicit screening
+choice, not a universal default. See the journal for numerical results
+and timing limitations. Activity 11a is functionally complete; proceed
+to 11b without further heuristic tuning. Repeated unprofiled timing
+measurements remain future performance characterization, not a gate
+for the next architectural extension.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

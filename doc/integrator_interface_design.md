@@ -3865,3 +3865,80 @@ already exact in-domain coordinates. Add a regression with the logged
 clock endpoints and a parameter interval with a rounded midpoint;
 verify both ordinary and coordinated symbolic composition. CI and
 benchmark rerun pending.
+
+### Activity 11a: completed timed and fixed-parameter screening
+
+All five functional workflows (Ubuntu, macOS, Windows, Sanitizers,
+Coverage) pass at 1011e9e (exact structural chart correction); Format
+remains deferred. The failed pre-fix log is excluded from successful
+screening totals. Eight post-fix coordinated W001 runs at elapsed T=1
+and initial time 1/2, plus one uncontrolled reference, completed.
+The six primary chart/backend combinations use the requested initial
+sweep divisor 32, prediction on, recovery off, max step 1/8, carried
+graded degree-six threshold 1e-9, generator cap 32, local limit 1e-7
+and independent reach/endpoint fresh totals 2e-7. The two additional
+combined Picard runs change the divisor to 1024 or disable prediction.
+The reference omits all three coordinated limits.
+
+| Chart | Backend / configuration | Steps | Combined s | Retunes | Horner retries | Final max width | Final remainder |
+|---|---|---:|---:|---:|---:|---:|---:|
+| timed | Picard 32 | 27 | 1.051487 | 1 | 0 | 0.039076543267 | 2.9289969339e-6 |
+| timed | Series 32 | 35 | 0.817903 | 0 | 0 | 0.039075380524 | 2.3425699081e-6 |
+| parametric | Picard 32 | 51 | 6.368826 | 2 | 16 | 0.090270709379 | 1.1477833656e-5 |
+| parametric | Series 32 | 40 | 3.939937 | 0 | 15 | 0.090267229889 | 8.3556405424e-6 |
+| timed-parametric | Picard 32 | 67 | 6.115485 | 2 | 20 | 0.09017345 | 1.495117e-5 |
+| timed-parametric | Series 32 | 48 | 4.613510 | 0 | 22 | 0.09016780 | 9.60599e-6 |
+| timed-parametric | Picard 1024 | 18 | 15.738411 | 0 | 17 | 0.09016163 | 4.25235e-6 |
+| timed-parametric | Picard 32 prediction off | 67 | 8.513084 | 59 | 344 | 0.090176134706 | 1.6902771190e-5 |
+| timed-parametric | Picard uncontrolled | 265 | 4.142400 | n/a | n/a | 0.090254532866 | 8.3613168502e-5 |
+
+Series denotes ordinary GradedTaylorSeries. All coordinated runs
+retain 32 generators at the endpoint. The accepted scalar certificate
+counts are 378, 490, 714, 560, 938, 672, 252 and 938 in table order
+(4,942 across 353 accepted steps). Read every accepted candidate's
+native radius, last Horner trial and certified total, checking
+the logged DP values using exact rational arithmetic and adjacent
+binary64 values for directed rounding. All satisfy the local limit,
+downward residual allocation, accepted Horner allowance and upward
+sum within the branch total. No temporal controller retries; 64 local
+retunings and 434 extra Horner trials. The four isolated chart runs
+have exact cumulative accepted durations 1, with no discontinuity.
+Their maximum accepted local/reach-total/endpoint-total errors are,
+respectively:
+
+| Chart/backend | Max local (either branch) | Max reach total | Max endpoint total |
+|---|---:|---:|---:|
+| timed Picard | 6.90372022e-8 | 1.94058262e-7 | 1.05933029e-7 |
+| timed Series | 6.32537340e-8 | 1.68474530e-7 | 9.41685311e-8 |
+| parametric Picard | 9.57539070e-8 | 1.97808905e-7 | 1.79220716e-7 |
+| parametric Series | 9.71758306e-8 | 1.99466132e-7 | 1.99690974e-7 |
+
+The uncontrolled run has 1,855 scalar error records per branch:
+1,088 native local radii exceed the reference local limit in each
+branch, 870 reach totals and 212 endpoint totals exceed the reference
+total limit, and 232 steps exceed at least one branch total. Its
+maximum local radius is 1.70277407e-7, maximum fresh reach total
+3.22360614e-7 and endpoint total 2.33468912e-7. This is a comparison
+against hypothetical limits, not a failure of validated integration.
+
+Combined Picard 32 versus 1024 reduces observed cost by 61.14%,
+but produces a 3.52 times larger accumulated remainder. Prediction on
+versus off reduces observed cost by 28.16%, local retunes from 59 to
+2 and Horner retries from 344 to 20, with 67 accepted steps in both.
+Series has lower observed cost and smaller accumulated remainder than
+Picard 32 in all three chart variants. The requested divisor is not a
+guarantee of identical native sweep thresholds across backends: Series
+starts at 9.765625e-11 for the logged 1e-7 native tolerance, whereas
+Picard 32 starts at 3.125e-9. No equal-global-accuracy or statistically
+established speedup is claimed. These are single profiled samples;
+repeated unprofiled timing measurements remain open for performance
+characterization. The uncontrolled comparison also changes native
+sweep thresholds and accepted durations, so its cost difference is
+not an isolated controller overhead.
+
+Activity 11a is functionally complete: analytic coverage across seven
+backends, multi-slab and exact-duration semantics, normalized structural
+clock/parameter axes and representative nonlinear screening. Retain
+production defaults (divisor 1024, prediction on, local recovery off).
+Proceed to 11b (coordinated adaptive reconditioning and affine/QR
+preconditioning); no further heuristic screening is needed first.
