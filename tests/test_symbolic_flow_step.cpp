@@ -1915,6 +1915,130 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Recondition correlated maps and reuse them on the new carried domain.
+    void test_coordinated_correlated_reconditioning() {
+        using namespace IntegrationDetail;
+        using Scalar = ReconditioningPlan::ScalarPatch;
+        const FloatDP zero(0u, dp), radius(0.015625_x, dp);
+        const FloatDP target(0.0000152587890625_x, dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
+        const SymbolicRemainderPolicy policy(32u);
+        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const auto coordinate = Scalar::coordinate(domain, 0u, carried);
+        const P polynomial({coordinate});
+        const SymbolicTaylorState state(polynomial,
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
+                                           Vector<FloatDP>(1u, zero)), policy);
+        auto clock = coordinate + X(2u, dp);
+        auto parameter = X(1u, dp) - coordinate;
+        clock.model().set_error(Scalar::ErrorType(radius));
+        parameter.model().set_error(Scalar::ErrorType(radius));
+        const ValidatedVectorMultivariateFunctionPatch parameters(P({parameter}));
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field{t + p};
+        const StepSizeType h(0.03125_x);
+        const AdaptiveReconditioningPolicy enabled({FloatDP(0.0078125_x, dp)});
+        const AdaptiveReconditioningPolicy blocked_policy({FloatDP(0.0078125_x, dp), 0u});
+        const AdaptiveReconditioningPolicy disabled({FloatDP(0.0078125_x, dp), std::nullopt, false});
+        const AdaptiveReconditioningPolicy quiet({FloatDP(1u, dp)});
+        const CoordinatedAccuracyConfiguration settings{
+            CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
+            2u, true, CoordinatedDurationConfiguration{h, 4u},
+            CoordinatedLocalAccuracyConfiguration{target, 2u, true}};
+        TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
+        TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
+        for (auto* solver: std::vector<IntegratorBase*>{&series, &picard}) {
+            solver->set_remainder_policy(policy);
+            for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
+                                      std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                      std::optional{AffinePreconditioningStrategy::QR}}) {
+                if (strategy) {
+                    solver->set_affine_preconditioning(*strategy, ExactDouble(1e-5));
+                } else {
+                    solver->clear_affine_preconditioning();
+                }
+                CoordinatedAccuracyController controller(settings);
+                const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field, state, clock, parameters, suggest(hlf(h))));
+                const auto next_clock = clock + first.time_step();
+                const auto request = ValidatedIntegrationRequest::with_conditioning(
+                    field, first, next_clock, parameters, suggest(h));
+                const auto prior_cap = controller.propose_maximum_duration(h);
+                const auto blocked = controller.step_reconditioned(*solver, request, blocked_policy);
+                ARIADNE_TESTING_PROVE(blocked.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+                ARIADNE_TESTING_PROVE(!blocked.step && !blocked.initial_clock && !blocked.parameters);
+                ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(controller.propose_maximum_duration(h), prior_cap);
+                for (const auto* inactive_policy: {&disabled, &quiet}) {
+                    auto fork = controller;
+                    const auto inactive = fork.step_reconditioned(*solver, request, *inactive_policy);
+                    ARIADNE_TESTING_PROVE(inactive.step.has_value());
+                    ARIADNE_TESTING_PROVE(inactive.initial_clock.has_value() && inactive.parameters.has_value());
+                    ARIADNE_TESTING_PROVE(inactive.decision.status == (inactive_policy == &disabled
+                        ? ReconditioningDecisionStatus::Disabled : ReconditioningDecisionStatus::NotRequired));
+                    ARIADNE_TESTING_PROVE(inactive.step->evolve_model().domain() == domain);
+                    ARIADNE_TESTING_PROVE(inactive.initial_clock->domain() == domain);
+                    ARIADNE_TESTING_PROVE(inactive.parameters->domain() == domain);
+                    ARIADNE_TESTING_EXPECT_EQUAL(inactive.step->time_step(), prior_cap);
+                }
+
+                const auto accepted = controller.step_reconditioned(*solver, request, enabled);
+                ARIADNE_TESTING_PROVE(accepted.step.has_value() && accepted.initial_clock.has_value() && accepted.parameters.has_value());
+                ARIADNE_TESTING_PROVE(accepted.decision.status == ReconditioningDecisionStatus::Ready);
+                ARIADNE_TESTING_PROVE(controller.last_attempt().accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(controller.last_attempt().dispatched_duration.value(), h);
+                const auto& new_domain = accepted.step->evolve_model().domain();
+                const auto& plan = *accepted.decision.plan;
+                ARIADNE_TESTING_PROVE(new_domain == plan.target_domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes().size(), 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes().at(0u), 0u);
+                ARIADNE_TESTING_PROVE(new_domain.dimension() >= 4u);
+                ARIADNE_TESTING_PROVE(accepted.initial_clock->domain() == new_domain && accepted.parameters->domain() == new_domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.decision.auxiliary_error_slots.size(), 2u);
+                const auto clock_slot = accepted.decision.auxiliary_error_slots.at(0u).value();
+                const auto parameter_slot = accepted.decision.auxiliary_error_slots.at(1u).value();
+                ARIADNE_TESTING_PROVE(clock_slot != parameter_slot);
+                ARIADNE_TESTING_PROVE(clock_slot >= accepted.decision.state_error_axes);
+                ARIADNE_TESTING_PROVE(parameter_slot >= accepted.decision.state_error_axes);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.step->has_affine_continuation(), strategy.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.step->initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(!accepted.step->has_explicit_time());
+
+                // Use both transformed maps on the next step, not the original maps.
+                const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field, *accepted.step, *accepted.initial_clock + accepted.step->time_step(),
+                    *accepted.parameters, suggest(h)));
+                ARIADNE_TESTING_PROVE(third.evolve_model().domain() == new_domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(third.has_affine_continuation(), strategy.has_value());
+                const X before(first.time_step(), dp);
+                const X elapsed(first.time_step() + accepted.step->time_step() + third.time_step(), dp);
+                for (const X& sample: {X(-0.125_x, dp), X(zero), X(0.125_x, dp)}) {
+                    Vector<X> point(new_domain.dimension(), X(-1, 1, dp));
+                    point[0u] = sample;
+                    const X centre = sample + 3 * elapsed + sqr(elapsed) / 2;
+                    const X uncertainty = X(radius) + 2 * X(radius) * elapsed;
+                    const auto value = third.symbolic_continuation()->evolve_model()(point)[0u];
+                    ARIADNE_TESTING_PROVE(refines(centre - uncertainty, value) && refines(centre + uncertainty, value));
+                    // Even with the inherited independent radii, a resampled
+                    // clock/parameter polynomial would add a spurious width.
+                    ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() <
+                        (2 * uncertainty + X(0.0009765625_x, dp)).upper_raw());
+                    const X start_clock = X(2u, dp) + sample + before;
+                    const X fixed_parameter = X(1u, dp) - sample;
+                    point[1u + clock_slot] = X(1u, dp);
+                    point[1u + parameter_slot] = X(-1, dp);
+                    ARIADNE_TESTING_PROVE(refines(start_clock + X(radius), (*accepted.initial_clock)(point)));
+                    ARIADNE_TESTING_PROVE(refines(fixed_parameter - X(radius), (*accepted.parameters)(point)[0u]));
+                }
+                ARIADNE_TESTING_PROVE(first.evolve_model().domain() == domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(clock.model().error().raw(), radius);
+                ARIADNE_TESTING_EXPECT_EQUAL(parameter.model().error().raw(), radius);
+            }
+        }
+    }
+
     void test_reparameterized_symbolic_request() {
         const BoxDomainType domain{
             {-1, 1}
@@ -2770,6 +2894,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_correlated_initial_data);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_reconditioning_transaction);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_correlated_reconditioning);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);

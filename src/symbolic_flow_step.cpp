@@ -1012,7 +1012,7 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     _attempt.requested_duration = request.time_step();
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     if (policy == nullptr || integrator.directional_continuation_enabled() ||
-        request.has_external_conditioning() || request.has_affine_local_bound() ||
+        request.has_affine_local_bound() ||
         request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
         throw std::invalid_argument("Coordinated reconditioning requires an ordinary or native affine symbolic equation");
     }
@@ -1035,9 +1035,39 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
             protection[i] = true;
         }
     }
+    // The request owns its correlated maps; include them in the very
+    // same plan as caller-supplied auxiliary maps. Protect dependencies
+    // of both the clock and constant parameters from independent abstraction.
+    auto maps = auxiliary;
+    const S* clock = nullptr;
+    const P* parameters_map = nullptr;
+    if (request.has_external_conditioning()) {
+        clock = dynamic_cast<const S*>(request.initial_clock().raw_pointer());
+        parameters_map = dynamic_cast<const P*>(request.parameter_mapping().raw_pointer());
+        if (clock == nullptr || parameters_map == nullptr ||
+            !(clock->domain() == physical.domain()) || !(parameters_map->domain() == physical.domain())) {
+            throw std::invalid_argument("Correlated reconditioning requires native DP maps on the carried domain");
+        }
+        const auto append = [&](const S& map) {
+            for (const auto& term: map.model().expansion()) {
+                for (SizeType axis = 0u; axis != dimension; ++axis) {
+                    if (term.index()[axis] != 0u) {
+                        protection[axis] = true;
+                    }
+                }
+            }
+            // Expose existing independent radii only when the common
+            // policy requests a plan; no new clock/parameter trigger.
+            maps.push_back({map, true});
+        };
+        append(*clock);
+        for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
+            append(parameters_map->get(i));
+        }
+    }
     const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(physical.properties()));
     auto prepared = prepare_reconditioning(reconditioning, physical, factory,
-                                           integrator.affine_preconditioning(), protection, auxiliary);
+                                           integrator.affine_preconditioning(), protection, maps);
     if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
         return {std::move(prepared.decision), std::nullopt, {}};
     }
@@ -1051,7 +1081,19 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
             transformed.push_back(prepared.decision.plan->apply(auxiliary[i].map,
                                   prepared.decision.auxiliary_error_slots.at(i)));
         }
-        // Keep the field, physical bound, exact clock, fixed-parameter
+        if (clock != nullptr) {
+            const auto& plan = *prepared.decision.plan;
+            const auto& slots = prepared.decision.auxiliary_error_slots;
+            const SizeType offset = auxiliary.size();
+            std::vector<std::optional<SizeType>> parameter_slots;
+            for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
+                parameter_slots.push_back(slots.at(offset + 1u + i));
+            }
+            numerical._external_conditioning.emplace(ValidatedIntegrationRequest::ExternalConditioning{
+                ValidatedScalarMultivariateFunctionPatch(plan.apply(*clock, slots.at(offset))),
+                ValidatedVectorMultivariateFunctionPatch(plan.apply(*parameters_map, parameter_slots))});
+        }
+        // Keep the field, physical bound, clock semantics, fixed-parameter
         // metadata and requested duration; replace only the carried chart.
         numerical._initial = symbolic_flow_domain(*prepared.physical);
         numerical._initial_mapping.reset();
@@ -1082,6 +1124,10 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
         throw;
     }
     ReconditionedAccuracyStep accepted{std::move(prepared.decision), std::move(result), std::move(transformed)};
+    if (numerical.has_external_conditioning()) {
+        accepted.initial_clock = numerical.initial_clock();
+        accepted.parameters = numerical.parameter_mapping();
+    }
     _attempt = std::move(trial._attempt);
     _history = std::move(trial._history);
     return accepted;

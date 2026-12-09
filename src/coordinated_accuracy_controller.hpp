@@ -229,6 +229,10 @@ struct ReconditionedAccuracyStep {
     ReconditioningDecision decision;
     std::optional<ValidatedIntegrationStep> step;
     std::vector<ReconditioningPlan::ScalarPatch> auxiliary;
+    //! \brief Correlated clock at the start of the accepted step, on its carried domain.
+    std::optional<ValidatedScalarMultivariateFunctionPatch> initial_clock = std::nullopt;
+    //! \brief Correlated trajectory-constant parameters on the same domain.
+    std::optional<ValidatedVectorMultivariateFunctionPatch> parameters = std::nullopt;
 };
 
 //! \brief Explicit controller owned by one uninterrupted continuation.
@@ -238,7 +242,7 @@ struct ReconditionedAccuracyStep {
 //! native affine adaptive equations may carry correlated clock and parameter
 //! maps; their supplied radii are inherited uncertainty. For correlated
 //! affine clocks, native prediction transfer is disabled. Reconditioning
-//! of correlated maps remains unsupported.
+//! transforms the request's correlated maps with the common state plan.
 //! The native affine equation path checks physical row budgets using the same retry
 //! policy. Native predictions are reset on affine transitions by default;
 //! opt-in native-column transfer requires exact frame compatibility.
@@ -330,7 +334,11 @@ class CoordinatedAccuracyController {
     //! Disabled/NotRequired use the existing continuation and history.
     //! ParameterLimitBlocked returns no step and leaves history unchanged.
     //! For fixed parameters protect the entire legacy state/parameter prefix.
-    //! External conditioning and directional continuation remain unsupported.
+    //! For correlated requests, automatically protect clock/parameter dependencies,
+    //! append their independent error slots after caller auxiliary slots on a Ready
+    //! plan, and return the transformed start clock and constant parameter maps.
+    //! Their errors do not independently trigger reconditioning. The caller advances
+    //! the returned clock by the accepted duration. Directional continuation is unsupported.
     ReconditionedAccuracyStep step_reconditioned(
         const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
         const AdaptiveReconditioningPolicy& reconditioning,

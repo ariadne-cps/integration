@@ -5046,3 +5046,36 @@ TRANSLATE and QR on Picard and Series, with exact and uncertain maps,
 physical row certificates, elapsed metadata, and two-step continuation.
 The ordinary regression is retained. Functional CI pending. Correlated
 map reconditioning remains the next activity before inclusions.
+
+### Activity 11c: reconditioning correlated clock and parameters
+
+Extend step_reconditioned to include the request-owned native DP clock
+and parameter maps in the common plan, following caller-supplied
+auxiliary maps. Conservatively protect every axis occurring in their
+polynomial expansions, in addition to the caller's mask. This avoids
+independent abstraction of a shared dependency. On a Ready decision
+expose their independent scalar errors in distinct auxiliary slots
+after the state directions; include every slot in the common dimension
+cap. No new auxiliary error trigger is imposed on these maps, and no
+clock or parameter error is charged to the fresh integration budgets.
+A tight cap can therefore block reconditioning rather than silently
+remove a protected dependency.
+
+Transform the state, optional affine frame, clock, parameters and
+caller auxiliary maps before the private numerical step. Return the
+start-clock and constant-parameter maps on the accepted step's domain
+in ReconditionedAccuracyStep; the caller advances that clock by the
+accepted elapsed duration before continuation. Disabled/NotRequired
+return the original maps, ParameterLimitBlocked returns none. Preserve
+transactional history publication and restart all proposals only on
+successful Ready reconditioning. This does not reconstruct correlations
+between previously independent uniform state and clock/parameter
+residuals, or change the current caller-owned clock arithmetic.
+
+Add a three-step analytic regression for Picard and Series, ordinary,
+TRANSLATE and QR, with independent state, clock and parameter errors.
+Check blocked and inactive cases, common domain and distinct slots,
+retained parameter dependence, duration restart, analytic containment
+and continuation using the returned maps. Functional CI pending.
+Next implement coordinated inclusions (11d); defer the common contract
+refactoring and naming review until the planned extensions are complete.
