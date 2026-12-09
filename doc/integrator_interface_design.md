@@ -3488,3 +3488,15 @@ Compare 32, 128 and native against the existing 1024 tight Picard run,
 with all other options unchanged. These are screening values, not
 optimized defaults. Design updated; Mermaid candidate loop unchanged.
 CI and experimental validation pending.
+
+### Activity 11.3: disambiguate invalid-divisor regression, 2026-12-09
+
+On 8cacc89, Release builds passed, but Debug and sanitizer builds
+failed while compiling the zero-divisor regression. The exception
+macro expands its argument as a statement, so the parenthesized
+construction was parsed as a declaration of a default-constructed
+variable named invalid (-Wvexing-parse). Cast the constructed temporary
+to void to force expression parsing. The same invalid configuration
+is still supplied to the same constructor; the exception expectation
+is unchanged. No production code, numerical defaults, certificates,
+other tests or Mermaid diagram changes. Revalidate functional CI.

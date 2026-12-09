@@ -725,7 +725,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
         auto invalid = local_configuration;
         invalid.local->initial_sweep_divisor = 0u;
-        ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedAccuracyController(invalid));
+        ARIADNE_TESTING_EXPECT_EXCEPTION((void)CoordinatedAccuracyController(invalid));
     }
 
     //! \brief Exercise all three accuracy limits on the actual native Taylor solvers.
