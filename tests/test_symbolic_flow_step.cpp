@@ -1693,7 +1693,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         };
         const BoxDomainType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
         const ExactBoxType parameters{{0.25_x, 0.5_x}};
-        const auto coords = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        // Controlled composition requires a carried graded threshold sweeper.
+        // Keep the synthetic local flow maps exact and independent of it.
+        const FloatDP threshold(0.00000095367431640625_x, dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
+        const auto coords = P::identity(domain, carried);
         const auto state = make_taylor_function_with_remainder(P({coords[0u]}), SymbolicRemainderPolicy(8u));
         const auto a = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction field = {a};
@@ -1736,8 +1740,13 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 }
                 ARIADNE_TESTING_PROVE(refines(X(0.03125_x, dp), symbolic->evolve_model()(point)[0u]));
             }
-            ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step(
-                solver, ValidatedIntegrationRequest(field, state, start, h, parameters, bound)));
+            bool fixed_failed = false;
+            try {
+                (void)controller.step(solver, ValidatedIntegrationRequest(field, state, start, h, parameters, bound));
+            } catch (const CompositionAccuracyExceeded& failure) {
+                fixed_failed = failure.reason() == CompositionAccuracyFailure::LocalError && failure.output() == 0u;
+            }
+            ARIADNE_TESTING_PROVE(fixed_failed);
             ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
             ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
             ARIADNE_TESTING_PROVE(controller.last_attempt().local_duration.value() == h);

@@ -3734,3 +3734,16 @@ cap, half-duration retry and fixed-duration rejection. Keep independent
 endpoint construction and existing autonomous tests. No changes to
 numerical defaults or retry topology. CI pending; wider backend and
 performance validation remain open under 11a.
+
+### Activity 11a: correct the timed-slab regression fixture
+
+The reported test run of 922d7dd passed 20 of 21 symbolic-flow cases;
+coordinated_timed_slabs raised "Composition budget requires a carried
+sweeper supporting graded threshold trials". The synthetic native
+patches may use the trivial sweeper, but the carried state in this
+controlled test must use a supported graded threshold sweeper.
+Configure it with degree cap six and threshold 2^-20, preserving the
+exact local maps, injected radii, independent budgets, both time charts
+and duration expectations. Require the prescribed-duration failure to
+be the typed LocalError at output zero, not an arbitrary exception.
+No production change or relaxation of the oracle. CI pending.
