@@ -3969,3 +3969,33 @@ fixed axes, exposure-only, identity and invalid plans.
 CI pending. Next: independent numerical spatial policy and selection of
 discard/slot plans, native symbolic-state handling, then coordination
 with the affine frame and physical-coordinate fresh error certificates.
+
+### Activity 11b: independent adaptive spatial policy
+
+At inspection 662bd5e passes Ubuntu, macOS, Sanitizers and Coverage;
+Windows is still running and Format remains deferred. Add an opt-in
+AdaptiveReconditioningPolicy independent of integrator, remainder policy,
+QR and coordinated fresh-error budgets. The ordinary physical DP state
+provides the maximum accumulated uniform coordinate error (strictly
+greater than maximum_spacial_error triggers); optional total parameter
+cap provides a separate structural trigger. No clock/dwell error or
+physical enclosure width is compared with this spatial limit. Equality
+does not trigger. A disabled policy returns no operation.
+
+Expose nonzero post-abstraction state errors using distinct appended
+slots. If the dimension would exceed the cap, rank unprotected source
+axes by maximum certified error after single-axis abstraction, then
+recompute the actual joint abstraction and slots for each successive
+prefix until retained plus appended axes fit. Ties use increasing source
+index. This heuristic does not claim optimal subset selection; a blocked
+decision supplies no plan and never violates the cap or discards protected
+axes. Other maps can apply the same plan without exposing their errors;
+enclosure-wide extra exposure is future work. The state is not mutated
+by decision or by applying its immutable plan.
+
+Test quiet/equality/disabled decisions, pure exposure, independent
+structural pressure, joint abstraction, exact slot accounting, protected
+parameter preservation, deterministic ties, blocked cap and invalid input.
+No changes to default integration or Evolution. Symbolic-state support,
+enclosure-wide slot planning, QR coupling and history reset remain open.
+CI pending.

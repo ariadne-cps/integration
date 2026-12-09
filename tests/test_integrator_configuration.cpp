@@ -160,6 +160,83 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(new_state));
     }
 
+    //! \brief Spatial and structural triggers are independent of step tolerances.
+    Void test_adaptive_reconditioning_policy() {
+        using Scalar = ReconditioningPlan::ScalarPatch;
+        using Patch = ReconditioningPlan::VectorPatch;
+        using X = FloatDPBounds;
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType domain{{-1, 1}, {-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const auto x = Scalar::coordinate(domain, 0u, exact);
+        const auto y = Scalar::coordinate(domain, 1u, exact);
+        const auto z = Scalar::coordinate(domain, 2u, exact);
+        const auto fixed_parameter = Scalar::coordinate(domain, 3u, exact);
+        const Patch state({x + y * X(0.125_x, dp) + fixed_parameter, x + z * X(0.25_x, dp)});
+        const FloatDP zero(0u, dp), limit(0.0625_x, dp);
+        const std::vector<bool> protected_axes{false, false, false, true};
+
+        const AdaptiveReconditioningPolicy no_cap({limit});
+        const auto quiet = no_cap.decide(state, protected_axes);
+        ARIADNE_TESTING_PROVE(quiet.status == ReconditioningDecisionStatus::NotRequired);
+        ARIADNE_TESTING_PROVE(!quiet.spatial_pressure && !quiet.parameter_pressure && !quiet.plan);
+        auto uncertain = state;
+        uncertain.model(0u).set_error(Scalar::ErrorType(limit));
+        ARIADNE_TESTING_PROVE(no_cap.decide(uncertain).status == ReconditioningDecisionStatus::NotRequired);
+        uncertain.model(0u).set_error(Scalar::ErrorType(FloatDP(0.125_x, dp)));
+        const auto expose = no_cap.decide(uncertain, protected_axes);
+        ARIADNE_TESTING_PROVE(expose.status == ReconditioningDecisionStatus::Ready);
+        ARIADNE_TESTING_PROVE(expose.spatial_pressure && !expose.parameter_pressure);
+        ARIADNE_TESTING_EXPECT_EQUAL(expose.plan->retained_axes().size(), 4u);
+        ARIADNE_TESTING_EXPECT_EQUAL(expose.plan->error_axes(), 1u);
+        ARIADNE_TESTING_PROVE(expose.state_error_slots[0u] == 0u && !expose.state_error_slots[1u]);
+        const auto exposed = expose.plan->apply(uncertain, expose.state_error_slots);
+        ARIADNE_TESTING_EXPECT_EQUAL(exposed.model(0u).error().raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(uncertain.model(0u).error().raw(), FloatDP(0.125_x, dp));
+
+        // With a cap of three, dropping y and z creates two new error
+        // axes, so a third unprotected axis must also be abstracted.
+        const AdaptiveReconditioningPolicy capped({limit, 3u});
+        const auto reduced = capped.decide(state, protected_axes);
+        ARIADNE_TESTING_PROVE(reduced.status == ReconditioningDecisionStatus::Ready);
+        ARIADNE_TESTING_PROVE(!reduced.spatial_pressure && reduced.parameter_pressure);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.plan->retained_axes().size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.plan->retained_axes()[0u], 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.plan->error_axes(), 2u);
+        const auto transformed = reduced.plan->apply(state, reduced.state_error_slots);
+        const auto parameter_map = reduced.plan->apply(fixed_parameter);
+        ARIADNE_TESTING_PROVE(transformed.domain() == parameter_map.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(transformed.domain().dimension(), 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(transformed.model(0u).error().raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(transformed.model(1u).error().raw(), zero);
+        const auto value = transformed(Vector<X>({X(0.375_x, dp), X(-1, dp), X(1, dp)}));
+        ARIADNE_TESTING_PROVE(refines(X(-0.75_x, dp), value[0u]));
+        ARIADNE_TESTING_PROVE(refines(X(1.25_x, dp), value[1u]));
+        ARIADNE_TESTING_PROVE(refines(X(0.375_x, dp), parameter_map(Vector<X>({X(0.375_x, dp), X(-1, dp), X(1, dp)}))));
+        ARIADNE_TESTING_PROVE(capped.decide(transformed, {true, false, false}).status == ReconditioningDecisionStatus::NotRequired);
+
+        // A cap counts the slots, not merely the surviving source axes.
+        const AdaptiveReconditioningPolicy impossible({limit, 2u});
+        const auto blocked = impossible.decide(uncertain, protected_axes);
+        ARIADNE_TESTING_PROVE(blocked.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+        ARIADNE_TESTING_PROVE(blocked.spatial_pressure && blocked.parameter_pressure && !blocked.plan);
+        const AdaptiveReconditioningPolicy disabled({limit, 2u, false});
+        const auto inactive = disabled.decide(uncertain, protected_axes);
+        ARIADNE_TESTING_PROVE(inactive.status == ReconditioningDecisionStatus::Disabled && !inactive.plan);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, no_cap.decide(state, {true}));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, AdaptiveReconditioningPolicy({FloatDP(-1, dp)}));
+
+        // Zero-dependency removal needs no error slot and retains the
+        // more influential axes. Equal scores use the source index.
+        const Patch sparse({x + fixed_parameter, x});
+        const auto sparse_decision = capped.decide(sparse, protected_axes);
+        ARIADNE_TESTING_PROVE(sparse_decision.status == ReconditioningDecisionStatus::Ready);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse_decision.plan->error_axes(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse_decision.plan->retained_axes().size(), 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse_decision.plan->retained_axes()[0u], 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse_decision.plan->retained_axes()[1u], 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse_decision.plan->retained_axes()[2u], 3u);
+    }
+
     Void test_picard_configuration() {
         TaylorPicardIntegrator integrator(StepMaximumError(1e-6));
         integrator.set_minimum_temporal_order(2u);
@@ -369,6 +446,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_integrator_configuration");
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_strategy_selection);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_parameter_plan);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_adaptive_reconditioning_policy);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_graded_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_series_configuration);

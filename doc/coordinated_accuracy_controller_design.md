@@ -326,8 +326,21 @@ the original restrictions on surviving axes. The caller must protect
 all fixed-parameter dependencies and assign distinct error slots across
 the complete enclosure. This is a conservative enlargement, not a
 correlation-preserving invertible transformation on discarded axes.
-No adaptive trigger, symbolic reconditioning, QR coupling or controller
-history change is enabled by this initial operation. The spatial policy
+An independent opt-in AdaptiveReconditioningPolicy now decides on an
+ordinary physical DP Taylor state using the maximum accumulated uniform
+coordinate error and an optional total parameter cap. The spatial
+threshold is a strict trigger, not a global accuracy or width bound.
+Neither clock/dwell errors nor new-step certificates enter it. If needed,
+rank unprotected axes by maximum certified single-axis abstraction
+radius, then recompute joint abstraction and required nonzero error
+slots for each selected prefix. Ties use source order. The cap counts
+both retained and appended axes; failure to fit the selected prefix
+returns ParameterLimitBlocked (no plan), not a silent cap violation.
+Disabled and NotRequired also carry no plan. This is a deterministic
+heuristic, not a proof of optimality or impossibility over all subsets.
+The complete enclosure caller applies the plan and protects fixed
+dependencies. No default stepping change, symbolic reconditioning,
+QR coupling or controller history mutation is enabled. Those extensions
 and physical-coordinate affine certificates remain subsequent 11b work.
 
 Future changes to this controller must update this reference, including
