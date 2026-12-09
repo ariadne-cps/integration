@@ -3299,3 +3299,51 @@ legacy experiment; do not compare a Horner-only target to a fresh total
 as if they were equal. No benchmark measurements have been collected in
 this change. The controller algorithm and Mermaid flow are unchanged;
 update the design reference. CI and benchmark build/run validation pending.
+
+### Activity 11.3: first LALO20 coordinated TaylorPicard screening, 2026-12-09
+
+User-provided complete benchmark log (one measured round, W001, T=1,
+legacy Threshold native / GradedThreshold degree 6 carried, symbolic
+32 generators, duration history, early cutoff on, prediction on).
+The log does not embed a commit SHA; its configuration and telemetry
+match the explicit benchmark introduced in 6dae01b. At the recorded
+CI check on that revision, Ubuntu, macOS, Coverage and Sanitizers
+passed; Windows was running and Format was intentionally deferred.
+
+Requested limits: local 1e-7, reach total 1e-6, endpoint total 1e-6.
+17 accepted steps and 17 reach patches; exact dyadic durations sum to 1.
+Zero rejected candidates, local retunings, controller duration retries,
+and Horner retries. All 238 Horner evaluations used the baseline carried
+threshold 1e-9. The 238 native radii, allocations and accepted totals
+were independently matched by step, branch, slab and output, using
+exact rational parsing of the printed dyadic values and binary64
+directed rounding. Every H = down(B-L), C <= H, total = up(L+C),
+total <= B and L <= local limit check passed, with no missing keys.
+
+| Maximum observed | Reach | Endpoint |
+| --- | ---: | ---: |
+| Native radius | 5.5858255500e-8 | 5.5858255691e-8 |
+| Horner error | 2.3082557054e-7 | 6.9455337831e-8 |
+| Fresh scalar total | 2.6942209887e-7 | 1.1919983558e-7 |
+
+Measured combined time 2.132674959 s; local attempt 1.995784164 s,
+composition 0.107780124 s, assembly 0.027709376 s. One profiled sample,
+not a performance comparison. Maximum endpoint terms 344, final 343;
+final remainder 1.4870817573e-6, maximum endpoint width 0.038813863417.
+Reach x4 upper 2.4122912878 < 4.5, safety verified. Endpoint remainder
+includes accumulated uncertainty and is not constrained by the fresh
+per-step budget. Accepted duration history attempted growth on steps
+6 and 12; native solver shortened some proposals, independently of
+controller accuracy retries. The local tolerance stayed 1e-7, with
+native sweep threshold 9.765625e-11 rather than baseline 1.25e-8
+(factor 128); no accuracy proposal changed during the trajectory.
+
+This confirms the real benchmark acceptance path, but the limits do
+not exercise adaptive accuracy recovery. Next run the same screening
+with GradedTaylorSeries; also repeat TaylorPicard with reach and
+endpoint totals 2e-7, preserving the initial local tolerance heuristic
+(half each positive total is still 1e-7). The observed reach maximum
+exceeded this tighter limit, making it a targeted stress case rather
+than an optimized default. Compare against identical baseline settings
+before optimizing native sweeping or making timing claims. No numerical
+policy changes in this evidence entry. Mermaid remains unchanged.

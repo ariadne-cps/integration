@@ -164,6 +164,15 @@ until the migration campaign. Retirement
 of experimental numerical thread-local scopes remains open. No global
 performance claim is made.
 
+The first user-provided LALO20-W001 screening log (TaylorPicard, T=1)
+contains 17 accepted steps and 238 componentwise certificates, all
+independently checked against exact directed rounding. No local,
+Horner or controller temporal retry occurred; this validates the
+acceptance path and duration history, not the recovery mechanism on
+this benchmark. See the journal entry for numerical maxima and the
+next stress case. The aggressive native sweep cap and conservative
+proposal reuse remain heuristics, not optimized defaults.
+
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts
 change. Keep commit-specific CI and benchmark evidence in the journal.
