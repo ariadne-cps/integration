@@ -35,7 +35,6 @@
 #include "affine_step_profile.hpp"
 #include "coordinated_accuracy_controller.hpp"
 #include "coordinated_symbolic_composition.hpp"
-#include "early_cutoff_experiment.hpp"
 #include "integration/integrator_base.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
@@ -792,10 +791,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
                 IntegrationDetail::CoordinatedLocalAccuracyEvidence{*local_proposal, {}, {}});
             trial = this->with_local_accuracy(*local_proposal);
         }
-        const auto local = [&] {
-            const IntegrationDetail::ScopedLocalEarlyCutoff cutoff;
-            return trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
-        }();
+        const auto local = trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
         if (coordinated != nullptr) {
             coordinated->attempt.local_duration = local.time_step();
         }

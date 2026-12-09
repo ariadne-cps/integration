@@ -3687,3 +3687,25 @@ and prediction paths. No change to numerical defaults or controlled
 acceptance, no changes to Mermaid topology. Early cutoff ablation is a
 separate Function-owned mechanism; retire it independently after auditing
 its callers and regression coverage. CI pending.
+
+### Activity 11.4b: retire Integration's early-cutoff ablation
+
+Remove ScopedEarlyCutoffExperiment, ScopedLocalEarlyCutoff and the
+LALO20 --early-cutoff selector. Construct the independent local flow
+directly, without a numerical thread-local scope in Integration; carried
+composition is unchanged. The shared benchmark driver no longer installs
+a scope, and LALO20, CVDP and ROBE25 use the production cutoff. Retain the
+existing on label in benchmark output for comparison with archived
+production runs, and retain all early-cutoff charge/pair profiling.
+The historical on/local-off/off commands refer to their original
+revisions. There is no replacement public numerical option.
+
+Delete only the Integration scope-restoration test. At the pinned Function
+revision 3cd2b03, tests/test_taylor_model.cpp retains the certified early
+degree cutoff test, full-aggregation comparisons, budget accounting,
+legacy/unified comparisons and the scope restoration assertion. Keep
+Function's internal diagnostic control and its tests untouched; no
+submodule change. The existing Integration numerical and coordinated
+regressions remain unchanged. No change to acceptance, retry policy,
+numerical defaults or Mermaid topology. CI pending. Proceed to 11a
+after functional validation of this retirement; Format remains deferred.

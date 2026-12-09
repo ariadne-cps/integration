@@ -102,7 +102,6 @@ struct Options {
     unsigned coordinated_step_retries = 2u;
     bool coordinated_prediction = true;
     bool coordinated_local_recovery = false;
-    IntegrationDetail::EarlyCutoffExperiment early_cutoff = IntegrationDetail::EarlyCutoffExperiment::On;
     unsigned progress = 0u;
     bool profile_enabled = false;
     std::string step_strategy = "history";
@@ -318,17 +317,6 @@ int main(int argc, const char* argv[]) {
                                                                                             if (selected != "on" && selected != "off") { throw std::invalid_argument("Invalid coordinated prediction mode"); }
                                                                                             return [&options, selected] { options.coordinated_prediction = selected == "on"; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "early-cutoff", "Experimental: on (default), local-off, off; symbolic ordinary Picard/Series only",
-                                                                                        [&options](const String& value) -> VoidFunction {
-                                                                                            using Mode = IntegrationDetail::EarlyCutoffExperiment;
-                                                                                            const std::string selected(value);
-                                                                                            if (selected != "on" && selected != "local-off" && selected != "off") {
-                                                                                                throw std::invalid_argument("Unknown early-cutoff experiment");
-                                                                                            }
-                                                                                            const auto mode = selected == "on" ? Mode::On : selected == "local-off" ? Mode::LocalOff
-                                                                                                                                                                    : Mode::Off;
-                                                                                            return [&options, mode] { options.early_cutoff = mode; };
-                                                                                        }),
                                                             make_valued_argument_parser("", "generator-budget", "Symbolic generator cap (default 32)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const unsigned selected = Bench::parse_unsigned<unsigned>(value);
@@ -457,20 +445,14 @@ int main(int argc, const char* argv[]) {
             options.integrator != "graded-taylor-series" && options.integrator != "graded-taylor-series-qr") {
             throw std::invalid_argument("Unified sweepers require an explicit TaylorPicard or GradedTaylorSeries selector");
         }
-        if (options.early_cutoff != IntegrationDetail::EarlyCutoffExperiment::On &&
-            (options.policy != "symbolic" ||
-             (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series"))) {
-            throw std::invalid_argument("Early-cutoff ablation requires an explicit ordinary TaylorPicard or GradedTaylorSeries symbolic configuration");
-        }
         if (options.coordinated_local_recovery && (!options.coordinated_local_limit || !options.coordinated_prediction)) {
             throw std::invalid_argument("Coordinated local recovery requires local control and prediction");
         }
         std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration> accuracy;
         if (options.coordinated_local_limit || options.coordinated_reach_total || options.coordinated_endpoint_total) {
             if (options.policy != "symbolic" ||
-                (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series") ||
-                options.early_cutoff != IntegrationDetail::EarlyCutoffExperiment::On) {
-                throw std::invalid_argument("Coordinated accuracy requires ordinary symbolic Picard/Series without numerical ablation scopes");
+                (options.integrator != "taylor-picard" && options.integrator != "graded-taylor-series")) {
+                throw std::invalid_argument("Coordinated accuracy requires ordinary symbolic Picard/Series");
             }
             const auto make_targets = [](const std::optional<FloatDP>& target) -> std::optional<std::vector<FloatDP>> {
                 if (target) {
@@ -513,7 +495,7 @@ int main(int argc, const char* argv[]) {
                                      " | carried sweeper=" + options.carried_sweeper +
                                      " | sweeper implementation=" + (options.unified_implementation ? "unified" : "legacy") +
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
-                                     " | early cutoff=" + IntegrationDetail::early_cutoff_experiment_name(options.early_cutoff) +
+                                     " | early cutoff=on" +
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
                                      (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : "") +
@@ -533,7 +515,7 @@ int main(int argc, const char* argv[]) {
             }
             const AffineBenchmark::CoordinateUpperLimit safety{3u, FloatDP(instance == 3u ? 5.0_x : 4.5_x, dp)};
             AffineBenchmark::compare(std::string("LALO20-") + instance_name(instance), field,
-                                     initial_state(instance, options.carried_sweeper, options.sweep_budget, options.unified_implementation), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper, options.early_cutoff,
+                                     initial_state(instance, options.carried_sweeper, options.sweep_budget, options.unified_implementation), options, runner, tolerance_value, false, timings, quality, &safety, unified_sweeper,
                                      local_properties ? &*local_properties : nullptr, accuracy);
         }
         timings.print();

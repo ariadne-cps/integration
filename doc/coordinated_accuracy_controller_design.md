@@ -175,9 +175,9 @@ Windows and Coverage were pending at the recorded check. It is not a
 benchmark or evidence of optimal heuristics. The LALO20 harness now
 offers a distinct opt-in coordinated mode (see the journal for commands).
 The legacy Horner-only endpoint experiment is not numerically equivalent
-to the new total fresh endpoint budget and is retained for comparison
-until the migration campaign. Retirement
-of experimental numerical thread-local scopes remains open. No global
+to the new total fresh endpoint budget and was retired in Activity 11.4a.
+Activity 11.4b removes Integration's early-cutoff ablation; Function's
+internal arithmetic regression control is independent. No global
 performance claim is made.
 
 The first user-provided LALO20-W001 screening log (TaylorPicard, T=1)
@@ -256,6 +256,15 @@ uncontrolled composition has no numerical scope. Only the explicit
 controller can perform accuracy-driven local or temporal retries.
 Component attempt records remain available for diagnostics. Profiling
 does not select numerical policy.
+
+Activity 11.4b removes Integration's early-cutoff experiment and its
+benchmark selector. Local flow and carried composition now both use
+Function's production arithmetic without an Integration-owned numerical
+scope. Early-cutoff charge and pair diagnostics remain available, and
+Function retains its own internal on/off regression oracle. Neither the
+coordinated acceptance certificates nor the default numerical policy
+change. Historical ablations remain reproducible at their original
+revisions; the former --early-cutoff selector is no longer accepted.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

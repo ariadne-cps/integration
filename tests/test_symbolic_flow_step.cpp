@@ -27,7 +27,6 @@
 #include "../src/coordinated_accuracy_allocation.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/coordinated_symbolic_composition.hpp"
-#include "../src/early_cutoff_experiment.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "../src/symbolic_flow_arguments.hpp"
 #include "integration/affine_exponential_step.hpp"
@@ -1330,31 +1329,6 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Transport the same uncertain x through two shears via the common result.
-    //! \brief Local ablation does not leak into composition or enclosing scopes.
-    void test_early_cutoff_experiment_scope() {
-        using namespace IntegrationDetail;
-        using TaylorModelDetail::early_degree_cutoff_enabled;
-        using Mode = EarlyCutoffExperiment;
-        ARIADNE_TESTING_PROVE(early_degree_cutoff_enabled);
-        {
-            const ScopedEarlyCutoffExperiment experiment(Mode::LocalOff);
-            ARIADNE_TESTING_PROVE(early_degree_cutoff_enabled);
-            {
-                const ScopedLocalEarlyCutoff local;
-                ARIADNE_TESTING_PROVE(!early_degree_cutoff_enabled);
-            }
-            ARIADNE_TESTING_PROVE(early_degree_cutoff_enabled);
-            {
-                const ScopedEarlyCutoffExperiment full(Mode::Off);
-                const ScopedLocalEarlyCutoff local;
-                ARIADNE_TESTING_PROVE(!early_degree_cutoff_enabled);
-            }
-            ARIADNE_TESTING_PROVE(early_degree_cutoff_enabled);
-        }
-        ARIADNE_TESTING_PROVE(early_degree_cutoff_enabled);
-        ARIADNE_TESTING_PROVE(ScopedEarlyCutoffExperiment::current() == Mode::On);
-    }
-
     void test_configured_symbolic_remainder() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const EffectiveVectorMultivariateFunction field = {0 * x, x};
@@ -1667,7 +1641,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_qr_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_externally_conditioned_equation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
-    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_early_cutoff_experiment_scope);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);
