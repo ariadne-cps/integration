@@ -2442,11 +2442,11 @@ been established; do not remove legacy paths prematurely.
     safely transform prediction history after changes of frame or
     parameterization. Validate adaptive reconditioning and QR together
     in Integration, independently of Evolution.
-  - [ ] 11c. External conditioning: retain correlated clock, parameter
-    and state maps in ordinary and supported affine paths. Distinguish
-    new conditioning arithmetic from inherited uncertainty; avoid double
-    charging, preserve elapsed/absolute time semantics and reject
-    unsupported configurations explicitly.
+  - [ ] 11c. Correlated initial state, time and parameters: preserve
+    their common parameterization in ordinary and supported affine
+    paths. Distinguish fresh composition arithmetic from inherited
+    uncertainty; avoid double charging, preserve elapsed/absolute
+    time semantics and reject unsupported configurations explicitly.
   - [ ] 11d. Supported differential inclusions: distinguish intrinsic
     set-valued uncertainty from controllable numerical error. First
     establish meaningful certified numerical budgets for each supported
@@ -4868,3 +4868,22 @@ This isolates repeated exposure from the strict-cap negative case.
 No production default or numerical algorithm change; record
 dimension growth and cost as limitations. Then proceed to 11c
 and 11d, with resource/accuracy tradeoffs revisited in 13a.
+
+### Activity 11c: terminology clarification
+
+Use "Correlated initial state, time and parameters" as the activity
+title, rather than "External conditioning". The capability concerns
+the common parameterization of initial state x0(s), absolute initial
+clock t0(s), and constant model parameters p(s). The flow is indexed
+by the original parameter s and elapsed time tau, with physical clock
+t0(s)+tau. Model parameters remain constant along each trajectory.
+This extends the independent fixed-parameter and scalar-clock support
+of 11a to correlated maps, not a new class of differential equations
+or a numerical preconditioning strategy. Preserve dependencies rather
+than replacing the common image by independent intervals in the
+carried representation; independent boxes may still be used for
+certified local bounding. Distinguish fresh composition error from
+inherited uncertainty. Historical references to external conditioning
+and current API names retain their existing meaning. Review public
+API naming and compatibility as part of 11c implementation; this
+terminology change does not rename API symbols or alter numerical code.
