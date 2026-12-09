@@ -391,10 +391,24 @@ the transported remainder is not charged again. The affine branch
 record is separate from ordinary scalar evidence; a completed numerical
 certificate is not an accepted budget certificate until all rows pass.
 Independent reach slabs and native endpoint are supported, with optional
-uncontrolled branches. Full controller dispatch, affine local retuning,
-temporal retries and frame-aware prediction remain open; the ordinary
-controller still rejects affine requests. No external conditioning or
-physical-flow-section certificate is enabled by this increment.
+uncontrolled branches. The controller dispatches native affine autonomous and timed equation
+requests to the existing common affine orchestration. The same
+CoordinatedAccuracyCandidate owns ordinary and affine retuning and
+shorter-duration retry decisions; native bounds/physical-local tolerance
+failures retain the existing numerical solver semantics. Prescribed
+requests cannot take a shorter coordinated retry. The accepted and
+rejected affine evidence remains distinct from ordinary scalar records;
+failures explicitly distinguish native columns and physical rows.
+A mapped local failure or final physical failure can retune only if
+its row has positive mapped local charge; a native Horner failure can
+retune when positive native charge may release a coupled allowance.
+Do not feed physical rows into native-index predictors. Conservatively
+clear native threshold and tolerance proposals on affine transitions;
+physical duration history is still published only on full acceptance.
+Frame-aware transfer, reconditioning transaction integration and
+performance validation remain open. External conditioning, specialized
+original-Procedure kernels, physical bounding and physical-flow-section
+certificates are explicitly unsupported by this controller extension.
 
 Future changes to this controller must update this reference, including
 the Mermaid control flow and certificate definitions when their contracts

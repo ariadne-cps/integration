@@ -20,23 +20,31 @@
 namespace Ariadne::IntegrationDetail {
 
 //! \brief Distinguish an exhausted local allowance from a failed Horner trial.
-enum class CompositionAccuracyFailure { LocalError, HornerError };
+enum class CompositionAccuracyFailure { LocalError, HornerError, PhysicalError };
+
+//! \brief Coordinate system of the failed output, not of its input domain.
+enum class CompositionAccuracyCoordinates { Native, Physical };
 
 //! \brief A requested scalar allowance cannot be met without changing the candidate.
 class CompositionAccuracyExceeded : public std::runtime_error {
     CompositionAccuracyFailure _reason;
     std::size_t _output;
+    CompositionAccuracyCoordinates _coordinates;
 
   public:
-    CompositionAccuracyExceeded(CompositionAccuracyFailure reason, std::size_t output)
+    CompositionAccuracyExceeded(CompositionAccuracyFailure reason, std::size_t output,
+                                CompositionAccuracyCoordinates coordinates = CompositionAccuracyCoordinates::Native)
         : std::runtime_error(std::string(reason == CompositionAccuracyFailure::LocalError
                                             ? "Local scalar accuracy budget exceeded at output "
-                                            : "Horner accuracy budget exceeded at output ") +
+                                            : reason == CompositionAccuracyFailure::HornerError
+                                                ? "Horner accuracy budget exceeded at output "
+                                                : "Fresh physical accuracy budget exceeded at output ") +
                              std::to_string(output)),
-          _reason(reason), _output(output) {}
+          _reason(reason), _output(output), _coordinates(coordinates) {}
 
     CompositionAccuracyFailure reason() const { return _reason; }
     std::size_t output() const { return _output; }
+    CompositionAccuracyCoordinates coordinates() const { return _coordinates; }
 };
 
 //! \brief A per-patch allocation, independent of the transported remainder.
@@ -192,7 +200,8 @@ void allocate_affine_composition_accuracy(
         const FloatDP mapped = local.upper_raw();
         record.mapped_local_errors.push_back(mapped);
         if (!is_finite(mapped) || mapped > targets[i]) {
-            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, i);
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, i,
+                                               CompositionAccuracyCoordinates::Physical);
         }
         if (!is_finite(row_sum.upper_raw())) {
             throw std::overflow_error("Nonfinite affine accuracy row norm");
@@ -239,7 +248,8 @@ State compose_affine_with_allocated_accuracy(
     for (SizeType i = 0u; i != targets.size(); ++i) {
         const auto total = record.composition.physical_total_error[i];
         if (!is_finite(total) || total > targets[i]) {
-            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, i);
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::PhysicalError, i,
+                                               CompositionAccuracyCoordinates::Physical);
         }
     }
     record.accepted = true;

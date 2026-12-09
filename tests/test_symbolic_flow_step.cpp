@@ -894,7 +894,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             (void)CoordinatedSymbolicComposition::compose_affine(local, frame,
                 CoordinatedAccuracyTargets{std::vector<FloatDP>{second_radius, zero}, targets.endpoint}, record);
         } catch (const CompositionAccuracyExceeded& failure) {
-            rejected = failure.reason() == CompositionAccuracyFailure::LocalError && failure.output() == 0u;
+            rejected = failure.reason() == CompositionAccuracyFailure::LocalError && failure.output() == 0u &&
+                       failure.coordinates() == CompositionAccuracyCoordinates::Physical;
         }
         ARIADNE_TESTING_PROVE(rejected);
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
@@ -924,10 +925,117 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             (void)compose_affine_with_allocated_accuracy(identity, large_offset, constant,
                 carried, carried.remainder_policy(), std::vector<FloatDP>{zero, zero}, arithmetic);
         } catch (const CompositionAccuracyExceeded& failure) {
-            arithmetic_failure = failure.reason() == CompositionAccuracyFailure::HornerError && failure.output() == 0u;
+            arithmetic_failure = failure.reason() == CompositionAccuracyFailure::PhysicalError && failure.output() == 0u &&
+                                 failure.coordinates() == CompositionAccuracyCoordinates::Physical;
         }
         ARIADNE_TESTING_PROVE(arithmetic_failure && !arithmetic.accepted && arithmetic.composition.physical_certified);
         ARIADNE_TESTING_PROVE(arithmetic.composition.physical_output_arithmetic[0u] > zero);
+    }
+
+    //! \brief Common native affine dispatch and bounded accuracy retries.
+    void test_coordinated_affine_controller() {
+        using namespace IntegrationDetail;
+        class RadiusFlowSolver : public TaylorSeriesIntegrator {
+          public:
+            bool retune;
+            explicit RadiusFlowSolver(bool local_retuning)
+                : TaylorSeriesIntegrator(StepMaximumError(0.125), Order(8u)), retune(local_retuning) {}
+            RadiusFlowSolver* clone() const override { return new RadiusFlowSolver(*this); }
+
+          protected:
+            ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
+                const auto duration = request.time_step();
+                const auto domain = product(request.initial(), IntervalDomainType(0u, duration));
+                const auto coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+                P patch({coordinates[0u] + coordinates[2u], coordinates[1u] + coordinates[2u]});
+                const FloatDP radius = retune
+                    ? (X(FloatDP(step_maximum_error(), dp)) * X(1.5_x, dp)).upper_raw()
+                    : (X(duration, dp) / X(4u, dp)).upper_raw();
+                patch.model(0u).set_error(P::ErrorType(radius));
+                return validated_integration_step(FlowStepModelType{ValidatedVectorMultivariateFunctionPatch(patch)},
+                    Interval<StepSizeType>(StepSizeType(0u), duration), request.initial_time());
+            }
+        };
+        const FloatDP zero(0u, dp), budget(0.0234375_x, dp), threshold(0.00000095367431640625_x, dp);
+        const StepSizeType h(0.125_x), start(0.5_x);
+        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
+        const SymbolicRemainderPolicy policy(16u);
+        const auto state = SymbolicTaylorState::identity(domain, carried, policy);
+        const EffectiveVectorMultivariateFunction field{
+            EffectiveScalarMultivariateFunction::constant(2u, 1),
+            EffectiveScalarMultivariateFunction::constant(2u, 1)};
+        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        RadiusFlowSolver solver(false);
+        solver.set_remainder_policy(policy);
+        solver.set_affine_preconditioning(AffinePreconditioningStrategy::IDENTITY, ExactDouble(0.25));
+        const CoordinatedAccuracyTargets targets{std::nullopt, std::vector<FloatDP>{budget, budget}};
+        CoordinatedAccuracyController controller(CoordinatedAccuracyConfiguration{
+            targets, 2u, true, CoordinatedDurationConfiguration{h, 2u}});
+        const ValidatedIntegrationRequest request(field, state, suggest(h), start);
+        const auto result = controller.step(solver, request);
+        ARIADNE_TESTING_PROVE(result.has_affine_continuation() && result.symbolic_continuation() != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), hlf(h));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), start);
+        const auto& attempt = controller.last_attempt();
+        ARIADNE_TESTING_PROVE(attempt.accepted && attempt.affine_record && attempt.affine_record->endpoint->accepted);
+        ARIADNE_TESTING_PROVE(attempt.record.reaches.empty() && !attempt.record.endpoint);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps.size(), 1u);
+        const auto& rejection = attempt.rejected_steps.front();
+        ARIADNE_TESTING_PROVE(rejection.coordinates == CompositionAccuracyCoordinates::Physical &&
+                              rejection.reason == CompositionAccuracyFailure::LocalError &&
+                              rejection.retry == CoordinatedAccuracyRetry::ShorterDuration);
+        ARIADNE_TESTING_PROVE(rejection.affine_record && !rejection.affine_record->endpoint->accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(rejection.duration, h);
+        ARIADNE_TESTING_EXPECT_EQUAL(rejection.next_cap, hlf(h));
+        ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
+        ARIADNE_TESTING_PROVE(controller.suggestions().endpoint.empty());
+        const auto end = result.evolve_model()(Vector<X>(2u, X(zero)));
+        ARIADNE_TESTING_PROVE(refines(X(hlf(h), dp), end[0u]) && refines(X(hlf(h), dp), end[1u]));
+        ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step(
+            solver, ValidatedIntegrationRequest(field, state, h, bound, start)));
+        ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
+        ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
+
+        RadiusFlowSolver inaccurate(true);
+        inaccurate.set_remainder_policy(policy);
+        inaccurate.set_affine_preconditioning(AffinePreconditioningStrategy::IDENTITY, ExactDouble(0.25));
+        CoordinatedAccuracyController local_control(CoordinatedAccuracyConfiguration{
+            CoordinatedAccuracyTargets{}, 0u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{FloatDP(0.00390625_x, dp), 1u, true}});
+        const auto fixed = local_control.step(inaccurate, ValidatedIntegrationRequest(field, state, h, bound, start));
+        ARIADNE_TESTING_EXPECT_EQUAL(fixed.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(local_control.last_attempt().rejected_steps.size(), 1u);
+        const auto& retuned = local_control.last_attempt().rejected_steps.front();
+        ARIADNE_TESTING_PROVE(retuned.coordinates == CompositionAccuracyCoordinates::Native &&
+                              retuned.retry == CoordinatedAccuracyRetry::LocalRetuning &&
+                              retuned.duration == h && retuned.next_cap == h);
+        ARIADNE_TESTING_PROVE(!local_control.local_suggestion());
+        ARIADNE_TESTING_PROVE(inaccurate.step_maximum_error() == ExactDouble(0.125));
+
+        TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
+        series.set_remainder_policy(policy);
+        series.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction coupled{-x, x};
+        const FloatDP physical_budget(0.0009765625_x, dp);
+        const CoordinatedAccuracyTargets qr_targets{std::vector<FloatDP>{physical_budget, physical_budget},
+                                                    std::vector<FloatDP>{physical_budget, physical_budget}};
+        CoordinatedAccuracyController qr(qr_targets, 2u, true);
+        const auto first = qr.step(series, ValidatedIntegrationRequest(coupled, state, suggest(h), start));
+        const auto second = qr.step(series, ValidatedIntegrationRequest(coupled, first, suggest(h)));
+        ARIADNE_TESTING_PROVE(second.has_affine_continuation() && second.initial_time() == first.final_time());
+        ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
+        ARIADNE_TESTING_PROVE(qr.last_attempt().affine_record->endpoint->accepted);
+        for (const auto& reach: qr.last_attempt().affine_record->reaches) {
+            ARIADNE_TESTING_PROVE(reach.accepted && reach.composition.physical_certified);
+        }
+        ARIADNE_TESTING_PROVE(qr.suggestions().reach.empty() && qr.suggestions().endpoint.empty());
+        const Vector<X> sample({X(0.125_x, dp), X(0u, dp)});
+        const auto value = second.evolve_model()(sample);
+        const auto decay = X(0.125_x, dp) * exp(-X(second.final_time() - start, dp));
+        ARIADNE_TESTING_PROVE(refines(decay, value[0u]) && refines(X(0.125_x, dp) - decay, value[1u]));
     }
 
     void test_coordinated_symbolic_composition() {
@@ -2078,6 +2186,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_affine_composition);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_affine_controller);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_exponential);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_symbolic_continuation);

@@ -209,6 +209,11 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _conditioned_equation_step(
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy) const;
 
+    //! \brief Common affine orchestration with optional coordinated native accuracy.
+    ValidatedIntegrationStep _affine_step(
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
+
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
         const SymbolicTaylorState* symbolic_initial = nullptr) const;

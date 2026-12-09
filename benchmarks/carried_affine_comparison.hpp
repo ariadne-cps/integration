@@ -324,7 +324,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                           << " candidate=" << k << " local-h=" << rejected.duration
                           << " next-cap=" << rejected.next_cap
                           << " retry=" << (rejected.retry == IntegrationDetail::CoordinatedAccuracyRetry::LocalRetuning ? "retune" : "shorter")
-                          << " reason=" << (rejected.reason == IntegrationDetail::CompositionAccuracyFailure::LocalError ? "local" : "horner")
+                          << " reason=" << (rejected.reason == IntegrationDetail::CompositionAccuracyFailure::LocalError ? "local" :
+                              rejected.reason == IntegrationDetail::CompositionAccuracyFailure::HornerError ? "horner" : "physical")
                           << " output=" << rejected.output << std::endl;
                 report_candidate(rejected.record, rejected.local, k, "rejected");
             }

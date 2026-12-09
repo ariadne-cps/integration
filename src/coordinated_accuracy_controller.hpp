@@ -60,6 +60,8 @@ struct RejectedCoordinatedAccuracyStep {
     CoordinatedAccuracyStepRecord record;
     CoordinatedAccuracyRetry retry;
     std::optional<CoordinatedLocalAccuracyEvidence> local;
+    CompositionAccuracyCoordinates coordinates = CompositionAccuracyCoordinates::Native;
+    std::optional<CoordinatedAffineAccuracyStepRecord> affine_record = std::nullopt;
 };
 
 //! \brief Optional duration proposal configuration for one continuation.
@@ -96,6 +98,7 @@ struct CoordinatedAccuracyAttemptReport {
     std::vector<RejectedCoordinatedAccuracyStep> rejected_steps;
     bool accepted = false;
     std::optional<CoordinatedLocalAccuracyEvidence> local;
+    std::optional<CoordinatedAffineAccuracyStepRecord> affine_record = std::nullopt;
 };
 
 //! \brief Accepted proposals only; copied transactionally before publication.
@@ -120,17 +123,33 @@ struct CoordinatedAccuracyCandidate {
                      CoordinatedAccuracyRetry retry = CoordinatedAccuracyRetry::ShorterDuration) {
         attempt.rejected_steps.push_back(
             {duration, next_cap, failure.reason(), failure.output(), std::move(attempt.record),
-             retry, std::move(attempt.local)});
+             retry, std::move(attempt.local), failure.coordinates(), std::move(attempt.affine_record)});
         attempt.record = CoordinatedAccuracyStepRecord{};
+        attempt.affine_record.reset();
         attempt.local.reset();
         attempt.local_duration.reset();
     }
+
+    //! \brief Shared native trial proposal (absent without a local configuration).
+    std::optional<LocalAccuracyProposal> initial_proposal(const IntegratorBase& integrator) const;
+
+    //! \brief Record one completed native solve and certify its actual local radii.
+    void inspect_local(const ValidatedIntegrationStep& local);
+
+    //! \brief Shared bounded accuracy retry decision for ordinary and affine paths.
+    bool retry_accuracy(const CompositionAccuracyExceeded& failure, StepSizeType& cap,
+                        const StepSizeType& minimum, unsigned retry_limit,
+                        unsigned& retries, unsigned& local_retries,
+                        std::optional<LocalAccuracyProposal>& proposal);
 };
 
 //! \brief Explicit controller owned by one uninterrupted continuation.
 //! \details The original integrator, request and carried state remain
 //! immutable. Ordinary physical symbolic equations include timed fields
-//! and trajectory-constant parameters on the original domain.
+//! and trajectory-constant parameters on the original domain. The native
+//! affine equation path checks physical row budgets using the same retry
+//! policy. Native predictions are reset on affine transitions until a
+//! frame-aware transfer is available; duration history remains physical.
 //! Optional duration adaptation reuses
 //! AdaptiveStepProposal; retries remain bounded and prescribed durations
 //! are never shortened. History is an immutable snapshot, replaced only

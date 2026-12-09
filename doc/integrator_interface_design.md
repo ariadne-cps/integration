@@ -4114,3 +4114,37 @@ No changes to ordinary controller dispatch, retry or defaults. Next
 wire this candidate into the affine solver loop and define native
 retuning, physical rejection and frame-aware history publication.
 Compilation and functional CI pending.
+
+### Activity 11b: native affine controller dispatch and shared retry policy
+
+At inspection adae040 passes Ubuntu, macOS, Coverage and Sanitizers;
+Windows remains in progress and Format is deferred. Enable the
+coordinated controller for native autonomous/timed symbolic affine
+equations, using the existing common affine setup, native local solve,
+physical local tolerance check and carried transition. Allocate and
+certify physical reach/endpoint branches through compose_affine.
+Extract the ordinary candidate's retuning and duration-retry decisions
+into the shared CoordinatedAccuracyCandidate; both chart types use
+the same bounds, archive operation and profile cleanup. The affine
+loop retains the immutable initial frame across candidate retries,
+clones native settings for retuning, and never shortens a prescribed
+request for coordinated accuracy. Native solver failure semantics and
+ordinary non-coordinated behavior remain unchanged.
+
+Distinguish native local/Horner indices from physical mapped-local and
+final-total row indices. Archive the dedicated affine records and
+coordinate tag on rejected attempts. Use mapped local charge to
+decide if physical-row failures may benefit from native retuning.
+For native Horner failures coupled physical allocation can depend on
+several native radii. Do not treat a native column as a physical row.
+The final physical budget failure has its own PhysicalError reason.
+Conservatively clear native proposals at affine transitions rather than
+reusing them across unverified frames; retain accepted physical duration
+history. No history is published on failure. Specialized original
+Procedure, physical bounding, physical-flow-section endpoints, external
+conditioning, inclusion and directional continuations are excluded.
+Add deterministic injected-radius temporal and same-cap retuning
+tests, prescribed failure, duration history transaction checks, and
+two successive native QR steps on a real TaylorSeries solver.
+Timed matrix, frame-aware history/explicit reconditioning restart,
+integrated benchmarking and CI remain open.
