@@ -4175,3 +4175,31 @@ test cross-coordinate coupling. Planned additional coverage: 84 scalar
 affine steps plus two rotated timed steps. No production changes.
 Compilation and functional CI pending; reconditioning transaction
 integration, frame-aware history and benchmark remain open.
+
+### Activity 11b: transactional reconditioning before the next step
+
+At inspection 02e47c5 passes Ubuntu, macOS, Coverage and Sanitizers;
+Windows is running, Format deferred. Add opt-in step_reconditioned
+on the existing controller. Prepare the replacement physical input,
+optional affine frame and every supplied auxiliary map on one common
+domain. Preserve field, clock, duration, bound and parameter metadata.
+For fixed parameters protect the complete legacy state/parameter
+prefix, including the preceding state-coordinate axes, to avoid
+changing the positions of constant parameters. More general charts
+belong to the external conditioning extension. Return no step for a
+blocked plan. Disabled and NotRequired run the unchanged request.
+For Ready, reset all proposals on a private controller fork and solve
+the next step from the new chart. Publish its history only after the
+result and transformed maps are assembled. Failed solves preserve
+the previous accepted snapshot and retain failed attempt evidence.
+Do not modify previously accepted reach maps or advance auxiliary
+maps in time: the enclosure owner remains responsible for their
+physical evolution. No automatic reconditioning in the usual step.
+
+Regression exercises ordinary and QR timed fixed-parameter continuation
+with a shared inherited direction and auxiliary clock radius; blocked
+prefix cap, inactive and disabled paths, failed physical bound after
+preparation, preservation of old proposals, new chart and clock/parameter
+metadata, sample containment, and restart of duration proposals.
+Compilation and functional CI pending. Frame-aware prediction transfer
+and integrated benchmark remain open.

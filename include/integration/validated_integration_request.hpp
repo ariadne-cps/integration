@@ -40,6 +40,10 @@
 
 namespace Ariadne {
 
+namespace IntegrationDetail {
+class CoordinatedAccuracyController;
+}
+
 /** @brief Validated step request, independent of the algorithm.
  *
  *  This is a numerical request, not a system model. Single-valued function
@@ -79,6 +83,7 @@ class ValidatedIntegrationRequest {
     std::optional<ExternalConditioning> _external_conditioning;
     std::optional<UpperBoxType> _affine_local_bound;
     friend class IntegratorBase;
+    friend class IntegrationDetail::CoordinatedAccuracyController;
     bool _maximum_step = false;
     bool _has_explicit_time = false;
     ExactBoxType _constant_parameter_domain = ExactBoxType(0u);

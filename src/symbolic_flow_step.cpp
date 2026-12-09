@@ -906,6 +906,90 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     return result;
 }
 
+IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccuracyController::step_reconditioned(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
+    const AdaptiveReconditioningPolicy& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) {
+    _attempt = CoordinatedAccuracyAttemptReport{};
+    _attempt.requested_duration = request.time_step();
+    const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
+    if (policy == nullptr || integrator.directional_continuation_enabled() ||
+        request.has_external_conditioning() || request.has_affine_local_bound() ||
+        request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
+        throw std::invalid_argument("Coordinated reconditioning requires an ordinary or native affine symbolic equation");
+    }
+    const auto physical = integrator._symbolic_initial_state(request, *policy);
+    const SizeType dimension = physical.argument_size();
+    if (!protected_axes.empty() && protected_axes.size() != dimension) {
+        throw std::invalid_argument("Invalid coordinated reconditioning protection mask");
+    }
+    auto protection = protected_axes.empty() ? std::vector<bool>(dimension, false) : protected_axes;
+    const SizeType parameters = request.constant_parameter_domain().dimension();
+    if (parameters != 0u) {
+        // Fixed parameters have a positional contract in the ordinary
+        // numerical chart. Protect the entire prefix, not merely the
+        // parameter axes, so that a surviving parameter never shifts.
+        const SizeType n = physical.result_size();
+        if (n > dimension || parameters > dimension - n) {
+            throw std::invalid_argument("Invalid fixed-parameter reconditioning prefix");
+        }
+        for (SizeType i = 0u; i != n + parameters; ++i) {
+            protection[i] = true;
+        }
+    }
+    const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(physical.properties()));
+    auto prepared = prepare_reconditioning(reconditioning, physical, factory,
+                                           integrator.affine_preconditioning(), protection, auxiliary);
+    if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
+        return {std::move(prepared.decision), std::nullopt, {}};
+    }
+
+    auto numerical = request;
+    std::vector<ReconditioningPlan::ScalarPatch> transformed;
+    transformed.reserve(auxiliary.size());
+    const bool changed = prepared.decision.status == ReconditioningDecisionStatus::Ready;
+    if (changed) {
+        for (SizeType i = 0u; i != auxiliary.size(); ++i) {
+            transformed.push_back(prepared.decision.plan->apply(auxiliary[i].map,
+                                  prepared.decision.auxiliary_error_slots.at(i)));
+        }
+        // Keep the field, physical bound, exact clock, fixed-parameter
+        // metadata and requested duration; replace only the carried chart.
+        numerical._initial = symbolic_flow_domain(*prepared.physical);
+        numerical._initial_mapping.reset();
+        numerical._directional_continuations.reset();
+        numerical._set_symbolic_initial_mapping(*prepared.physical);
+        numerical._affine_continuation = prepared.affine
+            ? std::make_shared<const AffineContinuation>(std::move(*prepared.affine)) : nullptr;
+        numerical.validate();
+    } else {
+        for (const auto& entry: auxiliary) {
+            transformed.push_back(entry.map);
+        }
+    }
+
+    // Work on a private history snapshot. The old accepted chart and its
+    // proposals survive even if the new chart fails during the native solve,
+    // physical certification or assembly. Prepare all maps before stepping.
+    auto trial = *this;
+    if (changed) {
+        trial.reset_history();
+    }
+    std::optional<ValidatedIntegrationStep> result;
+    try {
+        result.emplace(trial.step(integrator, numerical));
+    } catch (...) {
+        _attempt = std::move(trial._attempt);
+        _attempt.accepted = false;
+        throw;
+    }
+    ReconditionedAccuracyStep accepted{std::move(prepared.decision), std::move(result), std::move(transformed)};
+    _attempt = std::move(trial._attempt);
+    _history = std::move(trial._history);
+    return accepted;
+}
+
 ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,
                                                         SymbolicRemainderPolicy policy,
                                                         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {

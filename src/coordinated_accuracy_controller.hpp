@@ -18,6 +18,7 @@
 #include "coordinated_threshold_prediction.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/integrator_base.hpp"
+#include "integration/reconditioning.hpp"
 
 namespace Ariadne {
 class IntegratorBase;
@@ -143,6 +144,16 @@ struct CoordinatedAccuracyCandidate {
                         std::optional<LocalAccuracyProposal>& proposal);
 };
 
+//! \brief A reconditioning decision and, when permitted, the next certified step.
+//! \details Auxiliary maps are transformed to the step's initial parameter
+//! domain, not advanced in time by the controller. A blocked decision has
+//! no step or auxiliary replacement. Inactive decisions retain the maps.
+struct ReconditionedAccuracyStep {
+    ReconditioningDecision decision;
+    std::optional<ValidatedIntegrationStep> step;
+    std::vector<ReconditioningPlan::ScalarPatch> auxiliary;
+};
+
 //! \brief Explicit controller owned by one uninterrupted continuation.
 //! \details The original integrator, request and carried state remain
 //! immutable. Ordinary physical symbolic equations include timed fields
@@ -224,6 +235,20 @@ class CoordinatedAccuracyController {
 
     //! \brief Perform one requested step; retain rejected records separately.
     ValidatedIntegrationStep step(const IntegratorBase& integrator, const ValidatedIntegrationRequest& request);
+
+    //! \brief Recondition the physical input before a step, transactionally.
+    //! \details The supplied request and maps remain immutable. A Ready
+    //! decision restarts all proposals on the new chart, including duration.
+    //! Publish the new history only if the subsequent step succeeds.
+    //! Disabled/NotRequired use the existing continuation and history.
+    //! ParameterLimitBlocked returns no step and leaves history unchanged.
+    //! For fixed parameters protect the entire legacy state/parameter prefix.
+    //! External conditioning and directional continuation remain unsupported.
+    ReconditionedAccuracyStep step_reconditioned(
+        const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
+        const AdaptiveReconditioningPolicy& reconditioning,
+        const std::vector<bool>& protected_axes = {},
+        const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {});
 };
 
 } // namespace Ariadne::IntegrationDetail

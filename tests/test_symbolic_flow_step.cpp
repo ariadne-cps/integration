@@ -1498,6 +1498,124 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Transactional reconditioning of an accepted timed continuation.
+    void test_coordinated_reconditioning_transaction() {
+        using namespace IntegrationDetail;
+        using Scalar = ReconditioningPlan::ScalarPatch;
+        const FloatDP zero(0u, dp), radius(0.015625_x, dp);
+        const FloatDP limit(0.0078125_x, dp), budget(0.0009765625_x, dp);
+        const FloatDP threshold(0.00000095367431640625_x, dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
+        const SymbolicRemainderPolicy policy(32u);
+        const BoxDomainType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const P coordinates = P::identity(domain, carried);
+        const P polynomial({coordinates[0u] + coordinates[1u] - X(0.375_x, dp)});
+        const SymbolicTaylorState state(polynomial,
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
+                                           Vector<FloatDP>(1u, zero)), policy);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction field{parameter};
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const UpperBoxType bound{{-1, 1}}, insufficient_bound{{0, 0}};
+        auto clock = Scalar::coordinate(domain, 0u, carried) + X(start, dp);
+        clock.model().set_error(Scalar::ErrorType(radius));
+        const auto fixed_parameter = Scalar::coordinate(domain, 1u, carried);
+        const std::vector<ReconditioningAuxiliaryMap> auxiliary{{clock, true}, {fixed_parameter, false}};
+        const AdaptiveReconditioningPolicy enabled({limit});
+        const AdaptiveReconditioningPolicy blocked_policy({limit, 2u});
+        const AdaptiveReconditioningPolicy disabled({limit, std::nullopt, false});
+        const AdaptiveReconditioningPolicy quiet({FloatDP(1u, dp)});
+        const CoordinatedAccuracyConfiguration settings{
+            CoordinatedAccuracyTargets{std::vector<FloatDP>{budget}, std::vector<FloatDP>{budget}},
+            2u, true, CoordinatedDurationConfiguration{h, 4u},
+            CoordinatedLocalAccuracyConfiguration{FloatDP(0.0000152587890625_x, dp), 2u, true}};
+
+        for (const bool affine: {false, true}) {
+            TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, order = 8);
+            solver.set_remainder_policy(policy);
+            if (affine) {
+                solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+            }
+            CoordinatedAccuracyController controller(settings);
+            const auto first = controller.step(solver, ValidatedIntegrationRequest(field, state, start, suggest(hlf(h)), parameters));
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), hlf(h));
+            ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
+            const auto prior_suggestions = controller.suggestions();
+            const auto prior_local = controller.local_suggestion();
+            const ValidatedIntegrationRequest next(field, first, suggest(h));
+
+            const auto blocked = controller.step_reconditioned(solver, next, blocked_policy, {}, auxiliary);
+            ARIADNE_TESTING_PROVE(blocked.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+            ARIADNE_TESTING_PROVE(!blocked.step && blocked.auxiliary.empty() && !controller.last_attempt().accepted);
+            ARIADNE_TESTING_PROVE(!controller.last_attempt().dispatched_duration);
+            ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
+            ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value() == prior_local.has_value());
+
+            // Both inactive paths use the old chart and its duration proposal.
+            for (const auto* inactive_policy: {&disabled, &quiet}) {
+                auto fork = controller;
+                const auto inactive = fork.step_reconditioned(solver, next, *inactive_policy, {}, auxiliary);
+                ARIADNE_TESTING_PROVE(inactive.step.has_value());
+                ARIADNE_TESTING_PROVE(inactive.decision.status == (inactive_policy == &disabled
+                    ? ReconditioningDecisionStatus::Disabled : ReconditioningDecisionStatus::NotRequired));
+                ARIADNE_TESTING_PROVE(inactive.step->evolve_model().domain() == domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(inactive.step->time_step(), hlf(h));
+                ARIADNE_TESTING_EXPECT_EQUAL(inactive.auxiliary[0u].model().error().raw(), radius);
+            }
+
+            // Preparation succeeds but the subsequent prescribed physical
+            // step cannot accept the supplied bound. Old history survives.
+            ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step_reconditioned(solver,
+                ValidatedIntegrationRequest(field, first, h, insufficient_bound), enabled, {}, auxiliary));
+            ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
+            ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
+            ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value() == prior_local.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), prior_suggestions.reach.size());
+            for (SizeType i = 0u; i != prior_suggestions.reach.size(); ++i) {
+                ARIADNE_TESTING_PROVE(controller.suggestions().reach[i] == prior_suggestions.reach[i]);
+            }
+            for (SizeType i = 0u; i != prior_suggestions.endpoint.size(); ++i) {
+                ARIADNE_TESTING_PROVE(controller.suggestions().endpoint[i] == prior_suggestions.endpoint[i]);
+            }
+            if (prior_local) {
+                ARIADNE_TESTING_PROVE(controller.local_suggestion()->step_maximum_error.value() == prior_local->step_maximum_error.value());
+            }
+
+            const auto accepted = controller.step_reconditioned(solver, next, enabled, {}, auxiliary);
+            ARIADNE_TESTING_PROVE(accepted.step && accepted.decision.status == ReconditioningDecisionStatus::Ready);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.last_attempt().dispatched_duration.value(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.step->time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.step->initial_time(), first.final_time());
+            ARIADNE_TESTING_PROVE(accepted.step->constant_parameter_domain() == parameters);
+            ARIADNE_TESTING_PROVE(accepted.step->has_affine_continuation() == affine);
+            const auto& new_domain = accepted.step->evolve_model().domain();
+            ARIADNE_TESTING_PROVE(new_domain == accepted.decision.plan->target_domain());
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.decision.plan->retained_axes().size(), 2u);
+            ARIADNE_TESTING_PROVE(new_domain.dimension() >= 4u);
+            ARIADNE_TESTING_PROVE(new_domain[0u] == domain[0u] && new_domain[1u] == domain[1u]);
+            ARIADNE_TESTING_PROVE(accepted.auxiliary[0u].domain() == new_domain && accepted.auxiliary[1u].domain() == new_domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.auxiliary[0u].model().error().raw(), zero);
+            ARIADNE_TESTING_PROVE(first.evolve_model().domain() == domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(clock.model().error().raw(), radius);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.step->reach_time_index().value(), new_domain.dimension());
+            Vector<X> sample(new_domain.dimension(), X(-1, 1, dp));
+            sample[0u] = X(zero);
+            sample[1u] = X(0.5_x, dp);
+            const auto value = accepted.step->evolve_model()(sample);
+            const X expected = X(0.125_x, dp) + X(0.5_x, dp) * X(accepted.step->final_time() - start, dp);
+            ARIADNE_TESTING_PROVE(refines(expected - X(radius), value[0u]) &&
+                                  refines(expected + X(radius), value[0u]));
+            ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp), accepted.auxiliary[1u](sample)));
+            ARIADNE_TESTING_PROVE(refines(X(start, dp) - X(radius), accepted.auxiliary[0u](sample)) &&
+                                  refines(X(start, dp) + X(radius), accepted.auxiliary[0u](sample)));
+            // A successful restart publishes new duration history, not
+            // the previously accepted shorter cap.
+            ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == h);
+        }
+    }
+
     void test_reparameterized_symbolic_request() {
         const BoxDomainType domain{
             {-1, 1}
@@ -2329,6 +2447,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_qr_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_externally_conditioned_equation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_reparameterized_symbolic_request);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_reconditioning_transaction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_configured_symbolic_remainder);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_nonlinear_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_solver);

@@ -405,8 +405,21 @@ retune when positive native charge may release a coupled allowance.
 Do not feed physical rows into native-index predictors. Conservatively
 clear native threshold and tolerance proposals on affine transitions;
 physical duration history is still published only on full acceptance.
-Frame-aware transfer, reconditioning transaction integration and
-performance validation remain open. External conditioning, specialized
+An explicit step_reconditioned operation prepares the physical input
+and all supplied auxiliary maps before the next step, retaining the
+old result and its reach certificates unchanged. A Ready plan replaces
+the carried chart and optional affine frame on a private request and
+resets all native and duration proposals on a private controller fork.
+Only after successful step assembly are the fork's accepted history and
+the transformed maps published. Failure preserves the previous accepted
+history, while a blocked plan returns no step. Disabled and NotRequired
+use the unchanged request and existing history. For fixed-parameter
+equations protect the entire positional state/parameter prefix; more
+general remapping needs the external-conditioning contract. Auxiliary
+maps returned by this operation describe the reconditioned input domain,
+not automatically advanced clock, dwell or constraint values. The
+ordinary step API and numerical defaults remain unchanged. Frame-aware
+prediction transfer and performance validation remain open. External conditioning, specialized
 original-Procedure kernels, physical bounding and physical-flow-section
 certificates are explicitly unsupported by this controller extension.
 The native timed validation matrix reuses the ordinary analytic oracles
