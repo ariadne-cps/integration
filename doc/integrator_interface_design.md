@@ -4767,3 +4767,30 @@ conclusion can be drawn from the rejected commands.
 
 After the corrected paired Picard runs, proceed to adaptive
 reconditioning screening as previously planned.
+
+### Completed Picard TRANSLATE prediction screening
+
+The corrected paired runs both complete T=1 in 67 steps, with identical
+exact rational start times and durations. Full prediction off/on:
+9.041420673/6.764692499 numerical seconds, 59/2 controller retries,
+138/81 bound calls, 12/12 internal halvings and zero legacy physical
+rejections. Additional accepted-candidate Horner trials 655/24.
+Full prediction reused in 66/66 continuations. Accepted native
+proposals off: 43 at 5e-8, 16 at 1e-7, 8 at 2.5e-8; on: first
+5e-8 then 66 at 2.5e-8. Final remainder 1.2803049634468877e-5/
+1.0880250356226639e-5; width 0.090171565379/0.090169236290;
+659/660 terms, degree five, eight parameters. Exact-rational checks
+of 938 physical totals and 938 final Horner trials per run find no
+budget or printed charge consistency violations. Maximum native
+radius 9.912911419354202e-8/9.650380698663085e-8; maximum reach
+utilization 89.1795139%/77.6847357%, endpoint 68.3376234%/63.9221798%.
+Runtime decreases 25.18%, remainder 15.02%. These are single profiled
+runs on one system, not general dominance. Close prediction screening
+for 11b; retain both independent opt-in policies and defer defaults
+to 13a. Next screen adaptive reconditioning using the same timed
+parametric chart and controlled budgets, with TRANSLATE full prediction
+and QR scalar prediction; verify committed domain changes, protected
+parameter prefix, history invalidation, blocked-plan behavior and
+fresh certificates. Choose a diagnostic spatial trigger 2e-6 and cap
+64, not production defaults. Compare against corresponding no-
+reconditioning baselines; no additional LALO-specific tuning.
