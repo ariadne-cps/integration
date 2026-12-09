@@ -3205,3 +3205,13 @@ This is the first coordinated local-control implementation; additional
 real-backend validation, joint budget cases and experimental numerical
 scope retirement remain in 11.3--11.4. Timed, affine, conditioned and
 inclusion support remains in 11a--11d. CI pending.
+
+### Activity 11.3: repair controller declarations, 2026-12-09
+
+The 9b72235 header edit accidentally omitted the closing braces and
+semicolons of RejectedCoordinatedAccuracyStep and
+CoordinatedAccuracyHistory. This caused invalid nested declarations,
+shadowing diagnostics and namespace errors in subsequent includes.
+Restore both terminators. Verify balanced scopes and compare the
+header against the previous revision; no other header changes.
+No numerical policy, test or dependency changes. Revalidate CI.

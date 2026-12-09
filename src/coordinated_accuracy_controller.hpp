@@ -56,6 +56,7 @@ struct RejectedCoordinatedAccuracyStep {
     CoordinatedAccuracyStepRecord record;
     CoordinatedAccuracyRetry retry;
     std::optional<CoordinatedLocalAccuracyEvidence> local;
+};
 
 //! \brief Optional duration proposal configuration for one continuation.
 //! \details The hard cap and growth interval have the same meaning as
@@ -98,6 +99,7 @@ struct CoordinatedAccuracyHistory {
     CoordinatedThresholdSuggestions suggestions;
     std::optional<AdaptiveStepProposal> duration;
     std::optional<LocalAccuracyProposal> local;
+};
 
 //! \brief Borrowed context for a single candidate loop.
 //! \details The integrator can write attempt evidence, but cannot mutate
