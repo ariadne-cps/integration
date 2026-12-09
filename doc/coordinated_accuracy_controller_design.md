@@ -480,3 +480,14 @@ for physical Procedure range evaluation. No new tolerance or controller
 is introduced. Unsupported external conditioning and nonnative controller
 geometry remain rejected. See the interface journal for the paired sparse
 field screening and pending tests of the new kernel.
+
+At 4868d9f the five functional workflows pass, including Sanitizers.
+The original-Procedure SERIES extension is validated by the fixed-order
+analytic tests and the supplied LALO20 pair: every accepted physical
+row and final native Horner attempt respects its target, exact elapsed
+duration is 1, and each geometry retains its prior accepted step and retry
+sequence. The earlier exclusion of original-Procedure kernels applies
+to the pre-extension state; the supported direct fixed-order native
+SERIES case is now an exception. See the interface journal for detailed
+results, limits of the certificate audit and the next Picard geometry
+screening. No controller contract or numerical default changes here.

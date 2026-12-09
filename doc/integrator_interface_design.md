@@ -4390,3 +4390,89 @@ controller continuation. Add opt-in LALO20 --affine-evaluation
 transformed-function|original-procedure, default unchanged; use
 --affine-geometry translate|qr for the paired comparison. Compilation,
 functional CI and paired performance validation of the new kernel pending.
+
+### Activity 11b: original Procedure SERIES screening and next comparison
+
+Commit 4868d9f passes Ubuntu, macOS, Windows, Sanitizers and Coverage;
+Format remains deferred to repository consolidation. The two supplied
+original-Procedure LALO20 W001 timed-parametric logs use exactly the same
+reported configuration as the corresponding sparse transformed-function
+runs: T=1, cap 1/8, history growth interval 4, generator cap 32, carried
+degree-six legacy threshold 1e-9, native target 1e-7, both fresh physical
+targets 2e-7, requested divisor 32, two local and two duration retries,
+ordinary coordinated prediction on, compatible affine prediction and
+local recovery off, and no adaptive reconditioning. One profiled sample
+per geometry. Final parameter dimension 8 in all four runs.
+
+| Geometry | Evaluation | Steps | Combined s | Local s | SERIES recurrence s | Composition s | Flow assembly s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| TRANSLATE | transformed (sparse) | 48 | 5.640307 | 3.284463 | 3.279031 | 2.097285 | 2.398895 |
+| TRANSLATE | original | 48 | 6.284593 | 4.059752 | 3.933881 | 2.072966 | 2.362451 |
+| QR | transformed (sparse) | 142 | 755.834223 | 715.469051 | 715.161570 | 37.363123 | 143.603775 |
+| QR | original | 142 | 253.672087 | 214.035722 | 213.450813 | 37.174997 | 141.801327 |
+
+The original Procedure gives 2.98x observed combined and 3.35x
+recurrence speedups for QR; TRANSLATE combined cost rises by 11.42%.
+Recurrence calls remain 56 and 178 respectively. Flow assembly is an
+inclusive measurement with 104 and 344 calls; its measurements include
+nested flow construction, so do not sum it with recurrence or infer an
+exclusive assembly fraction without finer instrumentation. QR original
+Procedure preparation is only 0.014919 s in the sample. QR remains
+55.86x slower than the historical ordinary reference (4.540923 s).
+Do not change the default evaluation or draw a general QR conclusion.
+
+Exact rational parsing of all four logs confirms identical ordered
+accepted step durations, requested/dispatched caps and retry counts
+within each geometry and identical rejected candidate identifiers and
+statuses. Both new runs have exact accepted duration sum 1. Check 672
+and 1988 accepted physical rows and final native Horner attempts with
+zero target violations, all accepted branch flags true and no physical
+total below the sum of logged mapped-scalar, output arithmetic and
+conditioning charges. TRANSLATE has 48 accepted and no rejected
+candidates; QR has 142 accepted and 12 rejected candidates. Maximum
+reach/endpoint target utilization is 92.2664%/70.2306% for TRANSLATE and
+99.9376%/85.0141% for QR. Maximum absolute differences between matching
+physical totals are 4.90e-18 and 7.94e-22 respectively, not bitwise
+equivalence. Final maximum widths 0.090164004440 and 0.090225631084,
+and endpoint remainders 6.7400307802e-6 and 4.5463482301e-5, agree with
+the respective transformed runs at reported precision. Full affine
+matrices are absent, preventing independent reconstruction of mapped
+charges. This is a fixed-local-budget screening, not an equal-global-
+accuracy comparison or a statistically established speedup.
+
+Next use the existing LALO20 taylor-picard selector, independently for
+none, translate and qr, with the same explicit coordinated settings,
+profile and progress options. Keep affine prediction and reconditioning
+off, and the default transformed-function evaluation. This tests whether
+the geometry penalty is specific to SERIES or also appears in Picard;
+the earlier ordinary SERIES run is not a Picard reference. Do not
+change order settings, bounds, tolerances or controller logic to equalize
+accepted durations. Follow with compatible affine prediction on/off
+and adaptive reconditioning based on observed accumulated spatial error
+and parameter counts. A finer exclusive assembly profile is a separate
+optimization investigation only if useful. Activity 11b remains open.
+
+Reproduce from the build directory (no new binary required for this
+documentation-only update):
+
+```sh
+for geometry in none translate qr; do
+    ./benchmarks/benchmark_LALO20 \
+        --integrator taylor-picard \
+        --equation-chart timed-parametric \
+        --instance 1 --horizon 1 --max-step 1/8 \
+        --policy symbolic --generator-budget 32 \
+        --carried-sweeper graded-threshold-1e-9 \
+        --sweeper-implementation legacy \
+        --coordinated-local-limit 1e-7 \
+        --coordinated-reach-total 2e-7 \
+        --coordinated-endpoint-total 2e-7 \
+        --coordinated-sweep-divisor 32 \
+        --coordinated-local-retries 2 --coordinated-step-retries 2 \
+        --coordinated-prediction on --coordinated-local-recovery off \
+        --affine-geometry "$geometry" --affine-prediction off \
+        --step-strategy history --growth-interval 4 \
+        --trajectory-samples 1 --profile 1 --progress 2 \
+        2>&1 | tee "11b_picard_${geometry}_baseline.log"
+done
+```

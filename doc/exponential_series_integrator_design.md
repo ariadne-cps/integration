@@ -3467,3 +3467,16 @@ unchanged. TRANSLATE replaces the former IDENTITY strategy name without
 an alias; historical experiment records keep the old name. See the
 interface journal for the supplied sparse-field benchmark comparison.
 The new kernel is opt-in; compilation and paired validation pending.
+
+The functional workflows at 4868d9f all pass. Timed-parametric LALO20
+paired measurements confirm an observed QR original-Procedure speedup
+of 3.35x in the inclusive SERIES recurrence and 2.98x combined, at the
+same accepted durations and printed endpoint width/remainder. TRANSLATE
+does not benefit in the single profiled sample. QR flow assembly remains
+approximately 142 s inclusive; the stage overlaps recurrence and also
+includes later assembly calls. Retain the transformed-function default
+and the opt-in original evaluation. The interface journal records exact
+rational certificate checks, benchmark settings and limitations. The
+next comparison is the same native geometry matrix with Picard before
+prediction and reconditioning experiments, not further QR-specific
+optimization.
