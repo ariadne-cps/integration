@@ -2362,16 +2362,16 @@ been established; do not remove legacy paths prematurely.
   local and carried sweeper construction and threshold-history queries
   to the unified policy. Keep the legacy experimental reference
   selectable for comparison. No unrelated gitlink updates.
-- [ ] 7. End-to-end numerical equivalence (numerical checks passed;
-  Threshold performance regression remains open): compare representative
-  LALO20 trajectories with the existing reference logs at matching
-  settings, including the recovered failure modes and inactive
-  controls. Compare accepted time intervals, term counts, actual
-  error bounds, safety, retry accounting and timing separately.
-  Investigate differences rather than assuming or forcing equivalence.
-  The diagnostic classification fix is already propagated via Algebra
-  be1401c, Geometry 43f397f and Function 075e4e7. Repeat targeted paired
-  LALO20 runs with profiling on and off before closing this activity.
+- [x] 7. End-to-end numerical and performance equivalence on representative
+  LALO20 configurations. The initial paired campaign established
+  numerical equivalence, including recovered failures and inactive
+  controls; the subsequent diagnostic-fix campaign (2026-12-09)
+  confirmed that the Threshold performance regression is resolved.
+  Algebra be1401c, Geometry 43f397f, Function 075e4e7. All sixteen
+  follow-up trajectories reach T=20 and certify safety; ordered
+  numerical telemetry agrees within each legacy/unified pair, and
+  observed time differences range from -1.16% to +0.91%.
+  See the journal entries below for scope and limitations.
 - [ ] 8. Validate the existing coordinated accuracy allocation and
   experimental bounded controller for local flow, reach and endpoint.
   Exercise independently optional reach/endpoint targets, retry,
@@ -2775,3 +2775,64 @@ coverage, with 390 uncovered patch lines; address semantic gaps before
 handoff. Activity 7 remains open for measured performance after the
 already-propagated diagnostic fix; activity 8 remains open for validation.
 No code or gitlink changes in this entry.
+
+### Activity 7 closure: paired LALO20 diagnostic-fix verification, 2026-12-09
+
+Analyzed the uploaded diagnostic_fix_results.tar.gz, containing sixteen
+logs. Campaign prescribed at Integration 8d403e6, with the diagnostic
+classification fix propagated through Algebra be1401c, Geometry 43f397f
+and Function 075e4e7. The logs do not themselves embed a Git revision
+or process exit code. W01 (instance 3), T=20, independent local
+ErrorBudget 1e-9, carried Threshold 1e-9, degree six, generator cap 32,
+early cutoff on, history growth interval four. BT is static; A1 uses
+the existing endpoint-only Horner target 1e-7, prediction on and
+temporal retry limit four. One trajectory per configuration; profiling
+off and on, legacy and unified, both ordinary solvers.
+
+| Solver | Mode | Profile | Legacy s | Unified s | Change |
+|---|---|---:|---:|---:|---:|
+| Picard | BT | off | 38.4976 | 38.0961 | -1.04% |
+| Picard | A1 | off | 74.3171 | 73.6146 | -0.95% |
+| Series | BT | off | 49.6011 | 50.0523 | +0.91% |
+| Series | A1 | off | 79.4348 | 79.3765 | -0.07% |
+| Picard | BT | on | 38.4657 | 38.4870 | +0.06% |
+| Picard | A1 | on | 74.5639 | 74.7799 | +0.29% |
+| Series | BT | on | 50.6859 | 50.0968 | -1.16% |
+| Series | A1 | on | 80.7743 | 80.8456 | +0.09% |
+
+Total numerical seconds: off 241.8506 legacy vs 241.1395 unified
+(-0.29%); on 244.4898 vs 244.2093 (-0.11%). Combined 971.6892 s.
+The earlier profiled Threshold overhead of 50.79--61.47% is absent
+in these representative pairs. Composition stage costs now agree
+closely (Picard BT 33.7529 vs 33.7484 s; Picard A1 69.1255 vs
+69.2964 s; Series BT 36.2914 vs 35.9492 s; Series A1 65.8281 vs
+65.8232 s). Single samples do not establish a statistically
+significant speedup or a universal performance bound.
+
+All sixteen logs end with status ok at T=20 and reach safety verified.
+Compared 122633 ordered legacy trajectory/profile records with the
+corresponding unified records across eight pairs, removing only
+timings and sweeper labels/metadata; all agree, including detailed
+composition and budget records where enabled. Final quality tables
+also agree. Common numerical records agree between profiling on/off.
+
+| Solver | Mode | Steps | Peak endpoint terms | Recovered steps | Final x4 width | Reach x4 upper |
+|---|---|---:|---:|---:|---:|---:|
+| Picard | BT | 604 | 3874 | 0 | .033287799499 | 4.5705492630 |
+| Picard | A1 | 705 | 8067 | 47 | .031365071661 | 4.5682544692 |
+| Series | BT | 770 | 3425 | 0 | .034224739415 | 4.5697518515 |
+| Series | A1 | 792 | 7343 | 17 | .031574786210 | 4.5682247260 |
+
+Step counts and peak terms match the previous journal reference.
+Picard A1 has 169 extra scalar evaluations; Series A1 has 61.
+No coefficient-by-coefficient identity or global trajectory error
+guarantee is claimed. The previous archive was not re-read for this
+follow-up; comparison to it is via the recorded journal evidence.
+
+Close activity 7. Next validate the existing explicit coordinated
+accuracy allocation/controller in activity 8. This campaign used the
+older endpoint-only experiment, not the new coordinated controller.
+Expose only the experimental benchmark routing and diagnostics needed
+for validation, including inactive, reach-only, endpoint-only and
+both-target cases. Do not change numerical coordination, defaults, or
+retire the reference path here. No code or gitlink changes in this entry.
