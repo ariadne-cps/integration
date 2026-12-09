@@ -328,6 +328,26 @@ SymbolicTaylorState compose_with_domain_context(const Composition& compose_map,
     }
 }
 
+// First-order inclusions use local velocity axes as an integration
+// device, not as trajectory parameters. Abstract only these new axes
+// into the output remainder after the certified numerical composition.
+// Preserve every carried coordinate, including any earlier input axes
+// from a different backend, and the reach time.
+SymbolicTaylorState absorb_first_order_velocity_axes(const SymbolicTaylorState& state,
+                                                      SizeType carried, SizeType count) {
+    if (count == 0u) {
+        return state;
+    }
+    std::vector<SizeType> discarded;
+    for (SizeType i = 0u; i != count; ++i) {
+        discarded.push_back(carried + i);
+    }
+    const ReconditioningPlan projection(state.domain(), discarded, 0u);
+    const auto abstracted = projection.abstract_symbolic(state);
+    return SymbolicTaylorState(abstracted.polynomial_part(), abstracted.symbolic_remainder(),
+                               state.remainder_policy());
+}
+
 template<class Composition, class EndpointComposition>
 auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                            const SymbolicTaylorState& previous,
@@ -447,6 +467,14 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
     auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
                                                      AffineEndpointEvaluation::NATIVE_ENDPOINT,
                                                      conditioning, first_order_inclusion);
+    if (first_order_inclusion) {
+        const SizeType carried = previous.argument_size();
+        const SizeType count = endpoint.argument_size() - carried;
+        for (auto& reach: reaches) {
+            reach = absorb_first_order_velocity_axes(reach, carried, count);
+        }
+        endpoint = absorb_first_order_velocity_axes(endpoint, carried, count);
+    }
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
@@ -489,6 +517,14 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_reach, compose_endpoint,
         AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning, first_order_inclusion);
+    if (first_order_inclusion) {
+        const SizeType carried = symbolic->local.argument_size();
+        const SizeType count = endpoint.argument_size() - carried;
+        for (auto& reach: reaches) {
+            reach = absorb_first_order_velocity_axes(reach, carried, count);
+        }
+        endpoint = absorb_first_order_velocity_axes(endpoint, carried, count);
+    }
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
 
@@ -902,11 +938,11 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         throw std::invalid_argument("Coordinated accuracy requires a supported physical symbolic backend");
     }
     if (first_order_inclusion &&
-        (request.has_external_conditioning() || request.step_size_is_maximum() ||
-         !request.has_bounding_box() || _configuration.local)) {
+        (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated first-order inclusions require prescribed steps with a bound and no native retuning");
     }
-    if (request.has_external_conditioning() && (!request.step_size_is_maximum() || request.has_bounding_box())) {
+    if (equation && request.has_external_conditioning() &&
+        (!request.step_size_is_maximum() || request.has_bounding_box())) {
         throw std::invalid_argument("Coordinated correlated equations require an adaptive symbolic request without a supplied bound");
     }
     if (_configuration.targets.reach) {
@@ -967,7 +1003,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
     auto result = affine ? integrator._affine_step(request, policy, &candidate)
                          : request.has_external_conditioning()
-                             ? integrator._conditioned_equation_step(request, policy, &candidate)
+                             ? (equation ? integrator._conditioned_equation_step(request, policy, &candidate)
+                                         : integrator._conditioned_first_order_inclusion_step(request, *policy, &candidate))
                              : integrator._symbolic_step(request, *policy, &candidate);
 
     // Check duration semantics before publishing either kind of history.

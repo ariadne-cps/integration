@@ -214,6 +214,11 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
 
+    //! \brief Prescribed first-order inclusion with correlated clock and parameters.
+    ValidatedIntegrationStep _conditioned_first_order_inclusion_step(
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+
     //! \brief Common ordinary symbolic numerical solve, composition and accuracy retry transaction.
     ValidatedIntegrationStep _symbolic_numerical_step(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,

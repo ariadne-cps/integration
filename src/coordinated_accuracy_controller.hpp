@@ -243,10 +243,12 @@ struct ReconditionedAccuracyStep {
 //! maps; their supplied radii are inherited uncertainty. For correlated
 //! affine clocks, native prediction transfer is disabled. Reconditioning
 //! transforms the request's correlated maps with the common state plan.
-//! Ordinary and native affine first-order multifunction steps use prescribed
-//! durations and fresh velocity axes; only Taylor representation and
-//! composition error is budgeted. Native retuning, correlated inclusion paths,
-//! inclusion reconditioning and selected high-order inclusions are unsupported.
+//! First-order multifunction steps use prescribed durations. Temporary
+//! velocity axes are abstracted into the symbolic remainder before publication;
+//! only the preceding Taylor representation and composition are budgeted.
+//! Correlated clock/parameter maps are supported without new carried input axes.
+//! Native retuning, inclusion reconditioning and selected high-order inclusions
+//! remain unsupported.
 //! The native affine equation path checks physical row budgets using the same retry
 //! policy. Native predictions are reset on affine transitions by default;
 //! opt-in native-column transfer requires exact frame compatibility.

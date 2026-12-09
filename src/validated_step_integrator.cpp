@@ -328,6 +328,10 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     auto request = with_conditioning(field, previous.evolve_model(), clock, parameters, duration, physical_bound);
     request._affine_continuation = previous._affine_continuation;
     request._directional_continuations = previous._directional_continuations;
+    if (previous._symbolic_continuation) {
+        request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
+            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
+    }
     return request;
 }
 
@@ -1986,6 +1990,27 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
     return result;
 }
 
+ValidatedIntegrationStep IntegratorBase::_conditioned_first_order_inclusion_step(
+    const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    const auto* field = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+    if (field == nullptr || request.step_size_is_maximum() || !request.has_bounding_box()) {
+        throw std::invalid_argument("Correlated first-order inclusion requires a timed field, prescribed duration and bound");
+    }
+    const auto previous = this->_symbolic_initial_state(request, policy, true);
+    const auto conditioning = join(request.initial_clock(), request.parameter_mapping());
+    const auto domain = conditioning_box(conditioning, true);
+    const ClockedTimedInclusion clocked(*field, domain, request.time_step());
+    const auto physical = symbolic_flow_domain(previous);
+    if (!definitely(subset(physical, cast_exact_box(request.bounding_box())))) {
+        throw FlowBoundsException("Correlated inclusion initial enclosure exceeds the supplied bound");
+    }
+    const ValidatedIntegrationRequest numerical(
+        std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(clocked)),
+        physical, StepSizeType(0u), request.time_step(), domain, request.bounding_box());
+    return this->_symbolic_numerical_step(request, numerical, previous, &conditioning, coordinated);
+}
+
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
     if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
         throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
@@ -2177,11 +2202,23 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 if (timed != nullptr) {
                     if (request.has_external_conditioning()) {
                         const auto conditioning = join(request.initial_clock(), request.parameter_mapping());
-                        const auto conditioning_domain = cast_exact_box(UpperBoxType(conditioning.range()));
+                        const auto conditioning_domain = conditioning_box(conditioning, coordinated != nullptr);
                         const ClockedTimedInclusion clocked(*timed, conditioning_domain, duration);
                         const PreconditionedTimedBoxMultifunction transformed(clocked, state.centre(),
                                                                               state.linear_map(), local_domain);
                         certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound, UpperIntervalType(0u, duration), UpperBoxType(conditioning_domain)));
+                        if (coordinated != nullptr) {
+                            const auto native = local->step(ValidatedIntegrationRequest(
+                                std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
+                                state.local_domain(), StepSizeType(0u), duration, conditioning_domain, bound));
+                            if (native.time_step() != duration || !native.has_explicit_time() ||
+                                native.initial_time() != StepSizeType(0u) ||
+                                !(native.constant_parameter_domain() == conditioning_domain)) {
+                                throw std::invalid_argument("Inconsistent coordinated correlated inclusion metadata");
+                            }
+                            return finish_preconditioned_inclusion(*local, clocked, native, state,
+                                strategy, StepSizeType(0u), &conditioning, coordinated);
+                        }
                         return preconditioned_flow_step(*local, *timed, state, request.initial_clock(),
                                                         request.parameter_mapping(), duration, bound, strategy);
                     }

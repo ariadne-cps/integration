@@ -1022,3 +1022,47 @@ regression does not test a nontrivial multidimensional rotation;
 timed and coupled physical tests remain to be added. Native retuning,
 correlated inclusion requests and high-order coordinated inclusion
 methods remain unsupported. Functional CI pending.
+
+### Activity 11d: correlated first-order continuation without new carried inputs
+
+Clarify the first-order contract: evaluating the interval-coefficient
+multifunction over the continuation box already accounts for all
+admissible coefficient values. There is no new model input parameter
+for the resulting velocity box. The numerical first-order algorithm
+itself remains unchanged.
+
+For coordinated steps, keep the temporary native velocity coordinates
+through the existing numerical and physical composition certificates,
+then abstract exactly those newly introduced coordinates into the
+symbolic output remainder using ReconditioningPlan::abstract_symbolic.
+Do not expose that remainder into new coordinates. Keep the original
+domain, all previously carried parameters and the reach time. This
+conservative abstraction is inclusion uncertainty, not a new
+composition-error budget: the reported numerical certificates concern
+the representation before abstraction. The reach remainder is uniform
+over the slab, so a section may be wider than its exact pointwise
+velocity enclosure, including at the initial time. The endpoint remains
+independently composed and uses the prescribed duration. The legacy
+uncoordinated native maps still expose velocity coordinates; reconcile
+their representation explicitly in the common-contract refactoring,
+rather than silently changing the existing directional and structured
+continuation contracts in this commit.
+
+Enable correlated clock and parameter requests for first-order
+coordination, both without preconditioning and with native affine
+preconditioning. Reuse ClockedTimedInclusion and the full symbolic
+conditioning box, with zero initial elapsed time. The input field box
+evaluation can lose clock/parameter cancellation; this is a limitation
+of the first-order enclosure, not a new Taylor error. Preserve the
+native symbolic endpoint in the conditioned continuation factory.
+The clock and parameter maps retain the original carried domain.
+No duration retries or local tolerance retuning.
+
+Update the constant inclusion test to check all independent extreme
+choices at fixed original initial coordinates, width and fixed domain
+over two steps, for none/TRANSLATE/QR. Add a timed correlated analytic
+case x'=t+p+u, t0(s)=2+s, p(s)=1-s, |u|<=1/8; verify the analytic
+extremes, elapsed metadata, fixed domain and numerical certificates
+over two steps. The first-order box need not reproduce the exact
+cancellation. Both tests are scalar; a nontrivial multidimensional
+rotation regression remains outstanding. Functional CI pending.
