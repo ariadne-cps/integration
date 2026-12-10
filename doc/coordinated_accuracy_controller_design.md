@@ -1535,3 +1535,39 @@ all five functional workflows passed a3933da; 50a14b6 passed Ubuntu and
 macOS with Windows/Coverage/Sanitizers still running. Format failed.
 New CI pending, no local compilation, formatting or new benchmark results.
 Next: audit continuation assembly without merging distinct native frames.
+
+
+### Common-path review: shared symbolic continuation assembly
+
+Use one internal assemble_symbolic_preconditioned_flow operation for
+symbolic equations (controlled or not), coordinated first-order and
+high-order inclusions. The existing per-backend transition selection
+remains unchanged, including stationarity specialization where already
+supported. Only its centre and linear map determine the next frame;
+the actual carried enclosure is the retained certified physical symbolic
+endpoint, not the fresh transition seed. Preserve the existing ordering
+of physical result materialization and frame selection and equation
+profiling stages. Do not combine the non-symbolic mapping paths.
+
+Add a private SymbolicTaylorFlowStep constructor taking the certified
+branch metadata directly. Ordinary/affine local-step construction
+delegates to it with unchanged metadata. High-order inclusion now
+assembles its physical symbolic branches directly rather than
+materializing both to construct an intermediate ValidatedIntegrationStep
+solely as metadata, then materializing again. The final common
+materialization still constructs and validates the full physical result
+including slab coverage, parameter domains, hulls and independent
+endpoint; use the same zero time offset and original clock semantics.
+No surrogate is exposed as a validated physical step. Move the two
+completed symbolic branches into the result rather than copying them.
+This removes redundant operations, not a measured speedup.
+
+Extend the existing autonomous/timed/conditioned inclusion equivalence
+regression with exact agreement of materialized physical bounds and
+metadata, preserved endpoint chart, and affine frame physical mapping
+range agreement. Retain the pointwise analytic containment checks across
+both backends and ordinary/QR execution over two steps. At preparation
+50a14b6 passed all five functional workflows; 8d3e9d0 passed Ubuntu,
+macOS, Coverage and Sanitizers with Windows running. Format failed.
+New CI pending; no local build, apply-format or benchmark measurement.
+Next review residual orchestration duplication and validation boundaries.

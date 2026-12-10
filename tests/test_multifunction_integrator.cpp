@@ -1149,6 +1149,34 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                         }
                         ARIADNE_TESTING_REQUIRE(step.symbolic_continuation() != nullptr);
                         const auto& symbolic = *step.symbolic_continuation();
+                        const auto materialized = symbolic.materialize();
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.time_step(), step.time_step());
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.initial_time(), step.initial_time());
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.reach_time_offset(), step.reach_time_offset());
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.has_explicit_time(), step.has_explicit_time());
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.constant_parameter_domain(), step.constant_parameter_domain());
+                        ARIADNE_TESTING_REQUIRE(materialized.reach_time_index().has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.reach_time_index().value(), step.reach_time_index().value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.reach_models().size(), step.reach_models().size());
+                        ARIADNE_TESTING_EXPECT_EQUAL(materialized.evolve_model().domain(), step.evolve_model().domain());
+                        const auto compare_ranges = [&](const UpperBoxType& a, const UpperBoxType& b) {
+                            ARIADNE_TESTING_REQUIRE(a.dimension() == b.dimension());
+                            for (SizeType i = 0u; i != a.dimension(); ++i) {
+                                const X lhs = cast_singleton(a[i]);
+                                const X rhs = cast_singleton(b[i]);
+                                ARIADNE_TESTING_PROVE(lhs.lower_raw() == rhs.lower_raw());
+                                ARIADNE_TESTING_PROVE(lhs.upper_raw() == rhs.upper_raw());
+                            }
+                        };
+                        compare_ranges(materialized.reach(), step.reach());
+                        compare_ranges(materialized.evolve(), step.evolve());
+                        if (strategy) {
+                            const auto& frame = step.affine_continuation()->state;
+                            ARIADNE_TESTING_REQUIRE(frame.symbolic_mapping() != nullptr);
+                            ARIADNE_TESTING_EXPECT_EQUAL(frame.parameter_domain(), symbolic.evolve_model().domain());
+                            ARIADNE_TESTING_REQUIRE(frame.has_physical_mapping());
+                            compare_ranges(UpperBoxType(frame.physical_mapping().range()), step.evolve());
+                        }
                         const auto check_map = [&](const SymbolicTaylorState& map, const StepSizeType& dt) {
                             const X elapsed(before + dt, dp);
                             for (const X& x0: {X(-0.125_x, dp), X(0.125_x, dp)}) {

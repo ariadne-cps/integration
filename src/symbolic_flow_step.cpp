@@ -209,10 +209,19 @@ PreconditionedState::PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP>
 
 SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
                                                const ValidatedIntegrationStep& local, bool externally_conditioned)
+    : SymbolicTaylorFlowStep(std::move(reaches), std::move(evolve),
+          local.initial_time(), local.time_step(), local.reach_time_offset(),
+          !externally_conditioned && local.has_explicit_time(),
+          externally_conditioned ? ExactBoxType(0u) : local.constant_parameter_domain()) {}
+
+SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
+                                               const StepSizeType& initial_time, const StepSizeType& duration,
+                                               const StepSizeType& reach_time_offset, bool explicit_time,
+                                               ExactBoxType parameters)
     : _reach_models(std::move(reaches)), _evolve_model(std::move(evolve)),
-      _initial_time(local.initial_time()), _time_step(local.time_step()),
-      _reach_time_offset(local.reach_time_offset()), _has_explicit_time(!externally_conditioned && local.has_explicit_time()),
-      _constant_parameter_domain(externally_conditioned ? ExactBoxType(0u) : local.constant_parameter_domain()) {}
+      _initial_time(initial_time), _time_step(duration),
+      _reach_time_offset(reach_time_offset), _has_explicit_time(explicit_time),
+      _constant_parameter_domain(std::move(parameters)) {}
 
 const SymbolicTaylorState& SymbolicTaylorFlowStep::reach_model() const {
     if (_reach_models.size() != 1u) {
@@ -1318,20 +1327,19 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     if (fresh_endpoint != nullptr) {
         *fresh_endpoint = ValidatedVectorMultivariateFunctionPatch(local_endpoint);
     }
-    const auto reach_result = add_input_error(compose_branch(local_reach, true), reach.input_approximation_errors,
+    auto reach_result = add_input_error(compose_branch(local_reach, true), reach.input_approximation_errors,
                                               candidate.attempt.reach_input_approximation_errors);
-    const auto endpoint_result = add_input_error(compose_branch(local_endpoint, false), endpoint.input_approximation_errors,
+    auto endpoint_result = add_input_error(compose_branch(local_endpoint, false), endpoint.input_approximation_errors,
                                                  candidate.attempt.endpoint_input_approximation_errors);
-    // Metadata comes from the actual certified physical maps, not a surrogate
-    // exposed as an inclusion enclosure.
-    const ValidatedVectorMultivariateFunctionPatch r(reach_result.materialize());
-    const ValidatedVectorMultivariateFunctionPatch e(endpoint_result.materialize());
-    const ValidatedIntegrationStep metadata(h, UpperBoxType(r.range()), UpperBoxType(e.range()),
-        {}, List<ValidatedVectorMultivariateFunctionPatch>{r}, e, start,
-        reach_result.argument_size() - 1u, timed != nullptr && conditioning == nullptr,
-        conditioning != nullptr ? ExactBoxType(0u) : parameters);
+    // Assemble the actual certified physical maps, not a surrogate step.
+    // Time is already absolute in the local chart (elapsed for conditioning).
+    // The common materialization validates the maps and their hulls once.
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.push_back(std::move(reach_result));
     return retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep>(
-        new SymbolicTaylorFlowStep({reach_result}, endpoint_result, metadata, false)));
+        new SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint_result),
+            start, h, StepSizeType(0u), timed != nullptr && conditioning == nullptr,
+            conditioning != nullptr ? ExactBoxType(0u) : parameters)));
 }
 
 ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,

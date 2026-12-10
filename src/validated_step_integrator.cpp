@@ -1127,6 +1127,20 @@ void restore_carried_inclusion_components(
     }
 }
 
+//! \brief Carry the certified physical symbolic endpoint in a newly chosen frame.
+//! \details The transition contributes only its centre and orientation. Its
+//! normalized mapping is not the accepted carried enclosure. All branches
+//! retain the physical result and its native symbolic continuation.
+PreconditionedFlowStep assemble_symbolic_preconditioned_flow(
+    ValidatedIntegrationStep physical, const PreconditionedState& transition) {
+    const auto& symbolic = physical.symbolic_continuation();
+    if (symbolic == nullptr) {
+        throw std::logic_error("Symbolic affine assembly requires a retained continuation");
+    }
+    PreconditionedState next(transition.centre(), transition.linear_map(), symbolic->evolve_model());
+    return PreconditionedFlowStep{std::move(physical), std::move(next)};
+}
+
 template<class Field>
 PreconditionedFlowStep finish_preconditioned_inclusion(
     const IntegratorInterface& integrator,
@@ -1169,8 +1183,7 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
         restore_local_stationary_components(endpoint, stationary, previous, factory);
         specialize_carried_constants(endpoint, stationary, previous, factory);
         const auto transition = factor_conditioned_endpoint(endpoint, factory, strategy);
-        PreconditionedState next(transition.centre(), transition.linear_map(), symbolic->evolve_model());
-        return PreconditionedFlowStep{std::move(physical), std::move(next)};
+        return assemble_symbolic_preconditioned_flow(std::move(physical), transition);
     }
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
@@ -1379,8 +1392,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
         auto physical = retain_symbolic_continuation(symbolic);
         affine_phase.switch_to(AffineProfileStage::Transition);
         const auto transition = factor_transition();
-        PreconditionedState next(transition.centre(), transition.linear_map(), symbolic->evolve_model());
-        return PreconditionedFlowStep{std::move(physical), std::move(next)};
+        return assemble_symbolic_preconditioned_flow(std::move(physical), transition);
     }
 
     const auto parameters = local.constant_parameter_domain();
@@ -2193,9 +2205,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     // the physical enclosure or the accepted continuation.
                     auto transition = factor_conditioned_endpoint(
                         physical_flow_patch(fresh_endpoint, state, patch_factory), patch_factory, strategy);
-                    PreconditionedState next(transition.centre(), transition.linear_map(),
-                                             physical.symbolic_continuation()->evolve_model());
-                    return PreconditionedFlowStep{std::move(physical), std::move(next)};
+                    return assemble_symbolic_preconditioned_flow(std::move(physical), transition);
                 };
                 if (autonomous != nullptr) {
                     if (request.has_external_conditioning() || request.has_explicit_time() ||

@@ -5569,3 +5569,18 @@ Add direct contract regressions for mismatched metadata and elapsed vs
 absolute origins. See the controller design journal. High-order
 surrogates unchanged. No public API change, local build, apply-format or
 new measured timings; CI pending. Next: shared continuation assembly.
+
+
+### 2026-12-10 — Share symbolic continuation assembly
+
+Unify symbolic affine result assembly across equations and both
+inclusion backends: orientation comes from the existing fresh transition
+heuristic, while the next frame carries the certified physical symbolic
+endpoint. Preserve transition selection and profiling. Construct the
+high-order symbolic result directly with its physical metadata, removing
+the redundant intermediate materialization used only for metadata.
+The final common ValidatedIntegrationStep construction still validates
+all physical maps, coverage and hulls. Extend equivalence regressions
+with materialized metadata/bounds and carried frame checks. No public
+API or numerical kernel change; no local build, formatting or measured
+performance improvement. CI pending. See the controller design journal.

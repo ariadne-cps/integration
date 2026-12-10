@@ -63,6 +63,13 @@ class SymbolicTaylorFlowStep {
 
     SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
                            const ValidatedIntegrationStep& local, bool externally_conditioned);
+    //! \brief Assemble directly from already composed certified symbolic branches.
+    //! \details Used when no native ValidatedIntegrationStep describes the
+    //! actual physical inclusion. Materialization validates the final maps.
+    SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
+                           const StepSizeType& initial_time, const StepSizeType& duration,
+                           const StepSizeType& reach_time_offset, bool explicit_time,
+                           ExactBoxType parameters);
 
     friend class IntegratorBase;
     friend struct IntegrationDetail::CoordinatedSymbolicComposition;
