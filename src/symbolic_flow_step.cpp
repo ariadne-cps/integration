@@ -349,6 +349,29 @@ SymbolicTaylorState absorb_first_order_velocity_axes(const SymbolicTaylorState& 
                                state.remainder_policy());
 }
 
+//! \brief Compose one local chart on the shared carried domain.
+//! \details The caller specifies the branch's own fresh input axes.
+//! The numerical kernel is independent of chart normalization and
+//! conditioning; keep the outer model unchanged when no normalization
+//! is necessary.
+template<class Composition>
+SymbolicTaylorState compose_local_chart(
+    const P& outer, const SymbolicTaylorState& previous,
+    const ExactBoxType& parameters, std::optional<SizeType> time_index,
+    const P* conditioning, const BoxDomainType& fresh_inputs,
+    const Composition& operation) {
+    auto chart = outer.domain();
+    const auto time = time_index ? std::optional<IntervalDomainType>(chart[*time_index]) : std::nullopt;
+    const auto arguments = flow_arguments(previous, parameters, time,
+        time_index.value_or(previous.result_size()), conditioning, chart, fresh_inputs);
+    const char* role = time_index ? "reach" : "endpoint";
+    if (chart == outer.domain()) {
+        return compose_with_domain_context(operation, outer, arguments, previous, role);
+    }
+    const P normalized(chart, outer.models());
+    return compose_with_domain_context(operation, normalized, arguments, previous, role);
+}
+
 template<class Composition, class EndpointComposition>
 auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                            const SymbolicTaylorState& previous,
@@ -399,27 +422,14 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
         }
         // These are restrictions of one local flow, not successive ODE steps.
         // Each patch starts from the same carried symbolic state.
-        auto composition_domain = reach_domain;
-        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index],
-                                                    local_time_index, conditioning_patch, composition_domain, fresh_inputs);
-        if (composition_domain == reach_domain) {
-            reaches.push_back(compose_with_domain_context(compose_map, reach, reach_arguments, previous, "reach"));
-        } else {
-            const P normalized(composition_domain, reach.models());
-            reaches.push_back(compose_with_domain_context(compose_map, normalized, reach_arguments, previous, "reach"));
-        }
+        reaches.push_back(compose_local_chart(reach, previous, parameters, local_time_index,
+                                              conditioning_patch, fresh_inputs, compose_map));
     }
     // Keep the tighter endpoint error and linear image instead of reusing
     // any of the necessarily time-uniform propagated tube remainders.
     const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
-    auto composition_domain = endpoint.domain();
-    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n,
-                                                   conditioning_patch, composition_domain, fresh_inputs);
-    if (composition_domain == endpoint.domain()) {
-        return std::pair(std::move(reaches), compose_with_domain_context(compose_endpoint, endpoint, endpoint_arguments, previous, "endpoint"));
-    }
-    const P normalized(composition_domain, endpoint.models());
-    return std::pair(std::move(reaches), compose_with_domain_context(compose_endpoint, normalized, endpoint_arguments, previous, "endpoint"));
+    return std::pair(std::move(reaches), compose_local_chart(endpoint, previous, parameters,
+        std::nullopt, conditioning_patch, fresh_inputs, compose_endpoint));
 }
 
 } // namespace
@@ -1286,24 +1296,26 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     }
     auto& record = candidate.attempt.record;
     const auto compose_branch = [&](const P& outer, bool tube) {
-        auto chart = outer.domain();
+        const IntegrationDetail::ScopedSweepingStage sweeping(
+            tube ? IntegrationDetail::SweepingStage::Reach : IntegrationDetail::SweepingStage::Endpoint);
         const SizeType time_index = n + parameters.dimension();
         const SizeType prefix = time_index + (tube ? 1u : 0u);
         if (outer.result_size() != n || outer.argument_size() < prefix) {
             throw std::invalid_argument("Invalid high-order surrogate chart");
         }
-        const BoxDomainType inputs(chart[range(prefix, outer.argument_size())]);
-        const auto arguments = flow_arguments(previous, parameters,
-            tube ? std::optional<IntervalDomainType>(chart[time_index]) : std::nullopt,
-            time_index, conditioning_patch, chart, inputs);
-        const P normalized(chart, outer.models());
+        const BoxDomainType inputs(outer.domain()[range(prefix, outer.argument_size())]);
         const auto& targets = candidate.configuration.targets;
         const auto& suggestions = candidate.history.suggestions;
-        if (frame != nullptr) {
-            return compose_coordinated_branch(normalized, arguments, tube, Matrix<X>(frame->linear_map()),
-                frame->centre(), policy, targets, *candidate.attempt.affine_record, suggestions);
-        }
-        return compose_coordinated_branch(normalized, arguments, tube, targets, record, suggestions);
+        const auto operation = [&](const P& normalized, const SymbolicTaylorState& arguments) {
+            if (frame != nullptr) {
+                return compose_coordinated_branch(normalized, arguments, tube, Matrix<X>(frame->linear_map()),
+                    frame->centre(), policy, targets, *candidate.attempt.affine_record, suggestions);
+            }
+            return compose_coordinated_branch(normalized, arguments, tube, targets, record, suggestions);
+        };
+        return compose_local_chart(outer, previous, parameters,
+            tube ? std::optional<SizeType>(time_index) : std::nullopt,
+            conditioning_patch, inputs, operation);
     };
     const auto& local_reach = taylor_patch(reach.surrogate_flow);
     const auto local_endpoint = partial_evaluate(taylor_patch(endpoint.surrogate_flow),

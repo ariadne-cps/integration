@@ -5434,3 +5434,18 @@ no local build. Next audit: shared local-chart composition and
 certificate provenance, then native orchestration and Evolution-facing
 contracts; compare performance before eliminating useful specialized
 kernels.
+
+### Common-path review: local chart composition
+
+Extract a shared internal compose_local_chart helper for equation,
+first-order and high-order symbolic composition. Each caller supplies
+its own fresh input domain and optional local time index. Centralize
+carried argument lifting, external conditioning, conditional
+normalization and composition-domain diagnostics. Keep branch-specific
+input-axis validation (including the first-order common velocity
+domain), endpoint selection and intrinsic uncertainty handling outside
+this helper. Avoid rebuilding an unchanged outer Taylor chart.
+High-order branch composition now also uses the existing reach/endpoint
+sweeping-stage profiling scopes. No intended change to numerical
+certificates or public API. Existing cross-representation regressions
+cover the paths; no local compilation, CI pending.
