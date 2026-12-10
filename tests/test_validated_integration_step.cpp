@@ -253,6 +253,60 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                 cast_exact_box(UpperBoxType(section.range())))));
         }
 
+        // Each slab's non-time domain is independent of the endpoint and
+        // of the other slab. The late input axis follows numerical time.
+        using X = FloatDPBounds;
+        const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, 1e-10);
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(sweeper));
+        const auto coordinate = factory.create_coordinate(initial, 0u);
+        const auto clock = coordinate + X(t0, dp);
+        auto parameters = factory.create_zeros(1u, initial);
+        parameters[0u] = X(2u, dp) - coordinate;
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_parameter_domain(0u), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_parameter_domain(1u), product(initial, new_parameters));
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_added_parameter_domain(0u, initial).dimension(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_added_parameter_domain(1u, initial), new_parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_added_parameter_domain(initial).dimension(), 0u);
+        const auto early_clock = step.lift_map_to_reach_parameter_domain(0u, clock);
+        const auto late_clock = step.lift_map_to_reach_parameter_domain(1u, clock);
+        const auto early_parameters = step.lift_map_to_reach_parameter_domain(0u, parameters);
+        const auto late_parameters = step.lift_map_to_reach_parameter_domain(1u, parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(early_clock.domain(), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(early_parameters.domain(), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(late_clock.domain(), overlap[1u].domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(late_parameters.domain(), overlap[1u].domain());
+        for (const X& x: {X(0u, dp), X(0.125_x, dp)}) {
+            const Vector<X> a(1u, x);
+            for (const X& u: {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                const Vector<X> b({x, u});
+                ARIADNE_TESTING_PROVE(refines(x + X(t0, dp), early_clock(a)));
+                ARIADNE_TESTING_PROVE(refines(x + X(t0, dp), late_clock(b)));
+                ARIADNE_TESTING_PROVE(refines(X(2u, dp) - x, early_parameters(a)[0u]));
+                ARIADNE_TESTING_PROVE(refines(X(2u, dp) - x, late_parameters(b)[0u]));
+                const auto sum = late_clock(b) + late_parameters(b)[0u];
+                ARIADNE_TESTING_PROVE(refines(X(t0, dp) + X(2u, dp), sum));
+                ARIADNE_TESTING_PROVE(sum.upper_raw() - sum.lower_raw() < FloatDP(ExactDouble(1e-8), dp));
+            }
+        }
+        // The late chart is too large for the early slab, even though its
+        // first interval matches exactly. Reject before indexing.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.reach_added_parameter_domain(0u, late_clock.domain()));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.lift_map_to_reach_parameter_domain(0u, late_clock));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.lift_map_to_reach_parameter_domain(0u, late_parameters));
+        const ExactBoxType wrong{{-1, 1}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.reach_added_parameter_domain(1u, wrong));
+        ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range, step.reach_parameter_domain(2u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range,
+            step.lift_map_to_reach_parameter_domain(2u, clock));
+        const ValidatedIntegrationStep boxes(h, native.reach(), native.evolve());
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.reach_parameter_domain(0u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            boxes.lift_map_to_reach_parameter_domain(0u, parameters));
+
         const auto early_only = step.reach_sections(StepSizeType(0.50390625_x));
         const auto late_only = step.reach_sections(StepSizeType(0.52734375_x));
         ARIADNE_TESTING_EXPECT_EQUAL(early_only.size(), 1u);

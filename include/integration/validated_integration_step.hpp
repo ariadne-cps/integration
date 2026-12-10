@@ -156,6 +156,66 @@ class ValidatedIntegrationStep {
     List<ValidatedVectorMultivariateFunctionPatch>
         reach_sections(const StepSizeType& absolute_time) const;
 
+    /** @brief Return the parameter domain of one reach slab, excluding time.
+     *  @param slab Zero-based index in reach_models().
+     *  @return Exact box retaining every non-time coordinate in its original
+     *  order. This domain may differ between slabs and from the endpoint.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is not a valid reach model index.
+     *  @note This query removes only the numerical time coordinate from
+     *  the domain description; it does not evaluate a time section or
+     *  transform the reach model.
+     */
+    ExactBoxType reach_parameter_domain(SizeType slab) const;
+
+    /** @brief Return the additional parameter domain of one reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param carried_domain Complete carried initial parameter domain after
+     *  any reconditioning, excluding the numerical time coordinate.
+     *  @return Exact suffix of reach_parameter_domain(slab) after the
+     *  supplied domain, in original order; empty if no axes are added.
+     *  @pre The caller establishes the provenance of the carried chart.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If carried_domain is not an exact prefix
+     *  of the slab's non-time domain, including if it is too large.
+     *  @note No endpoint domain or box fallback is used.
+     */
+    ExactBoxType reach_added_parameter_domain(SizeType slab, const ExactBoxType& carried_domain) const;
+
+    /** @brief Return a scalar map on one slab's non-time parameter domain.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Auxiliary map on the complete carried initial domain
+     *  after any reconditioning, describing the same trajectory coordinates.
+     *  @return The map extended over the independent suffix of that slab,
+     *  retaining its original dependencies and validated uncertainty.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the slab's non-time domain.
+     *  @note No numerical time argument is added. The result is not a
+     *  physical clock along the tube, and the original map is not modified.
+     *  The caller establishes provenance. No integration is performed.
+     */
+    ValidatedScalarMultivariateFunctionPatch lift_map_to_reach_parameter_domain(
+        SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const;
+
+    /** @brief Return a vector map on one slab's non-time parameter domain.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Fixed parameter or auxiliary maps on the complete carried
+     *  initial domain, after any reconditioning.
+     *  @return Original component maps extended over the slab-specific
+     *  independent suffix, retaining dependencies and validated uncertainty.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the slab's non-time domain.
+     *  @note No time axis, flow composition, resampling or mutation.
+     *  The caller establishes provenance of the auxiliary maps.
+     */
+    ValidatedVectorMultivariateFunctionPatch lift_map_to_reach_parameter_domain(
+        SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const;
+
     /** @brief Endpoint mapping suitable for structured continuation.
      *  An integrator computing only box enclosures does not fabricate a map.
      *  Callers may use has_evolve_model() to choose a sound box-based path.

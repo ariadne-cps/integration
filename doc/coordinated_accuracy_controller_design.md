@@ -1657,3 +1657,16 @@ for definite equality. Retain and expand the rejection regression through
 both map-lifting overloads and endpoint_clock_map. No numerical changes;
 ASan/UBSan and TSan validation of the correction pending. See the interface
 journal for the diagnostic. No new benchmark.
+
+
+### Common continuation contract: reach parameter-domain lifting
+
+Use the existing chronological slab index and remove only its numerical
+time axis to obtain its own non-time domain. Expose slab-specific domain,
+added-parameter suffix and scalar/vector lifting queries on the numerical
+result; share guarded exact prefix comparison with the endpoint. The
+lifted maps deliberately exclude time and are not physical tube clock
+maps. No mutation, new solver or endpoint fallback. Doxygen and analytic
+heterogeneous-slab regressions cover the contract and safe rejection.
+2842616 passed Sanitizers as well as Ubuntu/macOS/Coverage; Windows was
+running. No new benchmark; CI pending. Next: elapsed-time normalization.

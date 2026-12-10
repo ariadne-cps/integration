@@ -5691,3 +5691,35 @@ failing only test_validated_integration_step. The separate TSan failure
 has not been diagnosed from its own log. New CI pending; no local build,
 apply-format or new benchmark measurement. For subsequent reach APIs,
 separate dimension/index/optional guards before validated comparisons.
+
+
+### 2026-12-10 — Common continuation contract: slab-specific non-time domains
+
+The endpoint prefix safety correction 2842616 passed Ubuntu, macOS,
+Coverage and Sanitizers (ASan/UBSan and TSan); Windows was running at
+preparation, Format still failed. Extend the public numerical result,
+not the solver, with reach_parameter_domain(slab),
+reach_added_parameter_domain(slab, carried_domain) and scalar/vector
+lift_map_to_reach_parameter_domain(slab, map). The slab index is zero-based
+in the existing chronological list. Remove exactly the common numerical
+time index from each slab's domain, preserving the remaining order.
+Do not require equal slab or endpoint domains. Share exact prefix
+validation with the endpoint, retaining the separate native dimension
+guard before any interval comparison. Reject absent maps and invalid slab
+indices explicitly, before accessing them.
+
+The lifting operations return maps on the non-time domain only. They
+are not time sections, full tube clock maps or state-flow compositions.
+They preserve independent suffix coordinates without resampling the
+original dependencies. The caller establishes provenance on the carried
+chart after reconditioning. The separate next increment will define
+elapsed-time normalization and a clock map on the full reach domain;
+no change to numerical offsets or the existing native reach maps here.
+Doxygen specifies arguments, return domain, exceptions and non-mutation.
+
+Extend the existing analytic overlapping-slab regression (late input
+coordinate after time) with exact non-time domains, independent suffixes,
+scalar/vector lifting, preserved correlation and invalid index, oversized
+prefix, wrong interval and box-only cases. Retain all section and endpoint
+assertions. No solver changes, dependency updates, local compilation,
+apply-format or new benchmark measurement. New CI pending.

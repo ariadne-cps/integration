@@ -12,6 +12,27 @@
 
 namespace Ariadne {
 
+namespace {
+
+//! \brief Return the suffix of a chart after an exact carried prefix.
+//! \details Guard native dimensions before indexing validated quantities;
+//! overloaded logical comparisons need not short-circuit.
+ExactBoxType added_parameter_domain(const ExactBoxType& domain, const ExactBoxType& carried,
+                                    const char* diagnostic) {
+    const SizeType m = carried.dimension();
+    if (m > domain.dimension()) {
+        throw std::invalid_argument(diagnostic);
+    }
+    for (SizeType i = 0u; i != m; ++i) {
+        if (!definitely(domain[i] == carried[i])) {
+            throw std::invalid_argument(diagnostic);
+        }
+    }
+    return ExactBoxType(domain[range(m, domain.dimension())]);
+}
+
+} // namespace
+
 ValidatedIntegrationStep::ValidatedIntegrationStep(const StepSizeType& time_step,
                                                    const UpperBoxType& reach,
                                                    const UpperBoxType& evolve,
@@ -165,20 +186,44 @@ const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationStep::evolve
     return *_evolve_model;
 }
 
+ExactBoxType ValidatedIntegrationStep::reach_parameter_domain(SizeType slab) const {
+    if (_reach_models.empty()) {
+        throw std::logic_error("This integration step has no structured reach models");
+    }
+    if (slab >= _reach_models.size()) {
+        throw std::out_of_range("Reach slab index lies outside the integration step");
+    }
+    const auto domain = _reach_models[slab].domain();
+    // Construction has checked the common time index for every slab.
+    const SizeType time = _reach_time_index.value();
+    ExactBoxType parameters(domain.dimension() - 1u);
+    for (SizeType i = 0u; i != parameters.dimension(); ++i) {
+        parameters[i] = domain[i < time ? i : i + 1u];
+    }
+    return parameters;
+}
+
+ExactBoxType ValidatedIntegrationStep::reach_added_parameter_domain(
+    SizeType slab, const ExactBoxType& carried_domain) const {
+    return added_parameter_domain(reach_parameter_domain(slab), carried_domain,
+        "Reach continuation must retain the carried domain prefix");
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_parameter_domain(
+    SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const {
+    const auto extra = reach_added_parameter_domain(slab, map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedVectorMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_parameter_domain(
+    SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const {
+    const auto extra = reach_added_parameter_domain(slab, map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
 ExactBoxType ValidatedIntegrationStep::endpoint_added_parameter_domain(const ExactBoxType& carried_domain) const {
-    const auto domain = evolve_model().domain();
-    const SizeType m = carried_domain.dimension();
-    // Validated logical operators need not short-circuit. Reject an
-    // oversized prefix before accessing any endpoint coordinate.
-    if (m > domain.dimension()) {
-        throw std::invalid_argument("Endpoint continuation must retain the carried domain prefix");
-    }
-    for (SizeType i = 0u; i != m; ++i) {
-        if (!definitely(domain[i] == carried_domain[i])) {
-            throw std::invalid_argument("Endpoint continuation must retain the carried domain prefix");
-        }
-    }
-    return ExactBoxType(domain[range(m, domain.dimension())]);
+    return added_parameter_domain(evolve_model().domain(), carried_domain,
+        "Endpoint continuation must retain the carried domain prefix");
 }
 
 ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_endpoint_domain(
