@@ -59,14 +59,14 @@ struct CoordinatedBranchCertificate {
 //! Input approximation radii are separate physical quantities, not budget
 //! charges or bounds on the total trajectory error.
 struct CoordinatedAccuracyAttemptSummary {
-    std::optional<StepSizeType> requested_duration; //!< Original requested duration or maximum.
-    std::optional<StepSizeType> dispatched_duration; //!< Initial numerical cap, before retries.
-    std::optional<StepSizeType> local_duration; //!< Last completed local numerical duration.
-    bool accepted; //!< Complete step and history successfully published.
-    std::size_t rejected_attempt_count; //!< Archived retry candidates, excluding terminal failure.
-    std::vector<CoordinatedBranchCertificate> reaches; //!< Controlled slabs in numerical order.
-    std::optional<CoordinatedBranchCertificate> endpoint; //!< Independent controlled endpoint.
-    std::vector<FloatDP> reach_input_approximation_errors; //!< Completed high-order reach radii.
+    std::optional<StepSizeType> requested_duration;           //!< Original requested duration or maximum.
+    std::optional<StepSizeType> dispatched_duration;          //!< Initial numerical cap, before retries.
+    std::optional<StepSizeType> local_duration;               //!< Last completed local numerical duration.
+    bool accepted;                                            //!< Complete step and history successfully published.
+    std::size_t rejected_attempt_count;                       //!< Archived retry candidates, excluding terminal failure.
+    std::vector<CoordinatedBranchCertificate> reaches;        //!< Controlled slabs in numerical order.
+    std::optional<CoordinatedBranchCertificate> endpoint;     //!< Independent controlled endpoint.
+    std::vector<FloatDP> reach_input_approximation_errors;    //!< Completed high-order reach radii.
     std::vector<FloatDP> endpoint_input_approximation_errors; //!< Completed high-order endpoint radii.
 };
 

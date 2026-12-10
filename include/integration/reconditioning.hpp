@@ -252,7 +252,10 @@ struct AdaptiveReconditioningConfiguration {
 
 //! \brief Outcome of a numerical reconditioning decision.
 enum class ReconditioningDecisionStatus {
-    Disabled, NotRequired, Ready, ParameterLimitBlocked
+    Disabled,
+    NotRequired,
+    Ready,
+    ParameterLimitBlocked
 };
 
 //! \brief One ordinary scalar map of the same enclosure.
@@ -383,8 +386,8 @@ class AdaptiveReconditioningPolicy {
 
     template<class Assess>
     ReconditioningDecision _decide(const BoxDomainType& domain, const FloatDP& initial_error,
-                                    const std::vector<bool>& protected_axes,
-                                    const std::vector<ReconditioningAuxiliaryMap>& auxiliary, Assess assess) const {
+                                   const std::vector<bool>& protected_axes,
+                                   const std::vector<ReconditioningAuxiliaryMap>& auxiliary, Assess assess) const {
         const SizeType dimension = domain.dimension();
         if (!protected_axes.empty() && protected_axes.size() != dimension) {
             throw std::invalid_argument("Invalid reconditioning protection mask");
@@ -433,8 +436,7 @@ class AdaptiveReconditioningPolicy {
                 ranked = true;
             }
             if (discarded.size() == ranking.size()) {
-                return {ReconditioningDecisionStatus::ParameterLimitBlocked, spatial, pressure, std::nullopt, {},
-                        auxiliary_pressure, 0u, {}};
+                return {ReconditioningDecisionStatus::ParameterLimitBlocked, spatial, pressure, std::nullopt, {}, auxiliary_pressure, 0u, {}};
             }
             const auto axis = ranking[discarded.size()].second;
             discarded.insert(std::lower_bound(discarded.begin(), discarded.end(), axis), axis);
@@ -458,16 +460,16 @@ class AdaptiveReconditioningPolicy {
                                   const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) const {
         return _decide(state.domain(), _maximum_error(state), protected_axes, auxiliary,
                        [&](const ReconditioningPlan& abstraction) {
-            const auto reduced = abstraction.apply(state);
-            Candidate candidate{_maximum_error(reduced), 0u,
-                                std::vector<std::optional<SizeType>>(state.result_size())};
-            for (SizeType i = 0u; i != state.result_size(); ++i) {
-                if (reduced.model(i).error().raw() > FloatDP(0u, dp)) {
-                    candidate.slots[i] = candidate.error_axes++;
-                }
-            }
-            return candidate;
-        });
+                           const auto reduced = abstraction.apply(state);
+                           Candidate candidate{_maximum_error(reduced), 0u,
+                                               std::vector<std::optional<SizeType>>(state.result_size())};
+                           for (SizeType i = 0u; i != state.result_size(); ++i) {
+                               if (reduced.model(i).error().raw() > FloatDP(0u, dp)) {
+                                   candidate.slots[i] = candidate.error_axes++;
+                               }
+                           }
+                           return candidate;
+                       });
     }
 
     //! \brief Decide from the symbolic centered radius, without boxing generators.
@@ -480,9 +482,9 @@ class AdaptiveReconditioningPolicy {
                                   const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) const {
         return _decide(state.domain(), _maximum_error(state), protected_axes, auxiliary,
                        [&](const ReconditioningPlan& abstraction) {
-            const auto reduced = abstraction.abstract_symbolic(state);
-            return Candidate{_maximum_error(reduced), ReconditioningPlan::symbolic_error_axes(reduced), {}};
-        });
+                           const auto reduced = abstraction.abstract_symbolic(state);
+                           return Candidate{_maximum_error(reduced), ReconditioningPlan::symbolic_error_axes(reduced), {}};
+                       });
     }
 };
 
@@ -543,7 +545,7 @@ inline PreparedReconditioning<ReconditioningPlan::SymbolicState> prepare_recondi
     if (orientation) {
         const auto chosen = precondition_state(replacement.polynomial_part(), factory, *orientation);
         frame.emplace(AffineContinuation{*orientation,
-            PreconditionedState(chosen.centre(), chosen.linear_map(), replacement)});
+                                         PreconditionedState(chosen.centre(), chosen.linear_map(), replacement)});
     }
     return {std::move(decision), std::move(replacement), std::move(frame)};
 }

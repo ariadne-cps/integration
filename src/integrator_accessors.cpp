@@ -150,13 +150,12 @@ Void GradedTaylorSeriesIntegrator::set_step_maximum_error(ApproximateDouble e) {
 
 GradedTaylorSeriesIntegrator* GradedTaylorSeriesIntegrator::clone() const { return new GradedTaylorSeriesIntegrator(*this); }
 
-
 std::optional<LocalAccuracySettings> TaylorPicardIntegrator::_local_accuracy_settings() const {
     return LocalAccuracySettings{_step_maximum_error, _sweeper};
 }
 
 Void TaylorPicardIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
-                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+                                                   const std::optional<Sweeper<FloatDP>>& sweeper) {
     if (tolerance) {
         _step_maximum_error = *tolerance;
     }
@@ -171,7 +170,7 @@ std::optional<LocalAccuracySettings> GradedTaylorPicardIntegrator::_local_accura
 }
 
 Void GradedTaylorPicardIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
-                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+                                                         const std::optional<Sweeper<FloatDP>>& sweeper) {
     if (tolerance) {
         _step_maximum_error = *tolerance;
     }
@@ -186,7 +185,7 @@ std::optional<LocalAccuracySettings> TaylorSeriesIntegrator::_local_accuracy_set
 }
 
 Void TaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
-                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+                                                   const std::optional<Sweeper<FloatDP>>& sweeper) {
     if (tolerance) {
         _step_maximum_error = *tolerance;
         _has_step_maximum_error = true;
@@ -202,7 +201,7 @@ std::optional<LocalAccuracySettings> GradedTaylorSeriesIntegrator::_local_accura
 }
 
 Void GradedTaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
-                                             const std::optional<Sweeper<FloatDP>>& sweeper) {
+                                                         const std::optional<Sweeper<FloatDP>>& sweeper) {
     if (tolerance) {
         _step_maximum_error = *tolerance;
     }

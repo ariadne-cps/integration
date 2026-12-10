@@ -23,10 +23,13 @@
 namespace Ariadne {
 
 //! \brief Distinguish an exhausted local allowance from a failed Horner trial.
-enum class CompositionAccuracyFailure { LocalError, HornerError, PhysicalError };
+enum class CompositionAccuracyFailure { LocalError,
+                                        HornerError,
+                                        PhysicalError };
 
 //! \brief Coordinate system of the failed output, not of its input domain.
-enum class CompositionAccuracyCoordinates { Native, Physical };
+enum class CompositionAccuracyCoordinates { Native,
+                                            Physical };
 
 //! \brief A requested scalar allowance cannot be met without changing the candidate.
 class CompositionAccuracyExceeded : public std::runtime_error {
@@ -39,10 +42,10 @@ class CompositionAccuracyExceeded : public std::runtime_error {
     CompositionAccuracyExceeded(CompositionAccuracyFailure reason, std::size_t output,
                                 CompositionAccuracyCoordinates coordinates = CompositionAccuracyCoordinates::Native)
         : std::runtime_error(std::string(reason == CompositionAccuracyFailure::LocalError
-                                            ? "Local scalar accuracy budget exceeded at output "
-                                            : reason == CompositionAccuracyFailure::HornerError
-                                                ? "Horner accuracy budget exceeded at output "
-                                                : "Fresh physical accuracy budget exceeded at output ") +
+                                             ? "Local scalar accuracy budget exceeded at output "
+                                         : reason == CompositionAccuracyFailure::HornerError
+                                             ? "Horner accuracy budget exceeded at output "
+                                             : "Fresh physical accuracy budget exceeded at output ") +
                              std::to_string(output)),
           _reason(reason), _output(output), _coordinates(coordinates) {}
 
@@ -60,7 +63,7 @@ class CompositionAccuracyExceeded : public std::runtime_error {
 //! reach slab receives the same reach target vector, but allocates its own
 //! certified local radii. Neither branch spends the other's allowance.
 struct CoordinatedAccuracyTargets {
-    std::optional<std::vector<FloatDP>> reach; //!< Physical row targets for each reach slab.
+    std::optional<std::vector<FloatDP>> reach;    //!< Physical row targets for each reach slab.
     std::optional<std::vector<FloatDP>> endpoint; //!< Independent physical endpoint row targets.
 };
 

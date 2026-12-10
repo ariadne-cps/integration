@@ -376,7 +376,9 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
         TaylorSeriesBounderIntegrator bounder(StepMaximumError(0.125), graded, lipschitz_tolerance = 0.5_x, Order(4u));
         GradedTaylorSeriesIntegrator graded_series(StepMaximumError(0.125), graded);
         const std::vector<const IntegratorBase*> solvers{&picard, &graded_picard, &series, &bounder, &graded_series};
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         for (const IntegratorBase* solver: solvers) {
             const auto baseline = solver->local_accuracy_settings().value();
             const auto trial = solver->with_local_accuracy(LocalAccuracyProposal{trial_tolerance, smaller, std::nullopt});

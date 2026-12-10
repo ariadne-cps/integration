@@ -327,25 +327,33 @@ int main(int argc, const char* argv[]) {
                                                             make_valued_argument_parser("", "coordinated-local-retries", "Maximum same-cap retunings per requested step (0..16, default 2)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                                                                                            if (selected > 16u) { throw std::invalid_argument("Invalid coordinated local retry limit"); }
+                                                                                            if (selected > 16u) {
+                                                                                                throw std::invalid_argument("Invalid coordinated local retry limit");
+                                                                                            }
                                                                                             return [&options, selected] { options.coordinated_local_retries = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "coordinated-step-retries", "Maximum shorter-cap retries per requested step (0..16, default 2)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                                                                                            if (selected > 16u) { throw std::invalid_argument("Invalid coordinated step retry limit"); }
+                                                                                            if (selected > 16u) {
+                                                                                                throw std::invalid_argument("Invalid coordinated step retry limit");
+                                                                                            }
                                                                                             return [&options, selected] { options.coordinated_step_retries = selected; };
                                                                                         }),
                                                             make_valued_argument_parser("", "coordinated-local-recovery", "Recover native proposal gradually after certified headroom: on or off (default)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
-                                                                                            if (selected != "on" && selected != "off") { throw std::invalid_argument("Invalid coordinated local recovery mode"); }
+                                                                                            if (selected != "on" && selected != "off") {
+                                                                                                throw std::invalid_argument("Invalid coordinated local recovery mode");
+                                                                                            }
                                                                                             return [&options, selected] { options.coordinated_local_recovery = selected == "on"; };
                                                                                         }),
                                                             make_valued_argument_parser("", "coordinated-prediction", "Accepted local/carried proposal reuse on (default) or off",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
-                                                                                            if (selected != "on" && selected != "off") { throw std::invalid_argument("Invalid coordinated prediction mode"); }
+                                                                                            if (selected != "on" && selected != "off") {
+                                                                                                throw std::invalid_argument("Invalid coordinated prediction mode");
+                                                                                            }
                                                                                             return [&options, selected] { options.coordinated_prediction = selected == "on"; };
                                                                                         }),
                                                             make_valued_argument_parser("", "affine-geometry", "Native coordinated geometry: none, translate, qr",
@@ -364,8 +372,8 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] {
                                                                                                 options.affine_evaluation = selected == "original-procedure"
-                                                                                                    ? GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
-                                                                                                    : GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
+                                                                                                                              ? GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+                                                                                                                              : GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
                                                                                             };
                                                                                         }),
                                                             make_valued_argument_parser("", "affine-prediction", "Reuse exactly compatible native affine predictions: on or off",
@@ -599,7 +607,7 @@ int main(int argc, const char* argv[]) {
         std::optional<AffinePreconditioningStrategy> orientation;
         if (options.affine_geometry != "none") {
             orientation = options.affine_geometry == "qr" ? AffinePreconditioningStrategy::QR
-                                                         : AffinePreconditioningStrategy::TRANSLATE;
+                                                          : AffinePreconditioningStrategy::TRANSLATE;
         }
         if (accuracy) {
             accuracy->predict_compatible_affine = options.affine_prediction;
@@ -621,24 +629,25 @@ int main(int argc, const char* argv[]) {
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | early cutoff=on" +
                                      (extended ? " | affine geometry=" + options.affine_geometry +
-                                         " | affine evaluation=" + (options.affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
-                                              ? "original-procedure" : "transformed-function") +
-                                         " | affine prediction=" + (options.affine_prediction ? "on" : "off") +
-                                         " | affine scalar prediction=" + (options.affine_scalar_prediction ? "on" : "off") +
-                                         " | spatial limit=" + (options.spatial_limit ? AffineBenchmark::number(options.spatial_limit->get_d()) : "off") +
-                                         " | parameter cap=" + (options.parameter_cap ? std::to_string(*options.parameter_cap) : "none") : "") +
+                                                     " | affine evaluation=" + (options.affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "original-procedure" : "transformed-function") +
+                                                     " | affine prediction=" + (options.affine_prediction ? "on" : "off") +
+                                                     " | affine scalar prediction=" + (options.affine_scalar_prediction ? "on" : "off") +
+                                                     " | spatial limit=" + (options.spatial_limit ? AffineBenchmark::number(options.spatial_limit->get_d()) : "off") +
+                                                     " | parameter cap=" + (options.parameter_cap ? std::to_string(*options.parameter_cap) : "none")
+                                               : "") +
                                      (timed_chart ? " | non-ARCH chart=" + options.equation_chart + " | initial clock=1/2" : "") +
                                      (options.sweep_budget ? " | sweep budget=" + AffineBenchmark::number(*options.sweep_budget) : "") +
                                      (independent_local ? " | local sweeper=" + options.local_sweeper : "") +
                                      (options.local_sweep_budget ? " | local sweep budget=" + AffineBenchmark::number(*options.local_sweep_budget) : "") +
                                      (accuracy ? " | coordinated local limit=" + (options.coordinated_local_limit ? AffineBenchmark::number(options.coordinated_local_limit->get_d()) : "none") +
-                                                 " | reach total=" + (options.coordinated_reach_total ? AffineBenchmark::number(options.coordinated_reach_total->get_d()) : "none") +
-                                                 " | endpoint total=" + (options.coordinated_endpoint_total ? AffineBenchmark::number(options.coordinated_endpoint_total->get_d()) : "none") +
-                                                 " | coordinated prediction=" + (options.coordinated_prediction ? "on" : "off") +
-                                                 " | local recovery=" + (options.coordinated_local_recovery ? "on" : "off") +
-                                                 " | initial sweep divisor=" + (options.coordinated_sweep_divisor ? std::to_string(*options.coordinated_sweep_divisor) : "native") +
-                                                 " | local retries=" + std::to_string(options.coordinated_local_retries) +
-                                                 " | step retries=" + std::to_string(options.coordinated_step_retries) : ""));
+                                                     " | reach total=" + (options.coordinated_reach_total ? AffineBenchmark::number(options.coordinated_reach_total->get_d()) : "none") +
+                                                     " | endpoint total=" + (options.coordinated_endpoint_total ? AffineBenchmark::number(options.coordinated_endpoint_total->get_d()) : "none") +
+                                                     " | coordinated prediction=" + (options.coordinated_prediction ? "on" : "off") +
+                                                     " | local recovery=" + (options.coordinated_local_recovery ? "on" : "off") +
+                                                     " | initial sweep divisor=" + (options.coordinated_sweep_divisor ? std::to_string(*options.coordinated_sweep_divisor) : "native") +
+                                                     " | local retries=" + std::to_string(options.coordinated_local_retries) +
+                                                     " | step retries=" + std::to_string(options.coordinated_step_retries)
+                                               : ""));
         auto quality = AffineBenchmark::quality_table();
         const auto field = laub_loomis(options.equation_chart);
         for (unsigned instance = 1u; instance <= 3u; ++instance) {
@@ -651,7 +660,7 @@ int main(int argc, const char* argv[]) {
                 initial = embed(initial, timed_chart->parameters[0u]);
             }
             const std::string problem = timed_chart ? "LALO20-rate-" + options.equation_chart + "-" + instance_name(instance)
-                                                   : std::string("LALO20-") + instance_name(instance);
+                                                    : std::string("LALO20-") + instance_name(instance);
             // The original ARCH reach-safety criterion is not an assertion
             // about the modified rate-scaled systems at the same horizon.
             AffineBenchmark::compare(problem, field, initial, options, runner, tolerance_value, false, timings, quality,

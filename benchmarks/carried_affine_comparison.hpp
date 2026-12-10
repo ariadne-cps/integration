@@ -237,9 +237,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             try {
                 const auto request = previous
                                        ? ValidatedIntegrationRequest(field, *previous, suggest(proposal))
-                                       : timed_chart
-                                             ? ValidatedIntegrationRequest(field, initial, initial_time, suggest(proposal), timed_chart->parameters)
-                                             : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
+                                   : timed_chart
+                                       ? ValidatedIntegrationRequest(field, initial, initial_time, suggest(proposal), timed_chart->parameters)
+                                       : ValidatedIntegrationRequest(field, initial, suggest(proposal), result.elapsed);
                 if (reconditioning) {
                     auto prepared = controller->step_reconditioned(configured, request, *reconditioning);
                     decision.emplace(std::move(prepared.decision));
@@ -282,8 +282,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             if (delta(Event::TimedBoundCall) != 0u) {
                 std::cerr << label << " timed-attempt-profile step=" << result.steps + 1u;
                 for (const auto event: {Event::TimedBoundCall, Event::TimedBoundReduced, Event::TimedClockRounded,
-                                       Event::TimedNativeStepRejected, Event::TimedAttemptHalved,
-                                       Event::PhysicalReachRejected, Event::PhysicalEndpointRejected}) {
+                                        Event::TimedNativeStepRejected, Event::TimedAttemptHalved,
+                                        Event::PhysicalReachRejected, Event::PhysicalEndpointRejected}) {
                     std::cerr << " " << IntegrationDetail::affine_profile_event_name(event) << "=" << delta(event);
                 }
                 std::cerr << std::endl;
@@ -293,8 +293,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
             const bool changed = decision->status == ReconditioningDecisionStatus::Ready;
             if (options.progress >= 2u || changed || result.status != "ok") {
                 std::cerr << label << " reconditioning step=" << result.steps + 1u
-                          << " status=" << (changed ? "ready" : decision->status == ReconditioningDecisionStatus::ParameterLimitBlocked
-                                ? "blocked" : decision->status == ReconditioningDecisionStatus::Disabled ? "disabled" : "not-required")
+                          << " status=" << (changed ? "ready" : decision->status == ReconditioningDecisionStatus::ParameterLimitBlocked ? "blocked"
+                                                            : decision->status == ReconditioningDecisionStatus::Disabled                ? "disabled"
+                                                                                                                                        : "not-required")
                           << " spatial-pressure=" << decision->spatial_pressure
                           << " parameter-pressure=" << decision->parameter_pressure
                           << " source-dimension=" << original.dimension()
@@ -424,8 +425,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                           << " candidate=" << k << " local-h=" << rejected.duration
                           << " next-cap=" << rejected.next_cap
                           << " retry=" << (rejected.retry == IntegrationDetail::CoordinatedAccuracyRetry::LocalRetuning ? "retune" : "shorter")
-                          << " reason=" << (rejected.reason == IntegrationDetail::CompositionAccuracyFailure::LocalError ? "local" :
-                              rejected.reason == IntegrationDetail::CompositionAccuracyFailure::HornerError ? "horner" : "physical")
+                          << " reason=" << (rejected.reason == IntegrationDetail::CompositionAccuracyFailure::LocalError ? "local" : rejected.reason == IntegrationDetail::CompositionAccuracyFailure::HornerError ? "horner"
+                                                                                                                                                                                                                   : "physical")
                           << " output=" << rejected.output
                           << " coordinates=" << (rejected.coordinates == IntegrationDetail::CompositionAccuracyCoordinates::Native ? "native" : "physical") << std::endl;
                 report_candidate(rejected.record, rejected.local, rejected.affine_record, k, "rejected");
@@ -642,11 +643,14 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             local->set_dynamic_directional_continuation(false);
             local->clear_directional_directions();
             const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
-            const std::string geometry = orientation ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "translate")
-                                                     : controlled_qr ? "qr" : "none";
+            const std::string geometry = orientation   ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "translate")
+                                       : controlled_qr ? "qr"
+                                                       : "none";
             const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/" + geometry + "/";
             const std::string evaluation_name = std::string(selector) == "graded-taylor-series" &&
-                affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "original-procedure/" : "";
+                                                        affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+                                                  ? "original-procedure/"
+                                                  : "";
             configurations.push_back(Configuration{std::move(local), method_name + evaluation_name + remainder_name + "/ordinary",
                                                    orientation.has_value() || controlled_qr, symbolic_enabled, false});
         };
@@ -774,8 +778,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
-                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy, timed_chart, reconditioning);
-            }, [&] {
+                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy, timed_chart, reconditioning); }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||

@@ -306,9 +306,15 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
         const auto u = EffectiveFormula::coordinate(1u);
         const EffectiveVectorMultivariateFunction field =
             EffectiveVectorMultivariateFormulaFunction(2u, Vector<EffectiveFormula>{x + u});
-        const BoxDomainType inputs{{-0.125_x, 0.125_x}};
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
-        const UpperBoxType bound{{-1, 1}};
+        const BoxDomainType inputs{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1, 1}
+        };
         const StepSizeType h(0.03125_x);
         const TimeStepType start(0u);
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
@@ -325,7 +331,7 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
             if (sinusoidal) {
                 const auto capped = factory.create(field, inputs, approximation);
                 ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-                    capped.local_approximation(domain, bound, start, h));
+                                              capped.local_approximation(domain, bound, start, h));
             }
             const auto method = (sinusoidal ? uncapped_factory : factory).create(field, inputs, approximation);
             const auto local = method.local_approximation(domain, bound, start, h);

@@ -30,9 +30,9 @@
 
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "function/taylor_multifunction.hpp"
-#include "integration/symbolic_flow_step.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
+#include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "logging/test_runner.hpp"
 
@@ -155,9 +155,15 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_coordinated_first_order_inclusion() {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
-        const BoxDomainType domain{{-2, 2}};
-        const ExactBoxType initial{{-0.125_x, 0.125_x}};
-        const UpperBoxType bound{{-1, 1}};
+        const BoxDomainType domain{
+            {-2, 2}
+        };
+        const ExactBoxType initial{
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1, 1}
+        };
         const StepSizeType h(0.125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
@@ -170,14 +176,14 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         // The default threshold-only factory cannot certify graded Horner
         // trials. Keep that unsupported configuration explicit.
         ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step(integrator,
-            ValidatedIntegrationRequest(field, initial, h, bound)));
+                                                         ValidatedIntegrationRequest(field, initial, h, bound)));
         ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
         integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
         for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                  std::optional{AffinePreconditioningStrategy::TRANSLATE},
-                                  std::optional{AffinePreconditioningStrategy::QR}}) {
+                                   std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                   std::optional{AffinePreconditioningStrategy::QR}}) {
             if (strategy) {
                 integrator.set_affine_preconditioning(*strategy, ExactDouble(1e-5));
             } else {
@@ -239,14 +245,17 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(middle.upper_raw() - middle.lower_raw() < max_width.upper_raw());
             }
             // The input width is far larger than either numerical budget.
-            ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({{-0.375_x, 0.375_x}}), cast_exact_box(second.evolve()))));
+            ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({
+                                                        {-0.375_x, 0.375_x}
+            }),
+                                                    cast_exact_box(second.evolve()))));
         }
         integrator.clear_affine_preconditioning();
         auto unsupported_settings = controller.configuration();
         unsupported_settings.local = CoordinatedLocalAccuracyConfiguration{target, 1u, false};
         CoordinatedAccuracyController unsupported(unsupported_settings);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            unsupported.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound)));
+                                      unsupported.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound)));
         ARIADNE_TESTING_PROVE(!unsupported.last_attempt().accepted);
     }
 
@@ -254,9 +263,15 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_coordinated_correlated_first_order_inclusion() {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-4, 4}};
-        const UpperBoxType bound{{-2, 2}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-4, 4}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
@@ -271,7 +286,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u}), states,
+            EffectiveVectorMultivariateFunction({
+                t + p + u
+        }),
+            states,
             IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         TaylorMultifunctionIntegrator integrator;
@@ -279,8 +297,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
         const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}};
         for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                  std::optional{AffinePreconditioningStrategy::TRANSLATE},
-                                  std::optional{AffinePreconditioningStrategy::QR}}) {
+                                   std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                   std::optional{AffinePreconditioningStrategy::QR}}) {
             if (strategy) {
                 integrator.set_affine_preconditioning(*strategy, ExactDouble(1e-5));
             } else {
@@ -288,8 +306,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             }
             CoordinatedAccuracyController controller(targets, 2u);
             const auto first = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field)),
-                initial, clock, parameters, h, bound));
+                                                               std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field)),
+                                                               initial, clock, parameters, h, bound));
             const auto check = [&](const ValidatedIntegrationStep& step, const StepSizeType& before) {
                 const auto& attempt = controller.last_attempt();
                 ARIADNE_TESTING_PROVE(attempt.accepted);
@@ -336,8 +354,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             };
             check(first, StepSizeType(0u));
             const auto second = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field)),
-                first, clock + first.time_step(), parameters, h, bound));
+                                                                std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field)),
+                                                                first, clock + first.time_step(), parameters, h, bound));
             check(second, first.time_step());
         }
     }
@@ -348,9 +366,18 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         using X = FloatDPBounds;
         const FloatDP zero(0u, dp);
         const FloatDP reach_limit(0.000030517578125_x, dp), endpoint_limit(0.0000152587890625_x, dp);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-8, 8}, {-8, 8}};
-        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-8, 8},
+            {-8, 8}
+        };
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
@@ -365,7 +392,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const auto p = EffectiveScalarMultivariateFunction::coordinate(5u, 3u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(5u, 4u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u, -t - p - u}), states,
+            EffectiveVectorMultivariateFunction({
+                t + p + u, -t - p - u
+        }),
+            states,
             IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
@@ -375,11 +405,12 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{reach_limit, endpoint_limit},
                                        std::vector<FloatDP>{endpoint_limit, reach_limit}},
-            2u, true, std::nullopt};
+            2u, true, std::nullopt
+        };
         settings.predict_compatible_affine = true;
         for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                  std::optional{AffinePreconditioningStrategy::TRANSLATE},
-                                  std::optional{AffinePreconditioningStrategy::QR}}) {
+                                   std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                   std::optional{AffinePreconditioningStrategy::QR}}) {
             if (strategy) {
                 integrator.set_affine_preconditioning(*strategy, ExactDouble(1e-5));
             } else {
@@ -387,7 +418,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             }
             CoordinatedAccuracyController controller(settings);
             const auto first = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                field_ref, initial, clock, parameters, h, bound));
+                                                               field_ref, initial, clock, parameters, h, bound));
             if (strategy == AffinePreconditioningStrategy::QR) {
                 const auto& input_frame = controller.last_attempt().affine_input_frame;
                 ARIADNE_TESTING_REQUIRE(input_frame.has_value());
@@ -464,7 +495,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             };
             check_step(first, StepSizeType(0u));
             const auto second = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                field_ref, first, clock + first.time_step(), parameters, h, bound));
+                                                                field_ref, first, clock + first.time_step(), parameters, h, bound));
             check_step(second, first.time_step());
         }
     }
@@ -475,9 +506,18 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         using X = FloatDPBounds;
         const FloatDP zero(0u, dp);
         const FloatDP reach_limit(0.000030517578125_x, dp), endpoint_limit(0.0000152587890625_x, dp);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-8, 8}, {-8, 8}};
-        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-8, 8},
+            {-8, 8}
+        };
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
@@ -492,7 +532,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const auto p = EffectiveScalarMultivariateFunction::coordinate(5u, 3u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(5u, 4u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u, -t - p - u}), states,
+            EffectiveVectorMultivariateFunction({
+                t + p + u, -t - p - u
+        }),
+            states,
             IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
@@ -506,11 +549,12 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{reach_limit, endpoint_limit},
                                        std::vector<FloatDP>{endpoint_limit, reach_limit}},
-            2u, true, std::nullopt};
+            2u, true, std::nullopt
+        };
         settings.predict_compatible_affine = true;
         for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                  std::optional{AffinePreconditioningStrategy::TRANSLATE},
-                                  std::optional{AffinePreconditioningStrategy::QR}}) {
+                                   std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                   std::optional{AffinePreconditioningStrategy::QR}}) {
             if (strategy) {
                 integrator.set_affine_preconditioning(*strategy, ExactDouble(1e-5));
             } else {
@@ -518,7 +562,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             }
             CoordinatedAccuracyController controller(settings);
             const auto first = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                field_ref, initial, clock, parameters, h, bound));
+                                                               field_ref, initial, clock, parameters, h, bound));
             if (strategy == AffinePreconditioningStrategy::QR) {
                 const auto& input_frame = controller.last_attempt().affine_input_frame;
                 ARIADNE_TESTING_REQUIRE(input_frame.has_value());
@@ -601,7 +645,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             };
             check_step(first, StepSizeType(0u));
             const auto second = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                field_ref, first, clock + first.time_step(), parameters, h, bound));
+                                                                field_ref, first, clock + first.time_step(), parameters, h, bound));
             check_step(second, first.time_step());
         }
     }
@@ -610,14 +654,23 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_coordinated_high_order_inclusion() {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
-        const BoxDomainType states{{-2, 2}};
-        const ExactBoxType initial{{-0.125_x, 0.125_x}};
-        const UpperBoxType bound{{-1, 1}};
+        const BoxDomainType states{
+            {-2, 2}
+        };
+        const ExactBoxType initial{
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1, 1}
+        };
         const StepSizeType h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const ValidatedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({u}), BoxDomainType{{-0.125_x, 0.125_x}}, states);
+            EffectiveVectorMultivariateFunction({
+                u
+        }),
+            BoxDomainType{{-0.125_x, 0.125_x}}, states);
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
@@ -658,7 +711,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 const auto first = controller.step(integrator, ValidatedIntegrationRequest(field, initial, h, bound));
                 check(first, 1u, StepSizeType(0u));
                 const auto second = controller.step(integrator, ValidatedIntegrationRequest(
-                    std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(field)), first, h, bound));
+                                                                    std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(field)), first, h, bound));
                 check(second, first.evolve_model().argument_size(), h);
                 ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain()[range(0u, first.evolve_model().argument_size())],
                                              first.evolve_model().domain());
@@ -672,15 +725,26 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_high_order_input_evidence_transaction() {
         using namespace IntegrationDetail;
         const FloatDP zero(0u, dp);
-        const BoxDomainType states{{-2, 2}, {-2, 2}};
-        const ExactBoxType initial{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const BoxDomainType states{
+            {-2, 2},
+            {-2, 2}
+        };
+        const ExactBoxType initial{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType h(0.125_x);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const ValidatedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({sqr(y) + u,
-                EffectiveScalarMultivariateFunction::constant(3u, 0)}),
+            EffectiveVectorMultivariateFunction({
+                sqr(y) + u,
+                EffectiveScalarMultivariateFunction::constant(3u, 0)
+        }),
             BoxDomainType{{-0.125_x, 0.125_x}}, states);
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 1u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
@@ -690,7 +754,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
         integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
         CoordinatedAccuracyController controller(
-            CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{zero, zero}}, 2u, true);
+            CoordinatedAccuracyTargets{
+                std::nullopt, std::vector<FloatDP>{zero, zero}
+        },
+            2u, true);
         const ValidatedIntegrationRequest request(field, initial, h, bound);
         for (unsigned trial = 0u; trial != 2u; ++trial) {
             bool failed = false;
@@ -698,8 +765,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 (void)controller.step(integrator, request);
             } catch (const CompositionAccuracyExceeded& failure) {
                 failed = failure.output() == 0u &&
-                    (failure.reason() == CompositionAccuracyFailure::LocalError ||
-                     failure.reason() == CompositionAccuracyFailure::HornerError);
+                         (failure.reason() == CompositionAccuracyFailure::LocalError ||
+                          failure.reason() == CompositionAccuracyFailure::HornerError);
             }
             ARIADNE_TESTING_REQUIRE(failed);
             const auto& attempt = controller.last_attempt();
@@ -755,17 +822,28 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_coordinated_timed_high_order_inclusion() {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
-        const ExactBoxType initial{{-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-4, 4}};
-        const BoxDomainType parameters{{0.875_x, 1.125_x}};
-        const UpperBoxType bound{{-2, 2}};
+        const ExactBoxType initial{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-4, 4}
+        };
+        const BoxDomainType parameters{
+            {0.875_x, 1.125_x}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         const StepSizeType start(2u), h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const auto t = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
         const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u}), states,
+            EffectiveVectorMultivariateFunction({
+                t + p + u
+        }),
+            states,
             IntervalDomainType(1, 4), parameters, BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
@@ -802,10 +880,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 const auto end_range = cast_singleton(step.evolve()[0u]);
                 const auto mid_range = cast_singleton(middle.range()[0u]);
                 const auto check_enclosure = [&](const X& elapsed, const X& enclosure) {
-                    ARIADNE_TESTING_PROVE(refines(X(-0.125_x, dp) + X(2.75_x, dp) * elapsed
-                        + X(0.5_x, dp) * elapsed * elapsed, enclosure));
-                    ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) + X(3.25_x, dp) * elapsed
-                        + X(0.5_x, dp) * elapsed * elapsed, enclosure));
+                    ARIADNE_TESTING_PROVE(refines(X(-0.125_x, dp) + X(2.75_x, dp) * elapsed + X(0.5_x, dp) * elapsed * elapsed, enclosure));
+                    ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) + X(3.25_x, dp) * elapsed + X(0.5_x, dp) * elapsed * elapsed, enclosure));
                 };
                 check_enclosure(duration, end_range);
                 check_enclosure(mid_duration, mid_range);
@@ -814,16 +890,15 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 for (const auto& parameter: {X(0.875_x, dp), X(1.125_x, dp)}) {
                     Vector<X> sample(step.evolve_model().argument_size(), X(0u, dp));
                     sample[1u] = parameter;
-                    const auto expected = (X(2u, dp) + parameter) * duration
-                        + X(0.5_x, dp) * duration * duration;
+                    const auto expected = (X(2u, dp) + parameter) * duration + X(0.5_x, dp) * duration * duration;
                     ARIADNE_TESTING_PROVE(refines(expected, step.evolve_model()(sample)[0u]));
                 }
             };
             const auto first = controller.step(integrator,
-                ValidatedIntegrationRequest(field_ref, initial, start, h, parameters, bound));
+                                               ValidatedIntegrationRequest(field_ref, initial, start, h, parameters, bound));
             check(first, 2u, start);
             const auto second = controller.step(integrator,
-                ValidatedIntegrationRequest(field_ref, first, h, bound));
+                                                ValidatedIntegrationRequest(field_ref, first, h, bound));
             check(second, first.evolve_model().argument_size(), start + h);
             ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain()[range(0u, first.evolve_model().argument_size())],
                                          first.evolve_model().domain());
@@ -834,9 +909,15 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_coordinated_correlated_high_order_inclusion() {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-4, 4}};
-        const UpperBoxType bound{{-2, 2}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-4, 4}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
@@ -850,7 +931,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u}), states,
+            EffectiveVectorMultivariateFunction({
+                t + p + u
+        }),
+            states,
             IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
@@ -902,7 +986,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 }
             };
             const auto first = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                field_ref, initial, clock, parameters, h, bound));
+                                                               field_ref, initial, clock, parameters, h, bound));
             check(first, StepSizeType(0u), 1u);
             const auto carried_domain = first.evolve_model().domain();
             const auto next_clock = first.endpoint_clock_map(clock);
@@ -911,11 +995,13 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(next_parameters.domain(), carried_domain);
             // The prepared carried state, not just its original argument
             // domain, must be enclosed by the supplied physical bound.
-            const UpperBoxType too_small{{-0.125_x, 0.125_x}};
+            const UpperBoxType too_small{
+                {-0.125_x, 0.125_x}
+            };
             bool bound_failed = false;
             try {
                 (void)controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, first, next_clock, next_parameters, h, too_small));
+                                                      field_ref, first, next_clock, next_parameters, h, too_small));
             } catch (const FlowBoundsException&) {
                 bound_failed = true;
             }
@@ -926,7 +1012,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(failed.reach_input_approximation_errors.empty());
             ARIADNE_TESTING_PROVE(failed.endpoint_input_approximation_errors.empty());
             const auto second = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
-                field_ref, first, next_clock, next_parameters, h, bound));
+                                                                field_ref, first, next_clock, next_parameters, h, bound));
             check(second, h, 1u + fresh);
             ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain()[range(0u, 1u + fresh)], carried_domain);
         }
@@ -937,9 +1023,15 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
         using P = ReconditioningPlan::VectorPatch;
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-4, 4}};
-        const UpperBoxType bound{{-2, 2}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-4, 4}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const FloatDP inherited(0.015625_x, dp);
@@ -953,7 +1045,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u}), states,
+            EffectiveVectorMultivariateFunction({
+                t + p + u
+        }),
+            states,
             IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
@@ -969,8 +1064,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             solver->set_function_factory(factory);
             solver->set_remainder_policy(SymbolicRemainderPolicy(32u));
             for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                      std::optional{AffinePreconditioningStrategy::TRANSLATE},
-                                      std::optional{AffinePreconditioningStrategy::QR}}) {
+                                       std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                       std::optional{AffinePreconditioningStrategy::QR}}) {
                 if (strategy) {
                     solver->set_affine_preconditioning(*strategy, ExactDouble(1e-5));
                 } else {
@@ -983,7 +1078,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 auto parameters = factory.create_zeros(1u, domain);
                 parameters[0u] = X(1u, dp) - coordinate;
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, initial, clock, parameters, h, bound));
+                                                                field_ref, initial, clock, parameters, h, bound));
                 const auto carried = first.evolve_model().domain();
                 const auto next_clock = first.endpoint_clock_map(clock);
                 const auto next_parameters = first.lift_map_to_endpoint_domain(parameters);
@@ -1047,7 +1142,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 // Continue directly with the transformed, lifted maps and the
                 // retained symbolic/affine result, without rebuilding charts.
                 const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, step, endpoint_clock, endpoint_parameters, h, bound));
+                                                                field_ref, step, endpoint_clock, endpoint_parameters, h, bound));
                 ARIADNE_TESTING_PROVE(controller.last_attempt().accepted);
                 ARIADNE_TESTING_EXPECT_EQUAL(third.time_step(), h);
                 ARIADNE_TESTING_EXPECT_EQUAL(third.evolve_model().domain()[range(0u, endpoint_domain.dimension())],
@@ -1061,20 +1156,40 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_coordinated_inclusion_representation_equivalence() {
         using namespace IntegrationDetail;
         using X = FloatDPBounds;
-        const ExactBoxType initial{{-0.125_x, 0.125_x}};
-        const ExactBoxType lifted_initial{{-0.125_x, 0.125_x}, {2.875_x, 3.125_x}};
-        const ExactBoxType fixed{{0.875_x, 1.125_x}};
-        const BoxDomainType inputs{{-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-8, 8}};
-        const BoxDomainType lifted_states{{-8, 8}, {-8, 8}};
-        const UpperBoxType bound{{-2, 2}};
-        const UpperBoxType lifted_bound{{-2, 2}, {2, 4}};
+        const ExactBoxType initial{
+            {-0.125_x, 0.125_x}
+        };
+        const ExactBoxType lifted_initial{
+            {-0.125_x, 0.125_x},
+            { 2.875_x, 3.125_x}
+        };
+        const ExactBoxType fixed{
+            {0.875_x, 1.125_x}
+        };
+        const BoxDomainType inputs{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-8, 8}
+        };
+        const BoxDomainType lifted_states{
+            {-8, 8},
+            {-8, 8}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
+        const UpperBoxType lifted_bound{
+            {-2, 2},
+            { 2, 4}
+        };
         const StepSizeType start(2u), h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const auto q = EffectiveScalarMultivariateFunction::coordinates(3u);
         const ValidatedInputFieldBoxAdapterDP autonomous(
             EffectiveVectorMultivariateFunction({q[1u] + q[2u],
-                EffectiveScalarMultivariateFunction::constant(3u, 1_z)}), inputs, lifted_states);
+                                                 EffectiveScalarMultivariateFunction::constant(3u, 1_z)}),
+            inputs, lifted_states);
         const auto t = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
         const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
@@ -1097,7 +1212,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             solver->set_function_factory(factory);
             solver->set_remainder_policy(SymbolicRemainderPolicy(32u));
             for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                      std::optional{AffinePreconditioningStrategy::QR}}) {
+                                       std::optional{AffinePreconditioningStrategy::QR}}) {
                 if (strategy) {
                     solver->set_affine_preconditioning(*strategy, ExactDouble(1e-5));
                 } else {
@@ -1105,7 +1220,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 }
                 const auto make_controller = [&](SizeType n) {
                     return CoordinatedAccuracyController(CoordinatedAccuracyTargets{
-                        std::vector<FloatDP>(n, target), std::vector<FloatDP>(n, target)}, 2u);
+                                                             std::vector<FloatDP>(n, target), std::vector<FloatDP>(n, target)},
+                                                         2u);
                 };
                 auto lifted_controller = make_controller(2u);
                 auto timed_controller = make_controller(1u);
@@ -1114,11 +1230,11 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 for (SizeType k = 0u; k != 2u; ++k) {
                     const StepSizeType before = k == 0u ? StepSizeType(0u) : h;
                     const auto lifted = lifted_controller.step(*solver, lifted_previous
-                        ? ValidatedIntegrationRequest(autonomous_ref, *lifted_previous, h, lifted_bound)
-                        : ValidatedIntegrationRequest(autonomous_ref, lifted_initial, h, lifted_bound, start));
+                                                                            ? ValidatedIntegrationRequest(autonomous_ref, *lifted_previous, h, lifted_bound)
+                                                                            : ValidatedIntegrationRequest(autonomous_ref, lifted_initial, h, lifted_bound, start));
                     const auto explicit_time = timed_controller.step(*solver, timed_previous
-                        ? ValidatedIntegrationRequest(timed_ref, *timed_previous, h, bound)
-                        : ValidatedIntegrationRequest(timed_ref, initial, start, h, fixed, bound));
+                                                                                  ? ValidatedIntegrationRequest(timed_ref, *timed_previous, h, bound)
+                                                                                  : ValidatedIntegrationRequest(timed_ref, initial, start, h, fixed, bound));
                     const auto chart = conditioned_previous ? conditioned_previous->evolve_model().domain() : original;
                     const auto clock = factory.create_constant(chart, X(start + before, dp));
                     auto parameters = factory.create_zeros(1u, chart);
@@ -1135,8 +1251,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                             bool failed = false;
                             try {
                                 (void)conditioned_controller.step(*solver,
-                                    ValidatedIntegrationRequest::with_conditioning(
-                                        timed_ref, *conditioned_previous, clock_map, parameter_map, h, bound));
+                                                                  ValidatedIntegrationRequest::with_conditioning(
+                                                                      timed_ref, *conditioned_previous, clock_map, parameter_map, h, bound));
                             } catch (const std::invalid_argument&) {
                                 failed = true;
                             }
@@ -1152,8 +1268,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                         reject(clock, bad_parameters);
                     }
                     const auto conditioned = conditioned_controller.step(*solver, conditioned_previous
-                        ? ValidatedIntegrationRequest::with_conditioning(timed_ref, *conditioned_previous, clock, parameters, h, bound)
-                        : ValidatedIntegrationRequest::with_conditioning(timed_ref, original_state, clock, parameters, h, bound));
+                                                                                      ? ValidatedIntegrationRequest::with_conditioning(timed_ref, *conditioned_previous, clock, parameters, h, bound)
+                                                                                      : ValidatedIntegrationRequest::with_conditioning(timed_ref, original_state, clock, parameters, h, bound));
                     ARIADNE_TESTING_EXPECT_EQUAL(lifted.initial_time(), start + before);
                     ARIADNE_TESTING_EXPECT_EQUAL(explicit_time.initial_time(), start + before);
                     ARIADNE_TESTING_EXPECT_EQUAL(conditioned.initial_time(), StepSizeType(0u));

@@ -8,9 +8,10 @@
  *  @brief Public numerical controller and physical certificate summaries.
  */
 
+#include "integration/coordinated_integration_controller.hpp"
+
 #include <utility>
 
-#include "integration/coordinated_integration_controller.hpp"
 #include "coordinated_accuracy_controller.hpp"
 
 namespace Ariadne {
@@ -20,7 +21,7 @@ namespace {
 //! \brief Export only complete physical charges, not native trial evidence.
 template<class Record>
 CoordinatedBranchCertificate summarize_branch(const Record& record,
-    const std::optional<std::vector<FloatDP>>& targets) {
+                                              const std::optional<std::vector<FloatDP>>& targets) {
     const auto evidence = IntegrationDetail::composition_certificate(record);
     const bool complete = evidence.complete();
     // Ordinary allocation may fail before its record receives the targets.
@@ -32,7 +33,7 @@ CoordinatedBranchCertificate summarize_branch(const Record& record,
 //! \brief Preserve the order of controlled reach records and independent endpoint.
 template<class Record>
 void summarize_branches(CoordinatedAccuracyAttemptSummary& summary,
-    const Record& record, const CoordinatedAccuracyTargets& targets) {
+                        const Record& record, const CoordinatedAccuracyTargets& targets) {
     summary.reaches.reserve(record.reaches.size());
     for (const auto& reach: record.reaches) {
         summary.reaches.push_back(summarize_branch(reach, targets.reach));
@@ -66,9 +67,7 @@ const CoordinatedAccuracyConfiguration& CoordinatedIntegrationController::config
 CoordinatedAccuracyAttemptSummary CoordinatedIntegrationController::last_attempt_summary() const {
     const auto& attempt = _implementation->last_attempt();
     CoordinatedAccuracyAttemptSummary summary{
-        attempt.requested_duration, attempt.dispatched_duration, attempt.local_duration,
-        attempt.accepted, attempt.rejected_steps.size(), {}, std::nullopt,
-        attempt.reach_input_approximation_errors, attempt.endpoint_input_approximation_errors};
+        attempt.requested_duration, attempt.dispatched_duration, attempt.local_duration, attempt.accepted, attempt.rejected_steps.size(), {}, std::nullopt, attempt.reach_input_approximation_errors, attempt.endpoint_input_approximation_errors};
     if (attempt.affine_record) {
         summarize_branches(summary, *attempt.affine_record, configuration().targets);
     } else {

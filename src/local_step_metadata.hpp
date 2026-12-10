@@ -17,7 +17,8 @@
 namespace Ariadne::IntegrationDetail {
 
 //! \brief Whether the backend must certify the exact duration or may shorten it.
-enum class LocalDurationContract { Exact, AtMost };
+enum class LocalDurationContract { Exact,
+                                   AtMost };
 
 //! \brief Match a numerical result to the chart and duration sent to its backend.
 //! \details ValidatedIntegrationStep already guarantees positive duration and

@@ -46,7 +46,7 @@ struct PreconditionedFlowStep;
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
 struct CoordinatedAccuracyCandidate;
-}
+} // namespace IntegrationDetail
 
 //! \brief Native solver accuracy settings, not a local flow certificate.
 //! \details An absent step tolerance means the backend has no configured

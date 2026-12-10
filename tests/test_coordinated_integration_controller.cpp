@@ -8,12 +8,12 @@
  *  @brief Exercise the public continuation controller without private headers.
  */
 
-#include "ariadne-integration.hpp"
 #include "function/taylor_multifunction.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
 #include "logging/test_runner.hpp"
 
+#include "ariadne-integration.hpp"
 #include "ariadne-testing.hpp"
 
 using namespace Ariadne;
@@ -34,6 +34,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
           public:
             RadiusSolver() : TaylorSeriesIntegrator(StepMaximumError(0.125), Order(8u)) {}
             RadiusSolver* clone() const override { return new RadiusSolver(*this); }
+
           protected:
             ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
                 const auto duration = request.time_step();
@@ -43,23 +44,31 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 const FloatDP radius = (X(duration, dp) / X(4u, dp)).upper_raw();
                 patch.model(0u).set_error(P::ErrorType(radius));
                 return validated_integration_step(FlowStepModelType{ValidatedVectorMultivariateFunctionPatch(patch)},
-                    Interval<StepSizeType>(StepSizeType(0u), duration), request.initial_time());
+                                                  Interval<StepSizeType>(StepSizeType(0u), duration), request.initial_time());
             }
         };
         const FloatDP budget(0.0234375_x, dp), threshold(0.00000095367431640625_x, dp);
         const StepSizeType h(0.125_x), start(0.5_x);
-        const ExactBoxType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> sweeper = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
         const SymbolicRemainderPolicy policy(16u);
         const auto state = SymbolicTaylorState::identity(domain, sweeper, policy);
         const EffectiveVectorMultivariateFunction field{
             EffectiveScalarMultivariateFunction::constant(2u, 1),
             EffectiveScalarMultivariateFunction::constant(2u, 1)};
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         const std::vector<FloatDP> targets{budget, budget};
         const CoordinatedAccuracyConfiguration settings{
-            CoordinatedAccuracyTargets{std::nullopt, targets}, 2u, true,
-            CoordinatedDurationConfiguration{h, 2u}};
+            CoordinatedAccuracyTargets{std::nullopt, targets},
+            2u, true,
+            CoordinatedDurationConfiguration{           h,      2u}
+        };
 
         for (const bool affine: {false, true}) {
             RadiusSolver solver;
@@ -126,7 +135,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 
             const AdaptiveReconditioningPolicy disabled({budget, std::nullopt, false});
             const auto continued = controller.step_reconditioned(solver,
-                ValidatedIntegrationRequest(field, result, suggest(h)), disabled);
+                                                                 ValidatedIntegrationRequest(field, result, suggest(h)), disabled);
             ARIADNE_TESTING_REQUIRE(continued.step.has_value());
             ARIADNE_TESTING_PROVE(continued.decision.status == ReconditioningDecisionStatus::Disabled);
             ARIADNE_TESTING_EXPECT_EQUAL(continued.step->initial_time(), result.final_time());
@@ -139,9 +148,15 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     //! \brief Consume a correlated inclusion across active reconditioning and three steps.
     void test_public_conditioned_inclusion_continuation() {
         using P = ReconditioningPlan::VectorPatch;
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
-        const BoxDomainType states{{-4, 4}};
-        const UpperBoxType bound{{-2, 2}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType states{
+            {-4, 4}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const FloatDP inherited(0.015625_x, dp);
@@ -159,7 +174,10 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u}), states,
+            EffectiveVectorMultivariateFunction({
+                t + p + u
+        }),
+            states,
             IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
@@ -171,7 +189,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const AdaptiveReconditioningPolicy blocked_policy({FloatDP(0.001953125_x, dp), 1u});
         const CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
-            2u, false, std::nullopt};
+            2u, false, std::nullopt
+        };
         for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&high_order)}) {
             const SizeType fresh = solver == &high_order ? 1u : 0u;
             solver->set_function_factory(factory);
@@ -215,7 +234,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                     ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), affine);
                 };
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, initial, clock, parameters, h, bound));
+                                                                field_ref, initial, clock, parameters, h, bound));
                 check_summary(first);
                 const auto carried = first.evolve_model().domain();
                 const auto next_clock = first.endpoint_clock_map(clock);
@@ -224,7 +243,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                     field_ref, first, next_clock, next_parameters, h, bound);
                 const auto fork = controller;
                 const auto auxiliary_map = P::identity(carried, graded).get(0u);
-                const std::vector<ReconditioningAuxiliaryMap> auxiliary{{auxiliary_map, false}};
+                const std::vector<ReconditioningAuxiliaryMap> auxiliary{
+                    {auxiliary_map, false}
+                };
                 const auto blocked = controller.step_reconditioned(*solver, request, blocked_policy, {}, auxiliary);
                 ARIADNE_TESTING_PROVE(blocked.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
                 ARIADNE_TESTING_PROVE(!blocked.step && !blocked.initial_clock && !blocked.parameters);
@@ -301,7 +322,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 }
 
                 const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, step, endpoint_clock, endpoint_parameters, h, bound));
+                                                                field_ref, step, endpoint_clock, endpoint_parameters, h, bound));
                 check_summary(third);
                 ARIADNE_TESTING_EXPECT_EQUAL(third.endpoint_added_parameter_domain(endpoint_domain).dimension(), fresh);
                 ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), carried);

@@ -189,7 +189,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto ordinary = compose_symbolic_flow_step(local, state);
         CoordinatedAccuracyStepRecord record;
         const auto budgeted = CoordinatedSymbolicComposition::compose(
-            local, state, CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{threshold, threshold}}, record);
+            local, state, CoordinatedAccuracyTargets{
+                              std::nullopt, std::vector<FloatDP>{threshold, threshold}
+        },
+            record);
         ARIADNE_TESTING_PROVE(record.reaches.empty());
         ARIADNE_TESTING_PROVE(record.endpoint.has_value());
         const auto& endpoint_record = record.endpoint.value();
@@ -242,7 +245,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         };
         polynomial.set_properties(properties(2u));
         const SymbolicTaylorState state(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
-        const BoxDomainType domain{{-1, 1}, {-1, 1}};
+        const BoxDomainType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const P coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
         P outer({coordinates[0u], coordinates[1u]});
         outer.model(0u).set_error(P::ErrorType(first_radius));
@@ -305,7 +311,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.125_x), minimum(0.03125_x);
         const CompositionAccuracyExceeded failure(CompositionAccuracyFailure::HornerError, 0u);
         const CoordinatedAccuracyConfiguration configuration{
-            CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{target}}, 1u, false, std::nullopt};
+            CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{target}},
+            1u, false, std::nullopt
+        };
         const CoordinatedAccuracyHistory history;
         CoordinatedAccuracyAttemptReport report;
         CoordinatedAccuracyCandidate candidate{configuration, history, report};
@@ -420,9 +428,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!no_retry.last_attempt().accepted);
         ARIADNE_TESTING_PROVE(no_retry.last_attempt().rejected_steps.empty());
         ARIADNE_TESTING_PROVE(no_retry.suggestions().endpoint.empty());
-        for (const auto& targets: {CoordinatedAccuracyTargets{std::nullopt, total_targets},
-                                   CoordinatedAccuracyTargets{total_targets, std::nullopt},
-                                   CoordinatedAccuracyTargets{total_targets, total_targets}}) {
+        for (const auto& targets: {
+                 CoordinatedAccuracyTargets{ std::nullopt, total_targets},
+                 CoordinatedAccuracyTargets{total_targets,  std::nullopt},
+                 CoordinatedAccuracyTargets{total_targets, total_targets}
+        }) {
             CoordinatedAccuracyController controller(targets, 2u, true);
             const auto accepted = controller.step(solver, request);
             ARIADNE_TESTING_PROVE(accepted.time_step() == hlf(h));
@@ -472,7 +482,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
         const FloatDP tight(0.000244140625_x, dp);
         CoordinatedAccuracyController exhausted(
-            CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{tight, tight}}, 1u);
+            CoordinatedAccuracyTargets{
+                std::nullopt, std::vector<FloatDP>{tight, tight}
+        },
+            1u);
         ARIADNE_TESTING_EXPECT_EXCEPTION(exhausted.step(solver, request));
         ARIADNE_TESTING_PROVE(!exhausted.last_attempt().accepted);
         ARIADNE_TESTING_EXPECT_EQUAL(exhausted.last_attempt().rejected_steps.size(), 1u);
@@ -486,8 +499,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         // Reuse the analytic request above to isolate the history policy
         // from the changing state along a real trajectory.
         const CoordinatedAccuracyConfiguration configuration{
-            CoordinatedAccuracyTargets{total_targets, total_targets}, 2u, true,
-            CoordinatedDurationConfiguration{h, 2u}};
+            CoordinatedAccuracyTargets{total_targets, total_targets},
+            2u, true,
+            CoordinatedDurationConfiguration{            h,            2u}
+        };
         CoordinatedAccuracyController adaptive(configuration);
         ARIADNE_TESTING_PROVE(adaptive.propose_maximum_duration(h) == h);
         const auto shortened = adaptive.step(solver, request);
@@ -533,12 +548,16 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
         // Explicit duration adaptation can be used without scalar targets.
         CoordinatedAccuracyController duration_only(CoordinatedAccuracyConfiguration{
-            CoordinatedAccuracyTargets{}, 0u, false, CoordinatedDurationConfiguration{hlf(h), 2u}});
+            CoordinatedAccuracyTargets{},
+            0u, false, CoordinatedDurationConfiguration{hlf(h), 2u}
+        });
         ARIADNE_TESTING_PROVE(duration_only.step(solver, request).time_step() == hlf(h));
         ARIADNE_TESTING_PROVE(duration_only.last_attempt().record.reaches.empty());
         ARIADNE_TESTING_PROVE(!duration_only.last_attempt().record.endpoint.has_value());
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedAccuracyController(CoordinatedAccuracyConfiguration{
-            CoordinatedAccuracyTargets{}, 0u, false, CoordinatedDurationConfiguration{h, 0u}}));
+            CoordinatedAccuracyTargets{},
+            0u, false, CoordinatedDurationConfiguration{h, 0u}
+        }));
 
         // The native proposal is not itself a certificate. A rejected
         // actual local radius causes retuning at the same prescribed time.
@@ -546,8 +565,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         inaccurate.set_remainder_policy(policy);
         const FloatDP local_limit(0.00390625_x, dp);
         const CoordinatedAccuracyConfiguration local_configuration{
-            CoordinatedAccuracyTargets{}, 0u, false, std::nullopt,
-            CoordinatedLocalAccuracyConfiguration{local_limit, 1u, true}};
+            CoordinatedAccuracyTargets{},
+            0u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{local_limit, 1u, true}
+        };
         CoordinatedAccuracyController local_control(local_configuration);
         const auto fixed_request = ValidatedIntegrationRequest(field, state, h, bound, start);
         const auto local_result = local_control.step(inaccurate, fixed_request);
@@ -569,8 +590,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         local_control.reset_history();
         ARIADNE_TESTING_PROVE(!local_control.local_suggestion().has_value());
         CoordinatedAccuracyController no_retune(CoordinatedAccuracyConfiguration{
-            CoordinatedAccuracyTargets{}, 0u, false, std::nullopt,
-            CoordinatedLocalAccuracyConfiguration{local_limit, 0u, true}});
+            CoordinatedAccuracyTargets{},
+            0u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{local_limit, 0u, true}
+        });
         ARIADNE_TESTING_EXPECT_EXCEPTION(no_retune.step(inaccurate, fixed_request));
         ARIADNE_TESTING_PROVE(!no_retune.last_attempt().accepted);
         ARIADNE_TESTING_PROVE(!no_retune.local_suggestion().has_value());
@@ -647,7 +670,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP native_threshold(0.000244140625_x, dp);
         const FloatDP carried_threshold(0.00000095367431640625_x, dp);
         const StepSizeType h(0.0625_x), start(2u);
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         const auto initial = initial_state();
         auto polynomial = initial.polynomial_part();
         polynomial.set_properties(GradedPolicySweeper<FloatDP>(dp, 2u, GradedSweepMode::Threshold, carried_threshold));
@@ -664,11 +690,14 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         TaylorSeriesBounderIntegrator bounder(native_error, native, lipschitz_tolerance = 0.5_x, Order(8u));
         GradedTaylorSeriesIntegrator graded_series(native_error, native);
         const std::vector<IntegratorBase*> solvers{&picard, &graded_picard, &series, &bounder, &graded_series};
-        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{reach_limit, reach_limit},
-                                                 std::vector<FloatDP>{endpoint_limit, endpoint_limit}};
+        const CoordinatedAccuracyTargets targets{
+            std::vector<FloatDP>{   reach_limit,    reach_limit},
+            std::vector<FloatDP>{endpoint_limit, endpoint_limit}
+        };
         const CoordinatedAccuracyConfiguration configuration{
             targets, 2u, true, CoordinatedDurationConfiguration{h, 2u},
-            CoordinatedLocalAccuracyConfiguration{local_limit, 2u, true}};
+            CoordinatedLocalAccuracyConfiguration{local_limit, 2u, true}
+        };
 
         // Cross-check each certificate with the independently inspected
         // native radius and directed-rounding allocation. Check every slab,
@@ -924,7 +953,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const Vector<FloatDP> offset({FloatDP(0.5_x, dp), zero});
         const PreconditionedState frame(offset, output, carried);
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
-        const ExactBoxType state_domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType state_domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType start(0.5_x), duration(0.125_x), middle(0.0625_x);
         const P coordinates = P::identity(state_domain, exact);
         P endpoint({coordinates[0u] + X(duration, dp), coordinates[1u] - X(duration, dp)});
@@ -942,8 +974,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
         const ValidatedIntegrationStep local(duration, reach_box, UpperBoxType(end_patch.range()),
                                              {}, reaches, end_patch, start, 2u, false, ExactBoxType(0u), start);
-        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{FloatDP(0.0625_x, dp), zero},
-                                                 std::vector<FloatDP>{FloatDP(0.0078125_x, dp), zero}};
+        const CoordinatedAccuracyTargets targets{
+            std::vector<FloatDP>{   FloatDP(0.0625_x, dp), zero},
+            std::vector<FloatDP>{FloatDP(0.0078125_x, dp), zero}
+        };
         CoordinatedAffineAccuracyStepRecord record;
         const auto result = CoordinatedSymbolicComposition::compose_affine(local, frame, targets, record);
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
@@ -978,7 +1012,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         bool rejected = false;
         try {
             (void)CoordinatedSymbolicComposition::compose_affine(local, frame,
-                CoordinatedAccuracyTargets{std::vector<FloatDP>{second_radius, zero}, targets.endpoint}, record);
+                                                                 CoordinatedAccuracyTargets{
+                                                                     std::vector<FloatDP>{second_radius, zero},
+                                                                     targets.endpoint
+            },
+                                                                 record);
         } catch (const CompositionAccuracyExceeded& failure) {
             rejected = failure.reason() == CompositionAccuracyFailure::LocalError && failure.output() == 0u &&
                        failure.coordinates() == CompositionAccuracyCoordinates::Physical;
@@ -991,7 +1029,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!composition_certificate(record.reaches[1u]).complete());
 
         const auto endpoint_only = CoordinatedSymbolicComposition::compose_affine(local, frame,
-            CoordinatedAccuracyTargets{std::nullopt, targets.endpoint}, record);
+                                                                                  CoordinatedAccuracyTargets{std::nullopt, targets.endpoint}, record);
         ARIADNE_TESTING_PROVE(record.reaches.empty() && record.endpoint->accepted);
         const auto uncontrolled = compose_affine_symbolic_flow_step(local, frame, AffineEndpointEvaluation::NATIVE_ENDPOINT);
         const auto old_value = uncontrolled.reach_section(start + middle)(centre);
@@ -1011,7 +1049,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         bool arithmetic_failure = false;
         try {
             (void)compose_affine_with_allocated_accuracy(identity, large_offset, constant,
-                carried, carried.remainder_policy(), std::vector<FloatDP>{zero, zero}, arithmetic);
+                                                         carried, carried.remainder_policy(), std::vector<FloatDP>{zero, zero}, arithmetic);
         } catch (const CompositionAccuracyExceeded& failure) {
             arithmetic_failure = failure.reason() == CompositionAccuracyFailure::PhysicalError && failure.output() == 0u &&
                                  failure.coordinates() == CompositionAccuracyCoordinates::Physical;
@@ -1038,29 +1076,38 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 const auto coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
                 P patch({coordinates[0u] + coordinates[2u], coordinates[1u] + coordinates[2u]});
                 const FloatDP radius = retune
-                    ? (X(FloatDP(step_maximum_error(), dp)) * X(1.5_x, dp)).upper_raw()
-                    : (X(duration, dp) / X(4u, dp)).upper_raw();
+                                         ? (X(FloatDP(step_maximum_error(), dp)) * X(1.5_x, dp)).upper_raw()
+                                         : (X(duration, dp) / X(4u, dp)).upper_raw();
                 patch.model(0u).set_error(P::ErrorType(radius));
                 return validated_integration_step(FlowStepModelType{ValidatedVectorMultivariateFunctionPatch(patch)},
-                    Interval<StepSizeType>(StepSizeType(0u), duration), request.initial_time());
+                                                  Interval<StepSizeType>(StepSizeType(0u), duration), request.initial_time());
             }
         };
         const FloatDP zero(0u, dp), budget(0.0234375_x, dp), threshold(0.00000095367431640625_x, dp);
         const StepSizeType h(0.125_x), start(0.5_x);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
         const SymbolicRemainderPolicy policy(16u);
         const auto state = SymbolicTaylorState::identity(domain, carried, policy);
         const EffectiveVectorMultivariateFunction field{
             EffectiveScalarMultivariateFunction::constant(2u, 1),
             EffectiveScalarMultivariateFunction::constant(2u, 1)};
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         RadiusFlowSolver solver(false);
         solver.set_remainder_policy(policy);
         solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.25));
-        const CoordinatedAccuracyTargets targets{std::nullopt, std::vector<FloatDP>{budget, budget}};
+        const CoordinatedAccuracyTargets targets{
+            std::nullopt, std::vector<FloatDP>{budget, budget}
+        };
         CoordinatedAccuracyController controller(CoordinatedAccuracyConfiguration{
-            targets, 2u, true, CoordinatedDurationConfiguration{h, 2u}});
+            targets, 2u, true, CoordinatedDurationConfiguration{h, 2u}
+        });
         const ValidatedIntegrationRequest request(field, state, suggest(h), start);
         const auto result = controller.step(solver, request);
         ARIADNE_TESTING_PROVE(result.has_affine_continuation() && result.symbolic_continuation() != nullptr);
@@ -1103,8 +1150,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(controlled.last_attempt().accepted);
         ARIADNE_TESTING_PROVE(controlled.last_attempt().affine_record->endpoint->accepted);
         ARIADNE_TESTING_PROVE(controlled.last_attempt().affine_record->reaches.front().accepted);
-        ARIADNE_TESTING_PROVE(controlled.last_attempt().affine_record->endpoint->composition.physical_total_error[0u]
-                              > FloatDP(0.015625_x, dp));
+        ARIADNE_TESTING_PROVE(controlled.last_attempt().affine_record->endpoint->composition.physical_total_error[0u] > FloatDP(0.015625_x, dp));
         const auto accepted_value = accepted.evolve_model()(Vector<X>(2u, X(zero)));
         ARIADNE_TESTING_PROVE(refines(X(h, dp), accepted_value[0u]) && refines(X(h, dp), accepted_value[1u]));
         ARIADNE_TESTING_EXPECT_EQUAL(controlled.last_attempt().rejected_steps.size(), 0u);
@@ -1124,8 +1170,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         inaccurate.set_remainder_policy(policy);
         inaccurate.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.25));
         CoordinatedAccuracyController local_control(CoordinatedAccuracyConfiguration{
-            CoordinatedAccuracyTargets{}, 0u, false, std::nullopt,
-            CoordinatedLocalAccuracyConfiguration{FloatDP(0.00390625_x, dp), 1u, true}});
+            CoordinatedAccuracyTargets{},
+            0u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{FloatDP(0.00390625_x, dp), 1u, true}
+        });
         const auto fixed = local_control.step(inaccurate, ValidatedIntegrationRequest(field, state, h, bound, start));
         ARIADNE_TESTING_EXPECT_EQUAL(fixed.time_step(), h);
         ARIADNE_TESTING_EXPECT_EQUAL(local_control.last_attempt().rejected_steps.size(), 1u);
@@ -1142,7 +1190,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         auto predictive_settings = local_control.configuration();
         predictive_settings.predict_compatible_affine = true;
         predictive_settings.targets = CoordinatedAccuracyTargets{
-            std::vector<FloatDP>{budget, budget}, std::vector<FloatDP>{budget, budget}};
+            std::vector<FloatDP>{budget, budget},
+            std::vector<FloatDP>{budget, budget}
+        };
         predictive_settings.predict_thresholds = true;
         CoordinatedAccuracyController predictive(predictive_settings);
         const auto predicted_first = predictive.step(inaccurate, ValidatedIntegrationRequest(field, state, h, bound, start));
@@ -1155,7 +1205,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(predictive.suggestions().endpoint.size(), 2u);
         auto fork = predictive;
         const auto predicted_second = predictive.step(inaccurate,
-            ValidatedIntegrationRequest(field, predicted_first, h, bound));
+                                                      ValidatedIntegrationRequest(field, predicted_first, h, bound));
         ARIADNE_TESTING_PROVE(predictive.last_attempt().reused_affine_prediction &&
                               predictive.last_attempt().published_affine_prediction);
         ARIADNE_TESTING_EXPECT_EQUAL(predictive.last_attempt().rejected_steps.size(), 0u);
@@ -1164,7 +1214,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(predictive.last_attempt().affine_record->endpoint->accepted);
         // A fresh request at the same clock is not a carried frame.
         const auto restarted = fork.step(inaccurate, ValidatedIntegrationRequest(
-            field, predicted_first.symbolic_continuation()->evolve_model(), h, bound, predicted_first.final_time()));
+                                                         field, predicted_first.symbolic_continuation()->evolve_model(), h, bound, predicted_first.final_time()));
         ARIADNE_TESTING_PROVE(restarted.initial_time() == predicted_first.final_time());
         ARIADNE_TESTING_PROVE(!fork.last_attempt().reused_affine_prediction);
         ARIADNE_TESTING_EXPECT_EQUAL(fork.last_attempt().rejected_steps.size(), 1u);
@@ -1183,7 +1233,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         different.strategy = AffinePreconditioningStrategy::QR;
         ARIADNE_TESTING_PROVE(!key.compatible(different));
         different = key;
-        different.domain = BoxDomainType{{-1, 1}, {-1, 1}};
+        different.domain = BoxDomainType{
+            {-1, 1},
+            {-1, 1}
+        };
         ARIADNE_TESTING_PROVE(!key.compatible(different));
         ARIADNE_TESTING_PROVE(!key.same_context(different));
         different = key;
@@ -1207,13 +1260,13 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                               !scalar.local_suggestion()->ordinary_sweep_budget);
         auto scalar_fork = scalar;
         const auto scalar_second = scalar.step(inaccurate,
-            ValidatedIntegrationRequest(field, scalar_first, h, bound));
+                                               ValidatedIntegrationRequest(field, scalar_first, h, bound));
         ARIADNE_TESTING_PROVE(scalar_second.initial_time() == scalar_first.final_time());
         ARIADNE_TESTING_PROVE(scalar.last_attempt().reused_affine_scalar);
         ARIADNE_TESTING_EXPECT_EQUAL(scalar.last_attempt().rejected_steps.size(), 0u);
         ARIADNE_TESTING_PROVE(scalar.last_attempt().affine_record->endpoint->accepted);
         const auto scalar_restart = scalar_fork.step(inaccurate, ValidatedIntegrationRequest(
-            field, scalar_first.symbolic_continuation()->evolve_model(), h, bound, scalar_first.final_time()));
+                                                                     field, scalar_first.symbolic_continuation()->evolve_model(), h, bound, scalar_first.final_time()));
         ARIADNE_TESTING_PROVE(scalar_restart.initial_time() == scalar_first.final_time());
         ARIADNE_TESTING_PROVE(!scalar_fork.last_attempt().reused_affine_scalar);
         ARIADNE_TESTING_EXPECT_EQUAL(scalar_fork.last_attempt().rejected_steps.size(), 1u);
@@ -1226,8 +1279,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const EffectiveVectorMultivariateFunction coupled{-x, x};
         const FloatDP physical_budget(0.0009765625_x, dp);
-        const CoordinatedAccuracyTargets qr_targets{std::vector<FloatDP>{physical_budget, physical_budget},
-                                                    std::vector<FloatDP>{physical_budget, physical_budget}};
+        const CoordinatedAccuracyTargets qr_targets{
+            std::vector<FloatDP>{physical_budget, physical_budget},
+            std::vector<FloatDP>{physical_budget, physical_budget}
+        };
         CoordinatedAccuracyController qr(qr_targets, 2u, true);
         const auto first = qr.step(series, ValidatedIntegrationRequest(coupled, state, suggest(h), start));
         const auto second = qr.step(series, ValidatedIntegrationRequest(coupled, first, suggest(h)));
@@ -1245,15 +1300,17 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
         // Exercise scalar transfer across a genuinely rotated frame on an
         // independently implemented numerical backend and analytic system.
-        CoordinatedAccuracyConfiguration rotating_settings{qr_targets, 2u, true, std::nullopt,
-            CoordinatedLocalAccuracyConfiguration{FloatDP(ExactDouble(1e-6), dp), 2u, true}};
+        CoordinatedAccuracyConfiguration rotating_settings{
+            qr_targets, 2u, true, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{FloatDP(ExactDouble(1e-6), dp), 2u, true}
+        };
         rotating_settings.predict_affine_scalar = true;
         CoordinatedAccuracyController rotating(rotating_settings);
         const auto rotating_first = rotating.step(series, ValidatedIntegrationRequest(coupled, state, suggest(h), start));
         const auto& rotating_attempt = rotating.last_attempt();
         ARIADNE_TESTING_PROVE(rotating_attempt.published_affine_scalar && !rotating_attempt.published_affine_prediction);
         const auto rotating_frame = AffinePredictionFrame::from(AffinePreconditioningStrategy::QR,
-                                                                 rotating_first.affine_continuation()->state);
+                                                                rotating_first.affine_continuation()->state);
         ARIADNE_TESTING_PROVE(rotating_attempt.affine_input_frame->same_context(rotating_frame));
         ARIADNE_TESTING_PROVE(!rotating_attempt.affine_input_frame->compatible(rotating_frame));
         const auto rotating_second = rotating.step(series, ValidatedIntegrationRequest(coupled, rotating_first, suggest(h)));
@@ -1278,9 +1335,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         original.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
         CoordinatedAccuracyController original_controller(qr_targets, 2u, true);
         const auto original_first = original_controller.step(original,
-            ValidatedIntegrationRequest(coupled, state, suggest(h), start));
+                                                             ValidatedIntegrationRequest(coupled, state, suggest(h), start));
         const auto original_second = original_controller.step(original,
-            ValidatedIntegrationRequest(coupled, original_first, suggest(h)));
+                                                              ValidatedIntegrationRequest(coupled, original_first, suggest(h)));
         ARIADNE_TESTING_PROVE(original_second.has_affine_continuation() &&
                               !original_second.has_explicit_time() &&
                               original_second.initial_time() == original_first.final_time());
@@ -1310,7 +1367,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
         const SymbolicTaylorState carried(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
         const auto exact = initial.properties();
-        const ExactBoxType state_domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType state_domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const StepSizeType start(0.5_x), duration(0.125_x), middle(0.0625_x);
         const P coordinates = P::identity(state_domain, exact);
         P endpoint({coordinates[0u] + X(duration, dp), coordinates[1u] - X(duration, dp)});
@@ -1328,8 +1388,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunctionPatch end_patch(endpoint);
         const ValidatedIntegrationStep local(duration, reach_box, UpperBoxType(end_patch.range()),
                                              {}, reaches, end_patch, start, 2u, false, ExactBoxType(0u), start);
-        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{second_radius, zero},
-                                                 std::vector<FloatDP>{end_radius, zero}};
+        const CoordinatedAccuracyTargets targets{
+            std::vector<FloatDP>{second_radius, zero},
+            std::vector<FloatDP>{   end_radius, zero}
+        };
         CoordinatedAccuracyStepRecord record;
         const auto result = CoordinatedSymbolicComposition::compose(local, carried, targets, record);
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_models().size(), 2u);
@@ -1364,7 +1426,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP proposed = (X(threshold) / X(2u, dp)).lower_raw();
         (void)CoordinatedSymbolicComposition::compose(
             local, carried, targets, record,
-            CoordinatedThresholdSuggestions{{proposed, zero}, {zero, proposed}});
+            CoordinatedThresholdSuggestions{
+                {proposed,     zero},
+                {    zero, proposed}
+        });
         for (const auto& slab: record.reaches) {
             ARIADNE_TESTING_PROVE(slab.composition.suggested_start.at(0u));
             ARIADNE_TESTING_PROVE(!slab.composition.suggested_start.at(1u));
@@ -1415,7 +1480,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         // A later reach slab may exhaust its allowance without attempting
         // the endpoint. The same record is reset for each new candidate.
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
-            local, carried, CoordinatedAccuracyTargets{std::vector<FloatDP>{first_radius, zero}, targets.endpoint}, record));
+            local, carried, CoordinatedAccuracyTargets{
+                                std::vector<FloatDP>{first_radius, zero},
+                                targets.endpoint
+        },
+            record));
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
         ARIADNE_TESTING_PROVE(!record.endpoint.has_value());
         ARIADNE_TESTING_PROVE(!record.reaches.at(0u).certified_scalar_errors.empty());
@@ -1423,7 +1492,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(composition_certificate(record.reaches.at(0u)).complete());
         ARIADNE_TESTING_PROVE(!composition_certificate(record.reaches.at(1u)).complete());
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
-            local, carried, CoordinatedAccuracyTargets{targets.reach, std::vector<FloatDP>{zero, zero}}, record));
+            local, carried, CoordinatedAccuracyTargets{
+                                targets.reach, std::vector<FloatDP>{zero, zero}
+        },
+            record));
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
         ARIADNE_TESTING_PROVE(record.endpoint.has_value());
         ARIADNE_TESTING_PROVE(record.endpoint.value().composition.attempts.empty());
@@ -1764,7 +1836,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP threshold(0.000000000931322574615478515625_x, dp);
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
         const SymbolicRemainderPolicy policy(32u);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
         const P coordinates = P::identity(domain, carried);
         const auto t = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto p = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
@@ -1773,7 +1847,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
             2u, true, CoordinatedDurationConfiguration{h, 2u},
-            CoordinatedLocalAccuracyConfiguration{target, 2u, true}};
+            CoordinatedLocalAccuracyConfiguration{target, 2u, true}
+        };
         settings.predict_compatible_affine = true;
         settings.predict_affine_scalar = true;
         TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
@@ -1781,8 +1856,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         for (auto* solver: std::vector<IntegratorBase*>{&series, &picard}) {
             solver->set_remainder_policy(policy);
             for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                      std::optional{AffinePreconditioningStrategy::TRANSLATE},
-                                      std::optional{AffinePreconditioningStrategy::QR}}) {
+                                       std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                       std::optional{AffinePreconditioningStrategy::QR}}) {
                 if (strategy) {
                     solver->set_affine_preconditioning(*strategy, ExactDouble(1e-5));
                 } else {
@@ -1799,7 +1874,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     const auto initial = make_taylor_function_with_remainder(coordinates, policy);
                     CoordinatedAccuracyController controller(settings);
                     const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                        field, initial, clock, parameters, suggest(h)));
+                                                                    field, initial, clock, parameters, suggest(h)));
                     const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& before, unsigned step_count) {
                         const auto& attempt = controller.last_attempt();
                         ARIADNE_TESTING_PROVE(attempt.accepted);
@@ -1829,7 +1904,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                             const auto check_record = [&](const CompositionAccuracyRecord& record) {
                                 ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) <= target);
                                 ARIADNE_TESTING_PROVE(record.certified_scalar_errors.at(0u) ==
-                                    (X(record.allocation.local_errors.at(0u)) + X(record.composition.attempts.at(0u).back().raw())).upper_raw());
+                                                      (X(record.allocation.local_errors.at(0u)) + X(record.composition.attempts.at(0u).back().raw())).upper_raw());
                             };
                             for (const auto& record: attempt.record.reaches) {
                                 check_record(record);
@@ -1853,7 +1928,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                 ARIADNE_TESTING_PROVE(value.upper_raw() >= (expected + inherited).upper_raw());
                                 // Even the uniform bound excludes box-resampling the cancelling clock and parameter polynomials.
                                 ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() <
-                                    (2 * (uniform + fresh)).upper_raw());
+                                                      (2 * (uniform + fresh)).upper_raw());
                             }
                         };
                         const auto& symbolic = *step.symbolic_continuation();
@@ -1863,7 +1938,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     };
                     check_step(first, StepSizeType(0u), 1u);
                     const auto second = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                        field, first, clock + first.time_step(), parameters, suggest(h)));
+                                                                     field, first, clock + first.time_step(), parameters, suggest(h)));
                     check_step(second, first.time_step(), 2u);
                 }
             }
@@ -1879,21 +1954,33 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP threshold(0.00000095367431640625_x, dp);
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
         const SymbolicRemainderPolicy policy(32u);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {  0.25_x,   0.5_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         const P coordinates = P::identity(domain, carried);
         const P polynomial({coordinates[0u] + coordinates[1u] - X(0.375_x, dp)});
         const SymbolicTaylorState state(polynomial,
-            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
-                                           Vector<FloatDP>(1u, zero)), policy);
+                                        SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
+                                                                       Vector<FloatDP>(1u, zero)),
+                                        policy);
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction field{parameter};
         const StepSizeType start(0.5_x), h(0.125_x);
-        const UpperBoxType bound{{-1, 1}}, insufficient_bound{{0, 0}};
+        const UpperBoxType bound{
+            {-1, 1}
+        },
+            insufficient_bound{{0, 0}};
         auto clock = Scalar::coordinate(domain, 0u, carried) + X(start, dp);
         clock.model().set_error(Scalar::ErrorType(radius));
         const auto fixed_parameter = Scalar::coordinate(domain, 1u, carried);
-        const std::vector<ReconditioningAuxiliaryMap> auxiliary{{clock, true}, {fixed_parameter, false}};
+        const std::vector<ReconditioningAuxiliaryMap> auxiliary{
+            {          clock,  true},
+            {fixed_parameter, false}
+        };
         const AdaptiveReconditioningPolicy enabled({limit});
         const AdaptiveReconditioningPolicy blocked_policy({limit, 2u});
         const AdaptiveReconditioningPolicy disabled({limit, std::nullopt, false});
@@ -1901,7 +1988,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{budget}, std::vector<FloatDP>{budget}},
             2u, true, CoordinatedDurationConfiguration{h, 4u},
-            CoordinatedLocalAccuracyConfiguration{FloatDP(0.0000152587890625_x, dp), 2u, true}};
+            CoordinatedLocalAccuracyConfiguration{FloatDP(0.0000152587890625_x, dp), 2u, true}
+        };
 
         for (const bool affine: {false, true}) {
             TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, order = 8);
@@ -1930,7 +2018,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 const auto inactive = fork.step_reconditioned(solver, next, *inactive_policy, {}, auxiliary);
                 ARIADNE_TESTING_PROVE(inactive.step.has_value());
                 ARIADNE_TESTING_PROVE(inactive.decision.status == (inactive_policy == &disabled
-                    ? ReconditioningDecisionStatus::Disabled : ReconditioningDecisionStatus::NotRequired));
+                                                                       ? ReconditioningDecisionStatus::Disabled
+                                                                       : ReconditioningDecisionStatus::NotRequired));
                 ARIADNE_TESTING_PROVE(inactive.step->evolve_model().domain() == domain);
                 ARIADNE_TESTING_EXPECT_EQUAL(inactive.step->time_step(), hlf(h));
                 ARIADNE_TESTING_EXPECT_EQUAL(inactive.auxiliary[0u].model().error().raw(), radius);
@@ -1939,7 +2028,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             // Preparation succeeds but the subsequent prescribed physical
             // step cannot accept the supplied bound. Old history survives.
             ARIADNE_TESTING_EXPECT_EXCEPTION(controller.step_reconditioned(solver,
-                ValidatedIntegrationRequest(field, first, h, insufficient_bound), enabled, {}, auxiliary));
+                                                                           ValidatedIntegrationRequest(field, first, h, insufficient_bound), enabled, {}, auxiliary));
             ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
             ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
             ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value() == prior_local.has_value());
@@ -1997,12 +2086,15 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
         const SymbolicRemainderPolicy policy(32u);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
         const auto coordinate = Scalar::coordinate(domain, 0u, carried);
         const P polynomial({coordinate});
         const SymbolicTaylorState state(polynomial,
-            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
-                                           Vector<FloatDP>(1u, zero)), policy);
+                                        SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero), Matrix<FloatDP>(1u, 1u, radius),
+                                                                       Vector<FloatDP>(1u, zero)),
+                                        policy);
         auto clock = coordinate + X(2u, dp);
         auto parameter = X(1u, dp) - coordinate;
         clock.model().set_error(Scalar::ErrorType(radius));
@@ -2019,14 +2111,15 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
             2u, true, CoordinatedDurationConfiguration{h, 4u},
-            CoordinatedLocalAccuracyConfiguration{target, 2u, true}};
+            CoordinatedLocalAccuracyConfiguration{target, 2u, true}
+        };
         TaylorSeriesIntegrator series(step_maximum_error = 1e-8, order = 8);
         TaylorPicardIntegrator picard(step_maximum_error = 1e-8);
         for (auto* solver: std::vector<IntegratorBase*>{&series, &picard}) {
             solver->set_remainder_policy(policy);
             for (const auto strategy: {std::optional<AffinePreconditioningStrategy>{},
-                                      std::optional{AffinePreconditioningStrategy::TRANSLATE},
-                                      std::optional{AffinePreconditioningStrategy::QR}}) {
+                                       std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                       std::optional{AffinePreconditioningStrategy::QR}}) {
                 if (strategy) {
                     solver->set_affine_preconditioning(*strategy, ExactDouble(1e-5));
                 } else {
@@ -2034,7 +2127,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 }
                 CoordinatedAccuracyController controller(settings);
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field, state, clock, parameters, suggest(hlf(h))));
+                                                                field, state, clock, parameters, suggest(hlf(h))));
                 const auto next_clock = clock + first.time_step();
                 const auto request = ValidatedIntegrationRequest::with_conditioning(
                     field, first, next_clock, parameters, suggest(h));
@@ -2050,7 +2143,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_PROVE(inactive.step.has_value());
                     ARIADNE_TESTING_PROVE(inactive.initial_clock.has_value() && inactive.parameters.has_value());
                     ARIADNE_TESTING_PROVE(inactive.decision.status == (inactive_policy == &disabled
-                        ? ReconditioningDecisionStatus::Disabled : ReconditioningDecisionStatus::NotRequired));
+                                                                           ? ReconditioningDecisionStatus::Disabled
+                                                                           : ReconditioningDecisionStatus::NotRequired));
                     ARIADNE_TESTING_PROVE(inactive.step->evolve_model().domain() == domain);
                     ARIADNE_TESTING_PROVE(inactive.initial_clock->domain() == domain);
                     ARIADNE_TESTING_PROVE(inactive.parameters->domain() == domain);
@@ -2081,8 +2175,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 
                 // Use both transformed maps on the next step, not the original maps.
                 const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field, *accepted.step, *accepted.initial_clock + accepted.step->time_step(),
-                    *accepted.parameters, suggest(h)));
+                                                                field, *accepted.step, *accepted.initial_clock + accepted.step->time_step(),
+                                                                *accepted.parameters, suggest(h)));
                 ARIADNE_TESTING_PROVE(third.evolve_model().domain() == new_domain);
                 ARIADNE_TESTING_EXPECT_EQUAL(third.has_affine_continuation(), strategy.has_value());
                 const X before(first.time_step(), dp);
@@ -2097,7 +2191,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     // Even with the inherited independent radii, a resampled
                     // clock/parameter polynomial would add a spurious width.
                     ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() <
-                        (2 * uncertainty + X(0.0009765625_x, dp)).upper_raw());
+                                          (2 * uncertainty + X(0.0009765625_x, dp)).upper_raw());
                     const X start_clock = X(2u, dp) + sample + before;
                     const X fixed_parameter = X(1u, dp) - sample;
                     point[1u + clock_slot] = X(1u, dp);
@@ -2408,9 +2502,16 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP local_limit(0.0000152587890625_x, dp);
         const FloatDP reach_limit(0.001953125_x, dp), endpoint_limit(0.0009765625_x, dp);
         const FloatDP threshold(0.00000095367431640625_x, dp);
-        const BoxDomainType parametric_domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
-        const BoxDomainType state_domain{{-0.125_x, 0.125_x}};
-        const ExactBoxType fixed_parameters{{0.25_x, 0.5_x}};
+        const BoxDomainType parametric_domain{
+            {-0.125_x, 0.125_x},
+            {  0.25_x,   0.5_x}
+        };
+        const BoxDomainType state_domain{
+            {-0.125_x, 0.125_x}
+        };
+        const ExactBoxType fixed_parameters{
+            {0.25_x, 0.5_x}
+        };
         const ExactBoxType no_parameters(0u);
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, threshold);
         const SymbolicRemainderPolicy policy(32u);
@@ -2418,7 +2519,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const auto second_argument = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const StepSizeType start(0.5_x), h(0.125_x);
-        const UpperBoxType bound{{-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1}
+        };
         const Sweeper<FloatDP> native = GradedPolicySweeper<FloatDP>(dp, 8u, GradedSweepMode::Threshold, threshold);
         const StepMaximumError native_error(0.0009765625);
         TaylorPicardIntegrator picard(native_error, native, lipschitz_tolerance = 0.5_x,
@@ -2437,14 +2540,15 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         original_series.set_maximum_temporal_order(5u);
         original_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
         std::vector<IntegratorBase*> solvers{&picard, &graded_picard, &series, &bounder, &graded_series,
-                                            &exponential, &posterior};
+                                             &exponential, &posterior};
         if (orientation) {
             solvers.push_back(&original_series);
         }
         const CoordinatedAccuracyConfiguration configuration{
             CoordinatedAccuracyTargets{std::vector<FloatDP>{reach_limit}, std::vector<FloatDP>{endpoint_limit}},
             2u, true, CoordinatedDurationConfiguration{h, 2u},
-            CoordinatedLocalAccuracyConfiguration{local_limit, 2u, true}};
+            CoordinatedLocalAccuracyConfiguration{local_limit, 2u, true}
+        };
         for (auto* solver: solvers) {
             solver->set_remainder_policy(policy);
             if (orientation) {
@@ -2543,8 +2647,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_PROVE(step.affine_continuation()->state.parameter_domain() == domain);
                         ARIADNE_TESTING_PROVE(step.affine_continuation()->state.symbolic_mapping() != nullptr);
                         const auto check_affine_record = [&](const AffineCompositionAccuracyRecord& record,
-                                                              const FloatDP& limit,
-                                                              const std::vector<FloatDP>* inspected) {
+                                                             const FloatDP& limit,
+                                                             const std::vector<FloatDP>* inspected) {
                             const auto& certificate = record.composition;
                             ARIADNE_TESTING_PROVE(record.accepted && certificate.physical_certified);
                             ARIADNE_TESTING_EXPECT_EQUAL(record.physical_targets.size(), 1u);
@@ -2554,8 +2658,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                             ARIADNE_TESTING_PROVE(certificate.physical_local_error.at(0u) == record.mapped_local_errors.at(0u));
                             ARIADNE_TESTING_PROVE(certificate.physical_conditioning_error.at(0u) == zero);
                             ARIADNE_TESTING_PROVE(certificate.physical_total_error.at(0u) ==
-                                (X(certificate.physical_mapped_scalar_error.at(0u)) +
-                                 X(certificate.physical_output_arithmetic.at(0u))).upper_raw());
+                                                  (X(certificate.physical_mapped_scalar_error.at(0u)) +
+                                                   X(certificate.physical_output_arithmetic.at(0u)))
+                                                      .upper_raw());
                             ARIADNE_TESTING_PROVE(certificate.physical_total_error.at(0u) <= limit);
                             if (inspected != nullptr) {
                                 ARIADNE_TESTING_PROVE(inspected->at(0u) <= local_limit &&
@@ -2610,9 +2715,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 // Affine continuation must carry the actual accepted frame,
                 // including for the parameter-only lifted timed signature.
                 const auto adaptive = parametric && !orientation
-                                          ? ValidatedIntegrationRequest(field, first.symbolic_continuation()->evolve_model(),
-                                                                        first.final_time(), suggest(h), parameters)
-                                          : ValidatedIntegrationRequest(field, first, suggest(h));
+                                        ? ValidatedIntegrationRequest(field, first.symbolic_continuation()->evolve_model(),
+                                                                      first.final_time(), suggest(h), parameters)
+                                        : ValidatedIntegrationRequest(field, first, suggest(h));
                 ARIADNE_TESTING_PROVE(adaptive.has_explicit_time());
                 ARIADNE_TESTING_PROVE(adaptive.constant_parameter_domain() == parameters);
                 const auto second = controller.step(*solver, adaptive);
@@ -2641,18 +2746,24 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const FloatDP threshold(0.00000095367431640625_x, dp);
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold, threshold);
         const SymbolicRemainderPolicy policy(32u);
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
         const P coordinates = P::identity(domain, carried);
         const P polynomial({coordinates[0u], coordinates[1u] + X(0.5_x, dp) * coordinates[0u]});
         Matrix<FloatDP> generators(2u, 1u, radius);
         generators[1u][0u] = -radius;
         const SymbolicTaylorState state(polynomial,
-            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), generators, Vector<FloatDP>(2u, zero)), policy);
+                                        SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero), generators, Vector<FloatDP>(2u, zero)), policy);
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const EffectiveVectorMultivariateFunction field{time, -time};
         const ExactBoxType parameters(0u);
         const StepSizeType start(0.5_x), h(0.125_x);
-        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1},
+            {-1, 1}
+        };
         TaylorSeriesIntegrator transformed_solver(step_maximum_error = 1e-8, order = 8);
         GradedTaylorSeriesIntegrator original_solver(step_maximum_error = 1e-8);
         original_solver.set_minimum_spacial_order(5u);
@@ -2664,8 +2775,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                                     : static_cast<IntegratorBase&>(transformed_solver);
         solver.set_remainder_policy(policy);
         solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
-        const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{reach_limit, reach_limit},
-                                                 std::vector<FloatDP>{endpoint_limit, endpoint_limit}};
+        const CoordinatedAccuracyTargets targets{
+            std::vector<FloatDP>{   reach_limit,    reach_limit},
+            std::vector<FloatDP>{endpoint_limit, endpoint_limit}
+        };
         CoordinatedAccuracyController controller(targets, 2u, true);
         const auto initial_frame = precondition_state(state.polynomial_part(), solver.function_factory(), AffinePreconditioningStrategy::QR);
         ARIADNE_TESTING_PROVE(initial_frame.linear_map()[1u][0u] != zero);
@@ -2732,6 +2845,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             bool elapsed;
             explicit SlabSolver(bool relative) : TaylorSeriesIntegrator(StepMaximumError(1e-6), Order(8u)), elapsed(relative) {}
             SlabSolver* clone() const override { return new SlabSolver(*this); }
+
           protected:
             ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
                 const auto h = request.time_step();
@@ -2744,8 +2858,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 P endpoint({coords[0u] + X(h, dp) * coords[1u]});
                 endpoint.model(0u).set_error(P::ErrorType((X(h, dp) * X(0.0625_x, dp)).upper_raw()));
                 List<ValidatedVectorMultivariateFunctionPatch> reaches;
-                for (const auto& time : {IntervalDomainType(origin, origin + hlf(h)),
-                                         IntervalDomainType(origin + hlf(h), origin + h)}) {
+                for (const auto& time: {IntervalDomainType(origin, origin + hlf(h)),
+                                        IntervalDomainType(origin + hlf(h), origin + h)}) {
                     const auto local_domain = elapsed ? product(endpoint_domain, time) : product(product(request.initial(), time), parameters);
                     const auto xy = P::identity(local_domain, exact);
                     const auto tau = xy[elapsed ? 2u : 1u] - X(origin, dp);
@@ -2761,8 +2875,13 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                                 elapsed ? start : StepSizeType(0u));
             }
         };
-        const BoxDomainType domain{{-0.125_x, 0.125_x}, {0.25_x, 0.5_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x},
+            {  0.25_x,   0.5_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         // Controlled composition requires a carried graded threshold sweeper.
         // Keep the synthetic local flow maps exact and independent of it.
         const FloatDP threshold(0.00000095367431640625_x, dp);
@@ -2772,7 +2891,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto a = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction field = {a};
         const StepSizeType start(2u), h(0.125_x);
-        const UpperBoxType bound{{-1, 1}};
+        const UpperBoxType bound{
+            {-1, 1}
+        };
         const FloatDP reach_limit(0.0234375_x, dp), endpoint_limit(0.0078125_x, dp);
         const CoordinatedAccuracyTargets targets{std::vector<FloatDP>{reach_limit}, std::vector<FloatDP>{endpoint_limit}};
         for (bool elapsed: {false, true}) {
@@ -2836,7 +2957,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType finish(FloatDP(ExactDouble(0.5453434661463962), dp));
         const auto h = finish - start;
         const IntervalDomainType clock(start, finish);
-        const ExactBoxType states{{-0.125_x, 0.125_x}};
+        const ExactBoxType states{
+            {-0.125_x, 0.125_x}
+        };
         const ExactBoxType parameters{
             IntervalDomainType(FloatDP(0.5_x, dp), FloatDP(ExactDouble(0.7500000000000001), dp))};
         const auto domain = product(states, parameters);

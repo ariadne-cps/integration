@@ -96,20 +96,38 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         using Patch = ReconditioningPlan::VectorPatch;
         using X = FloatDPBounds;
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
-        const BoxDomainType domain{{-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const BoxDomainType domain{
+            {    -1,     1},
+            {    -1,     1},
+            {0.25_x, 0.5_x}
+        };
         const auto x = Scalar::coordinate(domain, 0u, exact);
         const auto y = Scalar::coordinate(domain, 1u, exact);
         const auto parameter = Scalar::coordinate(domain, 2u, exact);
         const Patch state({x + y + parameter, x - y + parameter});
         const auto clock = x + y * X(0.5_x, dp) + parameter;
         const ReconditioningPlan plan(domain, {1u}, 2u, {false, false, true});
-        const BoxDomainType target{{-1, 1}, {0.25_x, 0.5_x}, {-1, 1}, {-1, 1}};
+        const BoxDomainType target{
+            {    -1,     1},
+            {0.25_x, 0.5_x},
+            {    -1,     1},
+            {    -1,     1}
+        };
         ARIADNE_TESTING_PROVE(plan.target_domain() == target);
         ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes().size(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes()[0u], 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes()[1u], 2u);
-        const auto reduced = plan.transform_domain(BoxDomainType{{-0.5_x, 0.5_x}, {-0.25_x, 0.25_x}, {0.375_x, 0.5_x}});
-        ARIADNE_TESTING_PROVE(reduced == BoxDomainType({{-0.5_x, 0.5_x}, {0.375_x, 0.5_x}, {-1, 1}, {-1, 1}}));
+        const auto reduced = plan.transform_domain(BoxDomainType{
+            { -0.5_x,  0.5_x},
+            {-0.25_x, 0.25_x},
+            {0.375_x,  0.5_x}
+        });
+        ARIADNE_TESTING_PROVE(reduced == BoxDomainType({
+                                             { -0.5_x, 0.5_x},
+                                             {0.375_x, 0.5_x},
+                                             {     -1,     1},
+                                             {     -1,     1}
+        }));
 
         const auto new_state = plan.apply(state, {0u, 1u});
         const auto new_clock = plan.apply(clock);
@@ -166,7 +184,12 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         using Patch = ReconditioningPlan::VectorPatch;
         using X = FloatDPBounds;
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
-        const BoxDomainType domain{{-1, 1}, {-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const BoxDomainType domain{
+            {    -1,     1},
+            {    -1,     1},
+            {    -1,     1},
+            {0.25_x, 0.5_x}
+        };
         const auto x = Scalar::coordinate(domain, 0u, exact);
         const auto y = Scalar::coordinate(domain, 1u, exact);
         const auto z = Scalar::coordinate(domain, 2u, exact);
@@ -244,7 +267,11 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         using State = ReconditioningPlan::SymbolicState;
         using X = FloatDPBounds;
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
-        const BoxDomainType domain{{-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const BoxDomainType domain{
+            {    -1,     1},
+            {    -1,     1},
+            {0.25_x, 0.5_x}
+        };
         const auto x = Scalar::coordinate(domain, 0u, exact);
         const auto y = Scalar::coordinate(domain, 1u, exact);
         const auto fixed_parameter = Scalar::coordinate(domain, 2u, exact);
@@ -252,8 +279,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         const FloatDP zero(0u, dp), radius(0.125_x, dp);
         // The shared inherited generator and the discarded monomial are
         // both in direction (1,1); the original generator budget is one.
-        const State state(polynomial, State::Remainder(Vector<FloatDP>(2u, zero),
-                          Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
+        const State state(polynomial, State::Remainder(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
                           SymbolicRemainderPolicy(1u));
         const AdaptiveReconditioningPolicy policy({FloatDP(0.0625_x, dp)});
         const auto decision = policy.decide(state, {false, false, true});
@@ -298,8 +324,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(blocked.status == ReconditioningDecisionStatus::ParameterLimitBlocked && !blocked.plan);
 
         // A deterministic centre is not an uncertainty or a trigger.
-        const State shifted(polynomial, State::Remainder(Vector<FloatDP>(2u, radius),
-                            Matrix<FloatDP>(2u, 0u, zero), Vector<FloatDP>(2u, zero)),
+        const State shifted(polynomial, State::Remainder(Vector<FloatDP>(2u, radius), Matrix<FloatDP>(2u, 0u, zero), Vector<FloatDP>(2u, zero)),
                             SymbolicRemainderPolicy(1u));
         ARIADNE_TESTING_PROVE(policy.decide(shifted).status == ReconditioningDecisionStatus::NotRequired);
     }
@@ -311,7 +336,11 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         using State = ReconditioningPlan::SymbolicState;
         using X = FloatDPBounds;
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
-        const BoxDomainType domain{{-1, 1}, {-1, 1}, {0.25_x, 0.5_x}};
+        const BoxDomainType domain{
+            {    -1,     1},
+            {    -1,     1},
+            {0.25_x, 0.5_x}
+        };
         const auto x = Scalar::coordinate(domain, 0u, exact);
         const auto y = Scalar::coordinate(domain, 1u, exact);
         const auto parameter = Scalar::coordinate(domain, 2u, exact);
@@ -323,7 +352,11 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         dwell.model().set_error(Scalar::ErrorType(radius));
         const auto constraint = y * X(0.5_x, dp);
         const std::vector<ReconditioningAuxiliaryMap> auxiliary{
-            {clock, true, limit}, {dwell, true}, {parameter, true}, {constraint, false}};
+            {clock, true, limit},
+            {dwell, true},
+            {parameter, true},
+            {constraint, false}
+        };
         const std::vector<bool> protection{true, false, true};
 
         const AdaptiveReconditioningPolicy policy({FloatDP(1u, dp)});
@@ -366,9 +399,8 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
 
         // A shared generator occupies the first axis; clock and dwell
         // must never alias that generator or one another.
-        const State symbolic(state, State::Remainder(Vector<FloatDP>(2u, zero),
-                              Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
-                              SymbolicRemainderPolicy(1u));
+        const State symbolic(state, State::Remainder(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
+                             SymbolicRemainderPolicy(1u));
         const auto symbolic_decision = policy.decide(symbolic, protection, auxiliary);
         ARIADNE_TESTING_PROVE(symbolic_decision.status == ReconditioningDecisionStatus::Ready);
         ARIADNE_TESTING_EXPECT_EQUAL(symbolic_decision.state_error_axes, 1u);
@@ -385,11 +417,17 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp), symbolic_dwell(symbolic_point)));
         ARIADNE_TESTING_PROVE(new_symbolic.domain() == symbolic_clock.domain() && new_symbolic.domain() == symbolic_dwell.domain());
 
-        const std::vector<ReconditioningAuxiliaryMap> equality{{clock, true, radius}};
+        const std::vector<ReconditioningAuxiliaryMap> equality{
+            {clock, true, radius}
+        };
         ARIADNE_TESTING_PROVE(policy.decide(state, protection, equality).status == ReconditioningDecisionStatus::NotRequired);
-        const std::vector<ReconditioningAuxiliaryMap> invalid{{clock, false, limit}};
+        const std::vector<ReconditioningAuxiliaryMap> invalid{
+            {clock, false, limit}
+        };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, policy.decide(state, protection, invalid));
-        const std::vector<ReconditioningAuxiliaryMap> wrong_domain{{new_clock, true}};
+        const std::vector<ReconditioningAuxiliaryMap> wrong_domain{
+            {new_clock, true}
+        };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, policy.decide(state, protection, wrong_domain));
         const AdaptiveReconditioningPolicy disabled({FloatDP(1u, dp), std::nullopt, false});
         const auto inactive = disabled.decide(state, protection, auxiliary);

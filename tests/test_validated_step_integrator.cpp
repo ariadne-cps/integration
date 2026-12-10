@@ -510,7 +510,9 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         using namespace IntegrationDetail;
         const auto time = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction field = {time};
-        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const ExactBoxType initial{
+            {0.125_x, 0.25_x}
+        };
         const StepSizeType start(2u), maximum(0.125_x);
         const ExactBoxType parameters(0u);
         ControlledTimedStepIntegrator solver;

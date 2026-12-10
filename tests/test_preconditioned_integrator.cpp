@@ -71,7 +71,9 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         using X = FloatDPBounds;
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(exact));
-        const BoxDomainType domain{{-1, 1}};
+        const BoxDomainType domain{
+            {-1, 1}
+        };
         const auto x = Scalar::coordinate(domain, 0u, exact);
         const Patch polynomial({x, x});
         const FloatDP zero(0u, dp), radius(0.125_x, dp), limit(0.0625_x, dp);
@@ -79,8 +81,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ordinary.model(1u).set_error(Scalar::ErrorType(radius));
         Matrix<FloatDP> generators(2u, 1u, radius);
         generators[1u][0u] = -radius;
-        const State symbolic(polynomial, State::Remainder(Vector<FloatDP>(2u, zero),
-                             generators, Vector<FloatDP>(2u, zero)), SymbolicRemainderPolicy(2u));
+        const State symbolic(polynomial, State::Remainder(Vector<FloatDP>(2u, zero), generators, Vector<FloatDP>(2u, zero)), SymbolicRemainderPolicy(2u));
         const AdaptiveReconditioningPolicy policy({limit});
         const auto unframed = prepare_reconditioning(policy, symbolic, factory);
         ARIADNE_TESTING_PROVE(unframed.physical.has_value() && !unframed.affine);
@@ -108,7 +109,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                                   prepared.affine->state.parameter_domain() == prepared.physical->domain());
             check_factorisation(prepared.affine->state, *prepared.physical, point);
             const auto ordinary_step = preconditioned_flow_step(solver, field, prepared.affine->state,
-                suggest(h), orientation, ExactDouble(1e-6), start);
+                                                                suggest(h), orientation, ExactDouble(1e-6), start);
             ARIADNE_TESTING_PROVE(ordinary_step.physical.initial_time() == start);
             const auto ordinary_value = ordinary_step.physical.evolve_model()(point);
             const X ordinary_elapsed(ordinary_step.physical.time_step(), dp);
@@ -127,7 +128,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
                                       refines(native_value[i], unframed_value[i]));
             }
             const auto symbolic_step = preconditioned_flow_step(solver, field, native.affine->state,
-                suggest(h), orientation, ExactDouble(1e-6), start);
+                                                                suggest(h), orientation, ExactDouble(1e-6), start);
             ARIADNE_TESTING_PROVE(symbolic_step.physical.initial_time() == start &&
                                   symbolic_step.physical.symbolic_continuation() != nullptr);
             const auto endpoint = symbolic_step.physical.evolve_model()(point);
@@ -187,7 +188,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         // translation and the exact signed sparse orientation independently.
         const ValidatedVectorMultivariateFunction nonlinear =
             EffectiveVectorMultivariateFunction({v[0u] * v[1u] + v[2u] * v[3u],
-                                                  v[0u] * v[0u] - v[3u]});
+                                                 v[0u] * v[0u] - v[3u]});
         const auto identity = Matrix<FloatDP>::identity(2u, dp);
         const auto translated_field = precondition_vector_field(nonlinear, centre, identity);
         Matrix<FloatDP> signed_map = identity;

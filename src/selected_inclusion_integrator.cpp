@@ -163,10 +163,10 @@ Nat SelectedParametricMultifunctionIntegrator::reach_index() const { return _rea
 Nat SelectedParametricMultifunctionIntegrator::evolve_index() const { return _evolve_approximation.reference().index(); }
 
 std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
-SelectedParametricMultifunctionIntegrator::_local_approximations(
-    const ValidatedBoxMultifunctionInterface& field, const ExactBoxType& initial,
-    const TimeStepType& initial_time, const StepSizeType& time_step,
-    const UpperBoxType& state_bound) const {
+    SelectedParametricMultifunctionIntegrator::_local_approximations(
+        const ValidatedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+        const TimeStepType& initial_time, const StepSizeType& time_step,
+        const UpperBoxType& state_bound) const {
     const SizeType n = initial.dimension();
     if (field.argument_size() != n || field.result_size() != n ||
         state_bound.dimension() != n || !definitely(subset(initial, field.domain())) ||
@@ -202,10 +202,10 @@ SelectedParametricMultifunctionIntegrator::_local_approximations(
 }
 
 std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
-SelectedParametricMultifunctionIntegrator::_local_approximations(
-    const ValidatedTimedBoxMultifunctionInterface& field, const ExactBoxType& initial,
-    const TimeStepType& initial_time, const StepSizeType& time_step,
-    const ExactBoxType& parameters, const UpperBoxType& state_bound) const {
+    SelectedParametricMultifunctionIntegrator::_local_approximations(
+        const ValidatedTimedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+        const TimeStepType& initial_time, const StepSizeType& time_step,
+        const ExactBoxType& parameters, const UpperBoxType& state_bound) const {
     const SizeType n = initial.dimension();
     const SizeType np = parameters.dimension();
     const SizeType ns = n + 1u + np;
@@ -240,10 +240,10 @@ SelectedParametricMultifunctionIntegrator::_local_approximations(
     const EffectiveVectorMultivariateFunction lifted =
         EffectiveVectorMultivariateFormulaFunction(args, derivatives);
     const auto augmented_initial = product(initial,
-        BoxDomainType(1u, IntervalDomainType(initial_time, initial_time)), parameters);
+                                           BoxDomainType(1u, IntervalDomainType(initial_time, initial_time)), parameters);
     const auto augmented_bound = product(state_bound,
-        UpperBoxType(1u, UpperIntervalType(field.time_domain().lower_bound(), field.time_domain().upper_bound())),
-        UpperBoxType(field.parameter_domain()));
+                                         UpperBoxType(1u, UpperIntervalType(field.time_domain().lower_bound(), field.time_domain().upper_bound())),
+                                         UpperBoxType(field.parameter_domain()));
     const auto physical_source = [&](InclusionLocalApproximation local) {
         auto physical = local.surrogate_flow[range(0u, n)];
         auto reduced = partial_evaluate(physical, n, initial_time);

@@ -20,9 +20,9 @@
 
 namespace Ariadne::IntegrationDetail {
 
-using ::Ariadne::CompositionAccuracyFailure;
 using ::Ariadne::CompositionAccuracyCoordinates;
 using ::Ariadne::CompositionAccuracyExceeded;
+using ::Ariadne::CompositionAccuracyFailure;
 
 //! \brief A per-patch allocation, independent of the transported remainder.
 //! \details total_targets bound the sum of the independent outer scalar radius
@@ -110,7 +110,8 @@ State compose_with_allocated_accuracy(
     for (std::size_t i = 0u; i != total_targets.size(); ++i) {
         const FloatDP horner = record.composition.attempts.at(i).back().raw();
         const FloatDP certified = (FloatDPBounds(record.allocation.local_errors[i]) +
-                                   FloatDPBounds(horner)).upper_raw();
+                                   FloatDPBounds(horner))
+                                      .upper_raw();
         if (!is_finite(certified) || certified > total_targets[i]) {
             throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, i);
         }
@@ -180,14 +181,15 @@ void allocate_affine_composition_accuracy(
         record.mapped_local_errors.push_back(mapped);
         if (!is_finite(mapped) || mapped > targets[i]) {
             throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, i,
-                                               CompositionAccuracyCoordinates::Physical);
+                                              CompositionAccuracyCoordinates::Physical);
         }
         if (!is_finite(row_sum.upper_raw())) {
             throw std::overflow_error("Nonfinite affine accuracy row norm");
         }
         const FloatDP remainder = (FloatDPBounds(targets[i]) - FloatDPBounds(mapped)).lower_raw();
         const FloatDP proposal = ((FloatDPBounds(remainder) / FloatDPBounds(2u, dp)) /
-                                  FloatDPBounds(max(one, row_sum.upper_raw()))).lower_raw();
+                                  FloatDPBounds(max(one, row_sum.upper_raw())))
+                                     .lower_raw();
         for (SizeType j = 0u; j != output.column_size(); ++j) {
             const FloatDPBounds entry = output[i][j];
             if (entry.lower_raw() != zero || entry.upper_raw() != zero) {
@@ -211,11 +213,11 @@ State compose_affine_with_allocated_accuracy(
     const auto result = [&] {
         try {
             return compose_affine_with_budget(output, offset, outer, inner,
-                record.native_horner_targets, physical_policy, record.composition, suggestions);
+                                              record.native_horner_targets, physical_policy, record.composition, suggestions);
         } catch (const std::runtime_error&) {
             if (record.composition.local.failed_output) {
                 throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError,
-                    *record.composition.local.failed_output);
+                                                  *record.composition.local.failed_output);
             }
             throw;
         }
@@ -228,7 +230,7 @@ State compose_affine_with_allocated_accuracy(
         const auto total = record.composition.physical_total_error[i];
         if (!is_finite(total) || total > targets[i]) {
             throw CompositionAccuracyExceeded(CompositionAccuracyFailure::PhysicalError, i,
-                                               CompositionAccuracyCoordinates::Physical);
+                                              CompositionAccuracyCoordinates::Physical);
         }
     }
     record.accepted = true;

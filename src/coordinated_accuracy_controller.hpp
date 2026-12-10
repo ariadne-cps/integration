@@ -27,9 +27,9 @@ class IntegratorBase;
 
 namespace Ariadne::IntegrationDetail {
 
-using ::Ariadne::CoordinatedLocalAccuracyConfiguration;
-using ::Ariadne::CoordinatedDurationConfiguration;
 using ::Ariadne::CoordinatedAccuracyConfiguration;
+using ::Ariadne::CoordinatedDurationConfiguration;
+using ::Ariadne::CoordinatedLocalAccuracyConfiguration;
 using ::Ariadne::ReconditionedAccuracyStep;
 
 //! \brief Local trial settings and independently inspected patch radii.
@@ -40,7 +40,8 @@ struct CoordinatedLocalAccuracyEvidence {
 };
 
 //! \brief Distinguish same-cap local retuning from reducing the time cap.
-enum class CoordinatedAccuracyRetry { LocalRetuning, ShorterDuration };
+enum class CoordinatedAccuracyRetry { LocalRetuning,
+                                      ShorterDuration };
 
 //! \brief Evidence from a candidate rejected specifically for its scalar accuracy.
 struct RejectedCoordinatedAccuracyStep {
@@ -234,8 +235,8 @@ class CoordinatedNativeTrials {
     //! \brief Retry only a typed accuracy failure, preserving both counters.
     bool retry(const CompositionAccuracyExceeded& failure, StepSizeType& cap) {
         return _candidate != nullptr &&
-            _candidate->retry_accuracy(failure, cap, _minimum, _retry_limit,
-                                       _retries, _local_retries, _proposal);
+               _candidate->retry_accuracy(failure, cap, _minimum, _retry_limit,
+                                          _retries, _local_retries, _proposal);
     }
 };
 

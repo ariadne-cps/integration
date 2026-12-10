@@ -32,7 +32,6 @@
 #include <optional>
 
 #include "affine_step_profile.hpp"
-#include "sweeping_step_profile.hpp"
 #include "algebra/algebra.hpp"
 #include "algebra/differential.hpp"
 #include "algebra/expansion.inl.hpp"
@@ -54,6 +53,7 @@
 #include "interval/interval.hpp"
 #include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
+#include "sweeping_step_profile.hpp"
 #include "utility/container.hpp"
 #include "utility/stopwatch.hpp"
 #include "utility/tuple.hpp"
@@ -140,7 +140,7 @@ std::optional<LocalAccuracySettings> IntegratorBase::local_accuracy_settings() c
 }
 
 Void IntegratorBase::_apply_local_accuracy(const std::optional<ExactDouble>&,
-                                            const std::optional<Sweeper<FloatDP>>&) {
+                                           const std::optional<Sweeper<FloatDP>>&) {
     throw std::invalid_argument("Local accuracy retuning is not supported by this integrator");
 }
 
@@ -1770,7 +1770,7 @@ ValidatedIntegrationStep GradedTaylorSeriesIntegrator::_affine_bounded_local_ste
         }
     }
     return this->original_affine_series_step(field, previous, duration, local_bound,
-                                              physical_bound, initial_time, false, ExactBoxType(0u));
+                                             physical_bound, initial_time, false, ExactBoxType(0u));
 }
 
 ValidatedIntegrationStep GradedTaylorSeriesIntegrator::original_affine_series_step(

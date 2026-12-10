@@ -28,7 +28,6 @@
 #include <stdexcept>
 
 #include "../src/local_step_metadata.hpp"
-
 #include "function/symbolic_function.hpp"
 #include "integration/integration_step_adapters.hpp"
 #include "integration/validated_integration_request.hpp"
@@ -291,21 +290,23 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         // The late chart is too large for the early slab, even though its
         // first interval matches exactly. Reject before indexing.
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.reach_added_parameter_domain(0u, late_clock.domain()));
+                                      step.reach_added_parameter_domain(0u, late_clock.domain()));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.lift_map_to_reach_parameter_domain(0u, late_clock));
+                                      step.lift_map_to_reach_parameter_domain(0u, late_clock));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.lift_map_to_reach_parameter_domain(0u, late_parameters));
-        const ExactBoxType wrong{{-1, 1}};
+                                      step.lift_map_to_reach_parameter_domain(0u, late_parameters));
+        const ExactBoxType wrong{
+            {-1, 1}
+        };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.reach_added_parameter_domain(1u, wrong));
+                                      step.reach_added_parameter_domain(1u, wrong));
         ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range, step.reach_parameter_domain(2u));
         ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range,
-            step.lift_map_to_reach_parameter_domain(2u, clock));
+                                      step.lift_map_to_reach_parameter_domain(2u, clock));
         const ValidatedIntegrationStep boxes(h, native.reach(), native.evolve());
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.reach_parameter_domain(0u));
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
-            boxes.lift_map_to_reach_parameter_domain(0u, parameters));
+                                      boxes.lift_map_to_reach_parameter_domain(0u, parameters));
 
         const auto early_elapsed = step.reach_elapsed_time_map(0u);
         const auto late_elapsed = step.reach_elapsed_time_map(1u);
@@ -342,8 +343,13 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
     //! \brief Full reach maps preserve interior and leading time coordinates.
     Void test_reach_clock_maps_time_coordinates() {
         using X = FloatDPBounds;
-        const ExactBoxType carried{{-0.125_x, 0.125_x}, {1, 2}};
-        const ExactBoxType fresh{{-1, 1}};
+        const ExactBoxType carried{
+            {-0.125_x, 0.125_x},
+            {       1,       2}
+        };
+        const ExactBoxType fresh{
+            {-1, 1}
+        };
         const StepSizeType start(2u), h(0.125_x);
         const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, 1e-10);
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(sweeper));
@@ -367,8 +373,8 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                 domain[time] = IntervalDomainType(start - offset, start + h - offset);
                 const auto state = factory.create_projection(domain, time == 0u ? range(1u, 2u) : range(0u, 1u));
                 const ValidatedIntegrationStep step(h, state_box, state_box, {},
-                    List<ValidatedVectorMultivariateFunctionPatch>{state}, endpoint,
-                    start, time, false, ExactBoxType(0u), offset);
+                                                    List<ValidatedVectorMultivariateFunctionPatch>{state}, endpoint,
+                                                    start, time, false, ExactBoxType(0u), offset);
                 const auto elapsed = step.reach_elapsed_time_map(0u);
                 const auto physical_clock = step.reach_clock_map(0u, clock);
                 const auto lifted = step.lift_map_to_reach_domain(0u, parameters);
@@ -394,7 +400,7 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                         if (dt == h) {
                             const Vector<X> endpoint_sample({values[0u], values[1u]});
                             ARIADNE_TESTING_PROVE(refines(values[0u] + values[1u] + X(5u, dp) + X(h, dp),
-                                step.endpoint_clock_map(clock)(endpoint_sample)));
+                                                          step.endpoint_clock_map(clock)(endpoint_sample)));
                         }
                     }
                 }
@@ -551,9 +557,15 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
     Void test_local_step_metadata_contract() {
         using namespace IntegrationDetail;
         const StepSizeType start(2u), h(0.125_x);
-        const UpperBoxType box{{-1, 1}};
-        const ExactBoxType fixed{{1, 2}};
-        const ExactBoxType wrong{{1, 3}};
+        const UpperBoxType box{
+            {-1, 1}
+        };
+        const ExactBoxType fixed{
+            {1, 2}
+        };
+        const ExactBoxType wrong{
+            {1, 3}
+        };
         const auto result = [&](const StepSizeType& duration, const StepSizeType& origin,
                                 bool explicit_time, const ExactBoxType& parameters) {
             return ValidatedIntegrationStep(duration, box, box, {}, {}, std::nullopt,
@@ -567,39 +579,44 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         check(result(h, start, true, fixed), LocalDurationContract::AtMost);
         check(result(hlf(h), start, true, fixed), LocalDurationContract::AtMost);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            check(result(hlf(h), start, true, fixed), LocalDurationContract::Exact));
+                                      check(result(hlf(h), start, true, fixed), LocalDurationContract::Exact));
         for (const auto contract: {LocalDurationContract::Exact, LocalDurationContract::AtMost}) {
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                check(result(h + h, start, true, fixed), contract));
+                                          check(result(h + h, start, true, fixed), contract));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                check(result(h, StepSizeType(0u), true, fixed), contract));
+                                          check(result(h, StepSizeType(0u), true, fixed), contract));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                check(result(h, start, false, fixed), contract));
+                                          check(result(h, start, false, fixed), contract));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                check(result(h, start, true, wrong), contract));
+                                          check(result(h, start, true, wrong), contract));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                check(result(h, start, true, ExactBoxType(0u)), contract));
+                                          check(result(h, start, true, ExactBoxType(0u)), contract));
         }
 
         // A numerical elapsed-time chart has origin zero even when its
         // fixed conditioning axes carry an absolute initial clock.
         const auto elapsed = result(h, StepSizeType(0u), true, fixed);
         validate_local_step_metadata(elapsed, StepSizeType(0u), h,
-            LocalDurationContract::Exact, true, fixed, "Mismatched elapsed chart");
+                                     LocalDurationContract::Exact, true, fixed, "Mismatched elapsed chart");
         // An autonomous numerical chart can still have a nonzero origin.
         const auto autonomous = result(h, start, false, ExactBoxType(0u));
         validate_local_step_metadata(autonomous, start, h,
-            LocalDurationContract::Exact, false, ExactBoxType(0u), "Mismatched autonomous chart");
+                                     LocalDurationContract::Exact, false, ExactBoxType(0u), "Mismatched autonomous chart");
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            validate_local_step_metadata(autonomous, start, h,
-                LocalDurationContract::Exact, true, ExactBoxType(0u), "Mismatched explicit-time flag"));
+                                      validate_local_step_metadata(autonomous, start, h,
+                                                                   LocalDurationContract::Exact, true, ExactBoxType(0u), "Mismatched explicit-time flag"));
     }
 
     //! \brief Carry auxiliaries and the absolute clock over fresh endpoint axes.
     Void test_endpoint_continuation_maps() {
         using X = FloatDPBounds;
-        const ExactBoxType carried{{-0.125_x, 0.125_x}};
-        const ExactBoxType extra{{-1, 1}, {2, 3}};
+        const ExactBoxType carried{
+            {-0.125_x, 0.125_x}
+        };
+        const ExactBoxType extra{
+            {-1, 1},
+            { 2, 3}
+        };
         const auto domain = product(carried, extra);
         const StepSizeType h(0.125_x), start(5u);
         const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, 1e-10);
@@ -638,27 +655,33 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         const auto same = step.lift_map_to_endpoint_domain(advanced);
         ARIADNE_TESTING_EXPECT_EQUAL(same.domain(), domain);
         ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_added_parameter_domain(domain).dimension(), 0u);
-        const ExactBoxType wrong{{-1, 1}};
+        const ExactBoxType wrong{
+            {-1, 1}
+        };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_added_parameter_domain(wrong));
+                                      step.endpoint_added_parameter_domain(wrong));
         const auto oversized = product(domain, carried);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_added_parameter_domain(oversized));
+                                      step.endpoint_added_parameter_domain(oversized));
         // A valid prefix followed by an extra coordinate must be rejected
         // before any out-of-bounds access, through every public entry point.
         const auto oversized_scalar = factory.create_coordinate(oversized, 0u);
         const auto oversized_vector = factory.create_projection(oversized, range(0u, 1u));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.lift_map_to_endpoint_domain(oversized_scalar));
+                                      step.lift_map_to_endpoint_domain(oversized_scalar));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.lift_map_to_endpoint_domain(oversized_vector));
+                                      step.lift_map_to_endpoint_domain(oversized_vector));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_clock_map(oversized_scalar));
-        const ExactBoxType wrong_last{{-0.125_x, 0.125_x}, {-1, 1}, {2, 4}};
+                                      step.endpoint_clock_map(oversized_scalar));
+        const ExactBoxType wrong_last{
+            {-0.125_x, 0.125_x},
+            {      -1,       1},
+            {       2,       4}
+        };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_added_parameter_domain(wrong_last));
+                                      step.endpoint_added_parameter_domain(wrong_last));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_clock_map(factory.create_coordinate(wrong, 0u)));
+                                      step.endpoint_clock_map(factory.create_coordinate(wrong, 0u)));
         const ValidatedIntegrationStep boxes(h, state_box, state_box);
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.endpoint_clock_map(clock));
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.lift_map_to_endpoint_domain(parameters));

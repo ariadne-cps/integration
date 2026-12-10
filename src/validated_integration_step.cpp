@@ -37,8 +37,8 @@ ExactBoxType added_parameter_domain(const ExactBoxType& domain, const ExactBoxTy
 //! time coordinate, use a validated projection, without reordering the state model.
 template<class Patch>
 Patch lift_to_full_reach_domain(const Patch& map,
-                               const ValidatedVectorMultivariateFunctionPatch& model,
-                               SizeType time) {
+                                const ValidatedVectorMultivariateFunctionPatch& model,
+                                SizeType time) {
     const auto domain = model.domain();
     const SizeType m = map.argument_size();
     if (time >= m) {
@@ -236,7 +236,7 @@ ExactBoxType ValidatedIntegrationStep::reach_parameter_domain(SizeType slab) con
 ExactBoxType ValidatedIntegrationStep::reach_added_parameter_domain(
     SizeType slab, const ExactBoxType& carried_domain) const {
     return added_parameter_domain(reach_parameter_domain(slab), carried_domain,
-        "Reach continuation must retain the carried domain prefix");
+                                  "Reach continuation must retain the carried domain prefix");
 }
 
 ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_parameter_domain(
@@ -280,7 +280,7 @@ ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::reach_clock_m
 
 ExactBoxType ValidatedIntegrationStep::endpoint_added_parameter_domain(const ExactBoxType& carried_domain) const {
     return added_parameter_domain(evolve_model().domain(), carried_domain,
-        "Endpoint continuation must retain the carried domain prefix");
+                                  "Endpoint continuation must retain the carried domain prefix");
 }
 
 ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_endpoint_domain(
