@@ -2011,6 +2011,27 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_first_order_inclusion_step
     return this->_symbolic_numerical_step(request, numerical, previous, &conditioning, coordinated);
 }
 
+ValidatedIntegrationStep IntegratorBase::_conditioned_high_order_inclusion_step(
+    const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+    IntegrationDetail::CoordinatedAccuracyCandidate& candidate) const {
+    const auto* field = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+    if (field == nullptr || request.step_size_is_maximum() || !request.has_bounding_box()) {
+        throw std::invalid_argument("Correlated high-order inclusion requires a timed field, prescribed duration and bound");
+    }
+    const auto previous = this->_symbolic_initial_state(request, policy, true);
+    const auto conditioning = join(request.initial_clock(), request.parameter_mapping());
+    const auto domain = conditioning_box(conditioning, true);
+    const ClockedTimedInclusion clocked(*field, domain, request.time_step());
+    const auto physical = symbolic_flow_domain(previous);
+    if (!definitely(subset(physical, cast_exact_box(request.bounding_box())))) {
+        throw FlowBoundsException("Correlated inclusion initial enclosure exceeds the supplied bound");
+    }
+    const ValidatedIntegrationRequest numerical(
+        std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(clocked)),
+        physical, StepSizeType(0u), request.time_step(), domain, request.bounding_box());
+    return this->_coordinated_high_order_step(request, policy, candidate, &numerical, &conditioning);
+}
+
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
     if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
         throw std::invalid_argument("Explicit directional rows must have the physical state dimension");

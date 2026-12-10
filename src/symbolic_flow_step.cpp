@@ -937,9 +937,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const bool high_order_inclusion = !equation &&
         dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr;
     if (high_order_inclusion &&
-        (affine || request.has_external_conditioning() ||
-         request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
-        throw std::invalid_argument("Coordinated high-order inclusion currently requires a prescribed step with a bound and no external conditioning, affine frame or native retuning");
+        (affine || request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated high-order inclusion currently requires a prescribed step with a bound and no affine frame or native retuning");
     }
     if (policy == nullptr || integrator.directional_continuation_enabled() ||
         request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
@@ -1009,7 +1008,10 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         candidate_history.clear_native_predictions();
     }
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
-    auto result = high_order_inclusion ? integrator._coordinated_high_order_step(request, *policy, candidate)
+    auto result = high_order_inclusion
+                         ? (request.has_external_conditioning()
+                             ? integrator._conditioned_high_order_inclusion_step(request, *policy, candidate)
+                             : integrator._coordinated_high_order_step(request, *policy, candidate))
                          : affine ? integrator._affine_step(request, policy, &candidate)
                          : request.has_external_conditioning()
                              ? (equation ? integrator._conditioned_equation_step(request, policy, &candidate)
@@ -1215,10 +1217,13 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
 
 ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-    IntegrationDetail::CoordinatedAccuracyCandidate& candidate) const {
+    IntegrationDetail::CoordinatedAccuracyCandidate& candidate,
+    const ValidatedIntegrationRequest* numerical,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) const {
+    const auto& local_request = numerical != nullptr ? *numerical : request;
     const auto& solver = dynamic_cast<const SelectedParametricMultifunctionIntegrator&>(*this);
-    const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
-    const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+    const auto* field = local_request.field_as<ValidatedBoxMultifunctionInterface>();
+    const auto* timed = local_request.field_as<ValidatedTimedBoxMultifunctionInterface>();
     if (field == nullptr && timed == nullptr) {
         throw std::invalid_argument("Coordinated high-order inclusion requires a box multifunction");
     }
@@ -1226,8 +1231,9 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     const auto domain = symbolic_flow_domain(previous);
     check_symbolic_initial_bound(domain, request.bounding_box());
     const auto h = request.time_step();
-    const auto start = request.initial_time();
-    const auto parameters = request.constant_parameter_domain();
+    const auto start = local_request.initial_time();
+    const auto parameters = local_request.constant_parameter_domain();
+    const auto* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
     auto [reach, endpoint] = timed != nullptr
         ? solver._local_approximations(*timed, domain, start, h, parameters, request.bounding_box())
         : solver._local_approximations(*field, domain, start, h, request.bounding_box());
@@ -1261,7 +1267,7 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
         const BoxDomainType inputs(chart[range(prefix, outer.argument_size())]);
         const auto arguments = flow_arguments(previous, parameters,
             tube ? std::optional<IntervalDomainType>(chart[time_index]) : std::nullopt,
-            time_index, nullptr, chart, inputs);
+            time_index, conditioning_patch, chart, inputs);
         const P normalized(chart, outer.models());
         const auto& targets = tube ? candidate.configuration.targets.reach : candidate.configuration.targets.endpoint;
         const auto& suggestions = tube ? candidate.history.suggestions.reach : candidate.history.suggestions.endpoint;
@@ -1288,7 +1294,8 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     const ValidatedVectorMultivariateFunctionPatch e(endpoint_result.materialize());
     const ValidatedIntegrationStep metadata(h, UpperBoxType(r.range()), UpperBoxType(e.range()),
         {}, List<ValidatedVectorMultivariateFunctionPatch>{r}, e, start,
-        reach_result.argument_size() - 1u, timed != nullptr, parameters);
+        reach_result.argument_size() - 1u, timed != nullptr && conditioning == nullptr,
+        conditioning != nullptr ? ExactBoxType(0u) : parameters);
     return retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep>(
         new SymbolicTaylorFlowStep({reach_result}, endpoint_result, metadata, false)));
 }

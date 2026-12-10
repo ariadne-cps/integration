@@ -5335,3 +5335,23 @@ endpoints, checking analytic bounds, pointwise fixed-parameter dependence,
 chart dimensions and budgets. External clock/parameter conditioning,
 affine frames, reconditioning and native retuning remain open. No local
 build performed; CI pending.
+
+### Activity 11d: coordinated correlated high-order inclusions
+
+Reuse ClockedTimedInclusion and conditioning_box for correlated
+high-order steps, rather than introducing another field-lifting scheme.
+The numerical request starts at elapsed time zero, with the initial
+clock and fixed parameters in its local conditioning chart. The
+original symbolic state remains the carried map; the joined clock
+and parameter maps are substituted through flow_arguments, including
+their dependencies on original carried coordinates and fresh-input
+embedding. Output metadata follows the existing elapsed-time
+contract: no separate absolute clock or fixed parameter axis is
+introduced. Reach and endpoint retain only their respective fresh
+input coordinates. Input approximation errors remain independent
+of the numerical accuracy budgets. Test two consecutive steps of
+x'=t+p+u, t0(s)=2+s, p(s)=1-s, with Zero reach and Constant/Piecewise
+endpoints, exercising pointwise cancellation and shared parameter
+domains, old and new input coefficients, elapsed sections and
+separate certificates. Preconditioning, inclusion reconditioning
+and native retuning remain open. No local compilation; CI pending.
