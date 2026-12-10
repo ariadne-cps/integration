@@ -5863,57 +5863,49 @@ matched configurations before migration. Do not infer a quantitative
 performance improvement from the earlier refactoring.
 
 
-### 2026-12-10 — Paired common-path performance screening
+### 2026-12-10 — Paired common-path performance screening (local only)
 
-The public three-step consumer regression at 0b142c5 passed Ubuntu,
-macOS, Windows, Coverage and Sanitizers; Format still failed. Compare
-7d3ad6ee5755bb19fe4270c75ed13af8492055b5 (pre-review baseline) against
-0b142c58565468faff1b3ba890e664d66ca33e4a (candidate). The latter is 17
-commits ahead, zero behind. The entire benchmark source subtree and
-all five direct dependency gitlinks are identical at these revisions:
-Build 5e6444f, Benchmarking 8dca1e7, Function 3cd2b03, Logging fd10a5a,
-Testing 26bef6a. Historical local measurements are not timing references
-for a hosted runner.
+Compare 7d3ad6ee5755bb19fe4270c75ed13af8492055b5 (pre-review baseline)
+against 0b142c58565468faff1b3ba890e664d66ca33e4a (candidate, 17 commits
+ahead). The benchmark sources and direct dependency gitlinks are identical.
+The public three-step consumer regression passed Ubuntu, macOS, Windows,
+Coverage and Sanitizers; Format failed.
 
-Add benchmarks/compare_common_paths.py and a dedicated paired workflow
-that builds both pinned revisions in Release with Clang 16 on the same
-Ubuntu 24.04 runner; Python bindings disabled. Use one discarded warm-up
-and five measured individual trajectories per revision and case, alternating
-baseline/candidate order on successive rounds. No concurrent benchmark
-processes, no profiling or progress in timing runs. Collect native
-combined time (and local/compose where the harness exposes them), median
-and min/max, wall time separately, native numerical quality rows, command
-lines, compiler/CPU/configuration/submodule metadata and raw logs.
-Separate one profiled trajectory per revision for each LALO case, with
-per-step progress, model shapes, controller records and stage attribution.
-Never sum nested profile scopes or include profile runs in timing statistics.
+Run locally from the Integration checkout:
 
-Initial cases: LALO20 W001 timed-parametric Picard, NONE, TRANSLATE and QR
-at T=1/8, all using symbolic/32, graded-threshold-1e-9, legacy sweeper,
-native limit 1e-7, reach/endpoint 2e-7, divisor 32, two local and two
-step retries, carried prediction on, local recovery and affine prediction
-off, cap 1/8 and history growth 4. A fourth TRANSLATE case uses full
-affine prediction, spatial trigger 2e-6 and cap 64 at T=3/8, selected to
-cross the historical first chart change; verify actual reconditioning in
-raw logs rather than assuming it. CVDP graded-series symbolic/128 and
-ROBE25-3 graded-series symbolic/32 use T=1/8 and their unchanged native
-defaults for local tolerance and maximum step, history growth 4.
+    bash benchmarks/compare_common_paths.sh
 
-No numerical time-budget cutoff (it would make trajectories dependent
-on machine speed); bound individual processes to 300 seconds and 10000
-accepted steps. Incomplete runs, non-ok status, mass verification failure,
-missing reports or mismatched printed quality suppress timing ratios and
-are retained for diagnosis. Identical printed quality is a screening
-criterion, not proof of mathematical or bitwise equivalence. Ratios are
-candidate/baseline, not speedup claims; hosted runner noise and short
-horizons require cautious interpretation. No inclusion performance
-benchmark yet; inclusion semantics are covered by public regression,
-not by this performance matrix.
+The Bash driver builds separate detached clones with the same C++ compiler,
+Release configuration and pinned dependencies, with Python bindings disabled.
+Set CXX, JOBS, ROUNDS (default 5, minimum 3), BENCHMARK_TIMEOUT (default
+300 seconds) or PROFILE=0 if needed. GNU timeout or gtimeout is required
+(macOS: brew install coreutils). An optional new output directory followed
+by case names selects a subset. The default output is an ignored
+build-common-path.* directory. Do not commit generated evidence.
 
-The workflow triggers on harness changes to directional-slabs and can be
-manually rerun. Raw evidence is uploaded even on failure. The harness
-also accepts two existing local build directories, optional case filters,
-round count and output directory. No production changes, no apply-format,
-no Evolution migration. No measured results at preparation; workflow
-execution and numerical report review pending. Record actual measurements
-and their run provenance before drawing conclusions or moving to migration.
+Cases: lalo-none, lalo-translate, lalo-qr (LALO20 W001 timed-parametric
+Picard at T=1/8), lalo-reconditioning (TRANSLATE with full affine
+prediction at T=3/8, spatial trigger 2e-6 and cap 64), cvdp-series
+(graded-series symbolic/128 at T=1/8), robe25-3-series (graded-series
+symbolic/32 at T=1/8). The exact common options are in the script.
+Verify actual reconditioning in the diagnostic logs, not by assumption.
+
+One discarded warm-up per revision and case; alternate revision order
+across five independent unprofiled measurements. Native C++ reports
+provide combined and, where available, local/compose times. AWK only
+extracts printed results and computes median/min/max summaries. No
+concurrent runs, no numerical time-budget cutoff, no profile overhead in
+timing statistics. Separate LALO diagnostic profiles retain detailed
+progress and inclusive stage attribution; do not sum nested scopes.
+
+Keep raw logs, commands, wall times, numerical quality rows, native
+times, compiler/platform/submodule metadata and CMake caches locally.
+Suppress ratios for incomplete or non-ok trajectories, failed mass
+verification, missing reports, inconsistent timing stages or differing
+printed quality. Printed equality is screening evidence, not proof of
+mathematical or bitwise equivalence. Ratios are candidate/baseline.
+Short horizons do not characterize general or inclusion performance.
+
+The GitHub benchmark workflow and Python driver are removed; routine
+functional CI is unchanged. No production or Evolution changes. No
+local measurements yet: record actual results before migration.
