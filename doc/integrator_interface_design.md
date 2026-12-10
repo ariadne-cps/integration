@@ -5863,49 +5863,73 @@ matched configurations before migration. Do not infer a quantitative
 performance improvement from the earlier refactoring.
 
 
-### 2026-12-10 — Paired common-path performance screening (local only)
+### 2026-12-10 — Common-path performance validation (local only)
 
 Compare 7d3ad6ee5755bb19fe4270c75ed13af8492055b5 (pre-review baseline)
 against 0b142c58565468faff1b3ba890e664d66ca33e4a (candidate, 17 commits
 ahead). The benchmark sources and direct dependency gitlinks are identical.
 The public three-step consumer regression passed Ubuntu, macOS, Windows,
-Coverage and Sanitizers; Format failed.
+Coverage and Sanitizers. The subsequent Apply format commit is 8491454;
+its functional and Format checks are not assumed complete.
 
-Run locally from the Integration checkout:
+Build both revisions separately in Release on the same local machine,
+using the same compiler and dependencies, with Python bindings disabled.
+Use external local Bash scripts only to launch native C++ benchmark
+executables and save their complete reports. No parsing, timing
+aggregation, GitHub-hosted benchmark workflow or versioned orchestration
+script. Routine functional CI is unchanged.
 
-    bash benchmarks/compare_common_paths.sh
+Actual configurations: LALO20 W001 timed-parametric Taylor Picard,
+symbolic/32, graded-threshold-1e-9, legacy sweeper, native limit 1e-7,
+reach/endpoint 2e-7, divisor 32, two local and two step retries, carried
+prediction on, local recovery and affine scalar prediction off, step cap
+1/8 and history growth 4. NONE, TRANSLATE and QR use T=1/8 with affine
+prediction off. Reconditioning uses TRANSLATE with affine prediction on,
+spatial trigger 2e-6 and cap 64 at T=3/8. CVDP graded-series symbolic/128
+and ROBE25 instance 3 graded-series symbolic/32 use T=1/8, history growth
+4, and unchanged native tolerance and maximum step defaults.
 
-The Bash driver builds separate detached clones with the same C++ compiler,
-Release configuration and pinned dependencies, with Python bindings disabled.
-Set CXX, JOBS, ROUNDS (default 5, minimum 3), BENCHMARK_TIMEOUT (default
-300 seconds) or PROFILE=0 if needed. GNU timeout or gtimeout is required
-(macOS: brew install coreutils). An optional new output directory followed
-by case names selects a subset. The default output is an ignored
-build-common-path.* directory. Do not commit generated evidence.
+Each executable performs one warm-up and five measured trajectories,
+with native median/min/max/count, at most 10000 steps, profiling and
+progress disabled. Run baseline then candidate per case in the first
+campaign; reverse this order for QR, reconditioning and ROBE25 in the
+second campaign. No concurrent benchmark processes, external timing
+aggregation, diagnostic profiling run or machine-dependent numerical
+time cutoff. The developer supplied the raw local archives:
 
-Cases: lalo-none, lalo-translate, lalo-qr (LALO20 W001 timed-parametric
-Picard at T=1/8), lalo-reconditioning (TRANSLATE with full affine
-prediction at T=3/8, spatial trigger 2e-6 and cap 64), cvdp-series
-(graded-series symbolic/128 at T=1/8), robe25-3-series (graded-series
-symbolic/32 at T=1/8). The exact common options are in the script.
-Verify actual reconditioning in the diagnostic logs, not by assumption.
+- common-path-results.zip (12 reports), SHA-256
+  652380bf294df99551fb5baf2e158be01f44228cd86ac7bec43af65728ba2185
+- common-path-rerun.zip (6 reports), SHA-256
+  090a6e9e8f961a22d5489456a34c2fd7d00401d988cafebc56f3565d347e3d61
 
-One discarded warm-up per revision and case; alternate revision order
-across five independent unprofiled measurements. Native C++ reports
-provide combined and, where available, local/compose times. AWK only
-extracts printed results and computes median/min/max summaries. No
-concurrent runs, no numerical time-budget cutoff, no profile overhead in
-timing statistics. Separate LALO diagnostic profiles retain detailed
-progress and inclusive stage attribution; do not sum nested scopes.
+Native combined medians in seconds (rounded):
 
-Keep raw logs, commands, wall times, numerical quality rows, native
-times, compiler/platform/submodule metadata and CMake caches locally.
-Suppress ratios for incomplete or non-ok trajectories, failed mass
-verification, missing reports, inconsistent timing stages or differing
-printed quality. Printed equality is screening evidence, not proof of
-mathematical or bitwise equivalence. Ratios are candidate/baseline.
-Short horizons do not characterize general or inclusion performance.
+| Case | First baseline | First candidate | Rerun baseline | Rerun candidate | Selected change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LALO20 NONE | 1.228 | 1.241 | - | - | +1.08% |
+| LALO20 TRANSLATE | 1.378 | 1.381 | - | - | +0.19% |
+| LALO20 QR | 32.601 | 107.378 | 34.875 | 34.648 | -0.65% |
+| LALO20 reconditioning | 16.039 | 13.463 | 5.049 | 4.960 | -1.77% |
+| CVDP | 9.264 | 9.356 | - | - | +0.99% |
+| ROBE25-3 | 1.499 | 4.620 | 1.504 | 1.514 | +0.65% |
 
-The GitHub benchmark workflow and Python driver are removed; routine
-functional CI is unchanged. No production or Evolution changes. No
-local measurements yet: record actual results before migration.
+The first QR candidate changed from 32.607 to about 108 seconds within
+the same process; the first reconditioning candidate varied between
+4.744 and 15.867 seconds. The first ROBE25 slowdown affected both local
+and composition costs. The reversed-order rerun did not reproduce those
+differences: QR ranges were 34.605-35.119 / 33.835-34.723, reconditioning
+4.973-5.138 / 4.876-5.042 and ROBE25 1.498-1.513 / 1.487-1.517 seconds
+(baseline / candidate). Unstable execution conditions are a plausible
+explanation, not an identified cause. Retain the original observations;
+use the rerun for the three affected cases, not a pooled median.
+
+All six paired numerical quality reports agree at printed precision,
+including the repeated three cases, with successful completion at the
+requested horizons. Steps/patches are respectively 7/7, 7/7, 14/14,
+23/23, 21/21, 992/992. Reconditioning occurs once at step 20 with 47
+final parameters; ROBE25 mass is verified with width 9.9438130063e-8.
+The selected timing differences are all within 2%; do not claim a
+quantitative speedup or a general performance guarantee. This supports
+migration for the reviewed common paths, not a characterization of
+inclusion performance or proof of bitwise or mathematical equivalence.
+Keep the raw archives local; no new numerical production changes.

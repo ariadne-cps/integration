@@ -1727,14 +1727,19 @@ at preparation; other functional workflows running. New test CI pending.
 See the interface journal. No new benchmark or Evolution modification.
 
 
-### Common-path review: paired benchmark protocol (local only)
+### Common-path review: completed local benchmark validation
 
-Compare the exact 7d3ad6e baseline and 0b142c5 candidate, with identical
-benchmark source and gitlinks. Use the local Bash driver described in
-integrator_interface_design.md: five alternating unprofiled native C++
-measurements, one warm-up, separate LALO diagnostic profiles, six bounded
-cases and complete local evidence. Reject incomplete or unmatched printed
-numerical outcomes before reporting ratios. GitHub-hosted timings and
-Python benchmark orchestration are not used. This is initial screening,
-not inclusion performance characterization or a proof of equivalent global
-accuracy. No new measurements yet. No numerical or Evolution changes.
+The exact 7d3ad6e baseline and 0b142c5 candidate were compared in six
+native C++ cases, using one warm-up and five measurements per executable.
+The three cases with unstable first-run timing (QR, reconditioning,
+ROBE25-3) were repeated with candidate-first order. All printed numerical
+quality fields agree in both campaigns; selected median differences are
+within 2%. Reconditioning occurs once at step 20 with 47 final
+parameters, and ROBE25 mass remains verified. No demonstrated
+performance regression or speedup on the tested common paths. See
+integrator_interface_design.md for the exact configurations, both
+campaigns and limitations. This is not inclusion performance evidence.
+External Bash scripts launch the native benchmarks and retain reports
+locally; no Python, parser, hosted benchmark workflow or tracked
+orchestration script. The validation supports proceeding to the
+Evolution consumer migration.
