@@ -1670,3 +1670,17 @@ maps. No mutation, new solver or endpoint fallback. Doxygen and analytic
 heterogeneous-slab regressions cover the contract and safe rejection.
 2842616 passed Sanitizers as well as Ubuntu/macOS/Coverage; Windows was
 running. No new benchmark; CI pending. Next: elapsed-time normalization.
+
+
+### Common continuation contract: full reach-domain clock queries
+
+Add full-domain scalar/vector lifting alongside non-time lifting. Retain
+the original time position and use guarded prefix validation. Express
+elapsed time as a scalar map on the native slab chart (coordinate plus
+numerical offset minus step origin); the physical reach clock adds this
+to the lifted absolute start clock. No flow reparameterization, time
+update or state mutation. Interior coordinate projection is validated,
+not asserted to be lossless. Document all new methods and test different
+slab charts, time positions, offsets and correlated clock/parameters.
+2842616 fully passed functional CI; new validation pending. No new
+benchmark. See integrator_interface_design.md.

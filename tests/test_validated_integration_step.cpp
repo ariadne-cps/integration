@@ -307,6 +307,29 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
             boxes.lift_map_to_reach_parameter_domain(0u, parameters));
 
+        const auto early_elapsed = step.reach_elapsed_time_map(0u);
+        const auto late_elapsed = step.reach_elapsed_time_map(1u);
+        const auto early_physical_clock = step.reach_clock_map(0u, clock);
+        const auto late_physical_clock = step.reach_clock_map(1u, clock);
+        const auto full_parameters = step.lift_map_to_reach_domain(1u, parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(early_elapsed.domain(), early.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(late_elapsed.domain(), late.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(early_physical_clock.domain(), early.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(late_physical_clock.domain(), late.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(full_parameters.domain(), late.domain());
+        const X elapsed(0.015625_x, dp);
+        const X x(0.125_x, dp);
+        const Vector<X> early_sample({x, elapsed});
+        const Vector<X> late_sample({x, elapsed, X(-0.125_x, dp)});
+        ARIADNE_TESTING_PROVE(refines(elapsed, early_elapsed(early_sample)));
+        ARIADNE_TESTING_PROVE(refines(elapsed, late_elapsed(late_sample)));
+        ARIADNE_TESTING_PROVE(refines(x + X(t0, dp) + elapsed, early_physical_clock(early_sample)));
+        ARIADNE_TESTING_PROVE(refines(x + X(t0, dp) + elapsed, late_physical_clock(late_sample)));
+        ARIADNE_TESTING_PROVE(refines(X(2u, dp) - x, full_parameters(late_sample)[0u]));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, step.reach_clock_map(0u, late_clock));
+        ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range, step.reach_elapsed_time_map(2u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.reach_clock_map(0u, clock));
+
         const auto early_only = step.reach_sections(StepSizeType(0.50390625_x));
         const auto late_only = step.reach_sections(StepSizeType(0.52734375_x));
         ARIADNE_TESTING_EXPECT_EQUAL(early_only.size(), 1u);
@@ -314,6 +337,71 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(early_only[0u].domain(), BoxDomainType(initial));
         ARIADNE_TESTING_EXPECT_EQUAL(
             late_only[0u].domain(), product(BoxDomainType(initial), new_parameters));
+    }
+
+    //! \brief Full reach maps preserve interior and leading time coordinates.
+    Void test_reach_clock_maps_time_coordinates() {
+        using X = FloatDPBounds;
+        const ExactBoxType carried{{-0.125_x, 0.125_x}, {1, 2}};
+        const ExactBoxType fresh{{-1, 1}};
+        const StepSizeType start(2u), h(0.125_x);
+        const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, 1e-10);
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(sweeper));
+        const auto endpoint = factory.create_projection(carried, range(0u, 1u));
+        const UpperBoxType state_box(endpoint.range());
+        const auto a = factory.create_coordinate(carried, 0u);
+        const auto b = factory.create_coordinate(carried, 1u);
+        // The physical clock is deliberately distinct from numerical start.
+        const auto clock = a + b + X(5u, dp);
+        auto parameters = factory.create_zeros(2u, carried);
+        parameters[0u] = a - b;
+        parameters[1u] = b;
+
+        for (const StepSizeType& offset: {StepSizeType(0u), StepSizeType(0.5_x), start}) {
+            for (SizeType time = 0u; time != 4u; ++time) {
+                const auto non_time = product(carried, fresh);
+                ExactBoxType domain(4u);
+                for (SizeType i = 0u; i != non_time.dimension(); ++i) {
+                    domain[i < time ? i : i + 1u] = non_time[i];
+                }
+                domain[time] = IntervalDomainType(start - offset, start + h - offset);
+                const auto state = factory.create_projection(domain, time == 0u ? range(1u, 2u) : range(0u, 1u));
+                const ValidatedIntegrationStep step(h, state_box, state_box, {},
+                    List<ValidatedVectorMultivariateFunctionPatch>{state}, endpoint,
+                    start, time, false, ExactBoxType(0u), offset);
+                const auto elapsed = step.reach_elapsed_time_map(0u);
+                const auto physical_clock = step.reach_clock_map(0u, clock);
+                const auto lifted = step.lift_map_to_reach_domain(0u, parameters);
+                ARIADNE_TESTING_EXPECT_EQUAL(elapsed.domain(), domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(physical_clock.domain(), domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(lifted.domain(), domain);
+                for (const StepSizeType& dt: {StepSizeType(0u), hlf(h), h}) {
+                    for (const X& input: {X(-1, dp), X(1, dp)}) {
+                        const Vector<X> values({X(0.125_x, dp), X(2u, dp), input});
+                        Vector<X> sample(4u, X(0u, dp));
+                        for (SizeType i = 0u; i != non_time.dimension(); ++i) {
+                            sample[i < time ? i : i + 1u] = values[i];
+                        }
+                        sample[time] = X(start - offset + dt, dp);
+                        ARIADNE_TESTING_PROVE(refines(X(dt, dp), elapsed(sample)));
+                        ARIADNE_TESTING_PROVE(refines(values[0u] + values[1u] + X(5u, dp) + X(dt, dp),
+                                                      physical_clock(sample)));
+                        ARIADNE_TESTING_PROVE(refines(values[0u] - values[1u], lifted(sample)[0u]));
+                        ARIADNE_TESTING_PROVE(refines(values[1u], lifted(sample)[1u]));
+                        const auto joint = physical_clock(sample) - lifted(sample)[1u];
+                        ARIADNE_TESTING_PROVE(refines(values[0u] + X(5u, dp) + X(dt, dp), joint));
+                        ARIADNE_TESTING_PROVE(joint.upper_raw() - joint.lower_raw() < FloatDP(ExactDouble(1e-8), dp));
+                        if (dt == h) {
+                            const Vector<X> endpoint_sample({values[0u], values[1u]});
+                            ARIADNE_TESTING_PROVE(refines(values[0u] + values[1u] + X(5u, dp) + X(h, dp),
+                                step.endpoint_clock_map(clock)(endpoint_sample)));
+                        }
+                    }
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models()[0u].domain(), domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(clock.domain(), carried);
+            }
+        }
     }
 
     Void test_set_valued_taylor_step_retains_structure() {
@@ -599,6 +687,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_single_valued_flow_preserves_patch);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_piecewise_reach_sections_cover_every_time);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_overlapping_reach_patches_keep_independent_parameter_domains);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_reach_clock_maps_time_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_set_valued_taylor_step_retains_structure);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_structured_inclusion_retains_parameter_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_fixed_parameter_metadata_matches_structured_maps);

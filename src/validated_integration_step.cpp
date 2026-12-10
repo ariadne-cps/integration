@@ -31,6 +31,32 @@ ExactBoxType added_parameter_domain(const ExactBoxType& domain, const ExactBoxTy
     return ExactBoxType(domain[range(m, domain.dimension())]);
 }
 
+//! \brief Extend a carried map to the original full reach chart.
+//! \pre The caller has checked its non-time domain prefix and the time index.
+//! \details Append or prepend independent axes when possible. For an interior
+//! time coordinate, use a validated projection, without reordering the state model.
+template<class Patch>
+Patch lift_to_full_reach_domain(const Patch& map,
+                               const ValidatedVectorMultivariateFunctionPatch& model,
+                               SizeType time) {
+    const auto domain = model.domain();
+    const SizeType m = map.argument_size();
+    if (time >= m) {
+        return embed(map, ExactBoxType(domain[range(m, domain.dimension())]));
+    }
+    if (time == 0u) {
+        return embed(ExactBoxType(domain[range(0u, 1u)]), map,
+                     ExactBoxType(domain[range(m + 1u, domain.dimension())]));
+    }
+    auto creator = factory(model);
+    auto arguments = creator.create_zeros(m);
+    for (SizeType i = 0u; i != m; ++i) {
+        arguments[i] = creator.create(ValidatedScalarMultivariateFunction::coordinate(
+            domain.dimension(), i < time ? i : i + 1u));
+    }
+    return compose(map, arguments);
+}
+
 } // namespace
 
 ValidatedIntegrationStep::ValidatedIntegrationStep(const StepSizeType& time_step,
@@ -186,14 +212,18 @@ const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationStep::evolve
     return *_evolve_model;
 }
 
-ExactBoxType ValidatedIntegrationStep::reach_parameter_domain(SizeType slab) const {
+const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationStep::checked_reach_model(SizeType slab) const {
     if (_reach_models.empty()) {
         throw std::logic_error("This integration step has no structured reach models");
     }
     if (slab >= _reach_models.size()) {
         throw std::out_of_range("Reach slab index lies outside the integration step");
     }
-    const auto domain = _reach_models[slab].domain();
+    return _reach_models[slab];
+}
+
+ExactBoxType ValidatedIntegrationStep::reach_parameter_domain(SizeType slab) const {
+    const auto domain = checked_reach_model(slab).domain();
     // Construction has checked the common time index for every slab.
     const SizeType time = _reach_time_index.value();
     ExactBoxType parameters(domain.dimension() - 1u);
@@ -219,6 +249,33 @@ ValidatedVectorMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_r
     SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const {
     const auto extra = reach_added_parameter_domain(slab, map.domain());
     return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_domain(
+    SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const {
+    (void)reach_added_parameter_domain(slab, map.domain());
+    return lift_to_full_reach_domain(map, checked_reach_model(slab), _reach_time_index.value());
+}
+
+ValidatedVectorMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_domain(
+    SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const {
+    (void)reach_added_parameter_domain(slab, map.domain());
+    return lift_to_full_reach_domain(map, checked_reach_model(slab), _reach_time_index.value());
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::reach_elapsed_time_map(SizeType slab) const {
+    const auto& model = checked_reach_model(slab);
+    auto creator = factory(model);
+    const auto coordinate = creator.create(ValidatedScalarMultivariateFunction::coordinate(
+        model.argument_size(), _reach_time_index.value()));
+    const StepSizeType shift = reach_time_offset() - initial_time();
+    return coordinate + shift;
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::reach_clock_map(
+    SizeType slab, const ValidatedScalarMultivariateFunctionPatch& initial_clock) const {
+    const auto lifted = lift_map_to_reach_domain(slab, initial_clock);
+    return lifted + reach_elapsed_time_map(slab);
 }
 
 ExactBoxType ValidatedIntegrationStep::endpoint_added_parameter_domain(const ExactBoxType& carried_domain) const {

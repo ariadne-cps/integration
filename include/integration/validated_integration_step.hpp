@@ -84,6 +84,9 @@ class ValidatedIntegrationStep {
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
+    //! \brief Checked access to an existing structured reach slab.
+    const ValidatedVectorMultivariateFunctionPatch& checked_reach_model(SizeType slab) const;
+
     friend class IntegratorBase;
     friend class ValidatedIntegrationRequest;
     friend ValidatedIntegrationStep retain_symbolic_continuation(
@@ -215,6 +218,73 @@ class ValidatedIntegrationStep {
      */
     ValidatedVectorMultivariateFunctionPatch lift_map_to_reach_parameter_domain(
         SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const;
+
+    /** @brief Return a scalar auxiliary map on the full native domain of one reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Map on the complete carried initial domain after reconditioning.
+     *  @return Validated map on reach_models()[slab].domain(), independent of
+     *  time and added input axes, retaining the supplied carried dependencies.
+     *  @pre The caller establishes the provenance of the carried map.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of reach_parameter_domain(slab).
+     *  @note Unlike lift_map_to_reach_parameter_domain(), the returned map
+     *  includes the native time argument in its original position.
+     *  Validated projection composition may introduce arithmetic remainder.
+     *  No input map or reach model is modified; no integration is performed.
+     */
+    ValidatedScalarMultivariateFunctionPatch lift_map_to_reach_domain(
+        SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const;
+
+    /** @brief Return vector auxiliary maps on the full native domain of a reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Fixed parameter or auxiliary maps on the complete carried
+     *  initial domain after reconditioning.
+     *  @return Component maps on reach_models()[slab].domain(), independent
+     *  of time and added input axes, retaining validated carried dependencies.
+     *  @pre The caller establishes the provenance of the carried maps.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of reach_parameter_domain(slab).
+     *  @note The original time position is retained. Validated projection
+     *  composition may introduce arithmetic remainder. No resampling,
+     *  mutation, time evolution or new integration.
+     */
+    ValidatedVectorMultivariateFunctionPatch lift_map_to_reach_domain(
+        SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const;
+
+    /** @brief Return elapsed time since the start of this step as a reach map.
+     *  @param slab Zero-based index in reach_models().
+     *  @return Validated scalar map on the full native slab domain, enclosing
+     *  q[reach_time_index()] + reach_time_offset() - initial_time().
+     *  Its values represent elapsed time within the entire certified step,
+     *  not just the selected slab.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @note Does not reparameterize the state model, move its time argument,
+     *  evaluate a section or advance time. Numerical initial_time() need
+     *  not represent the absolute physical clock of a conditioned trajectory.
+     */
+    ValidatedScalarMultivariateFunctionPatch reach_elapsed_time_map(SizeType slab) const;
+
+    /** @brief Return the physical clock map along one certified reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param initial_clock Absolute physical clock at the beginning of this
+     *  step, on its complete carried initial domain after reconditioning.
+     *  @return Validated scalar map on the full native slab domain enclosing
+     *  the lifted initial clock plus reach_elapsed_time_map(slab).
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the clock domain is not an exact prefix
+     *  of the slab's non-time parameter domain.
+     *  @note No integration, counter update or mutation. Repeated calls
+     *  with the same inputs do not accumulate time. Use the start clock,
+     *  not the endpoint clock of this step.
+     */
+    ValidatedScalarMultivariateFunctionPatch reach_clock_map(
+        SizeType slab, const ValidatedScalarMultivariateFunctionPatch& initial_clock) const;
 
     /** @brief Endpoint mapping suitable for structured continuation.
      *  An integrator computing only box enclosures does not fabricate a map.

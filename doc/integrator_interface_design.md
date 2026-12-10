@@ -5723,3 +5723,39 @@ scalar/vector lifting, preserved correlation and invalid index, oversized
 prefix, wrong interval and box-only cases. Retain all section and endpoint
 assertions. No solver changes, dependency updates, local compilation,
 apply-format or new benchmark measurement. New CI pending.
+
+
+### 2026-12-10 — Common continuation contract: native reach clock maps
+
+Add scalar/vector lift_map_to_reach_domain(slab, map) for full native
+reach charts, distinct from non-time parameter-domain lifting. Validate
+the carried prefix first. Append the independent suffix when the time
+coordinate follows the carried axes; use a leading embedding when time
+is first, and validated coordinate projection composition for a time
+coordinate interior to the carried axes. The last case may add validated
+arithmetic remainder; it is not claimed to be an exact coefficient
+permutation. Keep the original state patch, coordinate order and slab
+partition unchanged. Share checked slab access before any indexing.
+
+Expose reach_elapsed_time_map(slab) on the original full slab domain:
+q[time_index] + reach_time_offset() - initial_time(). This normalizes
+the value of the time map to elapsed time since the start of the entire
+step, not just the slab. It does not construct a new state parameterization.
+reach_clock_map(slab, initial_clock) adds that map to the lifted absolute
+physical start clock. This is valid for absolute and elapsed numerical
+charts and arbitrary valid offsets; a conditioned numerical origin of zero
+is not an absolute physical clock. The endpoint remains independent.
+All queries are const and documented in Doxygen with domain, provenance,
+exceptions and non-mutation. Do not infer the physical clock from the
+numerical origin or change the existing reach_sections API.
+
+Extend the heterogeneous overlapping-slab test with full-domain clock
+and parameter maps and rejection of an oversized prefix. Add a direct
+contract regression for time at each of four positions, zero/nonzero
+and full-origin offsets, beginning/middle/end sections, independent fresh
+input and a correlated physical clock distinct from numerical origin.
+Check physical values, tight correlations and unchanged source domains.
+At preparation 2842616 passed all five functional workflows, including
+ASan/UBSan and TSan. a2ad742 passed macOS; other functional workflows
+running. Format failed. No local compilation, apply-format or benchmark
+measurement. New CI pending. Next: check the controller-facing contract.
