@@ -5373,3 +5373,21 @@ dispatch. Add a genuinely rotated two-state correlated regression with
 asymmetric physical targets and nonzero intrinsic errors, for ordinary,
 TRANSLATE and QR. Native retuning and inclusion reconditioning remain
 open. No local compilation; new CI pending.
+
+### Activity 11d: common inclusion reconditioning
+
+Enable the existing transactional physical symbolic reconditioning path
+for both supported inclusion backends, with or without native affine
+preconditioning. Preserve prescribed duration and physical bound,
+fixed-parameter prefix, protected clock and parameter dependencies, and
+common independent error slots. No separate inclusion policy.
+Accumulated input-approximation uncertainty belongs to the carried
+physical remainder, not a fresh numerical budget. The parameter cap
+applies at the reconditioning boundary before integration; high-order
+endpoints may append fresh input axes. Returned auxiliary/clock/parameter
+maps live on the prepared initial chart; embed them over any new
+endpoint axes before continuing, and advance the clock by the accepted
+duration. Regression covers blocked, disabled and Ready decisions,
+both inclusion backends, ordinary/TRANSLATE/QR, inherited uncertainty,
+and pointwise correlated clock/parameter cancellation. No local build;
+CI pending.

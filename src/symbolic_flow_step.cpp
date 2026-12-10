@@ -1093,12 +1093,18 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
+    const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool inclusion = !equation &&
+        (dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr ||
+         dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr);
     if (policy == nullptr || integrator.directional_continuation_enabled() ||
-        request.has_affine_local_bound() ||
-        request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
-        throw std::invalid_argument("Coordinated reconditioning requires an ordinary or native affine symbolic equation");
+        request.has_affine_local_bound() || (!equation && !inclusion)) {
+        throw std::invalid_argument("Coordinated reconditioning requires a supported physical symbolic backend");
     }
-    const auto physical = integrator._symbolic_initial_state(request, *policy);
+    if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");
+    }
+    const auto physical = integrator._symbolic_initial_state(request, *policy, inclusion);
     const SizeType dimension = physical.argument_size();
     if (!protected_axes.empty() && protected_axes.size() != dimension) {
         throw std::invalid_argument("Invalid coordinated reconditioning protection mask");

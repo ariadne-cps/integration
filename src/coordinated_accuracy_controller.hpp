@@ -226,7 +226,9 @@ struct CoordinatedAccuracyCandidate {
 
 //! \brief A reconditioning decision and, when permitted, the next certified step.
 //! \details Auxiliary maps are transformed to the step's initial parameter
-//! domain, not advanced in time by the controller. A blocked decision has
+//! domain, not advanced in time by the controller. For a high-order inclusion
+//! append any fresh endpoint input axes to these maps before continuing.
+//! A blocked decision has
 //! no step or auxiliary replacement. Inactive decisions retain the maps.
 struct ReconditionedAccuracyStep {
     ReconditioningDecision decision;
@@ -253,7 +255,9 @@ struct ReconditionedAccuracyStep {
 //! High-order inclusions retain independent reach and endpoint input axes,
 //! including backend-composed multi-stage certificates. Timed, correlated
 //! and native affine paths keep physical input-approximation radii separate
-//! from numerical budgets. Native retuning and inclusion reconditioning remain unsupported.
+//! from numerical budgets. Both inclusion backends use common physical
+//! reconditioning before prescribed steps; any fresh high-order axes are
+//! appended after that plan. Native retuning of inclusions remains unsupported.
 //! The native affine equation path checks physical row budgets using the same retry
 //! policy. Native predictions are reset on affine transitions by default;
 //! opt-in native-column transfer requires exact frame compatibility.
