@@ -329,7 +329,7 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
             const auto& native = dynamic_cast<const P&>(local.surrogate_flow.reference());
             const auto numerical_radius = native.model(0u).error().raw();
             const auto input_radius = local.input_approximation_errors[0u].raw();
-            ARIADNE_TESTING_PROVE(numerical_radius <= FloatDP(1e-8, dp));
+            ARIADNE_TESTING_PROVE(numerical_radius <= FloatDP(base.step_maximum_error(), dp));
             ARIADNE_TESTING_PROVE(input_radius >= FloatDP(0u, dp));
             if (approximation.handles(ZeroApproximation())) {
                 ARIADNE_TESTING_PROVE(input_radius > FloatDP(0.00390625_x, dp));
