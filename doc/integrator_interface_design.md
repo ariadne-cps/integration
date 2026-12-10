@@ -5554,3 +5554,18 @@ cross-representation regressions with clock and parameter domain
 rejections before a successful continuation. See controller design.
 No public API or numerical kernel change, local compilation, formatting
 or new benchmark measurements. Functional CI pending.
+
+
+### 2026-12-10 — Share native result metadata validation
+
+Use one internal validator for twelve ordinary/coordinated and affine
+local result boundaries. Explicit Exact/AtMost contracts distinguish
+prescribed local duration from adaptive caps. Compare origin, explicit
+time and fixed numerical coordinates before physical composition;
+preserve independent patch consistency checks and arbitrary valid slab
+partitions/offsets. Retain the autonomous affine short prescribed step
+FlowTimeStepException and all existing diagnostics and retry boundaries.
+Add direct contract regressions for mismatched metadata and elapsed vs
+absolute origins. See the controller design journal. High-order
+surrogates unchanged. No public API change, local build, apply-format or
+new measured timings; CI pending. Next: shared continuation assembly.

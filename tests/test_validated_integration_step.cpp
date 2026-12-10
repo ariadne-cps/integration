@@ -27,6 +27,8 @@
 
 #include <stdexcept>
 
+#include "../src/local_step_metadata.hpp"
+
 #include "function/symbolic_function.hpp"
 #include "integration/integration_step_adapters.hpp"
 #include "integration/validated_integration_request.hpp"
@@ -403,6 +405,54 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Compare local result metadata with the actual dispatched numerical chart.
+    Void test_local_step_metadata_contract() {
+        using namespace IntegrationDetail;
+        const StepSizeType start(2u), h(0.125_x);
+        const UpperBoxType box{{-1, 1}};
+        const ExactBoxType fixed{{1, 2}};
+        const ExactBoxType wrong{{1, 3}};
+        const auto result = [&](const StepSizeType& duration, const StepSizeType& origin,
+                                bool explicit_time, const ExactBoxType& parameters) {
+            return ValidatedIntegrationStep(duration, box, box, {}, {}, std::nullopt,
+                                            origin, std::nullopt, explicit_time, parameters);
+        };
+        const auto check = [&](const ValidatedIntegrationStep& local, LocalDurationContract contract) {
+            validate_local_step_metadata(local, start, h, contract, true, fixed, "Mismatched numerical chart");
+        };
+        // Exact and adaptive requests both accept the full duration.
+        check(result(h, start, true, fixed), LocalDurationContract::Exact);
+        check(result(h, start, true, fixed), LocalDurationContract::AtMost);
+        check(result(hlf(h), start, true, fixed), LocalDurationContract::AtMost);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            check(result(hlf(h), start, true, fixed), LocalDurationContract::Exact));
+        for (const auto contract: {LocalDurationContract::Exact, LocalDurationContract::AtMost}) {
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                check(result(h + h, start, true, fixed), contract));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                check(result(h, StepSizeType(0u), true, fixed), contract));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                check(result(h, start, false, fixed), contract));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                check(result(h, start, true, wrong), contract));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                check(result(h, start, true, ExactBoxType(0u)), contract));
+        }
+
+        // A numerical elapsed-time chart has origin zero even when its
+        // fixed conditioning axes carry an absolute initial clock.
+        const auto elapsed = result(h, StepSizeType(0u), true, fixed);
+        validate_local_step_metadata(elapsed, StepSizeType(0u), h,
+            LocalDurationContract::Exact, true, fixed, "Mismatched elapsed chart");
+        // An autonomous numerical chart can still have a nonzero origin.
+        const auto autonomous = result(h, start, false, ExactBoxType(0u));
+        validate_local_step_metadata(autonomous, start, h,
+            LocalDurationContract::Exact, false, ExactBoxType(0u), "Mismatched autonomous chart");
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            validate_local_step_metadata(autonomous, start, h,
+                LocalDurationContract::Exact, true, ExactBoxType(0u), "Mismatched explicit-time flag"));
+    }
+
     Void test_reject_inconsistent_basic_result() {
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       ValidatedIntegrationStep(
@@ -429,6 +479,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_set_valued_taylor_step_retains_structure);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_structured_inclusion_retains_parameter_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_fixed_parameter_metadata_matches_structured_maps);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_local_step_metadata_contract);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_reject_inconsistent_basic_result);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

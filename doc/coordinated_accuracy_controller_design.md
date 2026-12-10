@@ -1502,3 +1502,36 @@ containment/metadata checks. At preparation e1023eb passed all five
 functional workflows, a3933da passed Ubuntu/macOS with the others
 running. Format failed separately. No local build, apply-format or
 new measured timings. Next audit native result metadata validation.
+
+
+### Common-path review: shared local result metadata validation
+
+Introduce the internal local_step_metadata.hpp validation operation
+and explicit Exact/AtMost duration contracts. Apply it at twelve
+existing local-result boundaries in ordinary coordinated composition,
+conditioned equations and affine equation/inclusion execution. Compare
+the actual dispatched numerical chart (origin, explicit time flag,
+fixed domain and exact duration or cap), not the external physical
+request after clock composition. Positive duration and self-consistency
+of reach/endpoint maps are already enforced by the result constructor.
+Do not require a fixed reach time index/offset, slab count or fresh
+input dimension. High-order surrogate construction does not return the
+same native step metadata and is not changed by this extraction.
+
+Preserve the distinction between adaptive ordinary results and the exact
+local duration accepted by timed affine bounders. The autonomous affine
+path checks AtMost first, then retains its separate FlowTimeStepException
+for a shorter-than-prescribed result. Do not turn that exception into a
+metadata mismatch or alter backend-specific retry boundaries. Preserve
+call-site diagnostic messages, profiling scopes and evidence publication.
+No numerical algorithm, public API, acceptance or history change.
+
+Add a direct contract regression for full and shorter durations, excess
+duration, wrong origin, explicit-time flag, changed fixed domain (including
+same dimension/different interval), missing fixed domain, elapsed chart
+origin zero and autonomous origin nonzero. Existing structured result and
+representation equivalence regressions remain unchanged. At preparation
+all five functional workflows passed a3933da; 50a14b6 passed Ubuntu and
+macOS with Windows/Coverage/Sanitizers still running. Format failed.
+New CI pending, no local compilation, formatting or new benchmark results.
+Next: audit continuation assembly without merging distinct native frames.

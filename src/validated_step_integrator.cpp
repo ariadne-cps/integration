@@ -21,6 +21,7 @@
 #include "integration/flow_composition_profile.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
+#include "local_step_metadata.hpp"
 #include "sweeping_step_profile.hpp"
 
 namespace Ariadne {
@@ -1468,10 +1469,9 @@ PreconditionedFlowStep native_preconditioned_flow_step(
                 return integrator.step(ValidatedIntegrationRequest(
                     transformed, previous.local_domain(), suggest(duration), initial_time));
             }();
-            if (local.time_step() > duration || local.initial_time() != initial_time ||
-                local.has_explicit_time() || local.constant_parameter_domain().dimension() != 0u) {
-                throw std::invalid_argument("Preconditioned backend returned inconsistent step metadata");
-            }
+            IntegrationDetail::validate_local_step_metadata(
+                local, initial_time, duration, IntegrationDetail::LocalDurationContract::AtMost,
+                false, ExactBoxType(0u), "Preconditioned backend returned inconsistent step metadata");
             attempted = local.time_step();
             if (!(attempted > StepSizeType(0u)) || (!adaptive && attempted != duration)) {
                 throw FlowTimeStepException("Preconditioned backend did not certify the requested duration");
@@ -1547,10 +1547,9 @@ PreconditionedFlowStep timed_preconditioned_flow_step(
                                       return integrator.step(ValidatedIntegrationRequest(
                                           transformed, previous.local_domain(), initial_time, accepted, constant_parameters, bound));
                                   });
-                                  if (local.time_step() != accepted || local.initial_time() != initial_time ||
-                                      !local.has_explicit_time() || !(local.constant_parameter_domain() == constant_parameters)) {
-                                      throw std::invalid_argument("Preconditioned backend returned inconsistent timed metadata");
-                                  }
+                                  IntegrationDetail::validate_local_step_metadata(
+                                      local, initial_time, accepted, IntegrationDetail::LocalDurationContract::Exact,
+                                      true, constant_parameters, "Preconditioned backend returned inconsistent timed metadata");
                                   return finish_preconditioned_flow(integrator, equation, local, previous, strategy, physical_maximum_error,
                                       conditioning, AffineEndpointEvaluation::NATIVE_ENDPOINT, coordinated);
                               });
@@ -1630,10 +1629,9 @@ PreconditionedFlowStep conditioned_preconditioned_flow_step(
             const auto local = integrator.step(ValidatedIntegrationRequest(
                 transformed, previous.local_domain(), StepSizeType(0u), attempted,
                 conditioning_domain, bounded.second));
-            if (local.time_step() != attempted || local.initial_time() != StepSizeType(0u) ||
-                !local.has_explicit_time() || !(local.constant_parameter_domain() == conditioning_domain)) {
-                throw std::invalid_argument("Preconditioned backend returned inconsistent conditioned metadata");
-            }
+            IntegrationDetail::validate_local_step_metadata(
+                local, StepSizeType(0u), attempted, IntegrationDetail::LocalDurationContract::Exact,
+                true, conditioning_domain, "Preconditioned backend returned inconsistent conditioned metadata");
             return finish_preconditioned_flow(integrator, clocked, local, previous,
                                               strategy, physical_maximum_error, &conditioning);
         } catch (const FlowTimeStepException&) {
@@ -1678,10 +1676,9 @@ PreconditionedFlowStep preconditioned_flow_step(
     const auto local = integrator.step(ValidatedIntegrationRequest(
         std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
         previous.local_domain(), duration, local_bound));
-    if (local.time_step() != duration || local.has_explicit_time() ||
-        local.initial_time() != StepSizeType(0u) || local.constant_parameter_domain().dimension() != 0u) {
-        throw std::invalid_argument("Inconsistent autonomous inclusion certificate metadata");
-    }
+    IntegrationDetail::validate_local_step_metadata(
+        local, StepSizeType(0u), duration, IntegrationDetail::LocalDurationContract::Exact,
+        false, ExactBoxType(0u), "Inconsistent autonomous inclusion certificate metadata");
     return finish_preconditioned_inclusion(integrator, field, local, previous, strategy, initial_time);
 }
 
@@ -1700,10 +1697,9 @@ PreconditionedFlowStep preconditioned_flow_step(
     const auto local = integrator.step(ValidatedIntegrationRequest(
         std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
         previous.local_domain(), initial_time, duration, constant_parameters, local_bound));
-    if (local.time_step() != duration || !local.has_explicit_time() ||
-        local.initial_time() != initial_time || !(local.constant_parameter_domain() == constant_parameters)) {
-        throw std::invalid_argument("Inconsistent timed inclusion certificate metadata");
-    }
+    IntegrationDetail::validate_local_step_metadata(
+        local, initial_time, duration, IntegrationDetail::LocalDurationContract::Exact,
+        true, constant_parameters, "Inconsistent timed inclusion certificate metadata");
     return finish_preconditioned_inclusion(integrator, field, local, previous, strategy, initial_time);
 }
 
@@ -1729,11 +1725,9 @@ PreconditionedFlowStep preconditioned_flow_step(
     const auto local = integrator.step(ValidatedIntegrationRequest(
         std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
         previous.local_domain(), StepSizeType(0u), duration, conditioning_domain, local_bound));
-    if (local.time_step() != duration || !local.has_explicit_time() ||
-        local.initial_time() != StepSizeType(0u) ||
-        !(local.constant_parameter_domain() == conditioning_domain)) {
-        throw std::invalid_argument("Inconsistent conditioned inclusion certificate metadata");
-    }
+    IntegrationDetail::validate_local_step_metadata(
+        local, StepSizeType(0u), duration, IntegrationDetail::LocalDurationContract::Exact,
+        true, conditioning_domain, "Inconsistent conditioned inclusion certificate metadata");
     return finish_preconditioned_inclusion(integrator, clocked, local, previous,
                                            strategy, StepSizeType(0u), &conditioning);
 }
@@ -1922,10 +1916,9 @@ PreconditionedFlowStep IntegratorBase::_explicit_affine_autonomous_step(
                 return this->_affine_bounded_local_step(field, transformed,
                                                         previous, h, local_bound, physical_bound, physical_error, initial_time);
             }();
-            if (local.time_step() != h || local.initial_time() != initial_time ||
-                local.has_explicit_time() || local.constant_parameter_domain().dimension() != 0u) {
-                throw std::invalid_argument("Explicit affine kernel returned inconsistent time metadata");
-            }
+            IntegrationDetail::validate_local_step_metadata(
+                local, initial_time, h, IntegrationDetail::LocalDurationContract::Exact,
+                false, ExactBoxType(0u), "Explicit affine kernel returned inconsistent time metadata");
             return finish_preconditioned_flow(*this, field, local, previous, strategy, physical_error,
                                               nullptr, this->affine_endpoint_evaluation());
         } catch (const FlowTimeStepException&) {
@@ -1991,10 +1984,9 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
         return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, coordinated);
     }
     const auto local = this->_unconditioned_step(numerical);
-    if (local.initial_time() != StepSizeType(0u) || local.time_step() > request.time_step() ||
-        !local.has_explicit_time() || !(local.constant_parameter_domain() == domain)) {
-        throw std::invalid_argument("Incompatible conditioned equation step metadata");
-    }
+    IntegrationDetail::validate_local_step_metadata(
+        local, StepSizeType(0u), request.time_step(), IntegrationDetail::LocalDurationContract::AtMost,
+        true, domain, "Incompatible conditioned equation step metadata");
     auto result = symbolic
                     ? retain_symbolic_continuation(std::make_shared<const SymbolicTaylorFlowStep>(
                           compose_symbolic_flow_step(local, *symbolic, &conditioning)))
@@ -2224,11 +2216,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                         const auto native = local->step(ValidatedIntegrationRequest(
                             std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), duration, bound, request.initial_time()));
-                        if (native.time_step() != duration || native.has_explicit_time() ||
-                            native.initial_time() != request.initial_time() ||
-                            native.constant_parameter_domain().dimension() != 0u) {
-                            throw std::invalid_argument("Inconsistent coordinated autonomous inclusion metadata");
-                        }
+                        IntegrationDetail::validate_local_step_metadata(
+                            native, request.initial_time(), duration, IntegrationDetail::LocalDurationContract::Exact,
+                            false, ExactBoxType(0u), "Inconsistent coordinated autonomous inclusion metadata");
                         return finish_preconditioned_inclusion(*local, *autonomous, native, state,
                             strategy, request.initial_time(), nullptr, coordinated);
                     }
@@ -2252,11 +2242,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                             const auto native = local->step(ValidatedIntegrationRequest(
                                 std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                                 state.local_domain(), StepSizeType(0u), duration, conditioning_domain, bound));
-                            if (native.time_step() != duration || !native.has_explicit_time() ||
-                                native.initial_time() != StepSizeType(0u) ||
-                                !(native.constant_parameter_domain() == conditioning_domain)) {
-                                throw std::invalid_argument("Inconsistent coordinated correlated inclusion metadata");
-                            }
+                            IntegrationDetail::validate_local_step_metadata(
+                                native, StepSizeType(0u), duration, IntegrationDetail::LocalDurationContract::Exact,
+                                true, conditioning_domain, "Inconsistent coordinated correlated inclusion metadata");
                             return finish_preconditioned_inclusion(*local, clocked, native, state,
                                 strategy, StepSizeType(0u), &conditioning, coordinated);
                         }
@@ -2275,11 +2263,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                         const auto native = local->step(ValidatedIntegrationRequest(
                             std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), request.initial_time(), duration, parameters, bound));
-                        if (native.time_step() != duration || !native.has_explicit_time() ||
-                            native.initial_time() != request.initial_time() ||
-                            !(native.constant_parameter_domain() == parameters)) {
-                            throw std::invalid_argument("Inconsistent coordinated timed inclusion metadata");
-                        }
+                        IntegrationDetail::validate_local_step_metadata(
+                            native, request.initial_time(), duration, IntegrationDetail::LocalDurationContract::Exact,
+                            true, parameters, "Inconsistent coordinated timed inclusion metadata");
                         return finish_preconditioned_inclusion(*local, *timed, native, state,
                             strategy, request.initial_time(), nullptr, coordinated);
                     }

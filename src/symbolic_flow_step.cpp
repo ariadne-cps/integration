@@ -38,6 +38,7 @@
 #include "integration/integrator_base.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
+#include "local_step_metadata.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
 
@@ -1377,14 +1378,12 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
             // The local chart may put time before or after the parameters,
             // and may use absolute or elapsed time. Its step metadata must
             // nevertheless describe the same request, including every retry.
-            if (local.initial_time() != numerical.initial_time() ||
-                local.has_explicit_time() != numerical.has_explicit_time() ||
-                !(local.constant_parameter_domain() == numerical.constant_parameter_domain()) ||
-                !(local.time_step() > StepSizeType(0u)) ||
-                local.time_step() > numerical.time_step() ||
-                (!numerical.step_size_is_maximum() && local.time_step() != numerical.time_step())) {
-                throw std::invalid_argument("Incompatible coordinated local step metadata");
-            }
+            IntegrationDetail::validate_local_step_metadata(
+                local, numerical.initial_time(), numerical.time_step(),
+                numerical.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
+                                                 : IntegrationDetail::LocalDurationContract::Exact,
+                numerical.has_explicit_time(), numerical.constant_parameter_domain(),
+                "Incompatible coordinated local step metadata");
         }
         // Both reach and endpoint are rebuilt from the same immutable
         // previous state. Only typed accuracy exceptions permit this extra
