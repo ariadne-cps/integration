@@ -937,9 +937,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const bool high_order_inclusion = !equation &&
         dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr;
     if (high_order_inclusion &&
-        (affine || request.has_external_conditioning() || request.has_explicit_time() ||
+        (affine || request.has_external_conditioning() ||
          request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
-        throw std::invalid_argument("Coordinated high-order inclusion currently requires an autonomous prescribed step with a bound and no affine frame or native retuning");
+        throw std::invalid_argument("Coordinated high-order inclusion currently requires a prescribed step with a bound and no external conditioning, affine frame or native retuning");
     }
     if (policy == nullptr || integrator.directional_continuation_enabled() ||
         request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
@@ -1218,15 +1218,19 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     IntegrationDetail::CoordinatedAccuracyCandidate& candidate) const {
     const auto& solver = dynamic_cast<const SelectedParametricMultifunctionIntegrator&>(*this);
     const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
-    if (field == nullptr) {
-        throw std::invalid_argument("Coordinated high-order inclusion requires an autonomous box multifunction");
+    const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+    if (field == nullptr && timed == nullptr) {
+        throw std::invalid_argument("Coordinated high-order inclusion requires a box multifunction");
     }
     const auto previous = this->_symbolic_initial_state(request, policy, true);
     const auto domain = symbolic_flow_domain(previous);
     check_symbolic_initial_bound(domain, request.bounding_box());
     const auto h = request.time_step();
     const auto start = request.initial_time();
-    auto [reach, endpoint] = solver._local_approximations(*field, domain, start, h, request.bounding_box());
+    const auto parameters = request.constant_parameter_domain();
+    auto [reach, endpoint] = timed != nullptr
+        ? solver._local_approximations(*timed, domain, start, h, parameters, request.bounding_box())
+        : solver._local_approximations(*field, domain, start, h, request.bounding_box());
     candidate.attempt.local_duration = h;
     for (SizeType i = 0u; i < reach.input_approximation_errors.size(); ++i) {
         candidate.attempt.reach_input_approximation_errors.push_back(reach.input_approximation_errors[i].raw());
@@ -1249,14 +1253,15 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     auto& record = candidate.attempt.record;
     const auto compose_branch = [&](const P& outer, bool tube) {
         auto chart = outer.domain();
-        const SizeType prefix = n + (tube ? 1u : 0u);
+        const SizeType time_index = n + parameters.dimension();
+        const SizeType prefix = time_index + (tube ? 1u : 0u);
         if (outer.result_size() != n || outer.argument_size() < prefix) {
             throw std::invalid_argument("Invalid high-order surrogate chart");
         }
         const BoxDomainType inputs(chart[range(prefix, outer.argument_size())]);
-        const auto arguments = flow_arguments(previous, ExactBoxType(0u),
-            tube ? std::optional<IntervalDomainType>(chart[n]) : std::nullopt,
-            n, nullptr, chart, inputs);
+        const auto arguments = flow_arguments(previous, parameters,
+            tube ? std::optional<IntervalDomainType>(chart[time_index]) : std::nullopt,
+            time_index, nullptr, chart, inputs);
         const P normalized(chart, outer.models());
         const auto& targets = tube ? candidate.configuration.targets.reach : candidate.configuration.targets.endpoint;
         const auto& suggestions = tube ? candidate.history.suggestions.reach : candidate.history.suggestions.endpoint;
@@ -1273,7 +1278,8 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
             *record.endpoint, suggestions);
     };
     const auto& local_reach = taylor_patch(reach.surrogate_flow);
-    const auto local_endpoint = partial_evaluate(taylor_patch(endpoint.surrogate_flow), n, X(start + h, dp));
+    const auto local_endpoint = partial_evaluate(taylor_patch(endpoint.surrogate_flow),
+        n + parameters.dimension(), X(start + h, dp));
     const auto reach_result = add_input_error(compose_branch(local_reach, true), reach.input_approximation_errors);
     const auto endpoint_result = add_input_error(compose_branch(local_endpoint, false), endpoint.input_approximation_errors);
     // Metadata comes from the actual certified physical maps, not a surrogate
@@ -1282,7 +1288,7 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     const ValidatedVectorMultivariateFunctionPatch e(endpoint_result.materialize());
     const ValidatedIntegrationStep metadata(h, UpperBoxType(r.range()), UpperBoxType(e.range()),
         {}, List<ValidatedVectorMultivariateFunctionPatch>{r}, e, start,
-        reach_result.argument_size() - 1u);
+        reach_result.argument_size() - 1u, timed != nullptr, parameters);
     return retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep>(
         new SymbolicTaylorFlowStep({reach_result}, endpoint_result, metadata, false)));
 }

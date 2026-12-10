@@ -5317,3 +5317,21 @@ native retuning, timed/correlated and preconditioned high-order paths
 remain future work. At preparation, macOS and Ubuntu on 9bb8824 passed,
 other functional workflows were running, and Format remained red.
 No local compilation; new CI pending.
+
+### Activity 11d: coordinated timed high-order inclusions
+
+Extend the same high-order numerical certificate to timed fields with
+persistent independent constant parameters. Reuse the backend's clock
+and parameter lifting (clock'=1, parameter'=0), restrict the initial
+clock coordinate to the known start time and project to physical state
+rows before coordinated composition. Keep the numerical error from
+restriction in the numerical budget and the physical input approximation
+error separate. Local charts use [state, fixed parameters, time, fresh
+inputs]; composition retains the existing carried state/parameter prefix,
+appends only new input axes and places reach time last. No approximation
+method-specific controller dispatch. Test two consecutive steps for
+x'=t+p+u at a nonzero start, with Zero reach and Constant/Piecewise
+endpoints, checking analytic bounds, pointwise fixed-parameter dependence,
+chart dimensions and budgets. External clock/parameter conditioning,
+affine frames, reconditioning and native retuning remain open. No local
+build performed; CI pending.

@@ -201,6 +201,70 @@ SelectedParametricMultifunctionIntegrator::_local_approximations(
     return {std::move(reach), std::move(endpoint)};
 }
 
+std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
+SelectedParametricMultifunctionIntegrator::_local_approximations(
+    const ValidatedTimedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+    const TimeStepType& initial_time, const StepSizeType& time_step,
+    const ExactBoxType& parameters, const UpperBoxType& state_bound) const {
+    const SizeType n = initial.dimension();
+    const SizeType np = parameters.dimension();
+    const SizeType ns = n + 1u + np;
+    const IntervalDomainType times(initial_time, initial_time + time_step);
+    if (!(time_step > StepSizeType(0u)) || field.argument_size() != n ||
+        field.result_size() != n || state_bound.dimension() != n ||
+        field.parameter_domain().dimension() != np ||
+        !definitely(subset(initial, field.domain())) ||
+        !definitely(subset(state_bound, field.domain())) ||
+        !definitely(subset(initial, cast_exact_box(state_bound))) ||
+        !definitely(subset(times, field.time_domain())) ||
+        !definitely(subset(parameters, field.parameter_domain()))) {
+        throw std::invalid_argument("Timed local high-order inclusion outside certified domain");
+    }
+    const auto* provider = dynamic_cast<const TimedInclusionIntegratorFieldProvider*>(&field);
+    if (provider == nullptr) {
+        throw std::invalid_argument("Timed high-order inclusion requires structured numerical field data");
+    }
+    const auto data = provider->timed_inclusion_integrator_field();
+    const SizeType args = ns + data.inputs.dimension();
+    if (data.inputs.dimension() == 0u || data.field.result_size() != n ||
+        data.field.argument_size() != args) {
+        throw std::invalid_argument("Incompatible timed high-order inclusion dimensions");
+    }
+    const Vector<EffectiveFormula> coordinates(args, [&](SizeType i) {
+        return EffectiveFormula::coordinate(i);
+    });
+    const auto original = data.field(coordinates);
+    const Vector<EffectiveFormula> derivatives(ns, [&](SizeType i) {
+        return i < n ? original[i] : (i == n ? EffectiveFormula::constant(EffectiveNumber(1u)) : EffectiveFormula::zero());
+    });
+    const EffectiveVectorMultivariateFunction lifted =
+        EffectiveVectorMultivariateFormulaFunction(args, derivatives);
+    const auto augmented_initial = product(initial,
+        BoxDomainType(1u, IntervalDomainType(initial_time, initial_time)), parameters);
+    const auto augmented_bound = product(state_bound,
+        UpperBoxType(1u, UpperIntervalType(field.time_domain().lower_bound(), field.time_domain().upper_bound())),
+        UpperBoxType(field.parameter_domain()));
+    const auto physical_source = [&](InclusionLocalApproximation local) {
+        auto physical = local.surrogate_flow[range(0u, n)];
+        auto reduced = partial_evaluate(physical, n, initial_time);
+        const Vector<ErrorType> errors(n, [&](SizeType j) { return local.input_approximation_errors[j]; });
+        return InclusionLocalApproximation{std::move(reduced), errors, local.reach_rigorous};
+    };
+    const auto reach_method = _factory.create(lifted, data.inputs, _reach_approximation);
+    auto reach = physical_source(reach_method.local_approximation(
+        augmented_initial, augmented_bound, initial_time, time_step));
+    if (!reach.reach_rigorous) {
+        throw std::invalid_argument("Coordinated reach requires a tube-rigorous approximation");
+    }
+    if (reach_index() == evolve_index()) {
+        return {reach, reach};
+    }
+    const auto endpoint_method = _factory.create(lifted, data.inputs, _evolve_approximation);
+    auto endpoint = physical_source(endpoint_method.local_approximation(
+        augmented_initial, augmented_bound, initial_time, time_step));
+    return {std::move(reach), std::move(endpoint)};
+}
+
 SelectedInclusionStep SelectedParametricMultifunctionIntegrator::structured_step(const ValidatedBoxMultifunctionInterface& field,
                                                                                  const ExactBoxType& initial,
                                                                                  const ValidatedVectorMultivariateFunctionPatch& initial_mapping,

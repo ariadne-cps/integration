@@ -160,6 +160,11 @@ class SelectedParametricMultifunctionIntegrator : public IntegratorBase {
         const ValidatedBoxMultifunctionInterface& field, const ExactBoxType& initial,
         const TimeStepType& initial_time, const StepSizeType& time_step,
         const UpperBoxType& state_bound) const;
+    //! \brief Timed local sources on [state, fixed parameters, solver time, inputs].
+    std::pair<InclusionLocalApproximation, InclusionLocalApproximation> _local_approximations(
+        const ValidatedTimedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+        const TimeStepType& initial_time, const StepSizeType& time_step,
+        const ExactBoxType& parameters, const UpperBoxType& state_bound) const;
 
   public:
     SelectedParametricMultifunctionIntegrator(const SingleFlowIntegratorBase& integrator,

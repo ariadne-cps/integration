@@ -529,6 +529,85 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Retain fixed parameters separately from new input axes in timed inclusions.
+    Void test_coordinated_timed_high_order_inclusion() {
+        using namespace IntegrationDetail;
+        using X = FloatDPBounds;
+        const ExactBoxType initial{{-0.125_x, 0.125_x}};
+        const BoxDomainType states{{-4, 4}};
+        const BoxDomainType parameters{{0.875_x, 1.125_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType start(2u), h(0.03125_x);
+        const FloatDP target(0.0000152587890625_x, dp);
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const ValidatedTimedInputFieldBoxAdapterDP field(
+            EffectiveVectorMultivariateFunction({t + p + u}), states,
+            IntervalDomainType(1, 4), parameters, BoxDomainType{{-0.125_x, 0.125_x}});
+        const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
+        for (const auto& endpoint: {InputApproximation(ConstantApproximation()), InputApproximation(PiecewiseApproximation())}) {
+            SelectedParametricMultifunctionIntegrator integrator(base, InputApproximation(ZeroApproximation()), endpoint);
+            integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
+            integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
+            CoordinatedAccuracyController controller(
+                CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}}, 2u);
+            const SizeType fresh = endpoint.reference().index() == 1u ? 1u : 2u;
+            const auto check = [&](const ValidatedIntegrationStep& step, SizeType carried, const StepSizeType& before) {
+                const auto& attempt = controller.last_attempt();
+                ARIADNE_TESTING_PROVE(attempt.accepted);
+                ARIADNE_TESTING_PROVE(step.has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(step.constant_parameter_domain(), parameters);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), before);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), carried);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), carried + fresh);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain()[1u], parameters[0u]);
+                ARIADNE_TESTING_REQUIRE(attempt.record.endpoint.has_value());
+                ARIADNE_TESTING_REQUIRE(attempt.record.reaches.size() == 1u);
+                ARIADNE_TESTING_PROVE(attempt.record.endpoint->certified_scalar_errors.at(0u) <= target);
+                ARIADNE_TESTING_PROVE(attempt.record.reaches.front().certified_scalar_errors.at(0u) <= target);
+                ARIADNE_TESTING_REQUIRE(attempt.reach_input_approximation_errors.size() == 1u);
+                ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors[0u] > target);
+                ARIADNE_TESTING_REQUIRE(step.symbolic_continuation() != nullptr);
+                const auto middle = step.symbolic_continuation()->reach_section(before + hlf(h));
+                ARIADNE_TESTING_EXPECT_EQUAL(middle.argument_size(), carried);
+                const auto duration = X(before + h - start, dp);
+                const auto mid_duration = X(before + hlf(h) - start, dp);
+                const auto end_range = cast_singleton(step.evolve()[0u]);
+                const auto mid_range = cast_singleton(middle.range()[0u]);
+                const auto check_enclosure = [&](const X& elapsed, const X& enclosure) {
+                    ARIADNE_TESTING_PROVE(refines(X(-0.125_x, dp) + X(2.75_x, dp) * elapsed
+                        + X(0.5_x, dp) * elapsed * elapsed, enclosure));
+                    ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) + X(3.25_x, dp) * elapsed
+                        + X(0.5_x, dp) * elapsed * elapsed, enclosure));
+                };
+                check_enclosure(duration, end_range);
+                check_enclosure(mid_duration, mid_range);
+                // Vary the persistent parameter at zero surrogate inputs.
+                // The physical nominal endpoint must remain pointwise valid.
+                for (const auto& parameter: {X(0.875_x, dp), X(1.125_x, dp)}) {
+                    Vector<X> sample(step.evolve_model().argument_size(), X(0u, dp));
+                    sample[1u] = parameter;
+                    const auto expected = (X(2u, dp) + parameter) * duration
+                        + X(0.5_x, dp) * duration * duration;
+                    ARIADNE_TESTING_PROVE(refines(expected, step.evolve_model()(sample)[0u]));
+                }
+            };
+            const auto first = controller.step(integrator,
+                ValidatedIntegrationRequest(field_ref, initial, start, h, parameters, bound));
+            check(first, 2u, start);
+            const auto second = controller.step(integrator,
+                ValidatedIntegrationRequest(field_ref, first, h, bound));
+            check(second, first.evolve_model().argument_size(), start + h);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain()[range(0u, first.evolve_model().argument_size())],
+                                         first.evolve_model().domain());
+        }
+    }
+
     Void test_time_varying_selection() {
         // x' = u(t), y' = x, u(t) in [-1,1]. A switching input with
         // u=+1 then -1 produces (x(1/2),y(1/2))=(0,1/16).
@@ -672,6 +751,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_correlated_first_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_rotated_first_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_high_order_inclusion);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_timed_high_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_time_varying_selection);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_uncertified_bound);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_dimension_mismatch);
