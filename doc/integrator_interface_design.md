@@ -5496,3 +5496,18 @@ and results. Re-run matched local and composition profiles on the
 common-path baseline before attributing any performance change to the
 refactor. Proceed incrementally on directional-slabs; no merge to main
 or propagation to Evolution in this checkpoint.
+
+
+### 2026-12-10 — Share numerical certificate inspection
+
+Introduce a borrowed internal view of the existing ordinary and affine
+branch certificates, with explicit ordinary acceptance after every
+physical total is checked. Share recovery-headroom inspection and native
+Horner prediction without collapsing native columns into physical rows.
+Reject incomplete evidence, including an affine physical arithmetic
+certificate exceeding its target. Keep the existing branch ordering,
+separate endpoint, disabled-target behavior, numerical kernels and
+retry policy. Intrinsic input error stays separate. Extend semantic
+regressions for partial reach/endpoint failure and predictor evidence.
+See coordinated_accuracy_controller_design.md. No local compilation,
+formatting, dependency changes or benchmark measurement; CI pending.

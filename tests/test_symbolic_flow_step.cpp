@@ -732,8 +732,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto evidence = [&](const FloatDP& allowance, const FloatDP& error,
                                   const std::vector<FloatDP>& thresholds) {
             CompositionAccuracyRecord entry;
+            entry.allocation.total_targets = {allowance};
+            entry.allocation.local_errors = {zero};
             entry.allocation.horner_targets = {allowance};
             entry.certified_scalar_errors = {error};
+            entry.accepted = true;
             entry.composition.thresholds = {thresholds};
             entry.composition.attempts = {std::vector<E>(thresholds.size(), E(error))};
             return entry;
@@ -752,6 +755,12 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(predict_composition_thresholds(exact, cap).at(0u) == quarter);
         const auto fallback = evidence(eighth, eighth, {cap, quarter, zero});
         ARIADNE_TESTING_PROVE(predict_composition_thresholds(fallback, cap).at(0u) == eighth);
+        auto partial = exact;
+        partial.accepted = false;
+        ARIADNE_TESTING_EXPECT_EXCEPTION(predict_composition_thresholds(partial, cap));
+        partial.accepted = true;
+        partial.certified_scalar_errors[0u] = cap;
+        ARIADNE_TESTING_EXPECT_EXCEPTION(predict_composition_thresholds(partial, cap));
         CoordinatedAccuracyStepRecord accepted;
         accepted.reaches = {ordinary, loose, restrictive};
         accepted.endpoint = fallback;
@@ -768,10 +777,16 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         AffineCompositionAccuracyRecord affine;
         affine.accepted = true;
         affine.physical_targets = {half, half};
+        affine.native_local_errors = {zero};
         affine.native_horner_targets = {eighth};
         affine.composition.physical_certified = true;
         affine.composition.physical_total_error = {quarter, quarter};
         affine.composition.local = restrictive.composition;
+        const auto affine_evidence = composition_certificate(affine);
+        ARIADNE_TESTING_PROVE(affine_evidence.complete());
+        ARIADNE_TESTING_EXPECT_EQUAL(affine_evidence.physical_targets.size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(affine_evidence.native_horner_targets.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(affine_evidence.native_local_errors.size(), 1u);
         CoordinatedAffineAccuracyStepRecord affine_step;
         affine_step.reaches = {affine};
         affine_step.endpoint = affine;
@@ -922,6 +937,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
         ARIADNE_TESTING_PROVE(record.reaches[0u].accepted && !record.reaches[1u].accepted && !record.endpoint);
         ARIADNE_TESTING_PROVE(record.reaches[1u].composition.local.attempts.empty());
+        ARIADNE_TESTING_PROVE(composition_certificate(record.reaches[0u]).complete());
+        ARIADNE_TESTING_PROVE(!composition_certificate(record.reaches[1u]).complete());
 
         const auto endpoint_only = CoordinatedSymbolicComposition::compose_affine(local, frame,
             CoordinatedAccuracyTargets{std::nullopt, targets.endpoint}, record);
@@ -950,6 +967,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                  failure.coordinates() == CompositionAccuracyCoordinates::Physical;
         }
         ARIADNE_TESTING_PROVE(arithmetic_failure && !arithmetic.accepted && arithmetic.composition.physical_certified);
+        ARIADNE_TESTING_PROVE(!composition_certificate(arithmetic).complete());
         ARIADNE_TESTING_PROVE(arithmetic.composition.physical_output_arithmetic[0u] > zero);
     }
 
@@ -1352,11 +1370,16 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!record.endpoint.has_value());
         ARIADNE_TESTING_PROVE(!record.reaches.at(0u).certified_scalar_errors.empty());
         ARIADNE_TESTING_PROVE(record.reaches.at(1u).composition.attempts.empty());
+        ARIADNE_TESTING_PROVE(composition_certificate(record.reaches.at(0u)).complete());
+        ARIADNE_TESTING_PROVE(!composition_certificate(record.reaches.at(1u)).complete());
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
             local, carried, CoordinatedAccuracyTargets{targets.reach, std::vector<FloatDP>{zero, zero}}, record));
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 2u);
         ARIADNE_TESTING_PROVE(record.endpoint.has_value());
         ARIADNE_TESTING_PROVE(record.endpoint.value().composition.attempts.empty());
+        ARIADNE_TESTING_PROVE(composition_certificate(record.reaches.at(0u)).complete());
+        ARIADNE_TESTING_PROVE(composition_certificate(record.reaches.at(1u)).complete());
+        ARIADNE_TESTING_PROVE(!composition_certificate(record.endpoint.value()).complete());
         ARIADNE_TESTING_EXPECT_EXCEPTION(CoordinatedSymbolicComposition::compose(
             local, carried, CoordinatedAccuracyTargets{targets.reach, std::vector<FloatDP>{zero}}, record));
         ARIADNE_TESTING_PROVE(record.reaches.empty() && !record.endpoint.has_value());

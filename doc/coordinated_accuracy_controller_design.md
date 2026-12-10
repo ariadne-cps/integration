@@ -1368,3 +1368,34 @@ run demonstrates a dimension/cost problem (8 -> 47 -> 86 -> 125 axes,
 certificate. Do not default to uncapped repeated reconditioning. Use
 matched settings, accepted horizons, certificate checks and separate
 local/composition timings when measuring subsequent refactors.
+
+
+### Common-path review: shared numerical certificate view
+
+Introduce an internal borrowed CompositionCertificateView for ordinary
+and affine controlled branch records. The view exposes physical target
+and total vectors separately from native local radii, Horner allowances
+and trial evidence. Ordinary records now explicitly mark acceptance
+only after the full upward-rounded scalar sum has been checked. An
+empty or rejected record is not a complete certificate; in particular,
+Function's affine physical_certified alone does not imply acceptance.
+The reach/endpoint role remains encoded by the ordered reach records
+and optional endpoint record, and absent targets still create no record.
+
+Use the common view for local recovery headroom and threshold prediction.
+Prediction checks complete physical totals but continues to predict only
+native Horner columns. Preserve the existing headroom factors, proposal
+formulas, arithmetic kernels, duration and retry decisions for valid
+records. No public API change or new allocation in the view. Intrinsic
+input approximation and inherited uncertainty remain outside the view;
+the rejected-attempt lifecycle of intrinsic evidence is a separate task.
+
+Extend the existing analytic multi-slab tests to distinguish accepted
+and rejected reach/endpoint records, including affine output arithmetic
+failure after Function has supplied its certificate. Extend the predictor
+fixture with a complete ordinary record, explicit rejection and an
+out-of-budget physical total; retain the distinct two-row/one-column
+affine regression. Existing zero-target and disabled-branch tests remain.
+At preparation 2bc2f26 passed Ubuntu and macOS, with other functional
+workflows still running; Format failed. No local build, apply-format or
+new measured timings. Functional CI pending for this increment.

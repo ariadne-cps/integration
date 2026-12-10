@@ -104,6 +104,7 @@ struct CompositionAccuracyRecord {
     CompositionAccuracyAllocation allocation;
     TaylorRemainderDetail::CompositionBudgetReport<FloatDP::PrecisionType> composition;
     std::vector<FloatDP> certified_scalar_errors;
+    bool accepted = false;
 };
 
 //! \brief Compose an ordinary physical patch under independent total scalar budgets.
@@ -138,6 +139,7 @@ State compose_with_allocated_accuracy(
         }
         record.certified_scalar_errors.push_back(certified);
     }
+    record.accepted = true;
     return result;
 }
 
@@ -254,6 +256,40 @@ State compose_affine_with_allocated_accuracy(
     }
     record.accepted = true;
     return result;
+}
+
+//! \brief Read-only numerical evidence of one controlled composition branch.
+//! \details Physical targets and totals are indexed by physical row; native
+//! local radii, Horner allowances and Horner trials by native output column.
+//! In the ordinary kernel these coordinate systems coincide. The view borrows
+//! the record; do not retain it across candidate reset or record mutation.
+//! Intrinsic input approximation and inherited uncertainty are not included.
+struct CompositionCertificateView {
+    const std::vector<FloatDP>& physical_targets;
+    const std::vector<FloatDP>& physical_total_errors;
+    const std::vector<FloatDP>& native_local_errors;
+    const std::vector<FloatDP>& native_horner_targets;
+    const TaylorRemainderDetail::CompositionBudgetReport<FloatDP::PrecisionType>& native_horner;
+    bool accepted;
+
+    //! \brief Require a complete accepted physical certificate, not a partial trial.
+    bool complete() const {
+        return accepted && physical_total_errors.size() == physical_targets.size();
+    }
+};
+
+//! \brief Ordinary evidence uses the same rows for native and physical outputs.
+inline CompositionCertificateView composition_certificate(const CompositionAccuracyRecord& record) {
+    return {record.allocation.total_targets, record.certified_scalar_errors,
+            record.allocation.local_errors, record.allocation.horner_targets,
+            record.composition, record.accepted};
+}
+
+//! \brief Affine evidence keeps native Horner columns distinct from physical rows.
+inline CompositionCertificateView composition_certificate(const AffineCompositionAccuracyRecord& record) {
+    return {record.physical_targets, record.composition.physical_total_error,
+            record.native_local_errors, record.native_horner_targets,
+            record.composition.local, record.accepted && record.composition.physical_certified};
 }
 
 } // namespace Ariadne::IntegrationDetail

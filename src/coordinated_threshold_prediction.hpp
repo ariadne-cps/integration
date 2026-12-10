@@ -68,29 +68,23 @@ inline std::vector<FloatDP> predict_horner_thresholds(
     return next;
 }
 
-//! \brief Ordinary scalar certificate prediction.
-inline std::vector<FloatDP> predict_composition_thresholds(
-    const CompositionAccuracyRecord& record, const FloatDP& carried_threshold) {
-    if (record.certified_scalar_errors.size() != record.allocation.horner_targets.size()) {
-        throw std::logic_error("Cannot predict from incomplete ordinary composition evidence");
+//! \brief Predict from a complete physical certificate and native Horner trials.
+//! \details Physical row totals are checked, but never used as native allowances.
+template<class Record>
+std::vector<FloatDP> predict_composition_thresholds(
+    const Record& record, const FloatDP& carried_threshold) {
+    const auto evidence = composition_certificate(record);
+    if (!evidence.complete()) {
+        throw std::logic_error("Cannot predict from an incomplete composition certificate");
     }
-    return predict_horner_thresholds(record.allocation.horner_targets, record.composition, carried_threshold);
-}
-
-//! \brief Affine prediction uses native Horner columns, never physical row errors.
-inline std::vector<FloatDP> predict_composition_thresholds(
-    const AffineCompositionAccuracyRecord& record, const FloatDP& carried_threshold) {
-    if (!record.accepted || !record.composition.physical_certified ||
-        record.composition.physical_total_error.size() != record.physical_targets.size()) {
-        throw std::logic_error("Cannot predict from an unaccepted affine certificate");
-    }
-    for (SizeType i = 0u; i != record.physical_targets.size(); ++i) {
-        const auto total = record.composition.physical_total_error[i];
-        if (!is_finite(total) || total < FloatDP(0u, dp) || total > record.physical_targets[i]) {
+    const FloatDP zero(0u, dp);
+    for (std::size_t i = 0u; i != evidence.physical_targets.size(); ++i) {
+        const auto& total = evidence.physical_total_errors[i];
+        if (!is_finite(total) || total < zero || total > evidence.physical_targets[i]) {
             throw std::logic_error("Cannot predict from an uncertified physical row");
         }
     }
-    return predict_horner_thresholds(record.native_horner_targets, record.composition.local, carried_threshold);
+    return predict_horner_thresholds(evidence.native_horner_targets, evidence.native_horner, carried_threshold);
 }
 
 //! \brief Use the smallest positive proposal over all accepted reach slabs.

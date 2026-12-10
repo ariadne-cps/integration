@@ -769,48 +769,31 @@ bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptRe
             return false;
         }
     }
-    const auto branch_fits = [&](const IntegrationDetail::CompositionAccuracyRecord& record) {
-        const auto& targets = record.allocation.total_targets;
-        const auto& errors = record.certified_scalar_errors;
-        if (errors.size() != targets.size()) {
+    const auto branch_fits = [&](const auto& record) {
+        const auto evidence = IntegrationDetail::composition_certificate(record);
+        if (!evidence.complete()) {
             throw std::logic_error("Cannot recover from incomplete composition certificates");
         }
-        for (std::size_t i = 0u; i != targets.size(); ++i) {
-            if (errors[i] > margin(targets[i])) {
+        for (std::size_t i = 0u; i != evidence.physical_targets.size(); ++i) {
+            if (evidence.physical_total_errors[i] > margin(evidence.physical_targets[i])) {
                 return false;
             }
         }
         return true;
     };
-    for (const auto& reach: attempt.record.reaches) {
-        if (!branch_fits(reach)) {
-            return false;
-        }
-    }
-    if (attempt.record.endpoint && !branch_fits(*attempt.record.endpoint)) {
-        return false;
-    }
-    if (attempt.affine_record) {
-        const auto affine_fits = [&](const IntegrationDetail::AffineCompositionAccuracyRecord& record) {
-            if (!record.accepted || !record.composition.physical_certified ||
-                record.composition.physical_total_error.size() != record.physical_targets.size()) {
-                throw std::logic_error("Cannot recover from incomplete affine composition certificates");
-            }
-            for (SizeType i = 0u; i != record.physical_targets.size(); ++i) {
-                if (record.composition.physical_total_error[i] > margin(record.physical_targets[i])) {
-                    return false;
-                }
-            }
-            return true;
-        };
-        for (const auto& reach: attempt.affine_record->reaches) {
-            if (!affine_fits(reach)) {
+    const auto step_fits = [&](const auto& record) {
+        for (const auto& reach: record.reaches) {
+            if (!branch_fits(reach)) {
                 return false;
             }
         }
-        if (attempt.affine_record->endpoint && !affine_fits(*attempt.affine_record->endpoint)) {
-            return false;
-        }
+        return !record.endpoint || branch_fits(*record.endpoint);
+    };
+    if (!step_fits(attempt.record)) {
+        return false;
+    }
+    if (attempt.affine_record && !step_fits(*attempt.affine_record)) {
+        return false;
     }
     return true;
 }
