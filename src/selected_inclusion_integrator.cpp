@@ -183,9 +183,6 @@ SelectedParametricMultifunctionIntegrator::_local_approximations(
         form.field.argument_size() != n + form.inputs.dimension()) {
         throw std::invalid_argument("Incompatible high-order inclusion field dimensions");
     }
-    if (_evolve_approximation.handles(PiecewiseApproximation())) {
-        throw std::invalid_argument("Coordinated Piecewise requires a multi-stage certificate");
-    }
     const Vector<EffectiveFormula> coordinates(form.field.argument_size(), [&](SizeType j) {
         return EffectiveFormula::coordinate(j);
     });

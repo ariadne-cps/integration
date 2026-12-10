@@ -485,7 +485,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
         for (const auto& reach: {InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation())}) {
-            for (const auto& endpoint: {InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()), InputApproximation(AffineApproximation())}) {
+            for (const auto& endpoint: {InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()), InputApproximation(AffineApproximation()), InputApproximation(PiecewiseApproximation())}) {
                 SelectedParametricMultifunctionIntegrator integrator(base, reach, endpoint);
                 integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
                 integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
@@ -501,7 +501,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
                     ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), before);
                     ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), carried + reach.reference().index());
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), carried + endpoint.reference().index());
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), carried + (endpoint.reference().index() == 0u ? 0u : (endpoint.reference().index() == 1u ? 1u : 2u)));
                     ARIADNE_TESTING_REQUIRE(step.symbolic_continuation() != nullptr);
                     const auto& symbolic = *step.symbolic_continuation();
                     const auto middle = symbolic.reach_section(before + hlf(h));

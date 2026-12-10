@@ -328,11 +328,6 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
                     capped.local_approximation(domain, bound, start, h));
             }
             const auto method = (sinusoidal ? uncapped_factory : factory).create(field, inputs, approximation);
-            if (approximation.handles(PiecewiseApproximation())) {
-                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                    method.local_approximation(domain, bound, start, h));
-                continue;
-            }
             const auto local = method.local_approximation(domain, bound, start, h);
             ARIADNE_TESTING_EXPECT_EQUAL(local.reach_rigorous, method.is_reach_rigorous());
             ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.result_size(), 1u);
@@ -347,8 +342,14 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
                 // A valid enclosure is not necessarily accurate enough.
                 // Never reclassify this excess numerical radius as input error.
                 ARIADNE_TESTING_PROVE(numerical_radius > FloatDP(base.step_maximum_error(), dp));
-            } else {
+            } else if (!approximation.handles(PiecewiseApproximation())) {
                 ARIADNE_TESTING_PROVE(numerical_radius <= FloatDP(base.step_maximum_error(), dp));
+            } else {
+                // Both certified stages and their composition contribute
+                // to the final surrogate radius; a per-stage cap is not
+                // a whole-step cap. Verify its endpoint below.
+                ARIADNE_TESTING_PROVE(!local.reach_rigorous);
+                ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.domain()[1u].lower_bound(), hlf(h));
             }
             if (approximation.handles(ZeroApproximation())) {
                 ARIADNE_TESTING_PROVE(input_radius > FloatDP(0.00390625_x, dp));

@@ -485,7 +485,32 @@ template<class A>
 InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
     const BoxDomainType &domx, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
     if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
-        throw std::invalid_argument("Piecewise input approximation requires a multi-stage numerical certificate");
+        if (!(h > StepSizeType(0u))) {
+            throw std::invalid_argument("Local inclusion approximation requires a positive duration");
+        }
+        const SizeType n = _f.result_size();
+        const SizeType m = _inputs.size();
+        const TimeStepType middle = lower_bound(t + hlf(h));
+        const TimeStepType end = lower_bound(t + h);
+        const Interval<TimeStepType> first_time(t, middle);
+        const Interval<TimeStepType> second_time(middle, end);
+        const auto parameters = this->build_parameter_domain(_inputs);
+        auto errors = this->compute_errors(h, B);
+        const auto first_field = substitute_v_with_w(
+            _f, build_w_functions<A>(first_time, parameters, n, m));
+        const auto first_flow = this->_integrator->flow_step(first_field, domx, first_time, parameters, B);
+        const auto first_endpoint = this->evolve(first_flow, middle);
+        const auto second_domain = cast_exact_box(first_endpoint.range());
+        const auto second_field = substitute_v_with_w(
+            _f, this->build_secondhalf_piecewise_w_functions(second_time, parameters, n, m));
+        const auto second_flow = this->_integrator->flow_step(second_field, second_domain, second_time, parameters, B);
+        // Keep exactly the same input coordinates in both stages. The
+        // composed surrogate includes both numerical errors, but not the
+        // whole-step input approximation error. Its final section is valid;
+        // the second-half patch is not a certificate for the whole tube.
+        auto surrogate = this->build_secondhalf_piecewise_reach_function(
+            first_endpoint, second_flow, middle, end);
+        return InclusionLocalApproximation{std::move(surrogate), std::move(errors), A().is_reach_rigorous()};
     } else {
         if (!(h > StepSizeType(0u))) {
             throw std::invalid_argument("Local inclusion approximation requires a positive duration");

@@ -1146,3 +1146,28 @@ covered by this new regression; the earlier local certificate test
 covers its numerical rejection. No local build performed; CI pending.
 
 Build correction: use indexed access to Ariadne Vector<ErrorType> for both input-approximation evidence lists; this vector does not expose range-for iterators. No numerical or certificate semantics change. CI verification pending.
+
+### Activity 11d: method-independent local high-order certificate
+
+Remove the explicit Piecewise rejection from the selected integrator.
+The backend now returns the same separated local surrogate certificate
+for all input approximation methods. For Piecewise it solves both
+half-step surrogate equations, composes the second with the first
+endpoint while sharing the same input axes, and keeps the whole-step
+input approximation radius separate until after numerical composition.
+The controller sees a composed numerical surrogate and checks its
+accumulated numerical radius (including stage composition), rather than
+assuming the per-stage numerical tolerance is a whole-step tolerance.
+The Piecewise source covers only the second half and is endpoint-only;
+the existing whole-tube rigor requirement remains independent of the
+approximation's identity. No method-specific dispatch in the controller.
+
+Extend the local certificate test to Piecewise, including the second-half
+time domain and comparison with the existing merged endpoint, and the
+two-step coordinated regression to Piecewise endpoints. Preserve the
+strict single-stage numerical checks and the sinusoidal rejection test.
+This is a backend-composed certificate, not a per-stage budget allocator;
+native retuning, timed/correlated and preconditioned high-order paths
+remain future work. At preparation, macOS and Ubuntu on 9bb8824 passed,
+other functional workflows were running, and Format remained red.
+No local compilation; new CI pending.
