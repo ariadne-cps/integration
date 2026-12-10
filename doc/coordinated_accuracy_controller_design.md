@@ -1467,3 +1467,38 @@ passed Ubuntu/macOS, Windows/Coverage/Sanitizers were running. Format
 failed separately. New CI pending; no local build or benchmark results.
 Next inspect common conditioned request preparation and native result
 metadata validation without changing field ownership or chart semantics.
+
+
+### Common-path review: shared conditioned request preparation
+
+Introduce an internal ConditioningChart holding the joined carried clock
+and parameter mapping together with its certified numerical box. Use one
+preparation operation for ordinary and affine equations and inclusions;
+retain the existing symbolic widened DP and interval range extraction
+choices. The box is only the numerical domain, never a substitute for
+the correlated map. Keep existing arity, frame/domain checks and the
+ClockedTimedInclusion field-domain checks at their original boundaries.
+
+Merge the private ordinary conditioned first-/high-order inclusion
+entry points: one carried-state/domain/bound preparation and one
+borrowed elapsed-time numerical request, dispatched to the existing
+symbolic numerical solve or high-order surrogate/error path. Keep the
+clocked field and conditioning map alive for the entire synchronous
+solve. The backend-specific fresh-input charts, numerical algorithms,
+independent endpoint, intrinsic uncertainty, and prescribed-duration
+contract are unchanged. The high-order backend still performs its
+existing carried-state preparation; eliminating that redundant work is
+not part of this increment. Clarify controller dispatch by choosing
+frame first, then external conditioning and backend. No public API
+change; two private member functions become one.
+
+Extend the existing cross-representation regression for both inclusion
+backends and ordinary/QR execution: after one successful conditioned
+step, reject clock 4 with positive elapsed duration on the field's
+[1,4] time domain and parameter 2 outside its declared fixed range.
+Require no completed local solve, no retry and no intrinsic evidence;
+then execute the original valid second step and retain its analytic
+containment/metadata checks. At preparation e1023eb passed all five
+functional workflows, a3933da passed Ubuntu/macOS with the others
+running. Format failed separately. No local build, apply-format or
+new measured timings. Next audit native result metadata validation.

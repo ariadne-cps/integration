@@ -5540,3 +5540,17 @@ common state directly for exhausted, prescribed, minimum-duration and
 uncontrolled cases; retain all numerical regressions. See the
 controller design journal. No new benchmark, local build or formatting;
 functional CI pending. Next: conditioned request/metadata preparation.
+
+
+### 2026-12-10 — Share conditioned numerical request preparation
+
+Centralize joined clock/parameter chart and numerical box preparation
+for ordinary and affine paths. Merge the private conditioned inclusion
+entry points while preserving both backend-specific execution paths,
+field lifetime, fixed-domain and state-bound checks, elapsed-time
+semantics and independent numerical/intrinsic certificates. Simplify
+the controller's dispatch without changing supported requests. Extend
+cross-representation regressions with clock and parameter domain
+rejections before a successful continuation. See controller design.
+No public API or numerical kernel change, local compilation, formatting
+or new benchmark measurements. Functional CI pending.

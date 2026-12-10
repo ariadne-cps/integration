@@ -217,10 +217,12 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
         const PreconditionedState* frame = nullptr,
         ValidatedVectorMultivariateFunctionPatch* fresh_endpoint = nullptr) const;
-    //! \brief Re-express a correlated high-order inclusion in elapsed time.
-    ValidatedIntegrationStep _conditioned_high_order_inclusion_step(
+    //! \brief Prepare a prescribed correlated inclusion in elapsed time.
+    //! \details Both inclusion backends borrow the same numerical clocked
+    //! request; high_order selects the independent surrogate/error path.
+    ValidatedIntegrationStep _conditioned_inclusion_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-        IntegrationDetail::CoordinatedAccuracyCandidate& candidate) const;
+        IntegrationDetail::CoordinatedAccuracyCandidate& candidate, bool high_order) const;
     ValidatedIntegrationStep _symbolic_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
@@ -228,11 +230,6 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _conditioned_equation_step(
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
-
-    //! \brief Prescribed first-order inclusion with correlated clock and parameters.
-    ValidatedIntegrationStep _conditioned_first_order_inclusion_step(
-        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
 
     //! \brief Common ordinary symbolic numerical solve, composition and accuracy retry transaction.
     ValidatedIntegrationStep _symbolic_numerical_step(

@@ -799,6 +799,23 @@ ExactBoxType conditioning_box(const ValidatedVectorMultivariateFunctionPatch& co
     return symbolic_flow_domain(SymbolicTaylorState::from_taylor_function(*native, SymbolicRemainderPolicy(0u)));
 }
 
+//! \brief The joined carried clock/parameter map and its certified numerical box.
+//! \details Retain the joint map for composition; the box only supplies local
+//! numerical coordinates. Symbolic and interval range extraction stay distinct.
+struct ConditioningChart {
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    ExactBoxType domain;
+};
+
+ConditioningChart prepare_conditioning(
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock,
+    const ValidatedVectorMultivariateFunctionPatch& parameters,
+    bool symbolic) {
+    auto mapping = join(initial_clock, parameters);
+    auto domain = conditioning_box(mapping, symbolic);
+    return {std::move(mapping), std::move(domain)};
+}
+
 // Lift the original maps into the local state/time/conditioning order.
 ValidatedVectorMultivariateFunctionPatch conditioned_flow_arguments(
     const ValidatedVectorMultivariateFunctionPatch& previous,
@@ -1576,8 +1593,8 @@ PreconditionedFlowStep conditioned_preconditioned_flow_step(
         throw std::invalid_argument("Incompatible external clock or parameter maps");
     }
     const auto clocked = conditioned_equation_field(field, n, parameters.result_size());
-    const auto conditioning = join(initial_clock, parameters);
-    const auto conditioning_domain = conditioning_box(conditioning, previous.symbolic_mapping() != nullptr);
+    const auto [conditioning, conditioning_domain] = prepare_conditioning(
+        initial_clock, parameters, previous.symbolic_mapping() != nullptr);
     const auto& mapping = previous.normalised_mapping();
     if (n == 0u || mapping.result_size() != n ||
         previous.local_domain().dimension() != n ||
@@ -1705,8 +1722,7 @@ PreconditionedFlowStep preconditioned_flow_step(
         throw std::invalid_argument("Incompatible external inclusion clock or parameter maps");
     }
     check_inclusion_geometry(previous, ExactBoxType(0u), local_bound, duration, true);
-    const auto conditioning = join(initial_clock, parameters);
-    const auto conditioning_domain = cast_exact_box(UpperBoxType(conditioning.range()));
+    const auto [conditioning, conditioning_domain] = prepare_conditioning(initial_clock, parameters, false);
     const ClockedTimedInclusion clocked(field, conditioning_domain, duration);
     const PreconditionedTimedBoxMultifunction transformed(clocked, previous.centre(),
                                                           previous.linear_map(), cast_exact_box(local_bound));
@@ -1956,8 +1972,7 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     const auto& field = *request.field_as<ValidatedVectorMultivariateFunction>();
     const auto& parameters = request.parameter_mapping();
-    const auto conditioning = join(request.initial_clock(), parameters);
-    const auto domain = conditioning_box(conditioning, policy != nullptr);
+    const auto [conditioning, domain] = prepare_conditioning(request.initial_clock(), parameters, policy != nullptr);
     const auto clocked = conditioned_equation_field(field, request.initial().dimension(), parameters.result_size());
     const auto symbolic = policy != nullptr
                             ? std::optional(this->_symbolic_initial_state(request, *policy))
@@ -1990,16 +2005,18 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
     return result;
 }
 
-ValidatedIntegrationStep IntegratorBase::_conditioned_first_order_inclusion_step(
+ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
     const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    IntegrationDetail::CoordinatedAccuracyCandidate& candidate, bool high_order) const {
     const auto* field = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
     if (field == nullptr || request.step_size_is_maximum() || !request.has_bounding_box()) {
-        throw std::invalid_argument("Correlated first-order inclusion requires a timed field, prescribed duration and bound");
+        throw std::invalid_argument("Correlated inclusion requires a timed field, prescribed duration and bound");
     }
     const auto previous = this->_symbolic_initial_state(request, policy, true);
-    const auto conditioning = join(request.initial_clock(), request.parameter_mapping());
-    const auto domain = conditioning_box(conditioning, true);
+    const auto [conditioning, domain] = prepare_conditioning(
+        request.initial_clock(), request.parameter_mapping(), true);
+    // The numerical request borrows clocked, which must outlive the solve.
+    // The initial clock is a fixed local coordinate, not a new free input.
     const ClockedTimedInclusion clocked(*field, domain, request.time_step());
     const auto physical = symbolic_flow_domain(previous);
     if (!definitely(subset(physical, cast_exact_box(request.bounding_box())))) {
@@ -2008,28 +2025,10 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_first_order_inclusion_step
     const ValidatedIntegrationRequest numerical(
         std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(clocked)),
         physical, StepSizeType(0u), request.time_step(), domain, request.bounding_box());
-    return this->_symbolic_numerical_step(request, numerical, previous, &conditioning, coordinated);
-}
-
-ValidatedIntegrationStep IntegratorBase::_conditioned_high_order_inclusion_step(
-    const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-    IntegrationDetail::CoordinatedAccuracyCandidate& candidate) const {
-    const auto* field = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
-    if (field == nullptr || request.step_size_is_maximum() || !request.has_bounding_box()) {
-        throw std::invalid_argument("Correlated high-order inclusion requires a timed field, prescribed duration and bound");
+    if (high_order) {
+        return this->_coordinated_high_order_step(request, policy, candidate, &numerical, &conditioning);
     }
-    const auto previous = this->_symbolic_initial_state(request, policy, true);
-    const auto conditioning = join(request.initial_clock(), request.parameter_mapping());
-    const auto domain = conditioning_box(conditioning, true);
-    const ClockedTimedInclusion clocked(*field, domain, request.time_step());
-    const auto physical = symbolic_flow_domain(previous);
-    if (!definitely(subset(physical, cast_exact_box(request.bounding_box())))) {
-        throw FlowBoundsException("Correlated inclusion initial enclosure exceeds the supplied bound");
-    }
-    const ValidatedIntegrationRequest numerical(
-        std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(clocked)),
-        physical, StepSizeType(0u), request.time_step(), domain, request.bounding_box());
-    return this->_coordinated_high_order_step(request, policy, candidate, &numerical, &conditioning);
+    return this->_symbolic_numerical_step(request, numerical, previous, &conditioning, &candidate);
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
@@ -2238,8 +2237,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 }
                 if (timed != nullptr) {
                     if (request.has_external_conditioning()) {
-                        const auto conditioning = join(request.initial_clock(), request.parameter_mapping());
-                        const auto conditioning_domain = conditioning_box(conditioning, coordinated != nullptr);
+                        const auto [conditioning, conditioning_domain] = prepare_conditioning(
+                            request.initial_clock(), request.parameter_mapping(), coordinated != nullptr);
                         const ClockedTimedInclusion clocked(*timed, conditioning_domain, duration);
                         const PreconditionedTimedBoxMultifunction transformed(clocked, state.centre(),
                                                                               state.linear_map(), local_domain);

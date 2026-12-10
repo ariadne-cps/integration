@@ -1011,15 +1011,21 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         candidate_history.clear_native_predictions();
     }
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
-    auto result = high_order_inclusion && !affine
-                         ? (request.has_external_conditioning()
-                             ? integrator._conditioned_high_order_inclusion_step(request, *policy, candidate)
-                             : integrator._coordinated_high_order_step(request, *policy, candidate))
-                         : affine ? integrator._affine_step(request, policy, &candidate)
-                         : request.has_external_conditioning()
-                             ? (equation ? integrator._conditioned_equation_step(request, policy, &candidate)
-                                         : integrator._conditioned_first_order_inclusion_step(request, *policy, &candidate))
-                             : integrator._symbolic_step(request, *policy, &candidate);
+    auto result = [&]() -> ValidatedIntegrationStep {
+        if (affine) {
+            return integrator._affine_step(request, policy, &candidate);
+        }
+        if (request.has_external_conditioning()) {
+            if (equation) {
+                return integrator._conditioned_equation_step(request, policy, &candidate);
+            }
+            return integrator._conditioned_inclusion_step(request, *policy, candidate, high_order_inclusion);
+        }
+        if (high_order_inclusion) {
+            return integrator._coordinated_high_order_step(request, *policy, candidate);
+        }
+        return integrator._symbolic_step(request, *policy, &candidate);
+    }();
 
     // Check duration semantics before publishing either kind of history.
     const auto accepted = result.time_step();

@@ -1085,6 +1085,34 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                     const auto clock = factory.create_constant(chart, X(start + before, dp));
                     auto parameters = factory.create_zeros(1u, chart);
                     parameters[0u] = factory.create_coordinate(chart, 1u);
+                    if (conditioned_previous) {
+                        // Reject a clock whose elapsed interval exceeds the
+                        // original time domain, and a parameter outside its
+                        // declared range, before solving either inclusion.
+                        const auto bad_clock = factory.create_constant(chart, X(4u, dp));
+                        auto bad_parameters = factory.create_zeros(1u, chart);
+                        bad_parameters[0u] = factory.create_constant(chart, X(2u, dp));
+                        const auto reject = [&](const ValidatedScalarMultivariateFunctionPatch& clock_map,
+                                                const ValidatedVectorMultivariateFunctionPatch& parameter_map) {
+                            bool failed = false;
+                            try {
+                                (void)conditioned_controller.step(*solver,
+                                    ValidatedIntegrationRequest::with_conditioning(
+                                        timed_ref, *conditioned_previous, clock_map, parameter_map, h, bound));
+                            } catch (const std::invalid_argument&) {
+                                failed = true;
+                            }
+                            ARIADNE_TESTING_REQUIRE(failed);
+                            const auto& attempt = conditioned_controller.last_attempt();
+                            ARIADNE_TESTING_PROVE(!attempt.accepted && !attempt.local_duration.has_value());
+                            ARIADNE_TESTING_PROVE(attempt.record.reaches.empty() && !attempt.record.endpoint.has_value());
+                            ARIADNE_TESTING_PROVE(attempt.rejected_steps.empty());
+                            ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors.empty());
+                            ARIADNE_TESTING_PROVE(attempt.endpoint_input_approximation_errors.empty());
+                        };
+                        reject(bad_clock, parameters);
+                        reject(clock, bad_parameters);
+                    }
                     const auto conditioned = conditioned_controller.step(*solver, conditioned_previous
                         ? ValidatedIntegrationRequest::with_conditioning(timed_ref, *conditioned_previous, clock, parameters, h, bound)
                         : ValidatedIntegrationRequest::with_conditioning(timed_ref, original_state, clock, parameters, h, bound));
