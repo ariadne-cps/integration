@@ -434,8 +434,48 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
 }
 
 namespace {
-SymbolicTaylorState compose_uncontrolled_accuracy(const P& outer, const SymbolicTaylorState& inner) {
-    return compose(outer, inner);
+//! \brief The common branch allocator; an absent target means validated
+//! composition without additional numerical accuracy control.
+//! \details Reach slabs each have their own record and share the same
+//! allowance; endpoint allocation is independent. Intrinsic inclusion
+//! errors are added by the caller, never passed to these allocators.
+SymbolicTaylorState compose_coordinated_branch(
+    const P& outer, const SymbolicTaylorState& inner, bool tube,
+    const IntegrationDetail::CoordinatedAccuracyTargets& targets,
+    IntegrationDetail::CoordinatedAccuracyStepRecord& record,
+    const IntegrationDetail::CoordinatedThresholdSuggestions& suggestions) {
+    const auto& target = tube ? targets.reach : targets.endpoint;
+    if (!target) {
+        return compose(outer, inner);
+    }
+    auto& branch = tube ? record.reaches.emplace_back() : record.endpoint.emplace();
+    return IntegrationDetail::compose_with_allocated_accuracy(
+        outer, inner, *target, branch, tube ? suggestions.reach : suggestions.endpoint);
+}
+
+SymbolicTaylorState compose_coordinated_branch(
+    const P& outer, const SymbolicTaylorState& inner, bool tube,
+    const Matrix<X>& physical_output, const Vector<Raw>& centre, SymbolicRemainderPolicy policy,
+    const IntegrationDetail::CoordinatedAccuracyTargets& targets,
+    IntegrationDetail::CoordinatedAffineAccuracyStepRecord& record,
+    const IntegrationDetail::CoordinatedThresholdSuggestions& suggestions) {
+    const auto& target = tube ? targets.reach : targets.endpoint;
+    if (!target) {
+        return translate_symbolic_mapping(compose_linear_image(physical_output, outer, inner), centre, policy);
+    }
+    auto& branch = tube ? record.reaches.emplace_back() : record.endpoint.emplace();
+    return IntegrationDetail::compose_affine_with_allocated_accuracy(
+        physical_output, centre, outer, inner, policy, *target, branch,
+        tube ? suggestions.reach : suggestions.endpoint);
+}
+
+void abstract_first_order_inputs(std::vector<SymbolicTaylorState>& reaches,
+                                 SymbolicTaylorState& endpoint, SizeType carried) {
+    const SizeType count = endpoint.argument_size() - carried;
+    for (auto& reach: reaches) {
+        reach = absorb_first_order_velocity_axes(reach, carried, count);
+    }
+    endpoint = absorb_first_order_velocity_axes(endpoint, carried, count);
 }
 } // namespace
 
@@ -452,29 +492,16 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
         validate_composition_accuracy_targets(previous.result_size(), *targets.endpoint);
     }
     const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
-        if (!targets.reach) {
-            return compose_uncontrolled_accuracy(outer, inner);
-        }
-        record.reaches.emplace_back();
-        return compose_with_allocated_accuracy(outer, inner, *targets.reach, record.reaches.back(), suggestions.reach);
+        return compose_coordinated_branch(outer, inner, true, targets, record, suggestions);
     };
     const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
-        if (!targets.endpoint) {
-            return compose_uncontrolled_accuracy(outer, inner);
-        }
-        record.endpoint.emplace();
-        return compose_with_allocated_accuracy(outer, inner, *targets.endpoint, *record.endpoint, suggestions.endpoint);
+        return compose_coordinated_branch(outer, inner, false, targets, record, suggestions);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
                                                      AffineEndpointEvaluation::NATIVE_ENDPOINT,
                                                      conditioning, first_order_inclusion);
     if (first_order_inclusion) {
-        const SizeType carried = previous.argument_size();
-        const SizeType count = endpoint.argument_size() - carried;
-        for (auto& reach: reaches) {
-            reach = absorb_first_order_velocity_axes(reach, carried, count);
-        }
-        endpoint = absorb_first_order_velocity_axes(endpoint, carried, count);
+        abstract_first_order_inputs(reaches, endpoint, previous.argument_size());
     }
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
@@ -496,35 +523,18 @@ SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compos
     if (targets.endpoint) {
         validate_composition_accuracy_targets(physical_output.row_size(), *targets.endpoint);
     }
-    const auto uncontrolled = [&](const P& outer, const SymbolicTaylorState& inner) {
-        return translate_symbolic_mapping(compose_linear_image(physical_output, outer, inner),
-                                          previous.centre(), symbolic->physical_policy);
-    };
     const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
-        if (!targets.reach) {
-            return uncontrolled(outer, inner);
-        }
-        record.reaches.emplace_back();
-        return compose_affine_with_allocated_accuracy(physical_output, previous.centre(), outer, inner,
-            symbolic->physical_policy, *targets.reach, record.reaches.back(), suggestions.reach);
+        return compose_coordinated_branch(outer, inner, true, physical_output, previous.centre(),
+                                          symbolic->physical_policy, targets, record, suggestions);
     };
     const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
-        if (!targets.endpoint) {
-            return uncontrolled(outer, inner);
-        }
-        record.endpoint.emplace();
-        return compose_affine_with_allocated_accuracy(physical_output, previous.centre(), outer, inner,
-            symbolic->physical_policy, *targets.endpoint, *record.endpoint, suggestions.endpoint);
+        return compose_coordinated_branch(outer, inner, false, physical_output, previous.centre(),
+                                          symbolic->physical_policy, targets, record, suggestions);
     };
     auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_reach, compose_endpoint,
         AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning, first_order_inclusion);
     if (first_order_inclusion) {
-        const SizeType carried = symbolic->local.argument_size();
-        const SizeType count = endpoint.argument_size() - carried;
-        for (auto& reach: reaches) {
-            reach = absorb_first_order_velocity_axes(reach, carried, count);
-        }
-        endpoint = absorb_first_order_velocity_axes(endpoint, carried, count);
+        abstract_first_order_inputs(reaches, endpoint, symbolic->local.argument_size());
     }
     return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
 }
@@ -1287,35 +1297,13 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
             tube ? std::optional<IntervalDomainType>(chart[time_index]) : std::nullopt,
             time_index, conditioning_patch, chart, inputs);
         const P normalized(chart, outer.models());
-        const auto& targets = tube ? candidate.configuration.targets.reach : candidate.configuration.targets.endpoint;
-        const auto& suggestions = tube ? candidate.history.suggestions.reach : candidate.history.suggestions.endpoint;
+        const auto& targets = candidate.configuration.targets;
+        const auto& suggestions = candidate.history.suggestions;
         if (frame != nullptr) {
-            const Matrix<X> physical_output(frame->linear_map());
-            if (!targets) {
-                return translate_symbolic_mapping(compose_linear_image(physical_output, normalized, arguments),
-                                                  frame->centre(), policy);
-            }
-            auto& affine = *candidate.attempt.affine_record;
-            if (tube) {
-                affine.reaches.emplace_back();
-                return compose_affine_with_allocated_accuracy(physical_output, frame->centre(),
-                    normalized, arguments, policy, *targets, affine.reaches.back(), suggestions);
-            }
-            affine.endpoint.emplace();
-            return compose_affine_with_allocated_accuracy(physical_output, frame->centre(),
-                normalized, arguments, policy, *targets, *affine.endpoint, suggestions);
+            return compose_coordinated_branch(normalized, arguments, tube, Matrix<X>(frame->linear_map()),
+                frame->centre(), policy, targets, *candidate.attempt.affine_record, suggestions);
         }
-        if (!targets) {
-            return compose_uncontrolled_accuracy(normalized, arguments);
-        }
-        if (tube) {
-            record.reaches.emplace_back();
-            return IntegrationDetail::compose_with_allocated_accuracy(normalized, arguments, *targets,
-                record.reaches.back(), suggestions);
-        }
-        record.endpoint.emplace();
-        return IntegrationDetail::compose_with_allocated_accuracy(normalized, arguments, *targets,
-            *record.endpoint, suggestions);
+        return compose_coordinated_branch(normalized, arguments, tube, targets, record, suggestions);
     };
     const auto& local_reach = taylor_patch(reach.surrogate_flow);
     const auto local_endpoint = partial_evaluate(taylor_patch(endpoint.surrogate_flow),

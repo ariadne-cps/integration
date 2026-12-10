@@ -5413,3 +5413,24 @@ strategies. Reconditioning has its own preceding transaction regression.
 At preparation all functional jobs on a7b173b were green; on 77e4be7
 Ubuntu/macOS/Coverage/Sanitizers passed, Windows was still running.
 Format remains outstanding. New CI pending; no local build.
+
+### Common-path review: shared coordinated branch allocation
+
+Start the architecture refactoring with the duplicated ordinary and
+affine branch allocation in symbolic_flow_step.cpp. Use one internal
+overload per numerical coordinate kernel for equations and both
+inclusion backends, selecting reach/endpoint allowance, suggestions
+and evidence in the shared helper. Uncontrolled branches still use
+the same validated composition. Share first-order velocity abstraction
+between ordinary and affine paths. Keep the two numerical kernels,
+certificate record types, high-order input-error addition, domain
+lifting and native solve orchestration unchanged in this increment.
+No change to the public API, numerical operations, branch ordering,
+retry decisions or tests is intended. Existing branch, reconditioning
+and representation-equivalence regressions provide coverage.
+At preparation d33cb5e passed Ubuntu, macOS and Sanitizers; Coverage
+and Windows were running. Format remains outstanding. New CI pending;
+no local build. Next audit: shared local-chart composition and
+certificate provenance, then native orchestration and Evolution-facing
+contracts; compare performance before eliminating useful specialized
+kernels.
