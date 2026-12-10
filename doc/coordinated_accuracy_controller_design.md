@@ -1725,3 +1725,18 @@ continuation. Preserve the existing internal tests and numerical settings.
 No public interface or algorithm change. 42706a5 passed Ubuntu/macOS
 at preparation; other functional workflows running. New test CI pending.
 See the interface journal. No new benchmark or Evolution modification.
+
+
+### Common-path review: paired benchmark protocol
+
+The public continuation consumer regression 0b142c5 passed all five
+functional workflows; Format failed. Compare the exact 7d3ad6e baseline
+and 0b142c5 candidate, with identical benchmark source and gitlinks.
+Use the paired Release harness and workflow described in
+integrator_interface_design.md: five alternating unprofiled measurements,
+one warm-up, separate LALO diagnostic profiles, six bounded cases and
+complete raw evidence. Reject incomplete or unmatched printed numerical
+outcomes before reporting ratios; do not compare historical local times
+with hosted runner times. This is initial screening, not an inclusion
+performance characterization or a proof of equivalent global accuracy.
+No new measurements at preparation. No numerical or Evolution changes.

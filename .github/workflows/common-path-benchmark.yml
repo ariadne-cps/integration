@@ -1,0 +1,67 @@
+name: Common-path benchmark
+
+on:
+  push:
+    branches: [directional-slabs]
+    paths:
+      - '.github/workflows/common-path-benchmark.yml'
+      - 'benchmarks/compare_common_paths.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: harness
+      - uses: actions/checkout@v7
+        with:
+          ref: 7d3ad6ee5755bb19fe4270c75ed13af8492055b5
+          path: baseline
+      - uses: actions/checkout@v7
+        with:
+          ref: 0b142c58565468faff1b3ba890e664d66ca33e4a
+          path: candidate
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config clang-16
+      - name: Record environment and build both revisions
+        run: |
+          mkdir -p results
+          {
+            uname -a
+            lscpu
+            clang++-16 --version
+            cmake --version
+            for revision in baseline candidate; do
+              git -C "$revision" rev-parse HEAD
+              git -C "$revision" ls-tree HEAD ss/
+            done
+          } > results/environment.txt
+          for revision in baseline candidate; do
+            cmake -S "$revision" -B "build-$revision" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++-16 \
+              -DWARNINGS_AS_ERRORS=ON -DBUILD_PYTHON_BINDINGS=OFF
+            cmake --build "build-$revision" --parallel "$(nproc)" --target \
+              benchmark_LALO20 benchmark_CVDP benchmark_robe25
+            git -C "$revision" submodule status --recursive >> results/environment.txt
+            cp "build-$revision/CMakeCache.txt" "results/CMakeCache-$revision.txt"
+          done
+      - name: Run matched benchmark screening
+        run: |
+          python3 harness/benchmarks/compare_common_paths.py \
+            --baseline-build build-baseline --candidate-build build-candidate \
+            --out results
+      - name: Upload raw evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: common-path-benchmark-results
+          path: results/
+          if-no-files-found: warn

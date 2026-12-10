@@ -5861,3 +5861,59 @@ dependency update, Evolution change or new benchmark measurement.
 After functional validation, review benchmark baselines and compare
 matched configurations before migration. Do not infer a quantitative
 performance improvement from the earlier refactoring.
+
+
+### 2026-12-10 — Paired common-path performance screening
+
+The public three-step consumer regression at 0b142c5 passed Ubuntu,
+macOS, Windows, Coverage and Sanitizers; Format still failed. Compare
+7d3ad6ee5755bb19fe4270c75ed13af8492055b5 (pre-review baseline) against
+0b142c58565468faff1b3ba890e664d66ca33e4a (candidate). The latter is 17
+commits ahead, zero behind. The entire benchmark source subtree and
+all five direct dependency gitlinks are identical at these revisions:
+Build 5e6444f, Benchmarking 8dca1e7, Function 3cd2b03, Logging fd10a5a,
+Testing 26bef6a. Historical local measurements are not timing references
+for a hosted runner.
+
+Add benchmarks/compare_common_paths.py and a dedicated paired workflow
+that builds both pinned revisions in Release with Clang 16 on the same
+Ubuntu 24.04 runner; Python bindings disabled. Use one discarded warm-up
+and five measured individual trajectories per revision and case, alternating
+baseline/candidate order on successive rounds. No concurrent benchmark
+processes, no profiling or progress in timing runs. Collect native
+combined time (and local/compose where the harness exposes them), median
+and min/max, wall time separately, native numerical quality rows, command
+lines, compiler/CPU/configuration/submodule metadata and raw logs.
+Separate one profiled trajectory per revision for each LALO case, with
+per-step progress, model shapes, controller records and stage attribution.
+Never sum nested profile scopes or include profile runs in timing statistics.
+
+Initial cases: LALO20 W001 timed-parametric Picard, NONE, TRANSLATE and QR
+at T=1/8, all using symbolic/32, graded-threshold-1e-9, legacy sweeper,
+native limit 1e-7, reach/endpoint 2e-7, divisor 32, two local and two
+step retries, carried prediction on, local recovery and affine prediction
+off, cap 1/8 and history growth 4. A fourth TRANSLATE case uses full
+affine prediction, spatial trigger 2e-6 and cap 64 at T=3/8, selected to
+cross the historical first chart change; verify actual reconditioning in
+raw logs rather than assuming it. CVDP graded-series symbolic/128 and
+ROBE25-3 graded-series symbolic/32 use T=1/8 and their unchanged native
+defaults for local tolerance and maximum step, history growth 4.
+
+No numerical time-budget cutoff (it would make trajectories dependent
+on machine speed); bound individual processes to 300 seconds and 10000
+accepted steps. Incomplete runs, non-ok status, mass verification failure,
+missing reports or mismatched printed quality suppress timing ratios and
+are retained for diagnosis. Identical printed quality is a screening
+criterion, not proof of mathematical or bitwise equivalence. Ratios are
+candidate/baseline, not speedup claims; hosted runner noise and short
+horizons require cautious interpretation. No inclusion performance
+benchmark yet; inclusion semantics are covered by public regression,
+not by this performance matrix.
+
+The workflow triggers on harness changes to directional-slabs and can be
+manually rerun. Raw evidence is uploaded even on failure. The harness
+also accepts two existing local build directories, optional case filters,
+round count and output directory. No production changes, no apply-format,
+no Evolution migration. No measured results at preparation; workflow
+execution and numerical report review pending. Record actual measurements
+and their run provenance before drawing conclusions or moving to migration.
