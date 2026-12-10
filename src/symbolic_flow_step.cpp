@@ -1233,6 +1233,9 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
         throw;
     }
     ReconditionedAccuracyStep accepted{std::move(prepared.decision), std::move(result), std::move(transformed)};
+    if (changed) {
+        accepted.initial_state.emplace(prepared.physical->materialize());
+    }
     if (numerical.has_external_conditioning()) {
         accepted.initial_clock = numerical.initial_clock();
         accepted.parameters = numerical.parameter_mapping();

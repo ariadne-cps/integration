@@ -138,6 +138,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                                                                  ValidatedIntegrationRequest(field, result, suggest(h)), disabled);
             ARIADNE_TESTING_REQUIRE(continued.step.has_value());
             ARIADNE_TESTING_PROVE(continued.decision.status == ReconditioningDecisionStatus::Disabled);
+            ARIADNE_TESTING_PROVE(!continued.initial_state.has_value());
             ARIADNE_TESTING_EXPECT_EQUAL(continued.step->initial_time(), result.final_time());
             ARIADNE_TESTING_EXPECT_EQUAL(continued.step->time_step(), hlf(h));
             const auto continued_summary = controller.last_attempt_summary();
@@ -248,7 +249,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 };
                 const auto blocked = controller.step_reconditioned(*solver, request, blocked_policy, {}, auxiliary);
                 ARIADNE_TESTING_PROVE(blocked.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
-                ARIADNE_TESTING_PROVE(!blocked.step && !blocked.initial_clock && !blocked.parameters);
+                ARIADNE_TESTING_PROVE(!blocked.step && !blocked.initial_clock && !blocked.parameters && !blocked.initial_state);
                 ARIADNE_TESTING_PROVE(blocked.auxiliary.empty());
                 const auto blocked_report = controller.last_attempt_summary();
                 ARIADNE_TESTING_PROVE(!blocked_report.accepted && !blocked_report.local_duration.has_value());
@@ -261,6 +262,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 ARIADNE_TESTING_REQUIRE(accepted.step.has_value());
                 ARIADNE_TESTING_REQUIRE(accepted.initial_clock.has_value());
                 ARIADNE_TESTING_REQUIRE(accepted.parameters.has_value());
+                ARIADNE_TESTING_REQUIRE(accepted.initial_state.has_value());
                 ARIADNE_TESTING_REQUIRE(accepted.decision.plan.has_value());
                 ARIADNE_TESTING_REQUIRE(accepted.auxiliary.size() == 1u);
                 const auto& step = *accepted.step;
@@ -269,6 +271,32 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 ARIADNE_TESTING_PROVE(changed.dimension() > carried.dimension());
                 ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_clock->domain(), changed);
                 ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameters->domain(), changed);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_state->domain(), changed);
+                const auto expected_source = accepted.decision.plan->apply_symbolic(
+                    first.symbolic_continuation()->evolve_model()).materialize();
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_state->result_size(), expected_source.result_size());
+                // Source queries must see the actual exposed symbolic
+                // directions, not an independently abstracted scalar error.
+                Vector<X> source_sample(changed.dimension(), X(0u, dp));
+                for (SizeType i = 0u; i != changed.dimension(); ++i) {
+                    source_sample[i] = cast_singleton(changed[i]);
+                }
+                const auto check_start = [&]() {
+                    const auto actual_start = (*accepted.initial_state)(source_sample);
+                    const auto expected_start = expected_source(source_sample);
+                    for (SizeType i = 0u; i != actual_start.size(); ++i) {
+                        ARIADNE_TESTING_PROVE(refines(actual_start[i], expected_start[i]));
+                        ARIADNE_TESTING_PROVE(refines(expected_start[i], actual_start[i]));
+                    }
+                };
+                check_start();
+                for (SizeType i = accepted.decision.plan->retained_axes().size(); i != changed.dimension(); ++i) {
+                    source_sample[i] = X(-1, dp);
+                    check_start();
+                    source_sample[i] = X(1, dp);
+                    check_start();
+                    source_sample[i] = X(0, dp);
+                }
                 ARIADNE_TESTING_EXPECT_EQUAL(accepted.auxiliary[0u].domain(), changed);
                 ARIADNE_TESTING_EXPECT_EQUAL(step.reach_parameter_domain(0u), changed);
                 ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_added_parameter_domain(changed).dimension(), fresh);

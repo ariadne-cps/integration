@@ -1743,3 +1743,19 @@ External Bash scripts launch the native benchmarks and retain reports
 locally; no Python, parser, hosted benchmark workflow or tracked
 orchestration script. The validation supports proceeding to the
 Evolution consumer migration.
+
+### 2026-12-10 — Expose the prepared physical source map to event consumers
+
+The shared Evolution reconditioning bridge needs the exact materialized
+physical START map of the prepared symbolic chart, not an independently
+abstracted version of the old materialized state. Hybrid source predicates
+and guard creep query this map before any elapsed-time propagation. Return
+it as initial_state in ReconditionedAccuracyStep only for a successful
+Ready decision. A blocked or unchanged decision has no replacement map;
+the caller retains its original source. Avoid extra materialization on
+unchanged charts. This is a materialization of the already prepared native state, not another
+reconditioning operation, numerical solve or controller history. The native
+symbolic state remains the continuation used by the integrator. Verify the
+changed chart and point evaluations against the existing plan's symbolic
+operation in the correlated inclusion regression. No numerical policy,
+accuracy targets, defaults, or benchmark changes.
