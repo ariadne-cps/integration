@@ -5,12 +5,14 @@
 This is the living design reference for activity 11 and its extensions.
 The [integration interface design journal](integrator_interface_design.md)
 records the implementation history, validation evidence and roadmap.
-The ordinary autonomous physical symbolic implementation at `cf8ccf6`
-passed all five functional workflows. Activity 11a extends the same
-controller to ordinary timed and fixed-parameter equations; validation
-of the extension is pending. Local accuracy coordination is opt-in.
-The ordinary uncontrolled path remains available. Affine/reconditioning,
-external conditioning and inclusion extensions remain in 11b--11d.
+As of `7d3ad6e` (2026-12-10), activities 11a--11d cover the
+implemented ordinary, timed/fixed-parameter, correlated-clock, native
+affine and first-/high-order inclusion paths, subject to the backend
+capabilities and restrictions recorded below. All five functional CI
+workflows passed; Format remains outstanding. The common-path review
+is in progress. Local accuracy coordination is opt-in and the ordinary
+uncontrolled path remains available. Inclusion native retuning and a
+common Evolution-facing continuation contract are still open.
 
 ## Responsibilities and state
 
@@ -1303,3 +1305,66 @@ High-order branch composition now also uses the existing reach/endpoint
 sweeping-stage profiling scopes. No intended change to numerical
 certificates or public API. Existing cross-representation regressions
 cover the paths; no local compilation, CI pending.
+
+
+### Common-path review: certificate provenance and verified baseline
+
+Resume from 7d3ad6e (2026-12-10). Ubuntu, macOS, Windows, Coverage
+and Sanitizers all completed successfully on this commit and each of
+9bbf968, d33cb5e, 77e4be7 and a7b173b. Format failed on all five.
+See https://github.com/ariadne-cps/integration/actions?query=branch%3Adirectional-slabs.
+No local build, apply-format or new benchmark measurement was performed.
+
+Source audit of symbolic_flow_step.cpp, coordinated_accuracy_allocation.hpp,
+coordinated_symbolic_composition.hpp and coordinated_accuracy_controller.hpp:
+
+- Ordinary controlled composition records upward-rounded local plus
+  Horner errors in physical output rows. Affine composition records
+  native column proposals separately from independently certified
+  physical row totals, including output arithmetic. Keep the two
+  numerical kernels and record types distinct; an affine native failure
+  index is not a physical row index.
+- A reach slab has an independent allowance and record; the endpoint
+  is independently certified. Missing branch targets do not mean zero
+  uncertainty. Uncontrolled validated composition creates no budget record.
+- Inherited remainder and the supplied clock/constant-parameter maps
+  belong to the carried enclosure, not a new local solver charge.
+  First-order inclusion abstracts its common fresh velocity axes after
+  composition; high-order reach and endpoint can have different fresh
+  input domains. The high-order intrinsic approximation radii are added
+  after numerical composition (mapped through the affine frame when
+  present). The reported physical input-error radii are separate from
+  the numerical allowance; neither is a global trajectory error bound.
+- The controller currently requires prescribed duration, supplied bound
+  and no native retuning for either inclusion backend. The high-order
+  evidence vectors are candidate-local and reset at the start of step;
+  reject_step archives numerical records but does not archive or clear
+  these input-error vectors. This is not a demonstrated current retry
+  defect under the supported high-order restrictions. Before enabling
+  inclusion retries, define their partial-evidence lifecycle explicitly
+  and test rejection after successful reach composition followed by
+  endpoint rejection. Do not silently reuse or append stale radii.
+- Accepted history remains transactional. Retain the distinction between
+  elapsed sections and absolute-time sections; correlated clocks still
+  disable native affine proposal transfer. A common Evolution-facing
+  contract must not erase these distinctions or the independent endpoint.
+
+Next implementation increment: audit native solve/continuation orchestration
+and define a shared branch-evidence access contract (coordinate system,
+branch role, completion status, numerical charge, intrinsic input error).
+Prefer a small internal read-only abstraction with semantic regression
+coverage before changing retry decisions or exposing a new public API.
+Test partial failure, zero and absent targets, multiple reach slabs and
+rotated affine rows. Then exercise the common continuation contract with
+state, clock and parameter maps across multiple accepted steps and
+reconditioning. Do not replace efficient specialized numerical kernels
+without measured benefit.
+
+Performance baseline: retain the existing LALO20 W001 timed-parametric
+screening and the CVDP/ROBE25 benchmark records. No measurement of the
+latest common-path refactors is available. The uncapped LALO20 TRANSLATE
+run demonstrates a dimension/cost problem (8 -> 47 -> 86 -> 125 axes,
+208.079556293 s total; 199.24895754 s composition), not an invalid
+certificate. Do not default to uncapped repeated reconditioning. Use
+matched settings, accepted horizons, certificate checks and separate
+local/composition timings when measuring subsequent refactors.

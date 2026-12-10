@@ -5449,3 +5449,50 @@ High-order branch composition now also uses the existing reach/endpoint
 sweeping-stage profiling scopes. No intended change to numerical
 certificates or public API. Existing cross-representation regressions
 cover the paths; no local compilation, CI pending.
+
+
+### 2026-12-10 — Resume common-path review at verified functional baseline
+
+At resumption, directional-slabs HEAD 7d3ad6e is 226 commits ahead
+and zero behind main (86 changed files). The last five milestones
+(a7b173b, 77e4be7, d33cb5e, 9bbf968, 7d3ad6e) passed Ubuntu, macOS,
+Windows, Coverage and Sanitizers; Format failed separately on each.
+See https://github.com/ariadne-cps/integration/actions?query=branch%3Adirectional-slabs.
+The common branch allocator and chart lifting are implemented. The
+first-/high-order inclusion paths retain their mathematical distinctions,
+including intrinsic input error and different fresh input charts.
+
+The controller design journal now records a source-level certificate
+provenance audit and the remaining native-orchestration / Evolution
+contract work. In particular, do not introduce inclusion retry or
+retuning without defining the transaction lifecycle of intrinsic
+input-error evidence. Existing supported inclusion requests remain
+prescribed, with a bound and without native retuning. No production
+algorithm or API change in this checkpoint; no local build or apply-format.
+
+Benchmark evidence carried forward (not measurements of 7d3ad6e):
+
+- LALO20 W001: bounded TRANSLATE with cap 64 blocked at attempt 34
+  (33 accepted steps, T=0.5410397431688145); uncapped TRANSLATE reached
+  T=0.8287088292673896 in 49 steps, three reconditionings, 125 axes,
+  208.079556293 s combined, 199.24895754 s composition. The last step
+  includes retries; its cost is not attributable exclusively to
+  reconditioning. All printed accepted charges passed the documented
+  consistency checks. See coordinated_accuracy_controller_design.md.
+- CVDP at T=2, all six methods: symbolic/128 reduced endpoint remainder
+  by 6.70--26.97% with observed mean combined overhead 0.76--3.28%.
+  Exponential graded was fastest in that comparison (5.816515336 s
+  interval, 6.007285411 s symbolic), not necessarily the most accurate.
+  See cvdp_benchmark.md for full settings, metrics and provenance.
+- ROBE25-3: the retired redundant-coordinate intra-step experiment
+  increased final mass width from 3.5554011957e-9 to 4.1826498931e-9
+  at T=1/8 and from 1.5456162905e-8 to 2.0167441495e-8 at T=1.
+  The fixed-chart experiment is a separate continuation investigation,
+  not an Evolution-ready FunctionPatch. See robe25_benchmark.md and
+  exponential_series_integrator_design.md; no new result inferred.
+
+Keep the benchmark-specific journals as the authoritative raw settings
+and results. Re-run matched local and composition profiles on the
+common-path baseline before attributing any performance change to the
+refactor. Proceed incrementally on directional-slabs; no merge to main
+or propagation to Evolution in this checkpoint.
