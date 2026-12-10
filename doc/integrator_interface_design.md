@@ -5249,3 +5249,14 @@ outside the fresh numerical budget. Piecewise requires stage-by-stage
 certification; timed and affine paths must preserve physical row
 provenance. No new numerical backend or input approximation is introduced.
 Functional CI pending.
+
+The initial separated-certificate regression used a capped order-eight
+TaylorSeriesIntegrator for every approximation. Its sinusoidal surrogate
+correctly fails the 1e-8 tolerance (reported native radius about 0.03052).
+Retain this as a negative test, then inspect the uncapped certificate
+with the same order and sweeper, verifying that the excessive numerical
+radius remains numerical and is not moved into the input-approximation
+error. The other three single-stage methods retain the strict tolerance.
+Check finiteness, nonnegativity and the existing merged-enclosure
+containment for all four. This does not change any production tolerance,
+method, or acceptance rule. Functional CI pending.

@@ -313,9 +313,21 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
         const TimeStepType start(0u);
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
         InclusionIntegratorFactory factory(base);
+        // Keep the same order and sweeper for both configurations.
+        // The uncapped solver is used only to inspect a valid but
+        // insufficiently accurate sinusoidal surrogate certificate.
+        TaylorSeriesIntegrator uncapped(base.sweeper(), lipschitz_tolerance = 0.5_x, order = 8);
+        InclusionIntegratorFactory uncapped_factory(uncapped);
         const auto identity = base.function_factory().create_identity(domain);
         for (const auto& approximation: approximations()) {
-            const auto method = factory.create(field, inputs, approximation);
+            ARIADNE_TESTING_NOTE("Separated local certificate under " << approximation);
+            const bool sinusoidal = approximation.handles(SinusoidalApproximation());
+            if (sinusoidal) {
+                const auto capped = factory.create(field, inputs, approximation);
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                    capped.local_approximation(domain, bound, start, h));
+            }
+            const auto method = (sinusoidal ? uncapped_factory : factory).create(field, inputs, approximation);
             if (approximation.handles(PiecewiseApproximation())) {
                 ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                     method.local_approximation(domain, bound, start, h));
@@ -329,8 +341,15 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
             const auto& native = dynamic_cast<const P&>(local.surrogate_flow.reference());
             const auto numerical_radius = native.model(0u).error().raw();
             const auto input_radius = local.input_approximation_errors[0u].raw();
-            ARIADNE_TESTING_PROVE(numerical_radius <= FloatDP(base.step_maximum_error(), dp));
-            ARIADNE_TESTING_PROVE(input_radius >= FloatDP(0u, dp));
+            ARIADNE_TESTING_PROVE(std::isfinite(numerical_radius.get_d()) && numerical_radius >= FloatDP(0u, dp));
+            ARIADNE_TESTING_PROVE(std::isfinite(input_radius.get_d()) && input_radius >= FloatDP(0u, dp));
+            if (sinusoidal) {
+                // A valid enclosure is not necessarily accurate enough.
+                // Never reclassify this excess numerical radius as input error.
+                ARIADNE_TESTING_PROVE(numerical_radius > FloatDP(base.step_maximum_error(), dp));
+            } else {
+                ARIADNE_TESTING_PROVE(numerical_radius <= FloatDP(base.step_maximum_error(), dp));
+            }
             if (approximation.handles(ZeroApproximation())) {
                 ARIADNE_TESTING_PROVE(input_radius > FloatDP(0.00390625_x, dp));
                 ARIADNE_TESTING_PROVE(input_radius > numerical_radius);
