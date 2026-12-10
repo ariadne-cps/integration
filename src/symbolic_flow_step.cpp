@@ -1267,12 +1267,17 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
         const auto extra = frame != nullptr
             ? local_error.linear_image(Matrix<X>(frame->linear_map())) : local_error;
         const auto box = extra.bounding_box();
+        std::vector<FloatDP> physical_radii;
+        physical_radii.reserve(n);
         for (SizeType i = 0u; i != n; ++i) {
             const X enclosure = cast_singleton(box[i]);
-            evidence.push_back(max(-enclosure.lower_raw(), enclosure.upper_raw()));
+            physical_radii.push_back(max(-enclosure.lower_raw(), enclosure.upper_raw()));
         }
-        return SymbolicTaylorState(state.polynomial_part(),
+        auto result = SymbolicTaylorState(state.polynomial_part(),
             state.symbolic_remainder().minkowski_sum(extra), policy);
+        // Publish the complete branch evidence only after adding its error.
+        evidence = std::move(physical_radii);
+        return result;
     };
     if (frame != nullptr) {
         candidate.attempt.affine_record.emplace();

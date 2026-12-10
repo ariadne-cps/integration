@@ -1399,3 +1399,37 @@ affine regression. Existing zero-target and disabled-branch tests remain.
 At preparation 2bc2f26 passed Ubuntu and macOS, with other functional
 workflows still running; Format failed. No local build, apply-format or
 new measured timings. Functional CI pending for this increment.
+
+
+### Common-path review: intrinsic input-error evidence transaction
+
+Keep the two physical input-approximation radius vectors separate from
+ordinary and affine numerical records, native proposals, and inherited
+uncertainty. A high-order branch publishes its entire radius vector only
+after the corresponding symbolic state with the added intrinsic
+remainder has been constructed. Replace the vector rather than append.
+An empty vector means no completed input-error evidence; a populated
+zero vector means a completed exact input-error certificate. These
+vectors do not imply acceptance of the complete integration step.
+
+Archive both vectors along with numerical records in reject_step, then
+clear the current vectors. A terminal failure retains its partial report
+as before, and the next requested step starts with empty evidence. No
+changes to accepted history publication, numerical budgets, arithmetic,
+input charts, or the prescribed inclusion duration/no-native-retuning
+restrictions. This resolves the lifecycle issue identified in the
+baseline audit without enabling inclusion retries.
+
+Add a real high-order regression with x'=y^2+u, y'=0, Zero approximation
+on both branches and a degree-one carried polynomial. Uncontrolled
+reach assembly must succeed and retain nonzero input radius, while the
+zero-budget endpoint rejects the quadratic dependence. Repeat the
+prescribed request to check independent evidence, then exercise the
+common rejection transaction directly on the partial report. A second
+synthetic rejection checks archival of both vectors, including exact
+zero radii, without claiming native inclusion retry support. Existing
+rotated and timed inclusion regressions retain their physical checks.
+At preparation 8b98dcf passed Ubuntu and macOS; Windows, Coverage and
+Sanitizers were running, Format failed. All five functional workflows
+passed 2bc2f26. New CI pending; no local build, apply-format or new
+benchmark measurements. Next audit: shared native solve orchestration.

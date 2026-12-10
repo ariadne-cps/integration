@@ -666,6 +666,91 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Preserve completed input-error evidence when a later branch fails.
+    //! \details A degree-one carried map cannot represent the endpoint's
+    //! quadratic dependence. Reach is uncontrolled, not uncertified.
+    Void test_high_order_input_evidence_transaction() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp);
+        const BoxDomainType states{{-2, 2}, {-2, 2}};
+        const ExactBoxType initial{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-1, 1}, {-1, 1}};
+        const StepSizeType h(0.125_x);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedInputFieldBoxAdapterDP field(
+            EffectiveVectorMultivariateFunction({sqr(y) + u,
+                EffectiveScalarMultivariateFunction::constant(3u, 0)}),
+            BoxDomainType{{-0.125_x, 0.125_x}}, states);
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
+            dp, 1u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
+        SelectedParametricMultifunctionIntegrator integrator(
+            base, InputApproximation(ZeroApproximation()), InputApproximation(ZeroApproximation()));
+        integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
+        integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
+        CoordinatedAccuracyController controller(
+            CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{zero, zero}}, 2u, true);
+        const ValidatedIntegrationRequest request(field, initial, h, bound);
+        for (unsigned trial = 0u; trial != 2u; ++trial) {
+            bool failed = false;
+            try {
+                (void)controller.step(integrator, request);
+            } catch (const CompositionAccuracyExceeded& failure) {
+                failed = failure.output() == 0u &&
+                    (failure.reason() == CompositionAccuracyFailure::LocalError ||
+                     failure.reason() == CompositionAccuracyFailure::HornerError);
+            }
+            ARIADNE_TESTING_REQUIRE(failed);
+            const auto& attempt = controller.last_attempt();
+            ARIADNE_TESTING_PROVE(!attempt.accepted && attempt.rejected_steps.empty());
+            ARIADNE_TESTING_PROVE(attempt.record.reaches.empty());
+            ARIADNE_TESTING_REQUIRE(attempt.record.endpoint.has_value());
+            ARIADNE_TESTING_PROVE(!composition_certificate(*attempt.record.endpoint).complete());
+            ARIADNE_TESTING_REQUIRE(attempt.reach_input_approximation_errors.size() == 2u);
+            ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors[0u] > zero);
+            ARIADNE_TESTING_PROVE(attempt.endpoint_input_approximation_errors.empty());
+            ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty());
+            ARIADNE_TESTING_PROVE(controller.suggestions().endpoint.empty());
+        }
+
+        // Exercise the common rejection transaction directly on the real
+        // partial report. Prescribed inclusions still never retry.
+        auto attempt = controller.last_attempt();
+        const auto reach_radius = attempt.reach_input_approximation_errors[0u];
+        const CoordinatedAccuracyHistory history;
+        CoordinatedAccuracyCandidate candidate{controller.configuration(), history, attempt};
+        const CompositionAccuracyExceeded failure(CompositionAccuracyFailure::HornerError, 0u);
+        candidate.reject_step(h, hlf(h), failure);
+        ARIADNE_TESTING_REQUIRE(attempt.rejected_steps.size() == 1u);
+        const auto& rejected = attempt.rejected_steps.front();
+        ARIADNE_TESTING_REQUIRE(rejected.reach_input_approximation_errors.size() == 2u);
+        ARIADNE_TESTING_PROVE(rejected.reach_input_approximation_errors[0u] == reach_radius);
+        ARIADNE_TESTING_PROVE(rejected.endpoint_input_approximation_errors.empty());
+        ARIADNE_TESTING_PROVE(rejected.record.endpoint.has_value());
+        ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors.empty());
+        ARIADNE_TESTING_PROVE(attempt.endpoint_input_approximation_errors.empty());
+        ARIADNE_TESTING_PROVE(!attempt.record.endpoint.has_value());
+        ARIADNE_TESTING_PROVE(!attempt.local_duration.has_value());
+
+        // A later rejection after both branches have been assembled must
+        // archive even an exact zero vector, rather than treating it as absent.
+        attempt.reach_input_approximation_errors = {zero, zero};
+        attempt.endpoint_input_approximation_errors = {reach_radius, zero};
+        candidate.reject_step(hlf(h), hlf(hlf(h)), failure);
+        ARIADNE_TESTING_REQUIRE(attempt.rejected_steps.size() == 2u);
+        const auto& first = attempt.rejected_steps.front();
+        const auto& second = attempt.rejected_steps.back();
+        ARIADNE_TESTING_PROVE(first.reach_input_approximation_errors.at(0u) == reach_radius);
+        ARIADNE_TESTING_PROVE(first.endpoint_input_approximation_errors.empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_input_approximation_errors.size(), 2u);
+        ARIADNE_TESTING_PROVE(second.reach_input_approximation_errors.at(0u) == zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.endpoint_input_approximation_errors.size(), 2u);
+        ARIADNE_TESTING_PROVE(second.endpoint_input_approximation_errors.at(0u) == reach_radius);
+        ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors.empty());
+        ARIADNE_TESTING_PROVE(attempt.endpoint_input_approximation_errors.empty());
+    }
+
     //! \brief Retain fixed parameters separately from new input axes in timed inclusions.
     Void test_coordinated_timed_high_order_inclusion() {
         using namespace IntegrationDetail;
@@ -1217,6 +1302,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_rotated_first_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_rotated_high_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_high_order_inclusion);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_high_order_input_evidence_transaction);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_timed_high_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_correlated_high_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_inclusion_reconditioning);

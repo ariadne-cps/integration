@@ -63,6 +63,9 @@ struct RejectedCoordinatedAccuracyStep {
     std::optional<CoordinatedLocalAccuracyEvidence> local;
     CompositionAccuracyCoordinates coordinates = CompositionAccuracyCoordinates::Native;
     std::optional<CoordinatedAffineAccuracyStepRecord> affine_record = std::nullopt;
+    //! \brief Physical input radii of completed high-order branches, outside numerical budgets.
+    std::vector<FloatDP> reach_input_approximation_errors;
+    std::vector<FloatDP> endpoint_input_approximation_errors;
 };
 
 //! \brief Optional duration proposal configuration for one continuation.
@@ -165,8 +168,12 @@ struct CoordinatedAccuracyAttemptReport {
     bool published_affine_prediction = false;
     bool reused_affine_scalar = false;
     bool published_affine_scalar = false;
-    // Input-approximation radii are not fresh numerical errors.
+    //! \brief Physical input radii of the completed high-order reach branch.
+    //! \details Empty until that branch is assembled, including when a numerical
+    //! target is absent. A full zero vector is different from absent evidence.
+    //! Neither input vector is a fresh numerical error or an acceptance flag.
     std::vector<FloatDP> reach_input_approximation_errors;
+    //! \brief Independent endpoint input radii, published only after assembly.
     std::vector<FloatDP> endpoint_input_approximation_errors;
 };
 
@@ -204,11 +211,15 @@ struct CoordinatedAccuracyCandidate {
                      CoordinatedAccuracyRetry retry = CoordinatedAccuracyRetry::ShorterDuration) {
         attempt.rejected_steps.push_back(
             {duration, next_cap, failure.reason(), failure.output(), std::move(attempt.record),
-             retry, std::move(attempt.local), failure.coordinates(), std::move(attempt.affine_record)});
+             retry, std::move(attempt.local), failure.coordinates(), std::move(attempt.affine_record),
+             std::move(attempt.reach_input_approximation_errors),
+             std::move(attempt.endpoint_input_approximation_errors)});
         attempt.record = CoordinatedAccuracyStepRecord{};
         attempt.affine_record.reset();
         attempt.local.reset();
         attempt.local_duration.reset();
+        attempt.reach_input_approximation_errors.clear();
+        attempt.endpoint_input_approximation_errors.clear();
     }
 
     //! \brief Shared native trial proposal (absent without a local configuration).

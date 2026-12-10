@@ -5511,3 +5511,17 @@ retry policy. Intrinsic input error stays separate. Extend semantic
 regressions for partial reach/endpoint failure and predictor evidence.
 See coordinated_accuracy_controller_design.md. No local compilation,
 formatting, dependency changes or benchmark measurement; CI pending.
+
+
+### 2026-12-10 — Transactional intrinsic input-error evidence
+
+Publish a complete physical high-order input-radius vector only after
+the corresponding symbolic branch is assembled. Archive and clear both
+vectors on common candidate rejection; distinguish absent evidence from
+an exact zero vector. Terminal failures retain the current partial
+report. No change to numerical allowances or prescribed inclusion
+capabilities. Add a quadratic high-order endpoint failure regression
+and exercise archival/reset on the resulting partial report, plus a
+synthetic second rejection with both vectors. See the controller design
+journal. No local build, apply-format or new benchmark measurement.
+Functional CI pending; proceed to native orchestration after validation.
