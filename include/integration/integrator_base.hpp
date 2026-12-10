@@ -207,13 +207,15 @@ class IntegratorBase : public IntegratorInterface {
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
     //! \brief Coordinated high-order inclusion with separate input error.
-    //! \details For external conditioning, numerical supplies the elapsed-time
-    //! field and fixed-coordinate domain while conditioning maps those coordinates
-    //! to the original carried arguments.
+    //! \details Borrow the prepared carried state and its symbolic flow domain
+    //! in numerical coordinates. For external conditioning, the numerical
+    //! request supplies the elapsed-time field and fixed-coordinate domain;
+    //! conditioning maps these coordinates to the original carried arguments.
+    //! An affine caller supplies the native symbolic state, not its widened box.
     ValidatedIntegrationStep _coordinated_high_order_step(
-        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+        const ValidatedIntegrationRequest& numerical, SymbolicRemainderPolicy policy,
         IntegrationDetail::CoordinatedAccuracyCandidate& candidate,
-        const ValidatedIntegrationRequest* numerical = nullptr,
+        const SymbolicTaylorState& previous, const ExactBoxType& domain,
         const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
         const PreconditionedState* frame = nullptr,
         ValidatedVectorMultivariateFunctionPatch* fresh_endpoint = nullptr) const;

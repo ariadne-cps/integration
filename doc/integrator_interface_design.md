@@ -5584,3 +5584,19 @@ all physical maps, coverage and hulls. Extend equivalence regressions
 with materialized metadata/bounds and carried frame checks. No public
 API or numerical kernel change; no local build, formatting or measured
 performance improvement. CI pending. See the controller design journal.
+
+
+### 2026-12-10 — Close scoped native orchestration refactoring
+
+Reuse the prepared carried state and symbolic flow domain in the
+conditioned high-order backend. All high-order callers now explicitly
+provide their numerical chart, state and domain; affine uses the native
+symbolic domain, not the widened frame box. Share the coordinated affine
+inclusion dispatch for autonomous, timed and correlated clocks while
+retaining backend-specific mathematical certificates and bound checks.
+Extend equivalence and carried-bound failure regressions. No public
+API or numerical kernel change. Native orchestration implementation
+is complete within the documented scope, pending CI of this increment.
+No local compilation, formatting or new benchmark results. Next define
+the common continuation contract before Evolution integration; retain
+performance regression as a separate validation stage.

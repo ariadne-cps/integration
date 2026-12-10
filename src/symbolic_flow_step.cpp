@@ -1032,7 +1032,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
             return integrator._conditioned_inclusion_step(request, *policy, candidate, high_order_inclusion);
         }
         if (high_order_inclusion) {
-            return integrator._coordinated_high_order_step(request, *policy, candidate);
+            const auto previous = integrator._symbolic_initial_state(request, *policy, true);
+            const auto domain = symbolic_flow_domain(previous);
+            return integrator._coordinated_high_order_step(request, *policy, candidate, previous, domain);
         }
         return integrator._symbolic_step(request, *policy, &candidate);
     }();
@@ -1241,30 +1243,23 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
 }
 
 ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
-    const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+    const ValidatedIntegrationRequest& numerical, SymbolicRemainderPolicy policy,
     IntegrationDetail::CoordinatedAccuracyCandidate& candidate,
-    const ValidatedIntegrationRequest* numerical,
+    const SymbolicTaylorState& previous, const ExactBoxType& domain,
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     const PreconditionedState* frame,
     ValidatedVectorMultivariateFunctionPatch* fresh_endpoint) const {
-    const auto& local_request = numerical != nullptr ? *numerical : request;
     const auto& solver = dynamic_cast<const SelectedParametricMultifunctionIntegrator&>(*this);
-    const auto* field = local_request.field_as<ValidatedBoxMultifunctionInterface>();
-    const auto* timed = local_request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+    const auto* field = numerical.field_as<ValidatedBoxMultifunctionInterface>();
+    const auto* timed = numerical.field_as<ValidatedTimedBoxMultifunctionInterface>();
     if (field == nullptr && timed == nullptr) {
         throw std::invalid_argument("Coordinated high-order inclusion requires a box multifunction");
     }
-    if (frame != nullptr && frame->symbolic_mapping() == nullptr) {
-        throw std::invalid_argument("High-order affine composition requires a native symbolic frame");
-    }
-    const auto previous = frame != nullptr ? frame->symbolic_mapping()->local
-                                          : this->_symbolic_initial_state(request, policy, true);
-    const auto domain = symbolic_flow_domain(previous);
-    const auto& bound = local_request.bounding_box();
+    const auto& bound = numerical.bounding_box();
     check_symbolic_initial_bound(domain, bound);
-    const auto h = request.time_step();
-    const auto start = local_request.initial_time();
-    const auto parameters = local_request.constant_parameter_domain();
+    const auto h = numerical.time_step();
+    const auto start = numerical.initial_time();
+    const auto parameters = numerical.constant_parameter_domain();
     const auto* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
     auto [reach, endpoint] = timed != nullptr
         ? solver._local_approximations(*timed, domain, start, h, parameters, bound)

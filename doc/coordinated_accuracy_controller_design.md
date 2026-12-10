@@ -1571,3 +1571,46 @@ both backends and ordinary/QR execution over two steps. At preparation
 macOS, Coverage and Sanitizers with Windows running. Format failed.
 New CI pending; no local build, apply-format or benchmark measurement.
 Next review residual orchestration duplication and validation boundaries.
+
+
+### Common-path review: residual native orchestration and closure
+
+Pass the already prepared symbolic state and its symbolic_flow_domain
+into the private high-order numerical routine. In the conditioned ordinary
+path the same carried state and domain now serve the bound check, the
+surrogate solve and both branch compositions; do not reconstruct the
+state or recompute its domain. The ordinary unconditioned caller prepares
+these once. The affine caller deliberately uses the native symbolic
+state and its symbolic flow domain, not the widened frame.local_domain()
+used for the enclosing affine numerical request. Retain the high-order
+bound validation. Borrow these objects only for the synchronous call;
+no change to remainder reduction, clock/parameter lifts or fresh axes.
+The high-order routine takes the actual numerical request by reference;
+its duration is prescribed and identical to the dispatched duration.
+
+Share the coordinated affine inclusion dispatch after chart-specific
+field transformation and physical bound certification. Autonomous,
+explicit-time and externally conditioned charts each construct one
+numerical request; the common dispatch selects the high-order surrogate
+path or the first-order native solve, metadata check and composition.
+Keep field lifetimes, physical stationarity checks and frame selection
+unchanged. Uncontrolled affine paths are not changed. The specialized
+inner bounder loops, ordinary/affine arithmetic, and endpoint and
+intrinsic uncertainty kernels remain separate by design; do not merge
+those merely to eliminate textual duplication.
+
+Extend the representation-equivalence regression with actual local
+duration and first-/high-order input-evidence distinctions. Add a
+carried-bound failure to the correlated high-order continuation test,
+followed by the existing successful continuation and analytic checks.
+The narrow bound includes the original argument domain but cannot
+contain the advanced carried enclosure. Require failure before local
+solve and no numerical/intrinsic evidence. At preparation 87cdedd passed
+Ubuntu, macOS, Coverage and Sanitizers, Windows running; Format failed.
+8d3e9d0 passed all five functional workflows. No local build, apply-format
+or benchmark measurement. This closes the scoped native orchestration
+implementation, subject to CI. Next define an Evolution-facing common
+continuation contract, including clock/parameter maps, independent
+reach/endpoint domains, frame retention and reconditioning boundaries.
+Performance of these refactors remains to be measured with matched
+settings; do not infer a quantitative speedup from fewer operations.

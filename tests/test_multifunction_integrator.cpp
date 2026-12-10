@@ -909,6 +909,22 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             const auto next_clock = coordinate + X(2u, dp) + h;
             auto next_parameters = factory.create_zeros(1u, carried_domain);
             next_parameters[0u] = X(1u, dp) - coordinate;
+            // The prepared carried state, not just its original argument
+            // domain, must be enclosed by the supplied physical bound.
+            const UpperBoxType too_small{{-0.125_x, 0.125_x}};
+            bool bound_failed = false;
+            try {
+                (void)controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, first, next_clock, next_parameters, h, too_small));
+            } catch (const FlowBoundsException&) {
+                bound_failed = true;
+            }
+            ARIADNE_TESTING_REQUIRE(bound_failed);
+            const auto& failed = controller.last_attempt();
+            ARIADNE_TESTING_PROVE(!failed.accepted && !failed.local_duration.has_value());
+            ARIADNE_TESTING_PROVE(failed.record.reaches.empty() && !failed.record.endpoint.has_value());
+            ARIADNE_TESTING_PROVE(failed.reach_input_approximation_errors.empty());
+            ARIADNE_TESTING_PROVE(failed.endpoint_input_approximation_errors.empty());
             const auto second = controller.step(integrator, ValidatedIntegrationRequest::with_conditioning(
                 field_ref, first, next_clock, next_parameters, h, bound));
             check(second, h, 1u + fresh);
@@ -1127,11 +1143,22 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                                            const CoordinatedAccuracyController& controller, bool lifted_clock) {
                         const auto& attempt = controller.last_attempt();
                         ARIADNE_TESTING_PROVE(attempt.accepted && attempt.rejected_steps.empty());
+                        ARIADNE_TESTING_REQUIRE(attempt.local_duration.has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(attempt.local_duration.value(), h);
+                        ARIADNE_TESTING_PROVE(!attempt.local.has_value());
                         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
                         ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), carried);
                         ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), carried + fresh);
                         ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), strategy.has_value());
                         const SizeType rows = lifted_clock ? 2u : 1u;
+                        if (fresh != 0u) {
+                            ARIADNE_TESTING_REQUIRE(attempt.reach_input_approximation_errors.size() == rows);
+                            ARIADNE_TESTING_REQUIRE(attempt.endpoint_input_approximation_errors.size() == rows);
+                            ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors[0u] > target);
+                        } else {
+                            ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors.empty());
+                            ARIADNE_TESTING_PROVE(attempt.endpoint_input_approximation_errors.empty());
+                        }
                         if (strategy) {
                             ARIADNE_TESTING_REQUIRE(attempt.affine_record.has_value());
                             const auto& record = *attempt.affine_record;
