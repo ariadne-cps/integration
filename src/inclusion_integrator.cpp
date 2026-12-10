@@ -28,6 +28,8 @@
 
 #include "inclusion_integrator.hpp"
 
+#include <type_traits>
+
 #include "algebra/expansion.inl.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
@@ -163,6 +165,11 @@ InclusionIntegrator::operator const InclusionIntegratorInterface &() const { ret
 InclusionIntegrator *InclusionIntegrator::clone() const { return new InclusionIntegrator(*this); }
 
 List<ValidatedVectorMultivariateFunctionPatch> InclusionIntegrator::reach(const BoxDomainType &D, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const { return _ptr->reach(D, evolve_function, B, t, h); }
+
+InclusionLocalApproximation InclusionIntegrator::local_approximation(
+    const BoxDomainType &D, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
+    return _ptr->local_approximation(D, B, t, h);
+}
 
 ValidatedVectorMultivariateFunctionPatch InclusionIntegrator::evolve(const ValidatedVectorMultivariateFunctionPatch &reach_function, const TimeStepType &t) const { return _ptr->evolve(reach_function, t); }
 
@@ -475,8 +482,14 @@ Bool InclusionIntegratorImpl<A>::operator<(const InclusionIntegratorInterface &r
 }
 
 template<class A>
-List<ValidatedVectorMultivariateFunctionPatch>
-    InclusionIntegratorImpl<A>::reach(const BoxDomainType &domx, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
+InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
+    const BoxDomainType &domx, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
+    if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
+        throw std::invalid_argument("Piecewise input approximation requires a multi-stage numerical certificate");
+    }
+    if (!(h > StepSizeType(0u))) {
+        throw std::invalid_argument("Local inclusion approximation requires a positive duration");
+    }
     LOGGING_SCOPE_CREATE;
 
     TimeStepType new_t = lower_bound(t + h);
@@ -492,10 +505,18 @@ List<ValidatedVectorMultivariateFunctionPatch>
     auto Fw = substitute_v_with_w(_f, w);
     LOGGING_PRINTLN("Fw:" << Fw);
     auto phi = this->_integrator->flow_step(Fw, domx, domt, doma, B);
-    add_errors(phi, e);
+    return InclusionLocalApproximation{std::move(phi), std::move(e), A().is_reach_rigorous()};
+}
+
+template<class A>
+List<ValidatedVectorMultivariateFunctionPatch>
+    InclusionIntegratorImpl<A>::reach(const BoxDomainType &domx, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
+    LOGGING_SCOPE_CREATE;
+    auto local = this->local_approximation(domx, B, t, h);
+    add_errors(local.surrogate_flow, local.input_approximation_errors);
 
     List<ValidatedVectorMultivariateFunctionPatch> result;
-    result.append(this->build_reach_function(evolve_function, phi, t, new_t));
+    result.append(this->build_reach_function(evolve_function, local.surrogate_flow, t, lower_bound(t + h)));
     return result;
 }
 

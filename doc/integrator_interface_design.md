@@ -5212,3 +5212,40 @@ extremes, elapsed metadata, fixed domain and numerical certificates
 over two steps. The first-order box need not reproduce the exact
 cancellation. Both tests are scalar; a nontrivial multidimensional
 rotation regression remains outstanding. Functional CI pending.
+
+### Activity 11d: multidimensional first-order verification and high-order error provenance
+
+Functional CI at bf67617 passed Ubuntu, macOS, Windows, Sanitizers and
+Coverage; Format remains outstanding.
+
+Add a two-dimensional timed first-order regression with a sheared initial
+map, a genuinely non-diagonal initial QR frame, correlated clock and
+parameter maps, and a shared time-varying input. Test two successive
+steps with none, TRANSLATE and QR, asymmetric physical row budgets,
+native-radius mapping against the actual consumed frame, analytic
+containment for independent input choices across steps, fixed carried
+domain and elapsed-time sections. Do not require the first-order box
+extension to preserve the shared input cancellation. This test checks
+the existing implementation rather than changing its numerical method.
+
+For the selected high-order backend, separate the single-stage surrogate
+Taylor flow from the input-approximation radius at its source, before
+add_errors or composition with the carried state. InclusionLocalApproximation
+owns both certificates and indicates whether the approximation is valid
+over the whole reach slab or only at its endpoint. The existing
+single-stage reach path consumes this payload and merges the errors as
+before, preserving its legacy behavior. Piecewise remains on its existing
+two-stage path and explicitly rejects the single-stage certificate API.
+Do not infer a numerical-only radius by subtracting an input radius
+from a mixed Taylor model. Add a source-level regression for all four
+single-stage approximations, including an input error larger than the
+numerical radius and containment after the legacy merge.
+
+This is preparatory infrastructure, not yet support for coordinated
+SelectedParametricMultifunctionIntegrator. Next compose the separated
+local certificates with the carried symbolic state, allowing independent
+reach and endpoint input domains, and add the approximation uncertainty
+outside the fresh numerical budget. Piecewise requires stage-by-stage
+certification; timed and affine paths must preserve physical row
+provenance. No new numerical backend or input approximation is introduced.
+Functional CI pending.
