@@ -5525,3 +5525,18 @@ and exercise archival/reset on the resulting partial report, plus a
 synthetic second rejection with both vectors. See the controller design
 journal. No local build, apply-format or new benchmark measurement.
 Functional CI pending; proceed to native orchestration after validation.
+
+
+### 2026-12-10 — Share outer native trial state
+
+Ordinary symbolic and affine candidate loops now share an internal
+request-local CoordinatedNativeTrials object for initial proposals,
+retuned clones, trial settings evidence, and bounded outer retry state.
+Keep ordinary unretuned execution on the original solver and affine
+execution on a private configuration-stripped clone. Preserve native
+bounder retries, duration policies, exception boundaries, chart
+construction, numerical kernels and history publication. Test the
+common state directly for exhausted, prescribed, minimum-duration and
+uncontrolled cases; retain all numerical regressions. See the
+controller design journal. No new benchmark, local build or formatting;
+functional CI pending. Next: conditioned request/metadata preparation.

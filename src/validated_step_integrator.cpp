@@ -2142,22 +2142,18 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             IntegrationDetail::AffinePredictionFrame::from(strategy, state));
     }
     auto duration = coordinated != nullptr ? coordinated->attempt.dispatched_duration.value() : request.time_step();
-    const unsigned retry_limit = coordinated != nullptr && request.step_size_is_maximum()
-                                   ? coordinated->configuration.retry_limit : 0u;
-    const StepSizeType minimum(configuration.minimum_step.value());
-    unsigned retries = 0u, local_retries = 0u;
-    auto proposal = coordinated != nullptr ? coordinated->initial_proposal(*this) : std::nullopt;
+    IntegrationDetail::CoordinatedNativeTrials trials(
+        *this, coordinated, request.step_size_is_maximum(), StepSizeType(configuration.minimum_step.value()));
     for (;;) {
-        std::unique_ptr<IntegratorBase> local = proposal ? this->with_local_accuracy(*proposal)
-                                                         : std::unique_ptr<IntegratorBase>(this->clone());
+        auto local = trials.retuned_clone(*this);
+        if (!local) {
+            local.reset(this->clone());
+        }
         local->clear_affine_preconditioning();
         local->set_remainder_policy(IntervalRemainderPolicy{});
         local->set_dynamic_directional_continuation(false);
         local->clear_directional_directions();
-        if (proposal) {
-            coordinated->attempt.local.emplace(
-                IntegrationDetail::CoordinatedLocalAccuracyEvidence{*proposal, {}, {}});
-        }
+        trials.record_proposal();
         try {
             auto result = [&]() -> PreconditionedFlowStep {
                 if (field != nullptr) {
@@ -2312,9 +2308,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }
             return std::move(result.physical);
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
-            if (coordinated == nullptr ||
-                !coordinated->retry_accuracy(failure, duration, minimum, retry_limit,
-                                             retries, local_retries, proposal)) {
+            if (!trials.retry(failure, duration)) {
                 throw;
             }
         }

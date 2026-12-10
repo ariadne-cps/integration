@@ -235,6 +235,51 @@ struct CoordinatedAccuracyCandidate {
                         std::optional<LocalAccuracyProposal>& proposal);
 };
 
+//! \brief Own the outer native trial settings for one requested step.
+//! \details Ordinary and affine orchestration share proposal initialization,
+//! retry limits and counters. The caller owns the numerical request/cap,
+//! backend-specific preparation, native solve and final composition.
+//! This is not the backend's own bounder/solver retry loop. A prescribed
+//! step can retune but cannot spend a temporal retry. An uncontrolled
+//! step has no proposal and cannot retry a coordinated accuracy failure.
+class CoordinatedNativeTrials {
+    CoordinatedAccuracyCandidate* _candidate;
+    StepSizeType _minimum;
+    unsigned _retry_limit;
+    unsigned _retries = 0u;
+    unsigned _local_retries = 0u;
+    std::optional<LocalAccuracyProposal> _proposal;
+
+  public:
+    CoordinatedNativeTrials(const IntegratorBase& integrator,
+                            CoordinatedAccuracyCandidate* candidate,
+                            bool adaptive, const StepSizeType& minimum)
+        : _candidate(candidate), _minimum(minimum),
+          _retry_limit(candidate != nullptr && adaptive ? candidate->configuration.retry_limit : 0u),
+          _proposal(candidate != nullptr ? candidate->initial_proposal(integrator) : std::nullopt) {}
+
+    //! \brief Retune a private clone, or return no clone for the original settings.
+    std::unique_ptr<IntegratorBase> retuned_clone(const IntegratorBase& integrator) const {
+        return _proposal ? integrator.with_local_accuracy(*_proposal) : nullptr;
+    }
+
+    //! \brief Record trial settings before the native solve, not as a certificate.
+    //! \details Preserve the caller's existing preparation and diagnostic order.
+    void record_proposal() const {
+        if (_proposal) {
+            _candidate->attempt.local.emplace(
+                CoordinatedLocalAccuracyEvidence{*_proposal, {}, {}});
+        }
+    }
+
+    //! \brief Retry only a typed accuracy failure, preserving both counters.
+    bool retry(const CompositionAccuracyExceeded& failure, StepSizeType& cap) {
+        return _candidate != nullptr &&
+            _candidate->retry_accuracy(failure, cap, _minimum, _retry_limit,
+                                       _retries, _local_retries, _proposal);
+    }
+};
+
 //! \brief A reconditioning decision and, when permitted, the next certified step.
 //! \details Auxiliary maps are transformed to the step's initial parameter
 //! domain, not advanced in time by the controller. For a high-order inclusion

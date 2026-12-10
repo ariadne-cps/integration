@@ -1433,3 +1433,37 @@ At preparation 8b98dcf passed Ubuntu and macOS; Windows, Coverage and
 Sanitizers were running, Format failed. All five functional workflows
 passed 2bc2f26. New CI pending; no local build, apply-format or new
 benchmark measurements. Next audit: shared native solve orchestration.
+
+
+### Common-path review: shared outer native trial state
+
+Extract CoordinatedNativeTrials from the ordinary symbolic numerical
+loop (also used by correlated equations and first-order inclusions)
+and the affine outer loop. One request-local object owns initial native
+proposal, temporal/local retry counters and the adaptive retry limit.
+The caller retains its numerical duration cap and minimum; both paths
+use the same retry_accuracy implementation. The helper supplies a
+retuned private clone only when a proposal exists. Ordinary execution
+otherwise uses the original solver; affine execution still requires
+its own clone with affine/directional continuation disabled and an
+interval remainder policy. Preserve the existing order of trial
+settings recording relative to clone preparation and numerical solve.
+No accepted history is owned or published by the helper.
+
+Keep the two numerical orchestration loops for now: they have different
+request construction, bounder/solver retry semantics, profiling and
+frame assembly. Only CompositionAccuracyExceeded enters the shared
+outer accuracy retry. Do not catch FlowTimeStepException or domain
+errors at this boundary, conflate inner and outer retries, or introduce
+inclusion retuning. Prescribed requests retain zero temporal retries.
+
+Add a direct shared-state regression for retry exhaustion, fixed
+steps, the minimum duration and a missing controller; the existing
+analytic endpoint temporal/local retry and affine controller tests
+continue to exercise actual numerical solves. No numerical formulas,
+public API, dependencies, benchmark settings or formatting changes.
+At preparation 8b98dcf passed all five functional workflows; e1023eb
+passed Ubuntu/macOS, Windows/Coverage/Sanitizers were running. Format
+failed separately. New CI pending; no local build or benchmark results.
+Next inspect common conditioned request preparation and native result
+metadata validation without changing field ownership or chart semantics.

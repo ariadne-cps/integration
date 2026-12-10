@@ -297,6 +297,56 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(record.certified_scalar_errors.empty());
     }
 
+    //! \brief Common outer trial state preserves adaptive and prescribed semantics.
+    void test_coordinated_native_trial_state() {
+        using namespace IntegrationDetail;
+        const TaylorSeriesIntegrator solver(StepMaximumError(1e-6), Order(8u));
+        const FloatDP target(0.001953125_x, dp);
+        const StepSizeType h(0.125_x), minimum(0.03125_x);
+        const CompositionAccuracyExceeded failure(CompositionAccuracyFailure::HornerError, 0u);
+        const CoordinatedAccuracyConfiguration configuration{
+            CoordinatedAccuracyTargets{std::nullopt, std::vector<FloatDP>{target}}, 1u, false, std::nullopt};
+        const CoordinatedAccuracyHistory history;
+        CoordinatedAccuracyAttemptReport report;
+        CoordinatedAccuracyCandidate candidate{configuration, history, report};
+
+        CoordinatedNativeTrials adaptive(solver, &candidate, true, minimum);
+        adaptive.record_proposal();
+        ARIADNE_TESTING_PROVE(!report.local.has_value());
+        ARIADNE_TESTING_PROVE(adaptive.retuned_clone(solver) == nullptr);
+        auto cap = h;
+        report.local_duration = h;
+        ARIADNE_TESTING_PROVE(adaptive.retry(failure, cap));
+        ARIADNE_TESTING_PROVE(cap == hlf(h));
+        ARIADNE_TESTING_REQUIRE(report.rejected_steps.size() == 1u);
+        ARIADNE_TESTING_PROVE(report.rejected_steps.front().duration == h);
+        ARIADNE_TESTING_PROVE(report.rejected_steps.front().next_cap == cap);
+        report.local_duration = cap;
+        // A second halving would still meet the minimum, but the limit
+        // belongs to the whole requested step and has been exhausted.
+        ARIADNE_TESTING_PROVE(!adaptive.retry(failure, cap));
+        ARIADNE_TESTING_PROVE(cap == hlf(h));
+        ARIADNE_TESTING_EXPECT_EQUAL(report.rejected_steps.size(), 1u);
+
+        report = CoordinatedAccuracyAttemptReport{};
+        cap = h;
+        report.local_duration = h;
+        CoordinatedNativeTrials prescribed(solver, &candidate, false, minimum);
+        ARIADNE_TESTING_PROVE(!prescribed.retry(failure, cap));
+        ARIADNE_TESTING_PROVE(cap == h);
+        ARIADNE_TESTING_PROVE(report.rejected_steps.empty());
+        CoordinatedNativeTrials below_minimum(solver, &candidate, true, h);
+        ARIADNE_TESTING_PROVE(!below_minimum.retry(failure, cap));
+        ARIADNE_TESTING_PROVE(cap == h);
+        ARIADNE_TESTING_PROVE(report.rejected_steps.empty());
+
+        CoordinatedNativeTrials uncontrolled(solver, nullptr, true, minimum);
+        uncontrolled.record_proposal();
+        ARIADNE_TESTING_PROVE(uncontrolled.retuned_clone(solver) == nullptr);
+        ARIADNE_TESTING_PROVE(!uncontrolled.retry(failure, cap));
+        ARIADNE_TESTING_PROVE(cap == h);
+    }
+
     //! \brief Exercise the public symbolic step with an analytic local backend.
     //! \details x'=y^2,y'=0. A degree-one carried polynomial has a mandatory
     //! quadratic tail h/64 on [-1/8,1/8]^2. The budget 3/2048 lies
@@ -2902,6 +2952,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_trial_state);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);

@@ -1360,19 +1360,11 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
     const SymbolicTaylorState& previous,
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
-    const unsigned retry_limit = coordinated != nullptr && numerical.step_size_is_maximum()
-                                   ? coordinated->configuration.retry_limit : 0u;
-    const StepSizeType minimum(DEFAULT_MINIMUM_STEP_SIZE.value());
-    unsigned retries = 0u;
-    unsigned local_retries = 0u;
-    auto local_proposal = coordinated != nullptr ? coordinated->initial_proposal(*this) : std::nullopt;
+    IntegrationDetail::CoordinatedNativeTrials trials(
+        *this, coordinated, numerical.step_size_is_maximum(), StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
     for (;;) {
-        std::unique_ptr<IntegratorBase> trial;
-        if (local_proposal) {
-            coordinated->attempt.local.emplace(
-                IntegrationDetail::CoordinatedLocalAccuracyEvidence{*local_proposal, {}, {}});
-            trial = this->with_local_accuracy(*local_proposal);
-        }
+        trials.record_proposal();
+        auto trial = trials.retuned_clone(*this);
         const auto local = trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
         if (coordinated != nullptr) {
             coordinated->attempt.local_duration = local.time_step();
@@ -1405,9 +1397,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
                           request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)
                     : compose_symbolic_flow_step(local, previous, conditioning));
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
-            if (coordinated == nullptr ||
-                !coordinated->retry_accuracy(failure, numerical._time_step, minimum, retry_limit,
-                                             retries, local_retries, local_proposal)) {
+            if (!trials.retry(failure, numerical._time_step)) {
                 throw;
             }
             numerical.validate();
