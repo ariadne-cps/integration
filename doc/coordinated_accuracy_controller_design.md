@@ -1684,3 +1684,19 @@ not asserted to be lossless. Document all new methods and test different
 slab charts, time positions, offsets and correlated clock/parameters.
 2842616 fully passed functional CI; new validation pending. No new
 benchmark. See integrator_interface_design.md.
+
+
+### Common continuation contract: public controller boundary
+
+Expose CoordinatedIntegrationController as a public owning facade over
+the existing private controller. Share the actual numerical configuration,
+typed failures and reconditioned result types rather than translating or
+duplicating policy. Keep candidate records, native threshold proposals
+and affine prediction internals private. A detached last_attempt_summary
+reports controlled physical branch targets and complete charges, durations,
+acceptance, retry count and separate intrinsic input radii; no incomplete
+charge is advertised as a certificate. History remains transactional and
+copyable. Add public-header-only regression for ordinary/affine retries,
+failure, history forks and inactive reconditioning. Existing internal
+regressions remain. See integrator_interface_design.md. 14d1269 passed
+all five functional workflows; Format failed. No new benchmark; CI pending.

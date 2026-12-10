@@ -1,0 +1,101 @@
+/***************************************************************************
+ *            src/coordinated_integration_controller.cpp
+ *
+ *  Copyright  2026  Luca Geretti
+ ****************************************************************************/
+
+/** @file src/coordinated_integration_controller.cpp
+ *  @brief Public numerical controller and physical certificate summaries.
+ */
+
+#include <utility>
+
+#include "integration/coordinated_integration_controller.hpp"
+#include "coordinated_accuracy_controller.hpp"
+
+namespace Ariadne {
+
+namespace {
+
+//! \brief Export only complete physical charges, not native trial evidence.
+template<class Record>
+CoordinatedBranchCertificate summarize_branch(const Record& record,
+    const std::optional<std::vector<FloatDP>>& targets) {
+    const auto evidence = IntegrationDetail::composition_certificate(record);
+    const bool complete = evidence.complete();
+    // Ordinary allocation may fail before its record receives the targets.
+    return {targets.value_or(evidence.physical_targets),
+            complete ? evidence.physical_total_errors : std::vector<FloatDP>{},
+            complete};
+}
+
+//! \brief Preserve the order of controlled reach records and independent endpoint.
+template<class Record>
+void summarize_branches(CoordinatedAccuracyAttemptSummary& summary,
+    const Record& record, const CoordinatedAccuracyTargets& targets) {
+    summary.reaches.reserve(record.reaches.size());
+    for (const auto& reach: record.reaches) {
+        summary.reaches.push_back(summarize_branch(reach, targets.reach));
+    }
+    if (record.endpoint) {
+        summary.endpoint = summarize_branch(*record.endpoint, targets.endpoint);
+    }
+}
+
+} // namespace
+
+CoordinatedIntegrationController::CoordinatedIntegrationController(CoordinatedAccuracyConfiguration configuration)
+    : _implementation(std::make_unique<IntegrationDetail::CoordinatedAccuracyController>(std::move(configuration))) {}
+
+CoordinatedIntegrationController::CoordinatedIntegrationController(const CoordinatedIntegrationController& other)
+    : _implementation(std::make_unique<IntegrationDetail::CoordinatedAccuracyController>(*other._implementation)) {}
+
+CoordinatedIntegrationController& CoordinatedIntegrationController::operator=(const CoordinatedIntegrationController& other) {
+    if (this != &other) {
+        _implementation = std::make_unique<IntegrationDetail::CoordinatedAccuracyController>(*other._implementation);
+    }
+    return *this;
+}
+
+CoordinatedIntegrationController::~CoordinatedIntegrationController() = default;
+
+const CoordinatedAccuracyConfiguration& CoordinatedIntegrationController::configuration() const {
+    return _implementation->configuration();
+}
+
+CoordinatedAccuracyAttemptSummary CoordinatedIntegrationController::last_attempt_summary() const {
+    const auto& attempt = _implementation->last_attempt();
+    CoordinatedAccuracyAttemptSummary summary{
+        attempt.requested_duration, attempt.dispatched_duration, attempt.local_duration,
+        attempt.accepted, attempt.rejected_steps.size(), {}, std::nullopt,
+        attempt.reach_input_approximation_errors, attempt.endpoint_input_approximation_errors};
+    if (attempt.affine_record) {
+        summarize_branches(summary, *attempt.affine_record, configuration().targets);
+    } else {
+        summarize_branches(summary, attempt.record, configuration().targets);
+    }
+    return summary;
+}
+
+StepSizeType CoordinatedIntegrationController::propose_maximum_duration(const StepSizeType& remaining) const {
+    return _implementation->propose_maximum_duration(remaining);
+}
+
+void CoordinatedIntegrationController::reset_history() {
+    _implementation->reset_history();
+}
+
+ValidatedIntegrationStep CoordinatedIntegrationController::step(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
+    return _implementation->step(integrator, request);
+}
+
+ReconditionedAccuracyStep CoordinatedIntegrationController::step_reconditioned(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
+    const AdaptiveReconditioningPolicy& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) {
+    return _implementation->step_reconditioned(integrator, request, reconditioning, protected_axes, auxiliary);
+}
+
+} // namespace Ariadne

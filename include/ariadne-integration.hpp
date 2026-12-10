@@ -31,6 +31,7 @@
 
 #include "integration/affine_exponential_step.hpp"
 #include "integration/bounder.hpp"
+#include "integration/coordinated_integration_controller.hpp"
 #include "integration/exponential_bounder.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/inclusion_integrator.hpp"

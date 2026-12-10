@@ -17,6 +17,7 @@
 
 #include "coordinated_threshold_prediction.hpp"
 #include "integration/adaptive_step_proposal.hpp"
+#include "integration/coordinated_integration_controller.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/reconditioning.hpp"
 
@@ -26,21 +27,10 @@ class IntegratorBase;
 
 namespace Ariadne::IntegrationDetail {
 
-//! \brief Independent native local error allowance and bounded retuning.
-//! \details The maximum error is a uniform bound on each actual native
-//! reach/endpoint scalar radius, not merely a requested solver tolerance.
-//! The positive tolerance proposal may reserve part of a controlled
-//! branch's total budget for composition. Zero branch targets remain
-//! valid constraints but are not passed as zero native tolerances.
-struct CoordinatedLocalAccuracyConfiguration {
-    FloatDP maximum_error;
-    unsigned retry_limit = 2u;
-    bool predict = true;
-    //! \brief Absent divisor retains the native initial sweep parameter (subject to accepted history).
-    std::optional<unsigned> initial_sweep_divisor = 1024u;
-    //! \brief Permit bounded relaxation after an accepted step with adequate margin.
-    bool recover = false;
-};
+using ::Ariadne::CoordinatedLocalAccuracyConfiguration;
+using ::Ariadne::CoordinatedDurationConfiguration;
+using ::Ariadne::CoordinatedAccuracyConfiguration;
+using ::Ariadne::ReconditionedAccuracyStep;
 
 //! \brief Local trial settings and independently inspected patch radii.
 struct CoordinatedLocalAccuracyEvidence {
@@ -66,37 +56,6 @@ struct RejectedCoordinatedAccuracyStep {
     //! \brief Physical input radii of completed high-order branches, outside numerical budgets.
     std::vector<FloatDP> reach_input_approximation_errors;
     std::vector<FloatDP> endpoint_input_approximation_errors;
-};
-
-//! \brief Optional duration proposal configuration for one continuation.
-//! \details The hard cap and growth interval have the same meaning as
-//! AdaptiveStepProposal. A prescribed-duration request bypasses this
-//! heuristic and does not update its history.
-struct CoordinatedDurationConfiguration {
-    StepSizeType cap;
-    unsigned growth_interval = 4u;
-};
-
-//! \brief Numerical configuration, independent of any trajectory history.
-//! \details An absent target leaves that branch's native validated
-//! composition unchanged, including the legacy affine physical-local
-//! radius guard if affine. For a branch with a physical target, the
-//! coordinated fresh-error certificate replaces that intermediate guard;
-//! the independent native local allowance still applies if configured.
-//! An absent duration configuration preserves the original dispatched
-//! maximum. No configuration is an error certificate.
-struct CoordinatedAccuracyConfiguration {
-    CoordinatedAccuracyTargets targets;
-    unsigned retry_limit = 0u;
-    bool predict_thresholds = false;
-    std::optional<CoordinatedDurationConfiguration> duration;
-    std::optional<CoordinatedLocalAccuracyConfiguration> local = std::nullopt;
-    //! \brief Opt in to native prediction on exactly compatible affine frames.
-    bool predict_compatible_affine = false;
-    //! \brief Reuse only a uniform solver tolerance across affine orientations.
-    //! \details Never transfer native Horner columns or sweep proposals on
-    //! this basis. Every candidate must pass the same independent certificates.
-    bool predict_affine_scalar = false;
 };
 
 //! \brief Native coordinate identity for heuristic transfer, not a certificate.
@@ -278,22 +237,6 @@ class CoordinatedNativeTrials {
             _candidate->retry_accuracy(failure, cap, _minimum, _retry_limit,
                                        _retries, _local_retries, _proposal);
     }
-};
-
-//! \brief A reconditioning decision and, when permitted, the next certified step.
-//! \details Auxiliary maps are transformed to the step's initial parameter
-//! domain, not advanced in time by the controller. For a high-order inclusion
-//! append any fresh endpoint input axes to these maps before continuing.
-//! A blocked decision has
-//! no step or auxiliary replacement. Inactive decisions retain the maps.
-struct ReconditionedAccuracyStep {
-    ReconditioningDecision decision;
-    std::optional<ValidatedIntegrationStep> step;
-    std::vector<ReconditioningPlan::ScalarPatch> auxiliary;
-    //! \brief Correlated clock at the start of the accepted step, on its carried domain.
-    std::optional<ValidatedScalarMultivariateFunctionPatch> initial_clock = std::nullopt;
-    //! \brief Correlated trajectory-constant parameters on the same domain.
-    std::optional<ValidatedVectorMultivariateFunctionPatch> parameters = std::nullopt;
 };
 
 //! \brief Explicit controller owned by one uninterrupted continuation.

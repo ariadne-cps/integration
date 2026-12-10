@@ -16,36 +16,13 @@
 #include <vector>
 
 #include "function/taylor_remainder_policy.hpp"
+#include "integration/coordinated_accuracy.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
-//! \brief Distinguish an exhausted local allowance from a failed Horner trial.
-enum class CompositionAccuracyFailure { LocalError, HornerError, PhysicalError };
-
-//! \brief Coordinate system of the failed output, not of its input domain.
-enum class CompositionAccuracyCoordinates { Native, Physical };
-
-//! \brief A requested scalar allowance cannot be met without changing the candidate.
-class CompositionAccuracyExceeded : public std::runtime_error {
-    CompositionAccuracyFailure _reason;
-    std::size_t _output;
-    CompositionAccuracyCoordinates _coordinates;
-
-  public:
-    CompositionAccuracyExceeded(CompositionAccuracyFailure reason, std::size_t output,
-                                CompositionAccuracyCoordinates coordinates = CompositionAccuracyCoordinates::Native)
-        : std::runtime_error(std::string(reason == CompositionAccuracyFailure::LocalError
-                                            ? "Local scalar accuracy budget exceeded at output "
-                                            : reason == CompositionAccuracyFailure::HornerError
-                                                ? "Horner accuracy budget exceeded at output "
-                                                : "Fresh physical accuracy budget exceeded at output ") +
-                             std::to_string(output)),
-          _reason(reason), _output(output), _coordinates(coordinates) {}
-
-    CompositionAccuracyFailure reason() const { return _reason; }
-    std::size_t output() const { return _output; }
-    CompositionAccuracyCoordinates coordinates() const { return _coordinates; }
-};
+using ::Ariadne::CompositionAccuracyFailure;
+using ::Ariadne::CompositionAccuracyCoordinates;
+using ::Ariadne::CompositionAccuracyExceeded;
 
 //! \brief A per-patch allocation, independent of the transported remainder.
 //! \details total_targets bound the sum of the independent outer scalar radius

@@ -17,15 +17,7 @@
 
 namespace Ariadne::IntegrationDetail {
 
-//! \brief Independent total scalar allowances for the two parallel branches.
-//! \details An absent vector disables the additional scalar accuracy
-//! constraint for that branch, not its validated enclosure. Every controlled
-//! reach slab receives the same reach target vector, but allocates its own
-//! certified local radii. Neither branch spends the other's allowance.
-struct CoordinatedAccuracyTargets {
-    std::optional<std::vector<FloatDP>> reach;
-    std::optional<std::vector<FloatDP>> endpoint;
-};
+using ::Ariadne::CoordinatedAccuracyTargets;
 
 //! \brief Candidate-local evidence for controlled branches only.
 //! \details Controlled reach records are ordered exactly as the local slabs;

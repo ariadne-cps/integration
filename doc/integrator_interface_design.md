@@ -5759,3 +5759,48 @@ At preparation 2842616 passed all five functional workflows, including
 ASan/UBSan and TSan. a2ad742 passed macOS; other functional workflows
 running. Format failed. No local compilation, apply-format or benchmark
 measurement. New CI pending. Next: check the controller-facing contract.
+
+
+### 2026-12-10 — Common continuation contract: public numerical controller
+
+Expose CoordinatedIntegrationController through the public module umbrella
+and integration/coordinated_integration_controller.hpp. It owns a private
+implementation of the existing coordinated accuracy controller, not a
+second solver or an alternative policy. Copy construction and assignment
+fork accepted history and the current diagnostics; the existing immutable
+history snapshots can be shared until a successful publication. No public
+native Horner trial records, affine prediction frame identity, or mutable
+candidate history. The caller still owns the integrator, field, trajectory,
+physical clock and decisions about when to reset history.
+
+Move the single definitions of numerical targets, configuration and typed
+CompositionAccuracyExceeded (including its coordinate-system discriminator)
+to integration/coordinated_accuracy.hpp. Move the reconditioned-step result
+to the public controller header. Internal aliases refer to the same types;
+existing experiments, tests and numerical algorithms remain unchanged.
+The facade forwards step, step_reconditioned, reset_history and the
+non-mutating maximum-duration query. Reconditioning returns START maps;
+use the result's reach/endpoint queries on these maps, never advance twice.
+
+Expose last_attempt_summary by value: requested/dispatched/local duration,
+whole-step acceptance, number of archived retries, controlled branch
+targets and complete certified physical charges, independent intrinsic
+input radii. A failed branch can have no complete charge vector; report
+the configured target even when ordinary allocation failed before storing
+it. A complete branch alone does not establish whole-step acceptance.
+Uncontrolled branches are absent, not zero-error certificates. Detailed
+rejected candidate records and native suggestions remain internal.
+The public exception preserves native versus physical output coordinates.
+The summary is built only on query, with no copying of native trial logs.
+
+Add a dedicated CTest executable using the public umbrella only, exercising
+the existing analytic radius solver in ordinary and affine execution,
+temporal retry, physical certificate summaries, prescribed failure,
+independent copied history and a reconditioned continuation with disabled
+policy. Existing internal regressions remain intact. Public methods and
+contracts are documented in Doxygen. 14d1269 passed all five functional
+workflows; Format failed. No changes to Evolution, numerical kernels,
+dependencies or benchmark settings. No local build, apply-format or new
+benchmark measurements. New functional CI pending. Next review the complete
+continuation contract, including public high-order and active reconditioning
+consumer regressions, before performance screening and migration.
