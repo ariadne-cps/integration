@@ -1711,3 +1711,17 @@ access on a temporary would return a dangling reference. Preserve all
 assertions and fresh queries at their original transaction boundaries.
 No change to the public interface or numerical implementation. CI pending;
 no new benchmark. See the interface design journal.
+
+
+### Common continuation contract: three-step public consumer
+
+Add a public-header-only integration regression for first-/high-order
+conditioned inclusions in ordinary and QR frames. Query physical branch
+certificates and separate intrinsic radii; exercise blocked and active
+reconditioning, independent copied reports, transformed clock, parameters
+and auxiliary map, full reach clock/elapsed maps and analytic containment,
+independent endpoint lifting and a third step using the returned native
+continuation. Preserve the existing internal tests and numerical settings.
+No public interface or algorithm change. 42706a5 passed Ubuntu/macOS
+at preparation; other functional workflows running. New test CI pending.
+See the interface journal. No new benchmark or Evolution modification.

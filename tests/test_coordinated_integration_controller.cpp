@@ -9,6 +9,9 @@
  */
 
 #include "ariadne-integration.hpp"
+#include "function/taylor_multifunction.hpp"
+#include "integration/multifunction_integrator.hpp"
+#include "integration/selected_inclusion_integrator.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -132,6 +135,180 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_PROVE(continued_summary.accepted);
         }
     }
+
+    //! \brief Consume a correlated inclusion across active reconditioning and three steps.
+    void test_public_conditioned_inclusion_continuation() {
+        using P = ReconditioningPlan::VectorPatch;
+        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const BoxDomainType states{{-4, 4}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType h(0.03125_x);
+        const FloatDP target(0.0000152587890625_x, dp);
+        const FloatDP inherited(0.015625_x, dp);
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(graded));
+        auto native_initial = P::identity(domain, graded);
+        native_initial.model(0u).set_error(ErrorType(inherited));
+        const ValidatedVectorMultivariateFunctionPatch initial(native_initial);
+        const auto coordinate = factory.create_coordinate(domain, 0u);
+        const auto clock = coordinate + X(2u, dp);
+        auto parameters = factory.create_zeros(1u, domain);
+        parameters[0u] = X(1u, dp) - coordinate;
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const ValidatedTimedInputFieldBoxAdapterDP field(
+            EffectiveVectorMultivariateFunction({t + p + u}), states,
+            IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
+            BoxDomainType{{-0.125_x, 0.125_x}});
+        const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
+        TaylorMultifunctionIntegrator first_order;
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
+        SelectedParametricMultifunctionIntegrator high_order(
+            base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        const AdaptiveReconditioningPolicy enabled({FloatDP(0.001953125_x, dp)});
+        const AdaptiveReconditioningPolicy blocked_policy({FloatDP(0.001953125_x, dp), 1u});
+        const CoordinatedAccuracyConfiguration settings{
+            CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
+            2u, false, std::nullopt};
+        for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&high_order)}) {
+            const SizeType fresh = solver == &high_order ? 1u : 0u;
+            solver->set_function_factory(factory);
+            solver->set_remainder_policy(SymbolicRemainderPolicy(32u));
+            for (const bool affine: {false, true}) {
+                if (affine) {
+                    solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+                } else {
+                    solver->clear_affine_preconditioning();
+                }
+                CoordinatedIntegrationController controller(settings);
+                const auto check_summary = [&](const ValidatedIntegrationStep& step) {
+                    const auto report = controller.last_attempt_summary();
+                    ARIADNE_TESTING_PROVE(report.accepted);
+                    ARIADNE_TESTING_REQUIRE(report.local_duration.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.local_duration.value(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.rejected_attempt_count, 0u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.reaches.size(), step.reach_models().size());
+                    ARIADNE_TESTING_REQUIRE(report.endpoint.has_value());
+                    const auto check_branch = [&](const CoordinatedBranchCertificate& branch) {
+                        ARIADNE_TESTING_PROVE(branch.complete);
+                        ARIADNE_TESTING_REQUIRE(branch.physical_targets.size() == 1u);
+                        ARIADNE_TESTING_REQUIRE(branch.certified_physical_errors.size() == 1u);
+                        ARIADNE_TESTING_PROVE(branch.physical_targets[0u] == target);
+                        ARIADNE_TESTING_PROVE(branch.certified_physical_errors[0u] <= target);
+                    };
+                    for (const auto& branch: report.reaches) {
+                        check_branch(branch);
+                    }
+                    check_branch(*report.endpoint);
+                    if (fresh != 0u) {
+                        ARIADNE_TESTING_REQUIRE(report.reach_input_approximation_errors.size() == 1u);
+                        ARIADNE_TESTING_REQUIRE(report.endpoint_input_approximation_errors.size() == 1u);
+                        ARIADNE_TESTING_PROVE(report.reach_input_approximation_errors[0u] > target);
+                    } else {
+                        ARIADNE_TESTING_PROVE(report.reach_input_approximation_errors.empty());
+                        ARIADNE_TESTING_PROVE(report.endpoint_input_approximation_errors.empty());
+                    }
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), StepSizeType(0u));
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), affine);
+                };
+                const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, initial, clock, parameters, h, bound));
+                check_summary(first);
+                const auto carried = first.evolve_model().domain();
+                const auto next_clock = first.endpoint_clock_map(clock);
+                const auto next_parameters = first.lift_map_to_endpoint_domain(parameters);
+                const auto request = ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, first, next_clock, next_parameters, h, bound);
+                const auto fork = controller;
+                const auto auxiliary_map = P::identity(carried, graded).get(0u);
+                const std::vector<ReconditioningAuxiliaryMap> auxiliary{{auxiliary_map, false}};
+                const auto blocked = controller.step_reconditioned(*solver, request, blocked_policy, {}, auxiliary);
+                ARIADNE_TESTING_PROVE(blocked.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+                ARIADNE_TESTING_PROVE(!blocked.step && !blocked.initial_clock && !blocked.parameters);
+                ARIADNE_TESTING_PROVE(blocked.auxiliary.empty());
+                const auto blocked_report = controller.last_attempt_summary();
+                ARIADNE_TESTING_PROVE(!blocked_report.accepted && !blocked_report.local_duration.has_value());
+                ARIADNE_TESTING_PROVE(blocked_report.reaches.empty() && !blocked_report.endpoint.has_value());
+                const auto fork_report = fork.last_attempt_summary();
+                ARIADNE_TESTING_PROVE(fork_report.accepted);
+
+                const auto accepted = controller.step_reconditioned(*solver, request, enabled, {}, auxiliary);
+                ARIADNE_TESTING_PROVE(accepted.decision.status == ReconditioningDecisionStatus::Ready);
+                ARIADNE_TESTING_REQUIRE(accepted.step.has_value());
+                ARIADNE_TESTING_REQUIRE(accepted.initial_clock.has_value());
+                ARIADNE_TESTING_REQUIRE(accepted.parameters.has_value());
+                ARIADNE_TESTING_REQUIRE(accepted.decision.plan.has_value());
+                ARIADNE_TESTING_REQUIRE(accepted.auxiliary.size() == 1u);
+                const auto& step = *accepted.step;
+                check_summary(step);
+                const auto changed = accepted.decision.plan->target_domain();
+                ARIADNE_TESTING_PROVE(changed.dimension() > carried.dimension());
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_clock->domain(), changed);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameters->domain(), changed);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.auxiliary[0u].domain(), changed);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.reach_parameter_domain(0u), changed);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_added_parameter_domain(changed).dimension(), fresh);
+                ARIADNE_TESTING_REQUIRE(step.reach_models().size() == 1u);
+                const auto& reach = step.reach_models()[0u];
+                const auto reach_clock = step.reach_clock_map(0u, *accepted.initial_clock);
+                const auto reach_parameters = step.lift_map_to_reach_domain(0u, *accepted.parameters);
+                const ValidatedScalarMultivariateFunctionPatch transformed_auxiliary(accepted.auxiliary[0u]);
+                const auto reach_auxiliary = step.lift_map_to_reach_domain(0u, transformed_auxiliary);
+                const auto elapsed_map = step.reach_elapsed_time_map(0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(reach_clock.domain(), reach.domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(reach_parameters.domain(), reach.domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(reach_auxiliary.domain(), reach.domain());
+                const auto endpoint_clock = step.endpoint_clock_map(*accepted.initial_clock);
+                const auto endpoint_parameters = step.lift_map_to_endpoint_domain(*accepted.parameters);
+                const auto endpoint_auxiliary = step.lift_map_to_endpoint_domain(transformed_auxiliary);
+                const auto endpoint_domain = step.evolve_model().domain();
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint_clock.domain(), endpoint_domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint_parameters.domain(), endpoint_domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint_auxiliary.domain(), endpoint_domain);
+                const SizeType time = step.reach_time_index().value();
+                ARIADNE_TESTING_EXPECT_EQUAL(time, changed.dimension());
+                for (const X& x0: {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                    Vector<X> sample(reach.argument_size(), X(0u, dp));
+                    const auto reach_domain = reach.domain();
+                    for (SizeType i = 0u; i != reach_domain.dimension(); ++i) {
+                        sample[i] = cast_singleton(reach_domain[i]);
+                    }
+                    sample[0u] = x0;
+                    sample[time] = X(step.initial_time() + hlf(h) - step.reach_time_offset(), dp);
+                    const X elapsed(h + hlf(h), dp);
+                    const auto joint = reach_clock(sample) + reach_parameters(sample)[0u];
+                    ARIADNE_TESTING_PROVE(refines(X(3u, dp) + elapsed, joint));
+                    ARIADNE_TESTING_PROVE(joint.upper_raw() - joint.lower_raw() < target);
+                    ARIADNE_TESTING_PROVE(refines(X(hlf(h), dp), elapsed_map(sample)));
+                    ARIADNE_TESTING_PROVE(refines(x0, reach_auxiliary(sample)));
+                    const X centre = x0 + 3 * elapsed + sqr(elapsed) / 2;
+                    const X radius = X(inherited) + X(0.125_x, dp) * elapsed;
+                    const auto value = reach(sample)[0u];
+                    ARIADNE_TESTING_PROVE(refines(centre - radius, value) && refines(centre + radius, value));
+
+                    Vector<X> endpoint_sample(endpoint_domain.dimension(), X(0u, dp));
+                    for (SizeType i = 0u; i != endpoint_domain.dimension(); ++i) {
+                        endpoint_sample[i] = cast_singleton(endpoint_domain[i]);
+                    }
+                    endpoint_sample[0u] = x0;
+                    const auto endpoint_joint = endpoint_clock(endpoint_sample) + endpoint_parameters(endpoint_sample)[0u];
+                    ARIADNE_TESTING_PROVE(refines(X(3u, dp) + X(h + h, dp), endpoint_joint));
+                    ARIADNE_TESTING_PROVE(endpoint_joint.upper_raw() - endpoint_joint.lower_raw() < target);
+                    ARIADNE_TESTING_PROVE(refines(x0, endpoint_auxiliary(endpoint_sample)));
+                }
+
+                const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, step, endpoint_clock, endpoint_parameters, h, bound));
+                check_summary(third);
+                ARIADNE_TESTING_EXPECT_EQUAL(third.endpoint_added_parameter_domain(endpoint_domain).dimension(), fresh);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), carried);
+                ARIADNE_TESTING_EXPECT_EQUAL(clock.domain(), domain);
+            }
+        }
+    }
 };
 
 } // namespace
@@ -139,5 +316,6 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

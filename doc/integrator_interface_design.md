@@ -5818,3 +5818,46 @@ the fork after the original controller fails. Do not expose a borrowed
 internal report or suppress the compiler warning. No production code,
 numerical tolerance, scenario, dependency or benchmark change. New CI
 pending; no local build or apply-format.
+
+
+### 2026-12-10 — Public continuation consumer regression
+
+Extend the public-header-only controller executable with a three-step
+conditioned inclusion, using the previously validated analytic field
+x' = t + p + u, t_start = 2 + x0, p = 1 - x0 and inherited radius 1/64.
+Exercise first-order and high-order (Zero reach, Constant endpoint)
+backends in ordinary and QR coordinates. Use the same physical numerical
+budgets and prescribed duration as the internal inclusion reconditioning
+regression; preserve that regression rather than replacing it. The
+consumer test uses public result maps, not private Horner or controller
+records or a manually reconstructed continuation chart.
+
+Check complete physical certificates for every reach slab and independent
+endpoint, and verify that high-order intrinsic reach radii may exceed
+the numerical target without violating the separate fresh-error budget.
+First-order intrinsic vectors remain absent. A blocked parameter cap
+must publish no accepted step or auxiliary replacements; its diagnostic
+is unaccepted and contains no completed numerical branches. An independent
+copy retains its earlier accepted report. Then perform active reconditioning
+and verify the common target domain of clock, fixed parameters and one
+caller-supplied auxiliary coordinate. On the full native reach chart,
+check elapsed time, the correlated physical clock plus fixed parameter,
+auxiliary lifting and analytic reach containment, including inherited
+and input uncertainty. At the endpoint, lift the transformed auxiliary
+and parameter maps and obtain the physical clock from the transformed
+START clock, using the actual duration. Pass that result and those maps
+directly into the third numerical request, keeping the native frame
+when configured. No private diagnostic access or fresh-axis reconstruction.
+
+No new public API or solver policy is needed for this consumer scenario.
+Scope remains supported prescribed inclusions and supported physical
+symbolic frames; not a claim that arbitrary Evolution hybrid/event or
+directional continuation is already supported. Public map lifting is
+validated, not necessarily a lossless arithmetic transformation.
+At preparation the 42706a5 lifetime fix passed Ubuntu and macOS;
+Windows, Coverage and Sanitizers were still running; Format failed.
+The new test has not yet been executed. No local build, apply-format,
+dependency update, Evolution change or new benchmark measurement.
+After functional validation, review benchmark baselines and compare
+matched configurations before migration. Do not infer a quantitative
+performance improvement from the earlier refactoring.
