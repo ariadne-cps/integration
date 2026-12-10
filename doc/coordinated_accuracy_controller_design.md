@@ -1700,3 +1700,14 @@ copyable. Add public-header-only regression for ordinary/affine retries,
 failure, history forks and inactive reconditioning. Existing internal
 regressions remain. See integrator_interface_design.md. 14d1269 passed
 all five functional workflows; Format failed. No new benchmark; CI pending.
+
+
+### Public controller regression: attempt summary lifetime
+
+Fix the macOS compilation diagnostic on 69ff078 by retaining the public
+by-value report in a named const local before testing its members.
+The testing predicate returns decltype(auto); a parenthesized member
+access on a temporary would return a dangling reference. Preserve all
+assertions and fresh queries at their original transaction boundaries.
+No change to the public interface or numerical implementation. CI pending;
+no new benchmark. See the interface design journal.

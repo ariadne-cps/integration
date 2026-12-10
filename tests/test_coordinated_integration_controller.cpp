@@ -65,8 +65,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.25));
             }
             CoordinatedIntegrationController controller(settings);
-            ARIADNE_TESTING_PROVE(!controller.last_attempt_summary().accepted);
-            ARIADNE_TESTING_PROVE(!controller.last_attempt_summary().requested_duration.has_value());
+            const auto initial_summary = controller.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(!initial_summary.accepted);
+            ARIADNE_TESTING_PROVE(!initial_summary.requested_duration.has_value());
             const ValidatedIntegrationRequest request(field, state, suggest(h), start);
             const auto result = controller.step(solver, request);
             const auto summary = controller.last_attempt_summary();
@@ -96,7 +97,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             fork.reset_history();
             ARIADNE_TESTING_PROVE(fork.propose_maximum_duration(h) == h);
             ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
-            ARIADNE_TESTING_PROVE(fork.last_attempt_summary().accepted);
+            const auto reset_summary = fork.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(reset_summary.accepted);
             fork = controller;
             ARIADNE_TESTING_PROVE(fork.propose_maximum_duration(h) == hlf(h));
             // No temporal retry is permitted for a prescribed step.
@@ -115,7 +117,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_PROVE(rejection.endpoint->certified_physical_errors.empty());
             ARIADNE_TESTING_EXPECT_EQUAL(rejection.rejected_attempt_count, 0u);
             ARIADNE_TESTING_PROVE(controller.propose_maximum_duration(h) == hlf(h));
-            ARIADNE_TESTING_PROVE(fork.last_attempt_summary().accepted);
+            const auto fork_summary = fork.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(fork_summary.accepted);
             ARIADNE_TESTING_PROVE(summary.accepted && summary.endpoint->complete);
 
             const AdaptiveReconditioningPolicy disabled({budget, std::nullopt, false});
@@ -125,7 +128,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_PROVE(continued.decision.status == ReconditioningDecisionStatus::Disabled);
             ARIADNE_TESTING_EXPECT_EQUAL(continued.step->initial_time(), result.final_time());
             ARIADNE_TESTING_EXPECT_EQUAL(continued.step->time_step(), hlf(h));
-            ARIADNE_TESTING_PROVE(controller.last_attempt_summary().accepted);
+            const auto continued_summary = controller.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(continued_summary.accepted);
         }
     }
 };

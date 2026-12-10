@@ -5804,3 +5804,17 @@ dependencies or benchmark settings. No local build, apply-format or new
 benchmark measurements. New functional CI pending. Next review the complete
 continuation contract, including public high-order and active reconditioning
 consumer regressions, before performance screening and migration.
+
+
+### 2026-12-10 — Preserve public report lifetimes in test predicates
+
+The supplied macOS diagnostic for 69ff078 identifies three references
+returned from temporary attempt summaries by ARIADNE_TESTING_PROVE's
+parenthesized decltype(auto) predicate. Store each queried summary in a
+named const local before testing its fields, including the initial
+negative assertions for consistency. This preserves report-by-value
+semantics and every existing assertion, including the fresh query on
+the fork after the original controller fails. Do not expose a borrowed
+internal report or suppress the compiler warning. No production code,
+numerical tolerance, scenario, dependency or benchmark change. New CI
+pending; no local build or apply-format.
