@@ -165,6 +165,9 @@ struct CoordinatedAccuracyAttemptReport {
     bool published_affine_prediction = false;
     bool reused_affine_scalar = false;
     bool published_affine_scalar = false;
+    // Input-approximation radii are not fresh numerical errors.
+    std::vector<FloatDP> reach_input_approximation_errors;
+    std::vector<FloatDP> endpoint_input_approximation_errors;
 };
 
 //! \brief Accepted proposals only; copied transactionally before publication.
@@ -247,8 +250,10 @@ struct ReconditionedAccuracyStep {
 //! velocity axes are abstracted into the symbolic remainder before publication;
 //! only the preceding Taylor representation and composition are budgeted.
 //! Correlated clock/parameter maps are supported without new carried input axes.
-//! Native retuning, inclusion reconditioning and selected high-order inclusions
-//! remain unsupported.
+//! Autonomous single-stage high-order inclusions retain independent reach and
+//! endpoint input axes and separate input-approximation radii from numerical budgets.
+//! Native retuning, inclusion reconditioning, timed/affine high-order paths
+//! and coordinated Piecewise remain unsupported.
 //! The native affine equation path checks physical row budgets using the same retry
 //! policy. Native predictions are reset on affine transitions by default;
 //! opt-in native-column transfer requires exact frame compatibility.

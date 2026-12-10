@@ -37,6 +37,7 @@
 #include "coordinated_symbolic_composition.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/multifunction_integrator.hpp"
+#include "integration/selected_inclusion_integrator.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
 
@@ -933,8 +934,15 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool first_order_inclusion = !equation &&
         dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr;
+    const bool high_order_inclusion = !equation &&
+        dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr;
+    if (high_order_inclusion &&
+        (affine || request.has_external_conditioning() || request.has_explicit_time() ||
+         request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated high-order inclusion currently requires an autonomous prescribed step with a bound and no affine frame or native retuning");
+    }
     if (policy == nullptr || integrator.directional_continuation_enabled() ||
-        request.has_affine_local_bound() || (!equation && !first_order_inclusion)) {
+        request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
         throw std::invalid_argument("Coordinated accuracy requires a supported physical symbolic backend");
     }
     if (first_order_inclusion &&
@@ -1001,7 +1009,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         candidate_history.clear_native_predictions();
     }
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
-    auto result = affine ? integrator._affine_step(request, policy, &candidate)
+    auto result = high_order_inclusion ? integrator._coordinated_high_order_step(request, *policy, candidate)
+                         : affine ? integrator._affine_step(request, policy, &candidate)
                          : request.has_external_conditioning()
                              ? (equation ? integrator._conditioned_equation_step(request, policy, &candidate)
                                          : integrator._conditioned_first_order_inclusion_step(request, *policy, &candidate))
@@ -1202,6 +1211,80 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     _attempt = std::move(trial._attempt);
     _history = std::move(trial._history);
     return accepted;
+}
+
+ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
+    const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+    IntegrationDetail::CoordinatedAccuracyCandidate& candidate) const {
+    const auto& solver = dynamic_cast<const SelectedParametricMultifunctionIntegrator&>(*this);
+    const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
+    if (field == nullptr) {
+        throw std::invalid_argument("Coordinated high-order inclusion requires an autonomous box multifunction");
+    }
+    const auto previous = this->_symbolic_initial_state(request, policy, true);
+    const auto domain = symbolic_flow_domain(previous);
+    check_symbolic_initial_bound(domain, request.bounding_box());
+    const auto h = request.time_step();
+    const auto start = request.initial_time();
+    auto [reach, endpoint] = solver._local_approximations(*field, domain, start, h, request.bounding_box());
+    candidate.attempt.local_duration = h;
+    for (const auto& error: reach.input_approximation_errors) {
+        candidate.attempt.reach_input_approximation_errors.push_back(error.raw());
+    }
+    for (const auto& error: endpoint.input_approximation_errors) {
+        candidate.attempt.endpoint_input_approximation_errors.push_back(error.raw());
+    }
+    const SizeType n = previous.result_size();
+    const auto add_input_error = [&](const SymbolicTaylorState& state, const Vector<ErrorType>& errors) {
+        if (errors.size() != n) {
+            throw std::invalid_argument("Invalid inclusion approximation error dimension");
+        }
+        const Vector<Raw> zero(n, Raw(0u, dp));
+        const Matrix<Raw> generators(n, 0u, Raw(0u, dp));
+        const Vector<Raw> radii(n, [&](SizeType i) { return errors[i].raw(); });
+        const SymbolicTaylorState::Remainder extra(zero, generators, radii);
+        return SymbolicTaylorState(state.polynomial_part(),
+            state.symbolic_remainder().minkowski_sum(extra), policy);
+    };
+    auto& record = candidate.attempt.record;
+    const auto compose_branch = [&](const P& outer, bool tube) {
+        auto chart = outer.domain();
+        const SizeType prefix = n + (tube ? 1u : 0u);
+        if (outer.result_size() != n || outer.argument_size() < prefix) {
+            throw std::invalid_argument("Invalid high-order surrogate chart");
+        }
+        const BoxDomainType inputs(chart[range(prefix, outer.argument_size())]);
+        const auto arguments = flow_arguments(previous, ExactBoxType(0u),
+            tube ? std::optional<IntervalDomainType>(chart[n]) : std::nullopt,
+            n, nullptr, chart, inputs);
+        const P normalized(chart, outer.models());
+        const auto& targets = tube ? candidate.configuration.targets.reach : candidate.configuration.targets.endpoint;
+        const auto& suggestions = tube ? candidate.history.suggestions.reach : candidate.history.suggestions.endpoint;
+        if (!targets) {
+            return compose_uncontrolled_accuracy(normalized, arguments);
+        }
+        if (tube) {
+            record.reaches.emplace_back();
+            return IntegrationDetail::compose_with_allocated_accuracy(normalized, arguments, *targets,
+                record.reaches.back(), suggestions);
+        }
+        record.endpoint.emplace();
+        return IntegrationDetail::compose_with_allocated_accuracy(normalized, arguments, *targets,
+            *record.endpoint, suggestions);
+    };
+    const auto& local_reach = taylor_patch(reach.surrogate_flow);
+    const auto local_endpoint = partial_evaluate(taylor_patch(endpoint.surrogate_flow), n, X(start + h, dp));
+    const auto reach_result = add_input_error(compose_branch(local_reach, true), reach.input_approximation_errors);
+    const auto endpoint_result = add_input_error(compose_branch(local_endpoint, false), endpoint.input_approximation_errors);
+    // Metadata comes from the actual certified physical maps, not a surrogate
+    // exposed as an inclusion enclosure.
+    const ValidatedVectorMultivariateFunctionPatch r(reach_result.materialize());
+    const ValidatedVectorMultivariateFunctionPatch e(endpoint_result.materialize());
+    const ValidatedIntegrationStep metadata(h, UpperBoxType(r.range()), UpperBoxType(e.range()),
+        {}, List<ValidatedVectorMultivariateFunctionPatch>{r}, e, start,
+        reach_result.argument_size() - 1u);
+    return retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep>(
+        new SymbolicTaylorFlowStep({reach_result}, endpoint_result, metadata, false)));
 }
 
 ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,

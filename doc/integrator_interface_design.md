@@ -5262,3 +5262,31 @@ containment for all four. This does not change any production tolerance,
 method, or acceptance rule. Functional CI pending.
 
 MSVC /W4 /WX rejects the single-stage Piecewise template instantiation with C4702 after the unconditional throw. Put the single-stage implementation in the discarded `else` of the `if constexpr`, preserving rejection of Piecewise and all other numerical behavior. Windows CI pending.
+
+### Activity 11d: autonomous single-stage high-order coordinated inclusion
+
+The Windows fix 273b0d7 passed all functional CI jobs; Format remains
+outstanding. Add the first coordinated high-order path for autonomous
+prescribed-duration requests without affine preconditioning or native
+retuning. Obtain the configured reach and endpoint surrogate flows before
+merging input-approximation errors, reusing a single solve for identical
+strategies. Compose each branch using its own fresh input axes and the
+existing symbolic numerical budget allocation, then add its certified
+input-approximation radii independently to the symbolic remainder.
+Retain these radii separately in the attempt report, including for
+uncontrolled branches. They are not charged as numerical errors.
+No model parameters are invented: retained high-order axes are the
+coefficients of the selected temporal input approximations. The reach
+time index is derived from the reach chart rather than the endpoint
+dimension; sections retain the reach chart, not the endpoint chart.
+Neither branch is padded with the other's unused input parameters.
+
+Add a two-step regression for x'=u, |u|<=1/8, pairing Zero/Constant
+reach with Zero/Constant/Affine endpoints, verifying independent chart
+dimensions, preserved carried prefix, analytic enclosure, numerical
+budgets and separate input-approximation evidence. Piecewise, timed,
+correlated, affine and reconditioned high-order coordination remain
+unsupported in this increment. Sinusoidal uses the same single-stage
+implementation, but its coordinated accuracy acceptance is not yet
+covered by this new regression; the earlier local certificate test
+covers its numerical rejection. No local build performed; CI pending.

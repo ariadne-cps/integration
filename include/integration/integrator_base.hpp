@@ -206,6 +206,10 @@ class IntegratorBase : public IntegratorInterface {
         bool first_order_inclusion = false) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
+    //! \brief Coordinated autonomous high-order inclusion with separate input error.
+    ValidatedIntegrationStep _coordinated_high_order_step(
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate& candidate) const;
     ValidatedIntegrationStep _symbolic_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;

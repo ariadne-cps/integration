@@ -49,7 +49,8 @@ struct SymbolicPreconditionedMapping {
 //! error, and can be passed directly to the next step. Coordinated first-order
 //! inclusions absorb their temporary velocity axes into the symbolic remainder,
 //! so no new carried input parameters are introduced. The tube has one extra
-//! argument for time, after the endpoint arguments. Neither model is implicitly converted to a scalar-error
+//! argument for time, after its own carried and fresh input arguments. High-order
+//! reach and endpoint may have different fresh input domains. Neither model is implicitly converted to a scalar-error
 //! patch. No reconditioning or choice of local solver is performed here.
 class SymbolicTaylorFlowStep {
     std::vector<SymbolicTaylorState> _reach_models;
@@ -63,6 +64,7 @@ class SymbolicTaylorFlowStep {
     SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
                            const ValidatedIntegrationStep& local, bool externally_conditioned);
 
+    friend class IntegratorBase;
     friend struct IntegrationDetail::CoordinatedSymbolicComposition;
     friend SymbolicTaylorFlowStep compose_symbolic_flow_step(
         const ValidatedIntegrationStep&, const SymbolicTaylorState&, const ValidatedVectorMultivariateFunctionPatch*);
@@ -88,7 +90,7 @@ class SymbolicTaylorFlowStep {
     //! \brief Absolute end time.
     StepSizeType final_time() const { return _initial_time + _time_step; }
     //! \brief Index of the new independent time coordinate in the reach map.
-    SizeType reach_time_index() const { return _evolve_model.argument_size(); }
+    SizeType reach_time_index() const { return _reach_models.front().argument_size() - 1u; }
     //! \brief Offset converting reach-map time into absolute time.
     const StepSizeType& reach_time_offset() const { return _reach_time_offset; }
     //! \brief Whether the underlying equation uses absolute time.

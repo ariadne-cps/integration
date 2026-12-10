@@ -162,6 +162,48 @@ Nat SelectedParametricMultifunctionIntegrator::reach_index() const { return _rea
 
 Nat SelectedParametricMultifunctionIntegrator::evolve_index() const { return _evolve_approximation.reference().index(); }
 
+std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
+SelectedParametricMultifunctionIntegrator::_local_approximations(
+    const ValidatedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+    const TimeStepType& initial_time, const StepSizeType& time_step,
+    const UpperBoxType& state_bound) const {
+    const SizeType n = initial.dimension();
+    if (field.argument_size() != n || field.result_size() != n ||
+        state_bound.dimension() != n || !definitely(subset(initial, field.domain())) ||
+        !definitely(subset(state_bound, field.domain())) ||
+        !definitely(subset(initial, cast_exact_box(state_bound)))) {
+        throw std::invalid_argument("Local high-order inclusion outside certified state domain");
+    }
+    const auto* provider = dynamic_cast<const InclusionIntegratorFieldProvider*>(&field);
+    if (provider == nullptr) {
+        throw std::invalid_argument("High-order inclusion requires structured numerical field data");
+    }
+    const auto form = provider->inclusion_integrator_field();
+    if (form.field.result_size() != n || form.inputs.dimension() == 0u ||
+        form.field.argument_size() != n + form.inputs.dimension()) {
+        throw std::invalid_argument("Incompatible high-order inclusion field dimensions");
+    }
+    if (_evolve_approximation.handles(PiecewiseApproximation())) {
+        throw std::invalid_argument("Coordinated Piecewise requires a multi-stage certificate");
+    }
+    const Vector<EffectiveFormula> coordinates(form.field.argument_size(), [&](SizeType j) {
+        return EffectiveFormula::coordinate(j);
+    });
+    const EffectiveVectorMultivariateFunction formula_field =
+        EffectiveVectorMultivariateFormulaFunction(form.field.argument_size(), form.field(coordinates));
+    const auto reach_method = _factory.create(formula_field, form.inputs, _reach_approximation);
+    auto reach = reach_method.local_approximation(initial, state_bound, initial_time, time_step);
+    if (!reach.reach_rigorous) {
+        throw std::invalid_argument("Coordinated reach requires a tube-rigorous approximation");
+    }
+    if (reach_index() == evolve_index()) {
+        return {reach, reach};
+    }
+    const auto evolve_method = _factory.create(formula_field, form.inputs, _evolve_approximation);
+    auto endpoint = evolve_method.local_approximation(initial, state_bound, initial_time, time_step);
+    return {std::move(reach), std::move(endpoint)};
+}
+
 SelectedInclusionStep SelectedParametricMultifunctionIntegrator::structured_step(const ValidatedBoxMultifunctionInterface& field,
                                                                                  const ExactBoxType& initial,
                                                                                  const ValidatedVectorMultivariateFunctionPatch& initial_mapping,

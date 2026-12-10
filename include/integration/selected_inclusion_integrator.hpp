@@ -154,6 +154,12 @@ class SelectedParametricMultifunctionIntegrator : public IntegratorBase {
     InputApproximation _reach_approximation;
     InputApproximation _evolve_approximation;
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+    friend class IntegratorBase;
+    //! \brief Independent local surrogate sources, before composition or input error addition.
+    std::pair<InclusionLocalApproximation, InclusionLocalApproximation> _local_approximations(
+        const ValidatedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+        const TimeStepType& initial_time, const StepSizeType& time_step,
+        const UpperBoxType& state_bound) const;
 
   public:
     SelectedParametricMultifunctionIntegrator(const SingleFlowIntegratorBase& integrator,
