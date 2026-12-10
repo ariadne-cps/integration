@@ -5355,3 +5355,21 @@ endpoints, exercising pointwise cancellation and shared parameter
 domains, old and new input coefficients, elapsed sections and
 separate certificates. Preconditioning, inclusion reconditioning
 and native retuning remain open. No local compilation; CI pending.
+
+### Activity 11d: high-order native affine preconditioning
+
+Extend the common high-order composition to a native symbolic frame.
+Reuse the existing affine inclusion bound certification and controller
+transaction for autonomous, timed and correlated requests. Compose
+each surrogate with the carried local map, certify numerical error
+in physical rows using the same affine allocator as equations, then
+map the independent input-approximation remainder to physical space
+and add it outside the numerical budget. Report physical input-error
+radii separately. Select the next orientation from the fresh numerical
+endpoint, and construct the next frame from the accepted physical
+symbolic endpoint rather than the independently rounded orientation
+patch. Keep separate reach and endpoint input charts. No method-specific
+dispatch. Add a genuinely rotated two-state correlated regression with
+asymmetric physical targets and nonzero intrinsic errors, for ordinary,
+TRANSLATE and QR. Native retuning and inclusion reconditioning remain
+open. No local compilation; new CI pending.

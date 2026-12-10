@@ -214,7 +214,9 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
         IntegrationDetail::CoordinatedAccuracyCandidate& candidate,
         const ValidatedIntegrationRequest* numerical = nullptr,
-        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) const;
+        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+        const PreconditionedState* frame = nullptr,
+        ValidatedVectorMultivariateFunctionPatch* fresh_endpoint = nullptr) const;
     //! \brief Re-express a correlated high-order inclusion in elapsed time.
     ValidatedIntegrationStep _conditioned_high_order_inclusion_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,

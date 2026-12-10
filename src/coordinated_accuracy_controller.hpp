@@ -250,10 +250,10 @@ struct ReconditionedAccuracyStep {
 //! velocity axes are abstracted into the symbolic remainder before publication;
 //! only the preceding Taylor representation and composition are budgeted.
 //! Correlated clock/parameter maps are supported without new carried input axes.
-//! Autonomous single-stage high-order inclusions retain independent reach and
-//! endpoint input axes and separate input-approximation radii from numerical budgets.
-//! Native retuning, inclusion reconditioning, timed/affine high-order paths
-//! and coordinated Piecewise remain unsupported.
+//! High-order inclusions retain independent reach and endpoint input axes,
+//! including backend-composed multi-stage certificates. Timed, correlated
+//! and native affine paths keep physical input-approximation radii separate
+//! from numerical budgets. Native retuning and inclusion reconditioning remain unsupported.
 //! The native affine equation path checks physical row budgets using the same retry
 //! policy. Native predictions are reset on affine transitions by default;
 //! opt-in native-column transfer requires exact frame compatibility.

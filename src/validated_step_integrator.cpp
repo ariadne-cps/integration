@@ -2068,7 +2068,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if (symbolic_policy == nullptr ||
             (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
-             dynamic_cast<const TaylorMultifunctionIntegrator*>(this) == nullptr) ||
+             dynamic_cast<const TaylorMultifunctionIntegrator*>(this) == nullptr &&
+             dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) == nullptr) ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
             (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
@@ -2195,6 +2196,20 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 if (!definitely(subset(state.local_domain(), local_domain))) {
                     throw FlowBoundsException("Affine inclusion bound excludes the widened initial box");
                 }
+                const auto* selected = dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(local.get());
+                const auto finish_high_order = [&](const ValidatedIntegrationRequest& numerical,
+                                                   const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+                    ValidatedVectorMultivariateFunctionPatch fresh_endpoint;
+                    auto physical = local->_coordinated_high_order_step(request, *symbolic_policy,
+                        *coordinated, &numerical, conditioning, &state, &fresh_endpoint);
+                    // The fresh surrogate determines only the orientation, not
+                    // the physical enclosure or the accepted continuation.
+                    auto transition = factor_conditioned_endpoint(
+                        physical_flow_patch(fresh_endpoint, state, patch_factory), patch_factory, strategy);
+                    PreconditionedState next(transition.centre(), transition.linear_map(),
+                                             physical.symbolic_continuation()->evolve_model());
+                    return PreconditionedFlowStep{std::move(physical), std::move(next)};
+                };
                 if (autonomous != nullptr) {
                     if (request.has_external_conditioning() || request.has_explicit_time() ||
                         parameters.dimension() != 0u) {
@@ -2204,6 +2219,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                                                      state.linear_map(), local_domain);
                     certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound));
                     if (coordinated != nullptr) {
+                        if (selected != nullptr) {
+                            return finish_high_order(ValidatedIntegrationRequest(
+                                std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
+                                state.local_domain(), duration, bound, request.initial_time()), nullptr);
+                        }
                         // Preserve the actual absolute start in metadata;
                         // the native mean-velocity patch uses elapsed time.
                         const auto native = local->step(ValidatedIntegrationRequest(
@@ -2229,6 +2249,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                                                               state.linear_map(), local_domain);
                         certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound, UpperIntervalType(0u, duration), UpperBoxType(conditioning_domain)));
                         if (coordinated != nullptr) {
+                            if (selected != nullptr) {
+                                return finish_high_order(ValidatedIntegrationRequest(
+                                    std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
+                                    state.local_domain(), StepSizeType(0u), duration, conditioning_domain, bound), &conditioning);
+                            }
                             const auto native = local->step(ValidatedIntegrationRequest(
                                 std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                                 state.local_domain(), StepSizeType(0u), duration, conditioning_domain, bound));
@@ -2247,6 +2272,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                                                           state.linear_map(), local_domain);
                     certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound, UpperIntervalType(request.initial_time(), request.initial_time() + duration), UpperBoxType(parameters)));
                     if (coordinated != nullptr) {
+                        if (selected != nullptr) {
+                            return finish_high_order(ValidatedIntegrationRequest(
+                                std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
+                                state.local_domain(), request.initial_time(), duration, parameters, bound), nullptr);
+                        }
                         const auto native = local->step(ValidatedIntegrationRequest(
                             std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), request.initial_time(), duration, parameters, bound));
