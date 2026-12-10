@@ -5290,3 +5290,5 @@ unsupported in this increment. Sinusoidal uses the same single-stage
 implementation, but its coordinated accuracy acceptance is not yet
 covered by this new regression; the earlier local certificate test
 covers its numerical rejection. No local build performed; CI pending.
+
+Build correction: use indexed access to Ariadne Vector<ErrorType> for both input-approximation evidence lists; this vector does not expose range-for iterators. No numerical or certificate semantics change. CI verification pending.

@@ -1228,11 +1228,11 @@ ValidatedIntegrationStep IntegratorBase::_coordinated_high_order_step(
     const auto start = request.initial_time();
     auto [reach, endpoint] = solver._local_approximations(*field, domain, start, h, request.bounding_box());
     candidate.attempt.local_duration = h;
-    for (const auto& error: reach.input_approximation_errors) {
-        candidate.attempt.reach_input_approximation_errors.push_back(error.raw());
+    for (SizeType i = 0u; i < reach.input_approximation_errors.size(); ++i) {
+        candidate.attempt.reach_input_approximation_errors.push_back(reach.input_approximation_errors[i].raw());
     }
-    for (const auto& error: endpoint.input_approximation_errors) {
-        candidate.attempt.endpoint_input_approximation_errors.push_back(error.raw());
+    for (SizeType i = 0u; i < endpoint.input_approximation_errors.size(); ++i) {
+        candidate.attempt.endpoint_input_approximation_errors.push_back(endpoint.input_approximation_errors[i].raw());
     }
     const SizeType n = previous.result_size();
     const auto add_input_error = [&](const SymbolicTaylorState& state, const Vector<ErrorType>& errors) {
