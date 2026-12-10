@@ -905,8 +905,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 field_ref, initial, clock, parameters, h, bound));
             check(first, StepSizeType(0u), 1u);
             const auto carried_domain = first.evolve_model().domain();
-            const auto next_clock = first.advance_clock(clock);
-            const auto next_parameters = first.lift_endpoint_map(parameters);
+            const auto next_clock = first.endpoint_clock_map(clock);
+            const auto next_parameters = first.lift_map_to_endpoint_domain(parameters);
             ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), carried_domain);
             ARIADNE_TESTING_EXPECT_EQUAL(next_parameters.domain(), carried_domain);
             // The prepared carried state, not just its original argument
@@ -985,8 +985,8 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
                     field_ref, initial, clock, parameters, h, bound));
                 const auto carried = first.evolve_model().domain();
-                const auto next_clock = first.advance_clock(clock);
-                const auto next_parameters = first.lift_endpoint_map(parameters);
+                const auto next_clock = first.endpoint_clock_map(clock);
+                const auto next_parameters = first.lift_map_to_endpoint_domain(parameters);
                 ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), carried);
                 ARIADNE_TESTING_EXPECT_EQUAL(next_parameters.domain(), carried);
                 const auto request = ValidatedIntegrationRequest::with_conditioning(
@@ -1015,12 +1015,12 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), changed.dimension());
                 ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), strategy.has_value());
                 ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), carried);
-                const auto endpoint_clock = step.advance_clock(*accepted.initial_clock);
-                const auto endpoint_parameters = step.lift_endpoint_map(*accepted.parameters);
+                const auto endpoint_clock = step.endpoint_clock_map(*accepted.initial_clock);
+                const auto endpoint_parameters = step.lift_map_to_endpoint_domain(*accepted.parameters);
                 const auto endpoint_domain = step.evolve_model().domain();
                 ARIADNE_TESTING_EXPECT_EQUAL(endpoint_clock.domain(), endpoint_domain);
                 ARIADNE_TESTING_EXPECT_EQUAL(endpoint_parameters.domain(), endpoint_domain);
-                ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_parameter_extension(changed).dimension(), fresh);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_added_parameter_domain(changed).dimension(), fresh);
                 const auto middle = step.symbolic_continuation()->reach_section(hlf(h));
                 for (const X& x0: {X(-0.125_x, dp), X(0.125_x, dp)}) {
                     Vector<X> sample(changed.dimension(), X(-1, 1, dp));

@@ -5618,11 +5618,11 @@ into Integration. Evolution remains unchanged in this increment.
 
 Use the existing public ValidatedIntegrationStep as the numerical result and
 owner of native symbolic, affine and directional continuation. Add an exact
-endpoint_parameter_extension operation: verify the caller's complete carried
+endpoint_added_parameter_domain operation: verify the caller's complete carried
 initial domain is a prefix of the actual endpoint chart, and return only the
-independent suffix. Scalar/vector lift_endpoint_map preserves existing map
+independent suffix. Scalar/vector lift_map_to_endpoint_domain preserves existing map
 and error dependencies; no embedding operation is needed for an empty suffix.
-advance_clock lifts the caller's absolute start clock and adds the actual
+endpoint_clock_map lifts the caller's absolute start clock and adds the actual
 certified duration, not the local final_time (which may be elapsed). Reject
 box-only endpoints and incompatible domains rather than reconstructing a map.
 Domain equality does not establish provenance: only the caller knows these
@@ -5641,3 +5641,32 @@ then review controller exposure and Evolution's enclosure integration.
 No solver or controller policy changes, no dependency update. At preparation
 bfcae08 and 87cdedd passed all five functional workflows; Format failed.
 New CI pending; no local build, apply-format or benchmark measurement.
+
+
+### 2026-12-10 — Clarify declarative continuation API names
+
+Rename the newly introduced public methods before downstream adoption:
+advance_clock -> endpoint_clock_map, lift_endpoint_map ->
+lift_map_to_endpoint_domain (both overloads), endpoint_parameter_extension ->
+endpoint_added_parameter_domain. The clock method returns a map describing
+the physical clock at an already certified endpoint; it does not advance
+integration, mutate the source or update a controller. Map lifting extends
+the argument domain, not the trajectory or time. The domain query returns
+the independent suffix, not the entire endpoint chart. Document parameters,
+return semantics, preconditions, exceptions, provenance, reconditioning
+and non-mutating behavior in Doxygen for every overload. Keep the numerical
+contract unchanged; test repeated clock queries and unchanged input and step.
+No compatibility aliases for this unadopted branch API; Evolution unchanged.
+
+The macOS build diagnostic for 192255b identified the invalid
+FloatDP(1e-8, dp) construction in test_endpoint_continuation_maps.
+Commit 7d5fff2 uses FloatDP(ExactDouble(1e-8), dp), retaining the same
+binary64 threshold and all semantic assertions. The invoke diagnostic is a
+consequence of the malformed test predicate. Ubuntu, macOS and Coverage
+passed 7d5fff2; Windows was running. Sanitizers compiled but failed in
+the Test stage for both ASan/UBSan and TSan (run 48540781302). The
+available connector does not expose the test log, so the cause is not
+yet established. Format remains outstanding. Do not treat this as a
+validated new baseline or proceed with reach API implementation until
+the sanitizer failures have been investigated. No local build,
+apply-format or new benchmark measurement.

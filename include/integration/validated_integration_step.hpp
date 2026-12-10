@@ -163,30 +163,68 @@ class ValidatedIntegrationStep {
     bool has_evolve_model() const;
     const ValidatedVectorMultivariateFunctionPatch& evolve_model() const;
 
-    //! \brief Additional independent endpoint coordinates after the carried domain.
-    //! \details The caller supplies the complete domain of the maps used at the
-    //! start of this step, after any reconditioning. It must be an exact prefix
-    //! of the certified endpoint domain. No state-box or reach-domain fallback.
-    //! \throws std::logic_error if no endpoint map exists.
-    //! \throws std::invalid_argument if the prefix does not match.
-    ExactBoxType endpoint_parameter_extension(const ExactBoxType& carried_domain) const;
+    /** @brief Return the endpoint parameter-domain suffix after the carried initial domain.
+     *  @param carried_domain Complete parameter domain at the beginning of this
+     *  certified step, after any reconditioning.
+     *  @return Exact box of additional endpoint coordinates, in their original
+     *  order; a zero-dimensional box if the domains coincide.
+     *  @pre The caller establishes the provenance of the carried domain.
+     *  Matching interval domains alone does not establish a shared trajectory.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the supplied domain is not an exact prefix
+     *  of the endpoint domain, including if it has too many coordinates.
+     *  @note Does not change a chart, introduce uncertainty, inspect the reach
+     *  domain or restart from a box.
+     */
+    ExactBoxType endpoint_added_parameter_domain(const ExactBoxType& carried_domain) const;
 
-    //! \brief Lift an unchanged auxiliary or clock map onto the endpoint chart.
-    //! \details The map must describe the full carried initial domain of this
-    //! step. New endpoint input axes are independent of this map; its existing
-    //! dependencies and errors are retained. The caller establishes provenance
-    //! of the map; matching domains alone do not prove a shared trajectory.
-    ValidatedScalarMultivariateFunctionPatch lift_endpoint_map(
+    /** @brief Return a scalar map on the certified endpoint parameter domain.
+     *  @param map Auxiliary map on the complete carried initial domain after
+     *  any reconditioning, describing the same trajectory coordinates.
+     *  @return The map extended over the independent endpoint suffix, retaining
+     *  its original dependencies and validated uncertainty. If the domains
+     *  coincide, return the map unchanged.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the endpoint domain.
+     *  @note Non-mutating domain extension only: no state-flow composition,
+     *  time evolution or new integration. The caller establishes provenance.
+     */
+    ValidatedScalarMultivariateFunctionPatch lift_map_to_endpoint_domain(
         const ValidatedScalarMultivariateFunctionPatch& map) const;
 
-    //! \brief Lift fixed parameter or other vector maps without resampling.
-    ValidatedVectorMultivariateFunctionPatch lift_endpoint_map(
+    /** @brief Return a vector map on the certified endpoint parameter domain.
+     *  @param map Fixed model parameter or auxiliary maps on the complete
+     *  carried initial domain, after any reconditioning.
+     *  @return Component maps extended over independent endpoint coordinates,
+     *  retaining original dependencies and validated uncertainty without
+     *  resampling. If the domains coincide, return the map unchanged.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the endpoint domain.
+     *  @note Non-mutating domain extension, not state-flow composition or time
+     *  evolution. The caller establishes provenance.
+     */
+    ValidatedVectorMultivariateFunctionPatch lift_map_to_endpoint_domain(
         const ValidatedVectorMultivariateFunctionPatch& map) const;
 
-    //! \brief Lift the supplied absolute clock and advance by the certified duration.
-    //! \details Use the clock at the start of this step, not the numerical
-    //! time origin. For externally conditioned steps that origin is zero.
-    ValidatedScalarMultivariateFunctionPatch advance_clock(
+    /** @brief Return the physical clock map associated with this certified endpoint.
+     *  @param initial_clock Absolute physical clock at the beginning of this
+     *  step, on its complete carried initial domain after any reconditioning.
+     *  @return Validated scalar map enclosing initial_clock(s) + time_step(),
+     *  independent of the additional endpoint arguments.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the clock domain is not an exact prefix
+     *  of the endpoint domain.
+     *  @note Uses the certified duration, not the requested duration or
+     *  numerical initial_time()/final_time(). A conditioned numerical step
+     *  can have elapsed origin zero and a nonzero physical clock.
+     *  This is a pure query: no time counter, state, solver or controller is
+     *  updated and no integration is performed. Repeated calls with the same
+     *  initial clock do not accumulate time. Do not supply an already advanced
+     *  endpoint clock as the initial clock of this same step.
+     */
+    ValidatedScalarMultivariateFunctionPatch endpoint_clock_map(
         const ValidatedScalarMultivariateFunctionPatch& initial_clock) const;
 
     //! \brief Whether the configured common step produced a carried affine frame.

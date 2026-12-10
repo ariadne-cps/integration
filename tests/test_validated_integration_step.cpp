@@ -469,34 +469,43 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         const auto clock = coordinate + X(start, dp);
         auto parameters = factory.create_zeros(1u, carried);
         parameters[0u] = X(2u, dp) - coordinate;
-        ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_parameter_extension(carried), extra);
-        const auto advanced = step.advance_clock(clock);
-        const auto lifted = step.lift_endpoint_map(parameters);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_added_parameter_domain(carried), extra);
+        const auto advanced = step.endpoint_clock_map(clock);
+        const auto lifted = step.lift_map_to_endpoint_domain(parameters);
+        const auto repeated = step.endpoint_clock_map(clock);
+        ARIADNE_TESTING_EXPECT_EQUAL(clock.domain(), carried);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
         ARIADNE_TESTING_EXPECT_EQUAL(advanced.domain(), domain);
         ARIADNE_TESTING_EXPECT_EQUAL(lifted.domain(), domain);
         for (const X& x: {X(-0.125_x, dp), X(0.125_x, dp)}) {
             for (const X& u: {X(-1, dp), X(1, dp)}) {
                 const Vector<X> sample({x, u, X(2u, dp)});
                 ARIADNE_TESTING_PROVE(refines(x + X(start + h, dp), advanced(sample)));
+                ARIADNE_TESTING_PROVE(refines(x + X(start + h, dp), repeated(sample)));
+                ARIADNE_TESTING_PROVE(repeated(sample).upper_raw() == advanced(sample).upper_raw());
+                ARIADNE_TESTING_PROVE(repeated(sample).lower_raw() == advanced(sample).lower_raw());
+                const Vector<X> original_sample(1u, x);
+                ARIADNE_TESTING_PROVE(refines(x + X(start, dp), clock(original_sample)));
                 ARIADNE_TESTING_PROVE(refines(X(2u, dp) - x, lifted(sample)[0u]));
                 const auto sum = advanced(sample) + lifted(sample)[0u];
                 ARIADNE_TESTING_PROVE(refines(X(start + h, dp) + X(2u, dp), sum));
                 ARIADNE_TESTING_PROVE(sum.upper_raw() - sum.lower_raw() < FloatDP(ExactDouble(1e-8), dp));
             }
         }
-        const auto same = step.lift_endpoint_map(advanced);
+        const auto same = step.lift_map_to_endpoint_domain(advanced);
         ARIADNE_TESTING_EXPECT_EQUAL(same.domain(), domain);
-        ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_parameter_extension(domain).dimension(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_added_parameter_domain(domain).dimension(), 0u);
         const ExactBoxType wrong{{-1, 1}};
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_parameter_extension(wrong));
+            step.endpoint_added_parameter_domain(wrong));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_parameter_extension(product(domain, carried)));
+            step.endpoint_added_parameter_domain(product(domain, carried)));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.advance_clock(factory.create_coordinate(wrong, 0u)));
+            step.endpoint_clock_map(factory.create_coordinate(wrong, 0u)));
         const ValidatedIntegrationStep boxes(h, state_box, state_box);
-        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.advance_clock(clock));
-        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.lift_endpoint_map(parameters));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.endpoint_clock_map(clock));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, boxes.lift_map_to_endpoint_domain(parameters));
     }
 
     Void test_reject_inconsistent_basic_result() {

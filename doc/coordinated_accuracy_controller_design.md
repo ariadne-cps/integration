@@ -1618,8 +1618,8 @@ settings; do not infer a quantitative speedup from fewer operations.
 
 ### Common continuation contract: endpoint extension and clock advancement
 
-Expose endpoint_parameter_extension, scalar/vector lift_endpoint_map and
-advance_clock on ValidatedIntegrationStep, rather than adding a second
+Expose endpoint_added_parameter_domain, scalar/vector lift_map_to_endpoint_domain and
+endpoint_clock_map on ValidatedIntegrationStep, rather than adding a second
 result owner. The certified endpoint chart must retain the full supplied
 initial domain as exact prefix; lift only the independent suffix and
 advance the original physical clock by time_step(). No reach/box fallback.
@@ -1632,3 +1632,16 @@ start maps, not already advanced maps; callers must not advance twice.
 Evolution 71e75d6 audit and next steps are in integrator_interface_design.md.
 Native orchestration now validated on bfcae08 (5/5 functional workflows).
 Format outstanding; new CI pending; no new local build or benchmark result.
+
+
+### Common continuation contract: declarative naming and test build fix
+
+Use endpoint_clock_map, lift_map_to_endpoint_domain and
+endpoint_added_parameter_domain; replace the initial experimental names.
+These are queries on an existing certified step, not integration or clock
+updates. Doxygen specifies each overload and provenance requirements.
+The repeated-clock regression checks non-mutation and identical results.
+Commit 7d5fff2 fixes the invalid FloatDP(double, dp) constructor in the
+endpoint regression using an explicit ExactDouble, without changing its
+threshold. Ubuntu, macOS and Coverage passed; sanitizer Test failures
+remain undiagnosed. See integrator_interface_design.md. No new benchmark.
