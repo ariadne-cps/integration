@@ -5600,3 +5600,44 @@ is complete within the documented scope, pending CI of this increment.
 No local compilation, formatting or new benchmark results. Next define
 the common continuation contract before Evolution integration; retain
 performance regression as a separate validation stage.
+
+
+### 2026-12-10 — Common continuation contract: endpoint map lifting
+
+Audit Evolution main at 71e75d6, in particular src/continuous_integration.hpp,
+src/continuous_integration.cpp and doc/common_integration_interface_design.md.
+Evolution already distinguishes STATE and PARAMETERS charts, independently
+applies reach/endpoint maps, adds new input axes to each branch, and keeps
+box fallback explicitly governed by evolution semantics. Its clocked path
+constructs a local elapsed-time field and composes an external argument map.
+Hybrid event analysis currently requires one structured reach patch; do not
+silently merge slabs or replace the independent endpoint by a reach section.
+Do not duplicate the whole ValidatedIntegrationStep in a new wrapper or
+move system classification, guards, enclosure constraints or workload policy
+into Integration. Evolution remains unchanged in this increment.
+
+Use the existing public ValidatedIntegrationStep as the numerical result and
+owner of native symbolic, affine and directional continuation. Add an exact
+endpoint_parameter_extension operation: verify the caller's complete carried
+initial domain is a prefix of the actual endpoint chart, and return only the
+independent suffix. Scalar/vector lift_endpoint_map preserves existing map
+and error dependencies; no embedding operation is needed for an empty suffix.
+advance_clock lifts the caller's absolute start clock and adds the actual
+certified duration, not the local final_time (which may be elapsed). Reject
+box-only endpoints and incompatible domains rather than reconstructing a map.
+Domain equality does not establish provenance: only the caller knows these
+maps describe the same carried trajectory. Use the transformed start maps
+returned by reconditioning, never the stale pre-plan chart. Existing
+with_conditioning(previous, ...) retains native state/frame data.
+
+Add a direct test of the public lifting contract with independent endpoint
+axes, nonzero time origin, parameter/clock correlation and invalid prefixes
+and box-only results. Use the helpers in the existing two-step conditioned
+high-order regression and in ordinary/TRANSLATE/QR inclusion reconditioning;
+verify the lifted transformed maps and run a third actual continuation. The
+reach domain need not equal the endpoint domain. A future increment should
+provide branch-local lifting and elapsed-time normalization for reach maps,
+then review controller exposure and Evolution's enclosure integration.
+No solver or controller policy changes, no dependency update. At preparation
+bfcae08 and 87cdedd passed all five functional workflows; Format failed.
+New CI pending; no local build, apply-format or benchmark measurement.

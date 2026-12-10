@@ -163,6 +163,32 @@ class ValidatedIntegrationStep {
     bool has_evolve_model() const;
     const ValidatedVectorMultivariateFunctionPatch& evolve_model() const;
 
+    //! \brief Additional independent endpoint coordinates after the carried domain.
+    //! \details The caller supplies the complete domain of the maps used at the
+    //! start of this step, after any reconditioning. It must be an exact prefix
+    //! of the certified endpoint domain. No state-box or reach-domain fallback.
+    //! \throws std::logic_error if no endpoint map exists.
+    //! \throws std::invalid_argument if the prefix does not match.
+    ExactBoxType endpoint_parameter_extension(const ExactBoxType& carried_domain) const;
+
+    //! \brief Lift an unchanged auxiliary or clock map onto the endpoint chart.
+    //! \details The map must describe the full carried initial domain of this
+    //! step. New endpoint input axes are independent of this map; its existing
+    //! dependencies and errors are retained. The caller establishes provenance
+    //! of the map; matching domains alone do not prove a shared trajectory.
+    ValidatedScalarMultivariateFunctionPatch lift_endpoint_map(
+        const ValidatedScalarMultivariateFunctionPatch& map) const;
+
+    //! \brief Lift fixed parameter or other vector maps without resampling.
+    ValidatedVectorMultivariateFunctionPatch lift_endpoint_map(
+        const ValidatedVectorMultivariateFunctionPatch& map) const;
+
+    //! \brief Lift the supplied absolute clock and advance by the certified duration.
+    //! \details Use the clock at the start of this step, not the numerical
+    //! time origin. For externally conditioned steps that origin is zero.
+    ValidatedScalarMultivariateFunctionPatch advance_clock(
+        const ValidatedScalarMultivariateFunctionPatch& initial_clock) const;
+
     //! \brief Whether the configured common step produced a carried affine frame.
     bool has_affine_continuation() const { return static_cast<bool>(_affine_continuation); }
     //! \brief Read-only continuation data, or nullptr for ordinary results.

@@ -1614,3 +1614,21 @@ continuation contract, including clock/parameter maps, independent
 reach/endpoint domains, frame retention and reconditioning boundaries.
 Performance of these refactors remains to be measured with matched
 settings; do not infer a quantitative speedup from fewer operations.
+
+
+### Common continuation contract: endpoint extension and clock advancement
+
+Expose endpoint_parameter_extension, scalar/vector lift_endpoint_map and
+advance_clock on ValidatedIntegrationStep, rather than adding a second
+result owner. The certified endpoint chart must retain the full supplied
+initial domain as exact prefix; lift only the independent suffix and
+advance the original physical clock by time_step(). No reach/box fallback.
+Use transformed start maps after a reconditioning plan. Preserve native
+symbolic/affine continuation through existing with_conditioning(previous,...).
+Update inclusion regressions to use this public contract across first-/high-
+order backends and ordinary/TRANSLATE/QR frames, including a third step
+following reconditioning. The existing reconditioned report still exposes
+start maps, not already advanced maps; callers must not advance twice.
+Evolution 71e75d6 audit and next steps are in integrator_interface_design.md.
+Native orchestration now validated on bfcae08 (5/5 functional workflows).
+Format outstanding; new CI pending; no new local build or benchmark result.

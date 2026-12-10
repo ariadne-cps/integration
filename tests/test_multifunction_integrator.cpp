@@ -905,10 +905,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 field_ref, initial, clock, parameters, h, bound));
             check(first, StepSizeType(0u), 1u);
             const auto carried_domain = first.evolve_model().domain();
-            const auto coordinate = factory.create_coordinate(carried_domain, 0u);
-            const auto next_clock = coordinate + X(2u, dp) + h;
-            auto next_parameters = factory.create_zeros(1u, carried_domain);
-            next_parameters[0u] = X(1u, dp) - coordinate;
+            const auto next_clock = first.advance_clock(clock);
+            const auto next_parameters = first.lift_endpoint_map(parameters);
+            ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), carried_domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(next_parameters.domain(), carried_domain);
             // The prepared carried state, not just its original argument
             // domain, must be enclosed by the supplied physical bound.
             const UpperBoxType too_small{{-0.125_x, 0.125_x}};
@@ -985,10 +985,10 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
                     field_ref, initial, clock, parameters, h, bound));
                 const auto carried = first.evolve_model().domain();
-                const auto carried_coordinate = factory.create_coordinate(carried, 0u);
-                const auto next_clock = carried_coordinate + X(2u, dp) + h;
-                auto next_parameters = factory.create_zeros(1u, carried);
-                next_parameters[0u] = X(1u, dp) - carried_coordinate;
+                const auto next_clock = first.advance_clock(clock);
+                const auto next_parameters = first.lift_endpoint_map(parameters);
+                ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), carried);
+                ARIADNE_TESTING_EXPECT_EQUAL(next_parameters.domain(), carried);
                 const auto request = ValidatedIntegrationRequest::with_conditioning(
                     field_ref, first, next_clock, next_parameters, h, bound);
                 const auto blocked = controller.step_reconditioned(*solver, request, blocked_policy);
@@ -1015,6 +1015,12 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), changed.dimension());
                 ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), strategy.has_value());
                 ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), carried);
+                const auto endpoint_clock = step.advance_clock(*accepted.initial_clock);
+                const auto endpoint_parameters = step.lift_endpoint_map(*accepted.parameters);
+                const auto endpoint_domain = step.evolve_model().domain();
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint_clock.domain(), endpoint_domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint_parameters.domain(), endpoint_domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.endpoint_parameter_extension(changed).dimension(), fresh);
                 const auto middle = step.symbolic_continuation()->reach_section(hlf(h));
                 for (const X& x0: {X(-0.125_x, dp), X(0.125_x, dp)}) {
                     Vector<X> sample(changed.dimension(), X(-1, 1, dp));
@@ -1030,7 +1036,23 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                     const X radius = X(inherited) + X(0.125_x, dp) * elapsed;
                     const auto value = middle(sample)[0u];
                     ARIADNE_TESTING_PROVE(refines(centre - radius, value) && refines(centre + radius, value));
+                    Vector<X> endpoint_sample(endpoint_domain.dimension(), X(0u, dp));
+                    for (SizeType i = 0u; i != endpoint_domain.dimension(); ++i) {
+                        endpoint_sample[i] = i < changed.dimension() ? sample[i] : cast_singleton(endpoint_domain[i]);
+                    }
+                    const auto advanced_joint = endpoint_clock(endpoint_sample) + endpoint_parameters(endpoint_sample)[0u];
+                    ARIADNE_TESTING_PROVE(refines(X(3u, dp) + X(h + h, dp), advanced_joint));
+                    ARIADNE_TESTING_PROVE(advanced_joint.upper_raw() - advanced_joint.lower_raw() < target);
                 }
+                // Continue directly with the transformed, lifted maps and the
+                // retained symbolic/affine result, without rebuilding charts.
+                const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, step, endpoint_clock, endpoint_parameters, h, bound));
+                ARIADNE_TESTING_PROVE(controller.last_attempt().accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(third.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(third.evolve_model().domain()[range(0u, endpoint_domain.dimension())],
+                                             endpoint_domain);
+                ARIADNE_TESTING_EXPECT_EQUAL(third.has_affine_continuation(), strategy.has_value());
             }
         }
     }

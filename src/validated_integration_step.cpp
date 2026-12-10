@@ -165,6 +165,32 @@ const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationStep::evolve
     return *_evolve_model;
 }
 
+ExactBoxType ValidatedIntegrationStep::endpoint_parameter_extension(const ExactBoxType& carried_domain) const {
+    const auto domain = evolve_model().domain();
+    const SizeType m = carried_domain.dimension();
+    if (m > domain.dimension() || !(domain[range(0u, m)] == carried_domain)) {
+        throw std::invalid_argument("Endpoint continuation must retain the carried domain prefix");
+    }
+    return ExactBoxType(domain[range(m, domain.dimension())]);
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_endpoint_map(
+    const ValidatedScalarMultivariateFunctionPatch& map) const {
+    const auto extra = endpoint_parameter_extension(map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedVectorMultivariateFunctionPatch ValidatedIntegrationStep::lift_endpoint_map(
+    const ValidatedVectorMultivariateFunctionPatch& map) const {
+    const auto extra = endpoint_parameter_extension(map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::advance_clock(
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock) const {
+    return lift_endpoint_map(initial_clock) + time_step();
+}
+
 bool ValidatedIntegrationStep::has_representation() const { return _representation.has_value(); }
 
 } // namespace Ariadne
