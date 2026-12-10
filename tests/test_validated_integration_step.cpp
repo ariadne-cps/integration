@@ -481,7 +481,7 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(refines(X(2u, dp) - x, lifted(sample)[0u]));
                 const auto sum = advanced(sample) + lifted(sample)[0u];
                 ARIADNE_TESTING_PROVE(refines(X(start + h, dp) + X(2u, dp), sum));
-                ARIADNE_TESTING_PROVE(sum.upper_raw() - sum.lower_raw() < FloatDP(1e-8, dp));
+                ARIADNE_TESTING_PROVE(sum.upper_raw() - sum.lower_raw() < FloatDP(ExactDouble(1e-8), dp));
             }
         }
         const auto same = step.lift_endpoint_map(advanced);
