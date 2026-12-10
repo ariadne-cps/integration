@@ -499,8 +499,22 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType wrong{{-1, 1}};
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
             step.endpoint_added_parameter_domain(wrong));
+        const auto oversized = product(domain, carried);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            step.endpoint_added_parameter_domain(product(domain, carried)));
+            step.endpoint_added_parameter_domain(oversized));
+        // A valid prefix followed by an extra coordinate must be rejected
+        // before any out-of-bounds access, through every public entry point.
+        const auto oversized_scalar = factory.create_coordinate(oversized, 0u);
+        const auto oversized_vector = factory.create_projection(oversized, range(0u, 1u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.lift_map_to_endpoint_domain(oversized_scalar));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.lift_map_to_endpoint_domain(oversized_vector));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.endpoint_clock_map(oversized_scalar));
+        const ExactBoxType wrong_last{{-0.125_x, 0.125_x}, {-1, 1}, {2, 4}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            step.endpoint_added_parameter_domain(wrong_last));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
             step.endpoint_clock_map(factory.create_coordinate(wrong, 0u)));
         const ValidatedIntegrationStep boxes(h, state_box, state_box);

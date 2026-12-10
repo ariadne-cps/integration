@@ -1645,3 +1645,15 @@ Commit 7d5fff2 fixes the invalid FloatDP(double, dp) constructor in the
 endpoint regression using an explicit ExactDouble, without changing its
 threshold. Ubuntu, macOS and Coverage passed; sanitizer Test failures
 remain undiagnosed. See integrator_interface_design.md. No new benchmark.
+
+
+### Common continuation contract: safe endpoint prefix validation
+
+ASan on 7d5fff2 exposed an out-of-bounds projection during the intended
+oversized-domain rejection. Do not mix bounds guards and validated logical
+comparisons in one expression: overloaded logical operators are not
+short-circuiting. Guard dimensions before indexing and check each interval
+for definite equality. Retain and expand the rejection regression through
+both map-lifting overloads and endpoint_clock_map. No numerical changes;
+ASan/UBSan and TSan validation of the correction pending. See the interface
+journal for the diagnostic. No new benchmark.

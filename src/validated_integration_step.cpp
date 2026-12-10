@@ -168,8 +168,15 @@ const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationStep::evolve
 ExactBoxType ValidatedIntegrationStep::endpoint_added_parameter_domain(const ExactBoxType& carried_domain) const {
     const auto domain = evolve_model().domain();
     const SizeType m = carried_domain.dimension();
-    if (m > domain.dimension() || !(domain[range(0u, m)] == carried_domain)) {
+    // Validated logical operators need not short-circuit. Reject an
+    // oversized prefix before accessing any endpoint coordinate.
+    if (m > domain.dimension()) {
         throw std::invalid_argument("Endpoint continuation must retain the carried domain prefix");
+    }
+    for (SizeType i = 0u; i != m; ++i) {
+        if (!definitely(domain[i] == carried_domain[i])) {
+            throw std::invalid_argument("Endpoint continuation must retain the carried domain prefix");
+        }
     }
     return ExactBoxType(domain[range(m, domain.dimension())]);
 }

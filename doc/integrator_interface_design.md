@@ -5670,3 +5670,24 @@ yet established. Format remains outstanding. Do not treat this as a
 validated new baseline or proceed with reach API implementation until
 the sanitizer failures have been investigated. No local build,
 apply-format or new benchmark measurement.
+
+
+### 2026-12-10 — Guard endpoint domain validation before projection
+
+The supplied ASan log for 7d5fff2 reports a heap-buffer-overflow in
+endpoint_parameter_extension (now endpoint_added_parameter_domain),
+called by the existing oversized-prefix rejection test. The mixed native
+and validated logical disjunction evaluates the box projection even when
+the native dimension check rejects it. This is a production API bug, not
+an invalid test. Separate the native dimension guard and compare each
+prefix interval only after the guard, then extract the valid suffix.
+Use definite equality, not approximate containment. Preserve the existing
+exception type and all valid continuation behavior. Retain the original
+regression and exercise oversized scalar/vector maps and endpoint clocks,
+as well as a mismatched last coordinate of an equal-dimensional prefix.
+No change to the numerical kernels or public names. Ubuntu, macOS, Windows
+and Coverage passed 7d5fff2; the supplied ASan run passed 18/19 tests,
+failing only test_validated_integration_step. The separate TSan failure
+has not been diagnosed from its own log. New CI pending; no local build,
+apply-format or new benchmark measurement. For subsequent reach APIs,
+separate dimension/index/optional guards before validated comparisons.
