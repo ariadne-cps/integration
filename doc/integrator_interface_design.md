@@ -5391,3 +5391,25 @@ duration. Regression covers blocked, disabled and Ready decisions,
 both inclusion backends, ordinary/TRANSLATE/QR, inherited uncertainty,
 and pointwise correlated clock/parameter cancellation. No local build;
 CI pending.
+
+### Activity 11d: cross-representation semantic regression
+
+Test the same inclusion x'=t+p+u, |u|<=1/8, in three representations:
+an autonomous lifted state (x,c), c'=1, c0=t0+p; an explicit-time
+field with persistent parameter p; and the same timed field with
+external clock and parameter maps on the original joint domain.
+Use both inclusion backends, ordinary and QR frames, two prescribed
+steps, fixed-parameter endpoint samples and intermediate reach sections.
+Check the analytic physical enclosure for every representation, including
+the lifted clock row, carried argument counts, elapsed versus absolute
+metadata, and the fresh numerical budget in each physical row.
+The comparison is semantic, not equality of Taylor coefficients or
+enclosure widths: lifting and first-order boxing may lose different
+dependencies. For high-order endpoints integrate over all retained
+input-coefficient axes when comparing the physical set. No production
+algorithm changes. This is a representative regression, not a proof of
+equivalence for arbitrary nonlinear systems or all approximation
+strategies. Reconditioning has its own preceding transaction regression.
+At preparation all functional jobs on a7b173b were green; on 77e4be7
+Ubuntu/macOS/Coverage/Sanitizers passed, Windows was still running.
+Format remains outstanding. New CI pending; no local build.
