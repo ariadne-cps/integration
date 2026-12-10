@@ -486,26 +486,27 @@ InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
     const BoxDomainType &domx, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
     if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
         throw std::invalid_argument("Piecewise input approximation requires a multi-stage numerical certificate");
+    } else {
+        if (!(h > StepSizeType(0u))) {
+            throw std::invalid_argument("Local inclusion approximation requires a positive duration");
+        }
+        LOGGING_SCOPE_CREATE;
+
+        TimeStepType new_t = lower_bound(t + h);
+
+        Interval<TimeStepType> domt(t, new_t);
+
+        auto e = this->compute_errors(h, B);
+        LOGGING_PRINTLN("approximation errors:" << e);
+        auto doma = this->build_parameter_domain(_inputs);
+
+        auto w = build_w_functions<A>(domt, doma, _f.result_size(), _inputs.size());
+        LOGGING_PRINTLN("w:" << w);
+        auto Fw = substitute_v_with_w(_f, w);
+        LOGGING_PRINTLN("Fw:" << Fw);
+        auto phi = this->_integrator->flow_step(Fw, domx, domt, doma, B);
+        return InclusionLocalApproximation{std::move(phi), std::move(e), A().is_reach_rigorous()};
     }
-    if (!(h > StepSizeType(0u))) {
-        throw std::invalid_argument("Local inclusion approximation requires a positive duration");
-    }
-    LOGGING_SCOPE_CREATE;
-
-    TimeStepType new_t = lower_bound(t + h);
-
-    Interval<TimeStepType> domt(t, new_t);
-
-    auto e = this->compute_errors(h, B);
-    LOGGING_PRINTLN("approximation errors:" << e);
-    auto doma = this->build_parameter_domain(_inputs);
-
-    auto w = build_w_functions<A>(domt, doma, _f.result_size(), _inputs.size());
-    LOGGING_PRINTLN("w:" << w);
-    auto Fw = substitute_v_with_w(_f, w);
-    LOGGING_PRINTLN("Fw:" << Fw);
-    auto phi = this->_integrator->flow_step(Fw, domx, domt, doma, B);
-    return InclusionLocalApproximation{std::move(phi), std::move(e), A().is_reach_rigorous()};
 }
 
 template<class A>

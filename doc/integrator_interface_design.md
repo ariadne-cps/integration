@@ -5260,3 +5260,5 @@ error. The other three single-stage methods retain the strict tolerance.
 Check finiteness, nonnegativity and the existing merged-enclosure
 containment for all four. This does not change any production tolerance,
 method, or acceptance rule. Functional CI pending.
+
+MSVC /W4 /WX rejects the single-stage Piecewise template instantiation with C4702 after the unconditional throw. Put the single-stage implementation in the discarded `else` of the `if constexpr`, preserving rejection of Piecewise and all other numerical behavior. Windows CI pending.
