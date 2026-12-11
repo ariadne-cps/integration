@@ -2071,6 +2071,12 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
+    return this->_dispatch_step(request, nullptr);
+}
+
+ValidatedIntegrationStep IntegratorBase::_dispatch_step(
+    const ValidatedIntegrationRequest& request,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
         throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
     }
@@ -2080,11 +2086,11 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     }
     if (!_affine_configuration && request.has_external_conditioning() && !request.has_affine_local_bound()) {
         if (request.field_as<ValidatedVectorMultivariateFunction>() != nullptr)
-            return this->_conditioned_equation_step(request, symbolic_policy);
-        return this->_conditioned_inclusion_step(request, symbolic_policy, nullptr);
+            return this->_conditioned_equation_step(request, symbolic_policy, coordinated);
+        return this->_conditioned_inclusion_step(request, symbolic_policy, coordinated);
     }
     if (symbolic_policy != nullptr && !_affine_configuration) {
-        return this->_symbolic_step(request, *symbolic_policy);
+        return this->_symbolic_step(request, *symbolic_policy, coordinated);
     }
     if (!_affine_configuration) {
         if (request.has_external_conditioning() || request.has_affine_local_bound()) {
@@ -2096,7 +2102,7 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
         }
         return result;
     }
-    return this->_affine_step(request, symbolic_policy);
+    return this->_affine_step(request, symbolic_policy, coordinated);
 }
 
 ValidatedIntegrationStep IntegratorBase::_affine_step(

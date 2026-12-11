@@ -67,7 +67,10 @@ struct CoordinatedAccuracyAttemptSummary {
  *  trajectories. Concurrent use of the same controller requires synchronization.
  *  Supports physical symbolic equations, including supported affine/timed and
  *  conditioned paths, and prescribed bound-supplied symbolic inclusions without
- *  native retuning. Optional directional certificates are constructed on the
+ *  native retuning. With interval remainders only duration coordination is
+ *  supported: fresh-error targets, native retuning and predictions require
+ *  symbolic error decomposition. No implicit remainder conversion is made.
+ *  Optional directional certificates are constructed on the
  *  accepted physical step and their endpoint maps follow reconditioning.
  *  Caller-supplied affine local bounds are not supported.
  *  The original integrator and request are unchanged.
@@ -112,7 +115,7 @@ class CoordinatedIntegrationController {
     void reset_history();
 
     /** @brief Certify one requested step using the configured numerical controller.
-     *  @param integrator Supported physical symbolic numerical backend.
+     *  @param integrator Supported physical numerical backend and remainder policy.
      *  @param request Initial chart, field, duration contract and optional bound.
      *  @return Independently certified reach and endpoint, retaining native continuation.
      *  @throws CompositionAccuracyExceeded If the bounded accuracy retries are exhausted.
@@ -124,7 +127,7 @@ class CoordinatedIntegrationController {
     ValidatedIntegrationStep step(const IntegratorBase& integrator, const ValidatedIntegrationRequest& request);
 
     /** @brief Recondition the initial chart and certify a step as one transaction.
-     *  @param integrator Supported physical symbolic numerical backend.
+     *  @param integrator Supported physical numerical backend and remainder policy.
      *  @param request Original carried request.
      *  @param reconditioning Policy governing whether a chart change is permitted.
      *  @param protected_axes Optional protection mask on the original chart.

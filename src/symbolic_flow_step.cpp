@@ -957,9 +957,11 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated high-order inclusion requires a prescribed step with a bound and no native retuning");
     }
-    if (policy == nullptr ||
-        request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
-        throw std::invalid_argument("Coordinated accuracy requires a supported physical symbolic backend");
+    if (request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
+        throw std::invalid_argument("Coordinated accuracy requires a supported physical backend without a caller-supplied local bound");
+    }
+    if (policy == nullptr && requires_symbolic_accuracy()) {
+        throw std::invalid_argument("Fresh-error accuracy budgets and native predictions require the symbolic remainder policy");
     }
     if (first_order_inclusion &&
         (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
@@ -981,6 +983,28 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     _attempt.dispatched_duration = dispatched;
     const auto previous_history = _history;
     auto candidate_history = *previous_history;
+    if (policy == nullptr) {
+        // Duration proposals need no symbolic composition certificate.
+        // Preserve the interval policy and execute exactly the standalone
+        // physical dispatch with the capped request, including directional
+        // evidence. Publish history only after successful certification.
+        auto numerical = request;
+        numerical._time_step = dispatched;
+        numerical.validate();
+        auto result = integrator._dispatch_step(numerical, nullptr);
+        const auto accepted = result.time_step();
+        _attempt.local_duration = accepted;
+        if (!(accepted > StepSizeType(0u)) || accepted > dispatched ||
+            (!request.step_size_is_maximum() && accepted != dispatched)) {
+            throw std::logic_error("Invalid duration of coordinated interval result");
+        }
+        candidate_history.clear_native_predictions();
+        if (request.step_size_is_maximum() && candidate_history.duration)
+            candidate_history.duration->accept(dispatched, accepted);
+        _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(candidate_history));
+        _attempt.accepted = true;
+        return result;
+    }
     if (affine) {
         // Only a carried symbolic frame can be the continuation of the
         // previous native chart. A freshly factored request starts clean.
@@ -1025,23 +1049,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         candidate_history.clear_native_predictions();
     }
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
-    auto result = [&]() -> ValidatedIntegrationStep {
-        if (affine) {
-            return integrator._affine_step(request, policy, &candidate);
-        }
-        if (request.has_external_conditioning()) {
-            if (equation) {
-                return integrator._conditioned_equation_step(request, policy, &candidate);
-            }
-            return integrator._conditioned_inclusion_step(request, policy, &candidate);
-        }
-        if (high_order_inclusion) {
-            const auto previous = integrator._symbolic_initial_state(request, *policy, true);
-            const auto domain = symbolic_flow_domain(previous);
-            return integrator._symbolic_high_order_step(request, *policy, &candidate, previous, domain);
-        }
-        return integrator._symbolic_step(request, *policy, &candidate);
-    }();
+    auto result = integrator._dispatch_step(request, &candidate);
 
     // Check duration semantics before publishing either kind of history.
     const auto accepted = result.time_step();
@@ -1298,9 +1306,11 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     const bool inclusion = !equation &&
                            (dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr ||
                             dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr);
-    if (policy == nullptr ||
-        request.has_affine_local_bound() || (!equation && !inclusion)) {
-        throw std::invalid_argument("Coordinated reconditioning requires a supported physical symbolic backend");
+    if (request.has_affine_local_bound() || (!equation && !inclusion)) {
+        throw std::invalid_argument("Coordinated reconditioning requires a supported physical backend without a caller-supplied local bound");
+    }
+    if (policy == nullptr && requires_symbolic_accuracy()) {
+        throw std::invalid_argument("Fresh-error accuracy budgets and native predictions require the symbolic remainder policy");
     }
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");

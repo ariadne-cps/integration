@@ -1892,3 +1892,20 @@ order. Bind the endpoint domain locally before its prefix assertion.
 The regression scenarios and expectations are unchanged. The remaining
 invoke diagnostics may be cascading from the invalid solver declaration;
 functional CI must confirm. No production change, new test or format.
+
+
+### 2026-12-11 — Closure I4a: shared dispatch and duration-only coordination
+
+Use IntegratorBase::_dispatch_step for both ordinary requests and the
+controlled symbolic candidate, including the same high-order inclusion
+preparation. Duration-only coordination is independent of the remainder
+representation and now uses the ordinary interval dispatch with the
+controller's cap; the duration history remains transactional, and
+prescribed durations bypass the proposal. Reconditioning uses the same
+common preparer in both policies. No symbolic conversion is implicit.
+Fresh composition budgets, native retuning and affine prediction still
+require the symbolic error decomposition; interval fresh-error evidence
+is not certified by this change. The new regression exercises interval
+duration coordination with directional continuation and TRANSLATE on/off,
+including a second step through the reconditioning API. CI pending.
+No format, coverage campaign or Evolution changes.

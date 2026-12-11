@@ -28,6 +28,46 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     using ContextFixture::ContextFixture;
 
     //! \brief Force one temporal retry with a known native scalar radius.
+    void test_interval_duration_controller() {
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType maximum(0.125_x), cap(0.03125_x);
+        const EffectiveVectorMultivariateFunction field{
+            EffectiveScalarMultivariateFunction::constant(1u, 1)};
+        const CoordinatedAccuracyConfiguration settings{
+            {}, 0u, false, CoordinatedDurationConfiguration{cap, 2u}};
+        const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
+        for (const bool affine: {false, true}) {
+            TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+            solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+            if (affine)
+                solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-5));
+            CoordinatedIntegrationController controller(settings);
+            const auto first = controller.step(solver, ValidatedIntegrationRequest(field, domain, suggest(maximum)));
+            const auto summary = controller.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(summary.accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(summary.dispatched_duration.value(), cap);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), cap);
+            ARIADNE_TESTING_PROVE(first.symbolic_continuation() == nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.has_affine_continuation(), affine);
+            const auto continued = controller.step_reconditioned(
+                solver, ValidatedIntegrationRequest(field, first, suggest(maximum)), disabled);
+            ARIADNE_TESTING_REQUIRE(continued.step.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(continued.decision.status, ReconditioningDecisionStatus::Disabled);
+            const auto& second = *continued.step;
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), cap);
+            ARIADNE_TESTING_PROVE(second.symbolic_continuation() == nullptr);
+            const auto& rows = second.directional_continuations();
+            ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+            const auto value = rows.front().evolve_model(Vector<X>(1u, X(0u, dp)));
+            ARIADNE_TESTING_PROVE(refines(X(cap + cap, dp), value));
+            const auto accepted = controller.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(accepted.accepted);
+            ARIADNE_TESTING_PROVE(accepted.reaches.empty());
+            ARIADNE_TESTING_PROVE(!accepted.endpoint.has_value());
+        }
+    }
+
     void test_public_controller() {
         check_public_controller(false);
     }
@@ -545,6 +585,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_controller_retry);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_symbolic_directional_inclusion);

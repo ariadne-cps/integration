@@ -222,6 +222,10 @@ class IntegratorBase : public IntegratorInterface {
         const std::vector<bool>&, const std::vector<ReconditioningAuxiliaryMap>&) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
+    //! \brief Common numerical dispatch, with optional fresh-error accuracy evidence.
+    ValidatedIntegrationStep _dispatch_step(
+        const ValidatedIntegrationRequest& request,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
     //! \brief Common symbolic high-order inclusion with separate input error and optional accuracy control.
     //! \details Borrow the prepared carried state and its symbolic flow domain
     //! in numerical coordinates. For external conditioning, the numerical
@@ -237,7 +241,7 @@ class IntegratorBase : public IntegratorInterface {
         ValidatedVectorMultivariateFunctionPatch* fresh_endpoint = nullptr) const;
     //! \brief Prepare a prescribed correlated inclusion in elapsed time.
     //! \details Both inclusion backends borrow the same numerical clocked
-    //! request; high_order selects the independent surrogate/error path.
+    //! request; the selected native backend determines the composition path.
     ValidatedIntegrationStep _conditioned_inclusion_step(
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
         IntegrationDetail::CoordinatedAccuracyCandidate* candidate) const;

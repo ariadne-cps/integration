@@ -277,6 +277,15 @@ class CoordinatedAccuracyController {
     std::shared_ptr<const CoordinatedAccuracyHistory> _history;
     CoordinatedAccuracyAttemptReport _attempt;
 
+    //! \brief Whether the configured evidence needs the native symbolic error decomposition.
+    bool requires_symbolic_accuracy() const {
+        return _configuration.targets.reach.has_value() ||
+               _configuration.targets.endpoint.has_value() ||
+               _configuration.local.has_value() ||
+               _configuration.predict_compatible_affine ||
+               _configuration.predict_affine_scalar;
+    }
+
   public:
     //! \brief Configure one independent controller, initially without history.
     explicit CoordinatedAccuracyController(CoordinatedAccuracyConfiguration configuration)
