@@ -939,8 +939,8 @@ ValidatedIntegrationStep compose_conditioned_flow(
         const auto domain = model.domain();
         const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
         const auto chart = controls_interval_branch(coordinated, true)
-                               ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), index, &conditioning)
-                               : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, domain[index], index)};
+                             ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), index, &conditioning)
+                             : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, domain[index], index)};
         const auto reach = compose_interval_branch(model, chart.outer, chart.arguments, true, coordinated, frame);
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
@@ -948,8 +948,8 @@ ValidatedIntegrationStep compose_conditioned_flow(
     }
     const auto& native = native_local != nullptr ? native_local->evolve_model() : local.evolve_model();
     const auto chart = controls_interval_branch(coordinated, false)
-                           ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), std::nullopt, &conditioning)
-                           : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, std::nullopt, n)};
+                         ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), std::nullopt, &conditioning)
+                         : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, std::nullopt, n)};
     const auto endpoint = compose_interval_branch(local.evolve_model(), chart.outer, chart.arguments, false, coordinated, frame);
     return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
                                     std::move(reaches), endpoint, StepSizeType(0u), previous.argument_size(),
@@ -2279,10 +2279,10 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             numerical.validate();
             if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
                 const auto previous = request.has_initial_mapping()
-                                          ? request.initial_mapping()
-                                          : this->function_factory().create_projection(
-                                                product(request.initial(), request.constant_parameter_domain()),
-                                                range(0u, request.initial().dimension()));
+                                        ? request.initial_mapping()
+                                        : this->function_factory().create_projection(
+                                              product(request.initial(), request.constant_parameter_domain()),
+                                              range(0u, request.initial().dimension()));
                 return this->_interval_inclusion_step(numerical, previous, nullptr, coordinated);
             }
             return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
@@ -2323,7 +2323,8 @@ ValidatedIntegrationStep IntegratorBase::_interval_inclusion_step(
         const auto compose_branch = [&](const ValidatedVectorMultivariateFunctionPatch& outer,
                                         const Vector<ErrorType>& intrinsic, bool reach_branch) {
             const auto physical_outer = frame != nullptr
-                ? physical_flow_patch(outer, *frame, this->function_factory()) : outer;
+                                          ? physical_flow_patch(outer, *frame, this->function_factory())
+                                          : outer;
             const auto composed = compose_interval_inclusion_branch(
                 physical_outer, outer, previous, parameters,
                 reach_branch ? std::optional<SizeType>(time_index) : std::nullopt,
@@ -2411,10 +2412,10 @@ ValidatedIntegrationStep IntegratorBase::_interval_equation_step(
             if (!request.has_initial_mapping() && !targets.reach && !targets.endpoint)
                 return local;
             const auto previous = request.has_initial_mapping()
-                                      ? request.initial_mapping()
-                                      : this->function_factory().create_projection(
-                                            product(request.initial(), request.constant_parameter_domain()),
-                                            range(0u, request.initial().dimension()));
+                                    ? request.initial_mapping()
+                                    : this->function_factory().create_projection(
+                                          product(request.initial(), request.constant_parameter_domain()),
+                                          range(0u, request.initial().dimension()));
             return conditioning != nullptr
                      ? compose_conditioned_flow(local, previous, *conditioning, coordinated)
                      : compose_interval_flow_step(local, previous, coordinated);
@@ -2561,9 +2562,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 // The numerical request is prepared once per chart and borrows
                 // its transformed field until this synchronous dispatch returns.
                 const auto finish_carried_inclusion = [&](const auto& physical_field,
-                                                           const ValidatedIntegrationRequest& numerical,
-                                                           const ValidatedVectorMultivariateFunctionPatch* conditioning,
-                                                           const char* metadata_error) -> PreconditionedFlowStep {
+                                                          const ValidatedIntegrationRequest& numerical,
+                                                          const ValidatedVectorMultivariateFunctionPatch* conditioning,
+                                                          const char* metadata_error) -> PreconditionedFlowStep {
                     if (selected != nullptr) {
                         const auto* symbolic = state.symbolic_mapping();
                         if (symbolic == nullptr) {
@@ -2615,7 +2616,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                             std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), duration, bound, request.initial_time());
                         return finish_carried_inclusion(*autonomous, numerical, nullptr,
-                                                         "Inconsistent coordinated autonomous inclusion metadata");
+                                                        "Inconsistent coordinated autonomous inclusion metadata");
                     }
                     return preconditioned_flow_step(*local, *autonomous, state, duration, bound,
                                                     strategy, request.initial_time());
@@ -2633,7 +2634,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                 std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                                 state.local_domain(), StepSizeType(0u), duration, conditioning_domain, bound);
                             return finish_carried_inclusion(clocked, numerical, &conditioning,
-                                                             "Inconsistent coordinated correlated inclusion metadata");
+                                                            "Inconsistent coordinated correlated inclusion metadata");
                         }
                         return preconditioned_flow_step(*local, *timed, state, request.initial_clock(),
                                                         request.parameter_mapping(), duration, bound, strategy);
@@ -2646,7 +2647,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                             std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), request.initial_time(), duration, parameters, bound);
                         return finish_carried_inclusion(*timed, numerical, nullptr,
-                                                         "Inconsistent coordinated timed inclusion metadata");
+                                                        "Inconsistent coordinated timed inclusion metadata");
                     }
                     return preconditioned_flow_step(*local, *timed, state, request.initial_time(),
                                                     duration, parameters, bound, strategy);

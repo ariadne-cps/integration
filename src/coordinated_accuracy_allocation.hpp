@@ -243,10 +243,10 @@ State compose_affine_with_allocated_accuracy(
     const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
     const std::vector<FloatDP>& suggestions = {}) {
     return certify_allocated_affine_composition(output, outer, targets, record,
-        [&](const auto& allowances, auto& report) {
-            return compose_affine_with_budget(output, offset, outer, inner,
-                                              allowances, physical_policy, report, suggestions);
-        });
+                                                [&](const auto& allowances, auto& report) {
+                                                    return compose_affine_with_budget(output, offset, outer, inner,
+                                                                                      allowances, physical_policy, report, suggestions);
+                                                });
 }
 
 //! \brief Native interval affine composition with identical physical acceptance.
@@ -257,10 +257,10 @@ Patch compose_affine_with_allocated_accuracy(
     const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
     const std::vector<FloatDP>& suggestions = {}) {
     return certify_allocated_affine_composition(output, outer, targets, record,
-        [&](const auto& allowances, auto& report) {
-            return compose_affine_with_budget(output, offset, outer, inner,
-                                              allowances, report, suggestions);
-        });
+                                                [&](const auto& allowances, auto& report) {
+                                                    return compose_affine_with_budget(output, offset, outer, inner,
+                                                                                      allowances, report, suggestions);
+                                                });
 }
 
 //! \brief Read-only numerical evidence of one controlled composition branch.

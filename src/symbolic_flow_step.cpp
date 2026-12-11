@@ -36,13 +36,13 @@
 #include "affine_step_profile.hpp"
 #include "coordinated_accuracy_controller.hpp"
 #include "coordinated_symbolic_composition.hpp"
+#include "flow_argument_coordinates.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
 #include "local_step_metadata.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
-#include "flow_argument_coordinates.hpp"
 
 namespace Ariadne {
 namespace {
@@ -112,10 +112,10 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     for (SizeType i = n; i != count; ++i) {
         if (time && i == local_time_index) {
             polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, m + fresh_inputs.dimension(),
-                                                                i, outer_domain, properties));
+                                                                                        i, outer_domain, properties));
         } else if (i >= prefix) {
             polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, m + i - prefix,
-                                                                i, outer_domain, properties));
+                                                                                        i, outer_domain, properties));
         } else if (conditioning != nullptr) {
             auto value = conditioning->get(parameter++);
             for (SizeType j = 0u; j != fresh_inputs.dimension(); ++j) {
@@ -1064,8 +1064,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         }
     } else if (_configuration.predict_thresholds) {
         const auto properties = policy != nullptr
-                                    ? result.symbolic_continuation()->evolve_model().properties()
-                                    : taylor_patch(result.evolve_model()).properties();
+                                  ? result.symbolic_continuation()->evolve_model().properties()
+                                  : taylor_patch(result.evolve_model()).properties();
         const auto carried_threshold = properties.absolute_sweep_threshold();
         if (properties.supports_graded_threshold_trials() && carried_threshold) {
             next.suggestions = predict_coordinated_thresholds(_attempt.record, *carried_threshold);

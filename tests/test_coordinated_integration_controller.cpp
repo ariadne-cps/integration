@@ -37,7 +37,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             EffectiveScalarMultivariateFunction::constant(1u, 1)};
         const CoordinatedAccuracyConfiguration settings{
             {},
-            0u, false, CoordinatedDurationConfiguration{cap, 2u}
+            0u,
+            false,
+            CoordinatedDurationConfiguration{cap, 2u}
         };
         const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
         for (const bool affine: {false, true}) {
@@ -104,9 +106,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const StepSizeType h(0.125_x);
         const FloatDP limit(0.0234375_x, dp);
         const Sweeper<FloatDP> carried = composition
-            ? Sweeper<FloatDP>(GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold,
-                                                          FloatDP(0.00000095367431640625_x, dp)))
-            : Sweeper<FloatDP>(TrivialSweeper<FloatDP>(dp));
+                                           ? Sweeper<FloatDP>(GradedPolicySweeper<FloatDP>(dp, 6u, GradedSweepMode::Threshold,
+                                                                                           FloatDP(0.00000095367431640625_x, dp)))
+                                           : Sweeper<FloatDP>(TrivialSweeper<FloatDP>(dp));
         auto initial = P::identity(domain, carried);
         initial.model(0u).set_error(P::ErrorType(FloatDP(0.0625_x, dp)));
         const ValidatedVectorMultivariateFunctionPatch mapping(initial);
@@ -114,10 +116,11 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             EffectiveScalarMultivariateFunction::constant(1u, 1)};
         const std::vector<FloatDP> targets{limit};
         const CoordinatedAccuracyConfiguration settings{
-            composition ? CoordinatedAccuracyTargets{targets, targets} : CoordinatedAccuracyTargets{},
+            composition ? CoordinatedAccuracyTargets{targets, targets}
+              : CoordinatedAccuracyTargets{},
             1u, composition, CoordinatedDurationConfiguration{h, 2u},
-            composition ? std::nullopt : std::optional(CoordinatedLocalAccuracyConfiguration{
-                limit, 0u, true, std::nullopt, false}),
+            composition ? std::nullopt : std::optional(CoordinatedLocalAccuracyConfiguration{limit, 0u, true, std::nullopt, false}
+              ),
             composition
         };
         const auto check_certificate = [&](const CoordinatedAccuracyAttemptSummary& summary,
@@ -165,7 +168,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_REQUIRE(second.directional_continuations().size() == 1u);
             check_certificate(accepted, second);
             if (composition) {
-                const UpperBoxType bound{{-1, 1}};
+                const UpperBoxType bound{
+                    {-1, 1}
+                };
                 bool rejected = false;
                 try {
                     (void)controller.step(solver, ValidatedIntegrationRequest(field, second, h, bound));
@@ -470,8 +475,12 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     //! \brief Interval budgets exclude inherited and high-order intrinsic input errors.
     void test_interval_inclusion_composition_accuracy() {
         using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
-        const UpperBoxType bound{{-2, 2}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const FloatDP target(0.0000152587890625_x, dp);
         const FloatDP inherited(0.015625_x, dp);
@@ -488,9 +497,13 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto input = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
-        const ExactBoxType fixed{{0.5_x, 1.5_x}};
+        const ExactBoxType fixed{
+            {0.5_x, 1.5_x}
+        };
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({time + parameter + input}),
+            EffectiveVectorMultivariateFunction({
+                time + parameter + input
+        }),
             BoxDomainType{{-4, 4}}, IntervalDomainType(1, 4), fixed,
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
@@ -500,7 +513,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
         const std::vector<FloatDP> budgets{target};
         const CoordinatedAccuracyConfiguration settings{
-            CoordinatedAccuracyTargets{budgets, budgets}, 0u, true, std::nullopt,
+            CoordinatedAccuracyTargets{budgets, budgets},
+            0u, true, std::nullopt,
             std::nullopt, true
         };
         const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
@@ -544,14 +558,12 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                                                  step.evolve_model().domain());
                 };
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, initial, clock, parameters, h, bound));
+                                                                field_ref, initial, clock, parameters, h, bound));
                 check_step(first);
                 const auto* native = dynamic_cast<const P*>(first.evolve_model().raw_pointer());
                 ARIADNE_TESTING_REQUIRE(native != nullptr);
                 ARIADNE_TESTING_PROVE(native->model(0u).error().raw() > target);
-                const auto second = controller.step_reconditioned(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, first, first.endpoint_clock_map(clock),
-                    first.lift_map_to_endpoint_domain(parameters), h, bound), disabled);
+                const auto second = controller.step_reconditioned(*solver, ValidatedIntegrationRequest::with_conditioning(field_ref, first, first.endpoint_clock_map(clock), first.lift_map_to_endpoint_domain(parameters), h, bound), disabled);
                 ARIADNE_TESTING_REQUIRE(second.step.has_value());
                 check_step(*second.step);
                 const X elapsed(h + h, dp);
@@ -596,8 +608,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 ARIADNE_TESTING_PROVE(refines(displacement - radius, ready_range));
                 ARIADNE_TESTING_PROVE(refines(displacement + radius, ready_range));
                 const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, *ready.step, ready.step->endpoint_clock_map(*ready.initial_clock),
-                    ready.step->lift_map_to_endpoint_domain(*ready.parameters), h, bound));
+                                                                field_ref, *ready.step, ready.step->endpoint_clock_map(*ready.initial_clock),
+                                                                ready.step->lift_map_to_endpoint_domain(*ready.parameters), h, bound));
                 check_step(third);
                 const X third_elapsed(h + h + h, dp);
                 const X third_displacement = X(3u, dp) * third_elapsed + sqr(third_elapsed) / 2;
@@ -611,10 +623,10 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 // parameter coordinates without treating them as new input axes.
                 controller.reset_history();
                 const auto timed_first = controller.step(*solver, ValidatedIntegrationRequest(
-                    field_ref, domain, StepSizeType(2u), h, fixed, bound));
+                                                                      field_ref, domain, StepSizeType(2u), h, fixed, bound));
                 check_step(timed_first);
                 const auto timed_second = controller.step(*solver, ValidatedIntegrationRequest(
-                    field_ref, timed_first, h, bound));
+                                                                       field_ref, timed_first, h, bound));
                 check_step(timed_second);
                 ARIADNE_TESTING_EXPECT_EQUAL(timed_second.initial_time(), timed_first.final_time());
                 ARIADNE_TESTING_EXPECT_EQUAL(timed_second.constant_parameter_domain(), fixed);
@@ -622,11 +634,12 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 // An absent numerical target is not an absent intrinsic
                 // certificate. Prescribed duration bypasses the proposed cap.
                 const CoordinatedAccuracyConfiguration duration_settings{
-                    {}, 0u, false, CoordinatedDurationConfiguration{hlf(h), 2u}
+                    {},
+                    0u, false, CoordinatedDurationConfiguration{hlf(h), 2u}
                 };
                 CoordinatedIntegrationController duration_only(duration_settings);
                 const auto unbudgeted = duration_only.step(*solver, ValidatedIntegrationRequest::with_conditioning(
-                    field_ref, initial, clock, parameters, h, bound));
+                                                                        field_ref, initial, clock, parameters, h, bound));
                 const auto evidence = duration_only.last_attempt_summary();
                 ARIADNE_TESTING_PROVE(evidence.accepted);
                 ARIADNE_TESTING_EXPECT_EQUAL(unbudgeted.time_step(), h);

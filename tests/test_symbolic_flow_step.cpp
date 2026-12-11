@@ -2987,10 +2987,12 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         // controller dispatch, not a symbolic conversion of its result.
         class FixedLocalSolver : public TaylorSeriesIntegrator {
             ValidatedIntegrationStep _local;
+
           public:
             explicit FixedLocalSolver(const ValidatedIntegrationStep& local)
                 : TaylorSeriesIntegrator(StepMaximumError(1e-6), Order(8u)), _local(local) {}
             FixedLocalSolver* clone() const override { return new FixedLocalSolver(*this); }
+
           protected:
             ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest&) const override {
                 return _local;

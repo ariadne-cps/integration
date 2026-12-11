@@ -20,7 +20,7 @@ namespace Ariadne::IntegrationDetail {
 //! reinterpret the outer model on [-1,1]. Its stored normalized coefficients
 //! and uniform error are unchanged. This is a chart change, not extrapolation.
 inline ValidatedScalarMultivariateTaylorFunctionModelDP structural_flow_coordinate(const BoxDomainType& domain, SizeType source, SizeType target,
-                        BoxDomainType& outer_domain, const Sweeper<FloatDP>& properties) {
+                                                                                   BoxDomainType& outer_domain, const Sweeper<FloatDP>& properties) {
     using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
     using Raw = FloatDP;
     auto coordinate = S::coordinate(domain, source, properties);
