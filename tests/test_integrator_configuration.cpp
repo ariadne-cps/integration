@@ -73,6 +73,14 @@ class MinimalIntegratorBase : public IntegratorBase {
     }
 };
 
+//! \brief Backend that reports local accuracy settings but cannot retune itself.
+class SettingsOnlyIntegratorBase : public MinimalIntegratorBase {
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override {
+        return LocalAccuracySettings{std::nullopt, TrivialSweeper<FloatDP>(dp)};
+    }
+};
+
 class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
@@ -127,6 +135,10 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(interface.reconditioning_strategy() == DEFAULT_RECONDITIONING_STRATEGY);
         const MinimalIntegratorBase base;
         ARIADNE_TESTING_PROVE(!base._supports_affine_flow_section_endpoint());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, base.with_local_accuracy({}));
+        const SettingsOnlyIntegratorBase settings_only;
+        ARIADNE_TESTING_PROVE(settings_only.local_accuracy_settings().has_value());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, settings_only.with_local_accuracy({}));
     }
 
     //! \brief Shared abstraction of state, clock and protected parameter maps.
