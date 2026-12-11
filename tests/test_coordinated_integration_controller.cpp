@@ -109,7 +109,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_EXPECT_EQUAL(summary.rejected_attempt_count, 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), hlf(h));
             ARIADNE_TESTING_PROVE(first.symbolic_continuation() == nullptr);
-            ARIADNE_TESTING_PROVE(first.evolve_model().error() > limit);
+            const auto* native_endpoint = dynamic_cast<const P*>(first.evolve_model().raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native_endpoint != nullptr);
+            ARIADNE_TESTING_PROVE(native_endpoint->model(0u).error().raw() > limit);
             const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(h)));
             const auto accepted = controller.last_attempt_summary();
             ARIADNE_TESTING_PROVE(accepted.accepted);

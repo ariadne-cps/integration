@@ -1927,3 +1927,13 @@ remainders: it requires separate fresh versus inherited accounting.
 Add one regression with known native radius, inherited error larger
 than the local allowance, temporal retry, continuation and affine off/on.
 CI pending. No format, coverage campaign or Evolution changes.
+
+
+### 2026-12-11 — I4b(1) regression compilation correction
+
+The interval local-accuracy regression compared the abstract patch's
+ErrorType directly with FloatDP. Inspect the native endpoint's actual
+scalar Taylor radius through its typed model instead. Keep the original
+strict comparison with the local allowance, ensuring inherited error is
+not charged to the current native solve. No production change or weaker
+assertion. CI pending.
