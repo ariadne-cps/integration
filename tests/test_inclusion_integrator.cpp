@@ -268,6 +268,44 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Each input-relation branch of the processor factory is dispatched.
+    Void test_processor_factory_relation_dispatch() {
+        const ZeroApproximation zero;
+        ARIADNE_TESTING_PROVE(instance_of<ZeroApproximation>(&zero));
+        ARIADNE_TESTING_PROVE(!instance_of<ConstantApproximation>(&zero));
+        ApproximationErrorProcessorFactory<ZeroApproximation> factory;
+        const BoxDomainType one_input{
+            {-1, 1}
+        };
+        const BoxDomainType two_inputs{
+            {-1, 1},
+            {-1, 1}
+        };
+        const BoxDomainType three_inputs{
+            {-1, 1},
+            {-1, 1},
+            {-1, 1}
+        };
+        const auto f_add = EffectiveVectorMultivariateFormulaFunction(
+            2u, Vector<EffectiveFormula>{EffectiveFormula::coordinate(0u) + EffectiveFormula::coordinate(1u)});
+        // Additive input relation takes the first branch.
+        ARIADNE_TESTING_PROVE(factory.create(f_add, one_input) != nullptr);
+        // A single non-additive input takes the singular branch.
+        const auto f_mul = EffectiveVectorMultivariateFormulaFunction(
+            2u, Vector<EffectiveFormula>{EffectiveFormula::coordinate(0u) * EffectiveFormula::coordinate(1u)});
+        ARIADNE_TESTING_PROVE(factory.create(f_mul, one_input) != nullptr);
+        // Two non-additive inputs take the dual branch.
+        const auto f_dual = EffectiveVectorMultivariateFormulaFunction(
+            3u, Vector<EffectiveFormula>{EffectiveFormula::coordinate(0u) * EffectiveFormula::coordinate(1u) *
+                                         EffectiveFormula::coordinate(2u)});
+        ARIADNE_TESTING_PROVE(factory.create(f_dual, two_inputs) != nullptr);
+        // Three or more non-additive inputs take the affine branch.
+        const auto f_affine = EffectiveVectorMultivariateFormulaFunction(
+            4u, Vector<EffectiveFormula>{EffectiveFormula::coordinate(0u) * EffectiveFormula::coordinate(1u) *
+                                         EffectiveFormula::coordinate(2u) * EffectiveFormula::coordinate(3u)});
+        ARIADNE_TESTING_PROVE(factory.create(f_affine, three_inputs) != nullptr);
+    }
+
     Void test_error_dimension_contracts() {
         auto x = EffectiveFormula::coordinate(0u), u = EffectiveFormula::coordinate(1u);
         EffectiveVectorMultivariateFunction field = EffectiveVectorMultivariateFormulaFunction(2u, Vector<EffectiveFormula>{x + u});
@@ -425,6 +463,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_separated_local_approximation);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_error_constant_dimensions_and_values);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_error_dimension_contracts);
+    ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_processor_factory_relation_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_contracting_drift_zero_approximation);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_unsupported_approximation);
     auto verbosity_0 = Ariadne::Testing::fixture_variant<TestInclusionIntegrator>(ariadne_test_suite, "verbosity=0", [](Ariadne::Testing::Context& ctx) { return TestInclusionIntegrator(ctx, 0u); });
