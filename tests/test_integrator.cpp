@@ -380,6 +380,26 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(solver.flow_step(f, initial, StepSizeType(0.0625_x), bound).result_size() == 1u);
     }
 
+    //! \brief The Gronwall correction rejects zero durations and non-autonomous fields.
+    Void test_graded_gronwall_contract() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f = {x};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, FloatDP(0.125_x, dp));
+        GradedTaylorSeriesIntegrator solver(StepMaximumError(0.25), graded);
+        solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.flow_step(f, initial, StepSizeType(0u), bound));
+        const EffectiveVectorMultivariateFunction timed = {EffectiveScalarMultivariateFunction::coordinate(2u, 0u)};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.flow_step(timed, initial, StepSizeType(0.0625_x), bound));
+    }
+
     //! \brief Retune native accuracy without mutating any baseline solver.
     Void test_local_accuracy_trials() {
         const FloatDP zero(0u, dp), threshold(0.125_x, dp), smaller(0.0625_x, dp);
@@ -532,6 +552,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_linear);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_spiral);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_diagnostics);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_contract);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_local_accuracy_trials);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_taylor_series_step_maximum_error);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_bounder_time_dependent_flow);
