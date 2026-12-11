@@ -235,6 +235,18 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       solver.step(ValidatedIntegrationRequest(field, initial, h, tight)));
+        // A flow exceeding the supplied bound is rejected.
+        const UpperBoxType narrow{
+            {-0.0625_x, 0.125_x}
+        };
+        const ExactBoxType small_initial{
+            {0.0_x, 0.125_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      solver.step(ValidatedIntegrationRequest(field, small_initial, h, narrow)));
+        // A non-finite duration is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      solver.step(field, initial, StepSizeType(FloatDP::inf(dp))));
         // Overflowing coefficients are rejected as non-finite.
         const ExactDouble dbl_max(std::numeric_limits<double>::max());
         const EffectiveVectorMultivariateFunction huge({x * dbl_max});
