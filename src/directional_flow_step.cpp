@@ -171,8 +171,6 @@ std::optional<DirectionalProof> certify_inclusion_direction(
     }
 
     const Sweeper<FloatDP> sweeper = GradedSweeper<FloatDP>(dp, 5u);
-    const auto domain = IntegrationDetail::directional_parameter_domain(
-        step.reach_models().front().domain(), *step.reach_time_index());
     const auto project_derivative = [&](const UpperBoxType& box, const StepSizeType& start, const StepSizeType& end) -> X {
         if (data) {
             const ValidatedVectorMultivariateFunction field = data->field;
@@ -191,7 +189,10 @@ std::optional<DirectionalProof> certify_inclusion_direction(
         }
         return projected;
     };
-    auto increments = IntegrationDetail::integrate_directional_reach_slabs(step, domain, project_derivative);
+    // The incoming observable is lifted independently into each actual
+    // slab chart below. Only its carried prefix is shared; no relationship
+    // between different slabs' free input suffixes is required.
+    auto increments = IntegrationDetail::integrate_directional_reach_slabs(step, nullptr, project_derivative);
     if (!increments) {
         return std::nullopt;
     }

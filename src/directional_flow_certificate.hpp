@@ -191,8 +191,9 @@ struct DirectionalDerivativeSlab {
 // Integrate chronologically ordered slabs, including point sections.
 // Consecutive slabs need only a linear scan. For overlapping intervals,
 // integrate disjoint time segments and record a bound for each original slab.
-// Active slabs certify the same trajectories on the same parameter domain,
-// so their derivative bounds can be intersected wherever they overlap.
+// Active slabs certify the same admissible trajectories on the overlapping
+// time interval, so their physical derivative bounds can be intersected.
+// They need not use the same free input coordinates.
 inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
     const std::vector<DirectionalDerivativeSlab>& slabs, const StepSizeType& start,
     const StepSizeType& finish) {
@@ -297,10 +298,12 @@ inline BoxDomainType directional_parameter_domain(const BoxDomainType& reach_dom
 }
 
 // Integrate a bound on the physical directional derivative over the ordered
-// time partition. Each reach patch uses the same non-time arguments.
+// time partition. Equations retain their common non-time domain. Inclusion
+// slabs can have independent input suffixes: the derivative enclosure is
+// evaluated on each physical slab box, not on its input coordinates.
 template<class ProjectDerivative>
 std::optional<DirectionalFlowIncrements> integrate_directional_reach_slabs(
-    const ValidatedIntegrationStep& step, const BoxDomainType& slab_parameters,
+    const ValidatedIntegrationStep& step, const BoxDomainType* common_parameters,
     const ProjectDerivative& project_derivative) {
     using X = FloatDPBounds;
     const SizeType time_index = *step.reach_time_index();
@@ -309,11 +312,12 @@ std::optional<DirectionalFlowIncrements> integrate_directional_reach_slabs(
     slabs.reserve(step.reach_models().size());
     for (const auto& model: step.reach_models()) {
         const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(model.raw_pointer());
-        if (native == nullptr || native->argument_size() != slab_parameters.dimension() + 1u) {
+        if (native == nullptr || time_index >= native->argument_size()) {
             return std::nullopt;
         }
         const auto domain = native->domain();
-        if (!(directional_parameter_domain(domain, time_index) == slab_parameters)) {
+        if (common_parameters != nullptr &&
+            !(directional_parameter_domain(domain, time_index) == *common_parameters)) {
             return std::nullopt;
         }
         const StepSizeType left(domain[time_index].lower_bound());
@@ -431,7 +435,7 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
                                    : P::identity(directional_field_domain(step, physical, start, end), field_sweeper);
         return cast_singleton(coefficient_matrix_product(direction, compose(field, coordinates)).range()[0u]);
     };
-    return integrate_directional_reach_slabs(step, initial_domain, project_derivative);
+    return integrate_directional_reach_slabs(step, &initial_domain, project_derivative);
 }
 
 //! \brief Independently bound directional error on an already certified local flow.

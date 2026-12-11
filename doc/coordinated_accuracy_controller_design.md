@@ -1833,3 +1833,19 @@ protected until the general chart contract is completed in I3. The
 caller-supplied affine local bound cannot survive a change of frame; its
 existing explicit restriction is retained. CI pending. No apply-format,
 coverage campaign or Evolution changes.
+
+
+### 2026-12-11 — Closure I2: heterogeneous directional reach slabs
+
+b8341ce passed all five functional workflows. Integrate inclusion
+observables over the physical time partition, using each slab's own
+certified physical range. Do not equate independent input suffixes across
+slabs or with the independently certified endpoint. The carried prefix
+is still checked when each observable is lifted onto its actual chart;
+equations retain their exact shared-domain requirement. Overlapping
+slabs must each enclose all admitted trajectories over their time interval,
+so intersecting their derivative bounds remains valid. Add a single
+regression using a first-order certified inclusion, overlapping slabs,
+and a second slab reparameterized with the average of two independent
+velocity coordinates, across two successive steps. No change to native
+integration, coverage campaign or Evolution. CI pending.

@@ -144,6 +144,42 @@ class OverlappingFlowIntegrator : public TaylorPicardIntegrator {
     }
 };
 
+// Re-express a certified first-order inclusion on two overlapping time
+// slabs. The second uses two independent mean velocities whose average
+// spans the same original velocity interval. Keep the native endpoint.
+class HeterogeneousInclusionIntegrator : public TaylorMultifunctionIntegrator {
+  public:
+    HeterogeneousInclusionIntegrator* clone() const override { return new HeterogeneousInclusionIntegrator(*this); }
+
+  protected:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
+        TaylorMultifunctionIntegrator native;
+        native.set_function_factory(this->function_factory());
+        const auto full = native.step(request);
+        const auto time = full.reach_time_index().value();
+        const auto& reach = full.reach_models().front();
+        const auto origin = full.initial_time() - full.reach_time_offset();
+        const auto h = full.time_step(), quarter = hlf(hlf(h));
+        auto first_domain = reach.domain();
+        first_domain[time] = IntervalDomainType(origin, origin + h - quarter);
+        auto second_domain = reach.domain();
+        second_domain[time] = IntervalDomainType(origin + quarter, origin + h);
+        const auto first = restriction(reach, first_domain);
+        const auto second = restriction(reach, second_domain);
+        const SizeType velocity = second.argument_size() - 1u;
+        const auto domain = product(second_domain, BoxDomainType(1u, second_domain[velocity]));
+        const auto& factory = this->function_factory();
+        auto arguments = factory.create_projection(domain, range(0u, second.argument_size()));
+        arguments.set(velocity, (arguments.get(velocity) +
+                               factory.create_coordinate(domain, velocity + 1u)) * FloatDPBounds(0.5_x, dp));
+        const ValidatedVectorMultivariateFunctionPatch alternative(compose(second, arguments));
+        const auto tube = hull(hull(full.reach(), UpperBoxType(first.range())), UpperBoxType(alternative.range()));
+        return ValidatedIntegrationStep(h, tube, full.evolve(), {}, {first, alternative},
+                                        full.evolve_model(), full.initial_time(), time,
+                                        full.has_explicit_time(), full.constant_parameter_domain(), full.reach_time_offset());
+    }
+};
+
 class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
@@ -773,6 +809,48 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(refines(X(0.1875_x, dp), observable(middle)));
         }
         ARIADNE_TESTING_PROVE(refines(X(0.25_x, dp), directional->evolve_model(Vector<X>({X(0u, dp)}))));
+    }
+
+    Void test_directional_heterogeneous_inclusion_slabs() {
+        using X = FloatDPBounds;
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedInputFieldBoxAdapterDP field(
+            EffectiveVectorMultivariateFunction{u}, BoxDomainType{{-1, 1}}, BoxDomainType{{-4, 4}});
+        const ExactBoxType initial{{0.0_x, 0.125_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType h(0.125_x), start(2u);
+        HeterogeneousInclusionIntegrator solver;
+        solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+        const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
+        const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+        for (const auto* step: {&first, &second}) {
+            ARIADNE_TESTING_REQUIRE(step->reach_models().size() == 2u);
+            const auto& rows = step->directional_continuations();
+            ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+            const auto& row = rows.front();
+            ARIADNE_TESTING_REQUIRE(row.reach_models.size() == 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(row.reach_models[0u].domain(), step->reach_models()[0u].domain());
+            ARIADNE_TESTING_EXPECT_EQUAL(row.reach_models[1u].domain(), step->reach_models()[1u].domain());
+            ARIADNE_TESTING_EXPECT_EQUAL(row.evolve_model.domain(), step->evolve_model().domain());
+            ARIADNE_TESTING_EXPECT_EQUAL(row.reach_models[1u].argument_size(), row.reach_models[0u].argument_size() + 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(row.reach_models[0u].argument_size(), row.evolve_model.argument_size() + 1u);
+            const X elapsed(step->final_time() - start, dp);
+            Vector<X> sample(row.evolve_model.argument_size(), X(0u, dp));
+            sample[0u] = X(0.125_x, dp);
+            const auto value = row.evolve_model(sample);
+            ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) - elapsed, value));
+            ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) + elapsed, value));
+            for (const auto& map: row.reach_models) {
+                Vector<X> point(map.argument_size(), X(0u, dp));
+                point[0u] = sample[0u];
+                point[*step->reach_time_index()] = X(hlf(h), dp);
+                const X middle(step->initial_time() - start + hlf(h), dp);
+                const auto observable = map(point);
+                ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) - middle, observable));
+                ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) + middle, observable));
+            }
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
     }
 
     Void test_directional_multiple_reach_slabs() {
@@ -2536,6 +2614,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_increments);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_heterogeneous_inclusion_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_equation_solvers_and_clone);
