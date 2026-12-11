@@ -1384,6 +1384,22 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, make_solver(129u));
     }
 
+    //! \brief Non-finite residuals and over-tolerance flows are rejected.
+    void test_nonfinite_step_rejection() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const EffectiveVectorMultivariateFunction huge({x * dbl_max});
+        const ExactBoxType domain{
+            {-1, 1}
+        };
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException, solver.step(huge, domain, StepSizeType(0.125_x)));
+        // A finite but over-tolerance flow is rejected.
+        const EffectiveVectorMultivariateFunction steep({EffectiveScalarMultivariateFunction::constant(1u, 100.0_x) * x});
+        const ExponentialSeriesIntegrator strict(StepMaximumError(1e-12));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, strict.step(steep, domain, StepSizeType(0.125_x)));
+    }
+
     //! \brief Exact omitted coefficient mass, equality at threshold and budget fallback.
     void test_output_compression_budget() {
         using M = ValidatedTaylorModelDP;
@@ -1607,6 +1623,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_defect_order);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonfinite_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_budget);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_flow);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_profile);
