@@ -69,8 +69,9 @@ struct CoordinatedAccuracyAttemptSummary {
  *  conditioned paths, and prescribed bound-supplied symbolic inclusions without
  *  native retuning. Native interval equations also support duration, local
  *  and fresh composition accuracy, including native affine certificates
- *  and compatible affine prediction. Interval inclusion composition
- *  targets are not yet supported.
+ *  and compatible affine prediction. Native interval inclusions support
+ *  prescribed composition budgets without native retuning; intrinsic
+ *  high-order input approximation errors remain separate.
  *  No implicit remainder conversion is made.
  *  Optional directional certificates are constructed on the
  *  accepted physical step and their endpoint maps follow reconditioning.

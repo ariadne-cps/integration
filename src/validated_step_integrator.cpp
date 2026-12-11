@@ -923,22 +923,12 @@ ValidatedIntegrationStep compose_conditioned_flow(
                                     false, ExactBoxType(0u), local.reach_time_offset());
 }
 
-// Select an orientation from a fixed-parameter slice, but transform the
-// ENTIRE endpoint. Slicing is only an orientation heuristic, not a proof.
-PreconditionedState factor_conditioned_endpoint(
+// Transform the complete physical endpoint in a chosen frame. The
+// independently certified physical map remains the authoritative result.
+PreconditionedState interval_endpoint_in_frame(
     const ValidatedVectorMultivariateFunctionPatch& endpoint,
-    const ValidatedFunctionPatchFactory& factory,
-    AffinePreconditioningStrategy strategy) {
+    const ValidatedFunctionPatchFactory& factory, const PreconditionedState& frame) {
     const SizeType n = endpoint.result_size();
-    if (endpoint.argument_size() == n) {
-        return precondition_state(endpoint, factory, strategy);
-    }
-    auto seed = endpoint;
-    while (seed.argument_size() > n) {
-        const SizeType j = seed.argument_size() - 1u;
-        seed = partial_evaluate(seed, j, FloatDPBounds(seed.domain()[j].midpoint()));
-    }
-    const auto frame = precondition_state(seed, factory, strategy);
     const auto inverse_map = inverse(frame.linear_map());
     auto normalized = factory.create_zeros(n, endpoint.domain());
     for (SizeType i = 0u; i != n; ++i) {
@@ -956,6 +946,24 @@ PreconditionedState factor_conditioned_endpoint(
                                cast_exact_box(widen(normalized.range())), normalized, endpoint);
 }
 
+// Select an orientation from a fixed-parameter slice, but transform the
+// ENTIRE endpoint. Slicing is only an orientation heuristic, not a proof.
+PreconditionedState factor_conditioned_endpoint(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const ValidatedFunctionPatchFactory& factory,
+    AffinePreconditioningStrategy strategy) {
+    const SizeType n = endpoint.result_size();
+    if (endpoint.argument_size() == n) {
+        return precondition_state(endpoint, factory, strategy);
+    }
+    auto seed = endpoint;
+    while (seed.argument_size() > n) {
+        const SizeType j = seed.argument_size() - 1u;
+        seed = partial_evaluate(seed, j, FloatDPBounds(seed.domain()[j].midpoint()));
+    }
+    return interval_endpoint_in_frame(endpoint, factory, precondition_state(seed, factory, strategy));
+}
+
 // Append new numerical input coordinates without changing the domain
 // of any previous parameter. Each reach slab may have a different
 // number of fresh inputs from the independent endpoint.
@@ -964,7 +972,8 @@ ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
     const ExactBoxType& local_domain,
     const ExactBoxType& parameters,
     const std::optional<SizeType>& time_index,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+    ExactBoxType* normalized_chart = nullptr) {
     const SizeType n = previous.result_size(), m = previous.argument_size();
     const SizeType np = parameters.dimension(), nt = time_index ? 1u : 0u;
     const SizeType prefix = n + np + nt;
@@ -1012,10 +1021,68 @@ ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
         }
         const SizeType coordinate = time_index && i == *time_index ? m
                                                                    : (i < prefix ? n + parameter++ : m + nt + input++);
-        arguments = join(arguments, creator.create(
-                                        ValidatedScalarMultivariateFunction::coordinate(m + appended.dimension(), coordinate)));
+        if (normalized_chart != nullptr) {
+            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+            using Scalar = ValidatedScalarMultivariateTaylorFunctionModelDP;
+            const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
+            if (native == nullptr)
+                throw std::invalid_argument("Controlled inclusion requires a native DP Taylor chart");
+            const auto properties = native->properties();
+            const auto chart = arguments.domain();
+            auto value = Scalar::coordinate(chart, coordinate, properties);
+            const auto& interval = chart[coordinate];
+            // If physical scaling cannot represent an independent coordinate
+            // exactly, use its exact normalized coordinate instead. Reinterpret
+            // the corresponding outer expansion on [-1,1], as in the symbolic
+            // path; do not extend the certified local domain.
+            if (interval == (*normalized_chart)[i] && interval.lower_bound() != interval.upper_bound()) {
+                const auto bounds = cast_singleton(value.range());
+                if (value.model().error().raw() != FloatDP(0u, dp) ||
+                    Dyadic(bounds.lower_raw()) < Dyadic(interval.lower_bound()) ||
+                    Dyadic(bounds.upper_raw()) > Dyadic(interval.upper_bound())) {
+                    (*normalized_chart)[i] = IntervalDomainType(-1, 1);
+                    value = Scalar(chart, Scalar::ModelType::coordinate(chart.dimension(), coordinate, properties));
+                }
+            }
+            arguments = join(arguments, ValidatedScalarMultivariateFunctionPatch(value));
+        } else {
+            arguments = join(arguments, creator.create(
+                                            ValidatedScalarMultivariateFunction::coordinate(m + appended.dimension(), coordinate)));
+        }
     }
     return arguments;
+}
+
+//! \brief Lift each inclusion branch on its own independent input chart.
+//! \details Only a controlled branch needs native chart normalization.
+ValidatedVectorMultivariateFunctionPatch compose_interval_inclusion_branch(
+    const ValidatedVectorMultivariateFunctionPatch& physical_outer,
+    const ValidatedVectorMultivariateFunctionPatch& native_outer,
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& parameters, const std::optional<SizeType>& time,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+    const PreconditionedState* frame = nullptr) {
+    if (coordinated != nullptr) {
+        const auto& targets = coordinated->configuration.targets;
+        if (time ? targets.reach.has_value() : targets.endpoint.has_value()) {
+            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+            const auto* outer = dynamic_cast<const Native*>(native_outer.raw_pointer());
+            if (outer == nullptr)
+                throw std::invalid_argument("Controlled inclusion requires a native DP Taylor patch");
+            auto chart = outer->domain();
+            const auto arguments = inclusion_flow_arguments(previous, native_outer.domain(), parameters,
+                                                            time, conditioning, &chart);
+            if (chart == outer->domain())
+                return compose_interval_branch(physical_outer, native_outer, arguments,
+                                               time.has_value(), coordinated, frame);
+            const ValidatedVectorMultivariateFunctionPatch normalized(Native(chart, outer->models()));
+            return compose_interval_branch(physical_outer, normalized, arguments,
+                                           time.has_value(), coordinated, frame);
+        }
+    }
+    const auto arguments = inclusion_flow_arguments(previous, physical_outer.domain(), parameters, time, conditioning);
+    return ValidatedVectorMultivariateFunctionPatch(compose(physical_outer, arguments));
 }
 
 void check_inclusion_geometry(
@@ -1240,14 +1307,16 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
         const auto transition = factor_conditioned_endpoint(endpoint, factory, strategy);
         return assemble_symbolic_preconditioned_flow(std::move(physical), transition);
     }
+    if (coordinated != nullptr)
+        coordinated->inspect_local(local);
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
     for (const auto& raw: raw_reaches) {
         auto physical_local = raw;
         restore_local_stationary_components(physical_local, stationary, previous, factory);
-        const auto arguments = inclusion_flow_arguments(old, raw.domain(),
-                                                        parameters, local.reach_time_index(), conditioning);
-        const ValidatedVectorMultivariateFunctionPatch reach(compose(physical_local, arguments));
+        const auto reach = compose_interval_inclusion_branch(
+            physical_local, local.reach_models()[reaches.size()], old, parameters,
+            local.reach_time_index(), conditioning, coordinated, &previous);
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
         reaches.append(reach);
@@ -1255,7 +1324,8 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
     restore_local_stationary_components(endpoint, stationary, previous, factory);
     const auto arguments = inclusion_flow_arguments(old, endpoint.domain(), parameters, std::nullopt, conditioning);
-    ValidatedVectorMultivariateFunctionPatch physical_endpoint(compose(endpoint, arguments));
+    auto physical_endpoint = compose_interval_inclusion_branch(
+        endpoint, local.evolve_model(), old, parameters, std::nullopt, conditioning, coordinated, &previous);
 
     // The local proof also applies to the actual carried initial states.
     // A narrower composed tube may certify additional stationary rows.
@@ -1279,9 +1349,20 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     auto carried_endpoint = endpoint;
     specialize_carried_constants(carried_endpoint, stationary, previous, factory);
     const auto transition = factor_conditioned_endpoint(carried_endpoint, factory, strategy);
-    ValidatedVectorMultivariateFunctionPatch next_mapping(compose(transition.normalised_mapping(), arguments));
-    PreconditionedState next(transition.centre(), transition.linear_map(),
-                             cast_exact_box(widen(next_mapping.range())), next_mapping, physical_endpoint);
+    auto next = [&]() {
+        if (coordinated != nullptr) {
+            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+            const auto* carried = dynamic_cast<const Native*>(old.raw_pointer());
+            if (carried == nullptr)
+                throw std::invalid_argument("Controlled affine inclusion requires a native interval frame");
+            const ValidatedFunctionPatchFactory carried_factory(
+                make_taylor_function_patch_factory(carried->properties()));
+            return interval_endpoint_in_frame(physical_endpoint, carried_factory, transition);
+        }
+        ValidatedVectorMultivariateFunctionPatch next_mapping(compose(transition.normalised_mapping(), arguments));
+        return PreconditionedState(transition.centre(), transition.linear_map(),
+                                   cast_exact_box(widen(next_mapping.range())), next_mapping, physical_endpoint);
+    }();
     ValidatedIntegrationStep physical(local.time_step(), *tube,
                                       UpperBoxType(physical_endpoint.range()), {}, std::move(restored_reaches), physical_endpoint,
                                       initial_time, old.argument_size(), conditioning ? false : local.has_explicit_time(),
@@ -2097,6 +2178,9 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
         return this->_symbolic_numerical_step(request, numerical, *previous, &conditioning, candidate);
     }
 
+    if (candidate != nullptr)
+        return this->_interval_inclusion_step(numerical, request.initial_mapping(), &conditioning, candidate);
+
     // Ordinary validated composition retains each slab's own input suffix.
     const auto local = this->_unconditioned_step(numerical);
     IntegrationDetail::validate_local_step_metadata(
@@ -2162,6 +2246,14 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             numerical._symbolic_initial_mapping.reset();
             numerical._directional_continuations.reset();
             numerical.validate();
+            if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
+                const auto previous = request.has_initial_mapping()
+                                          ? request.initial_mapping()
+                                          : this->function_factory().create_projection(
+                                                product(request.initial(), request.constant_parameter_domain()),
+                                                range(0u, request.initial().dimension()));
+                return this->_interval_inclusion_step(numerical, previous, nullptr, coordinated);
+            }
             return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
         }
         auto result = this->_unconditioned_step(request);
@@ -2171,6 +2263,110 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         return result;
     }
     return this->_affine_step(request, symbolic_policy, coordinated);
+}
+
+ValidatedIntegrationStep IntegratorBase::_interval_inclusion_step(
+    const ValidatedIntegrationRequest& numerical,
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+    const PreconditionedState* frame,
+    ValidatedVectorMultivariateFunctionPatch* fresh_endpoint) const {
+    const auto parameters = numerical.constant_parameter_domain();
+    const auto start = numerical.initial_time();
+    const auto h = numerical.time_step();
+    const SizeType n = previous.result_size();
+    const SizeType m = previous.argument_size();
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    std::optional<UpperBoxType> tube;
+    if (const auto* selected = dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this)) {
+        // Obtain the native surrogate and intrinsic input error separately,
+        // before any carried composition or output transformation.
+        const auto* timed = numerical.field_as<ValidatedTimedBoxMultifunctionInterface>();
+        const auto* field = numerical.field_as<ValidatedBoxMultifunctionInterface>();
+        if (timed == nullptr && field == nullptr)
+            throw std::invalid_argument("Controlled high-order inclusion requires a box multifunction");
+        const auto& bound = numerical.bounding_box();
+        const auto& domain = numerical.initial();
+        auto [reach, endpoint] = timed != nullptr
+            ? selected->_local_approximations(*timed, domain, start, h, parameters, bound)
+            : selected->_local_approximations(*field, domain, start, h, bound);
+        coordinated->attempt.local_duration = h;
+        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const auto* local_endpoint = dynamic_cast<const Native*>(endpoint.surrogate_flow.raw_pointer());
+        if (local_endpoint == nullptr)
+            throw std::invalid_argument("Controlled high-order inclusion requires a native Taylor endpoint");
+        const SizeType time_index = n + parameters.dimension();
+        const ValidatedVectorMultivariateFunctionPatch native_endpoint(
+            partial_evaluate(*local_endpoint, time_index, FloatDPBounds(start + h, dp)));
+        if (fresh_endpoint != nullptr)
+            *fresh_endpoint = native_endpoint;
+
+        const auto compose_branch = [&](const ValidatedVectorMultivariateFunctionPatch& outer,
+                                        const Vector<ErrorType>& intrinsic, bool reach_branch) {
+            const auto physical_outer = frame != nullptr
+                ? physical_flow_patch(outer, *frame, this->function_factory()) : outer;
+            const auto composed = compose_interval_inclusion_branch(
+                physical_outer, outer, previous, parameters,
+                reach_branch ? std::optional<SizeType>(time_index) : std::nullopt,
+                conditioning, coordinated, frame);
+            const auto* native = dynamic_cast<const Native*>(composed.raw_pointer());
+            if (native == nullptr || intrinsic.size() != n)
+                throw std::invalid_argument("Invalid native inclusion input approximation error");
+            Native result(*native);
+            auto& evidence = reach_branch ? coordinated->attempt.reach_input_approximation_errors
+                                          : coordinated->attempt.endpoint_input_approximation_errors;
+            std::vector<FloatDP> radii;
+            radii.reserve(n);
+            for (SizeType i = 0u; i != n; ++i) {
+                FloatDPBounds radius(0u, dp);
+                if (frame != nullptr) {
+                    for (SizeType j = 0u; j != n; ++j)
+                        radius += abs(FloatDPBounds(frame->linear_map()[i][j])) * FloatDPBounds(intrinsic[j].raw());
+                } else {
+                    radius = FloatDPBounds(intrinsic[i].raw());
+                }
+                const FloatDP charge = radius.upper_raw();
+                if (!is_finite(charge) || charge < FloatDP(0u, dp))
+                    throw std::overflow_error("Invalid intrinsic inclusion error radius");
+                result.model(i).error() += Native::ErrorType(charge);
+                radii.push_back(charge);
+            }
+            evidence = std::move(radii);
+            return ValidatedVectorMultivariateFunctionPatch(result);
+        };
+        auto physical_reach = compose_branch(reach.surrogate_flow, reach.input_approximation_errors, true);
+        auto physical_endpoint = compose_branch(native_endpoint, endpoint.input_approximation_errors, false);
+        const UpperBoxType box(physical_reach.range());
+        reaches.append(physical_reach);
+        return ValidatedIntegrationStep(h, box, UpperBoxType(physical_endpoint.range()), {},
+                                        std::move(reaches), physical_endpoint, start, m,
+                                        numerical.has_explicit_time() && conditioning == nullptr,
+                                        conditioning != nullptr ? ExactBoxType(0u) : parameters, StepSizeType(0u));
+    }
+
+    // First-order mean velocities are exact independent enclosure coordinates,
+    // not high-order approximation radii. Keep them in the native interval chart.
+    const auto local = this->_unconditioned_step(numerical);
+    IntegrationDetail::validate_local_step_metadata(
+        local, start, h, IntegrationDetail::LocalDurationContract::Exact,
+        numerical.has_explicit_time(), parameters, "Inconsistent controlled interval inclusion metadata");
+    coordinated->inspect_local(local);
+    if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index())
+        throw std::invalid_argument("Controlled inclusion requires structured local certificates");
+    for (const auto& model: local.reach_models()) {
+        const auto result = compose_interval_inclusion_branch(
+            model, model, previous, parameters, local.reach_time_index(), conditioning, coordinated);
+        const UpperBoxType box(result.range());
+        tube = tube ? hull(*tube, box) : box;
+        reaches.append(result);
+    }
+    const auto endpoint = compose_interval_inclusion_branch(
+        local.evolve_model(), local.evolve_model(), previous, parameters, std::nullopt, conditioning, coordinated);
+    return ValidatedIntegrationStep(h, *tube, UpperBoxType(endpoint.range()), {},
+                                    std::move(reaches), endpoint, start, m,
+                                    numerical.has_explicit_time() && conditioning == nullptr,
+                                    conditioning != nullptr ? ExactBoxType(0u) : parameters, local.reach_time_offset());
 }
 
 ValidatedIntegrationStep IntegratorBase::_interval_equation_step(
@@ -2346,14 +2542,26 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 const auto* selected = dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(local.get());
                 // The numerical request is prepared once per chart and borrows
                 // its transformed field until this synchronous dispatch returns.
-                const auto finish_symbolic_inclusion = [&](const auto& physical_field,
+                const auto finish_carried_inclusion = [&](const auto& physical_field,
                                                            const ValidatedIntegrationRequest& numerical,
                                                            const ValidatedVectorMultivariateFunctionPatch* conditioning,
                                                            const char* metadata_error) -> PreconditionedFlowStep {
                     if (selected != nullptr) {
                         const auto* symbolic = state.symbolic_mapping();
                         if (symbolic == nullptr) {
-                            throw std::invalid_argument("High-order affine composition requires a native symbolic frame");
+                            ValidatedVectorMultivariateFunctionPatch fresh_endpoint;
+                            auto physical = local->_interval_inclusion_step(
+                                numerical, state.normalised_mapping(), conditioning, coordinated, &state, &fresh_endpoint);
+                            const auto transition = factor_conditioned_endpoint(
+                                physical_flow_patch(fresh_endpoint, state, patch_factory), patch_factory, strategy);
+                            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+                            const auto* carried = dynamic_cast<const Native*>(state.normalised_mapping().raw_pointer());
+                            if (carried == nullptr)
+                                throw std::invalid_argument("Controlled affine inclusion requires a native interval frame");
+                            const ValidatedFunctionPatchFactory carried_factory(
+                                make_taylor_function_patch_factory(carried->properties()));
+                            auto next = interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+                            return PreconditionedFlowStep{std::move(physical), std::move(next)};
                         }
                         const auto& previous = symbolic->local;
                         const auto domain = symbolic_flow_domain(previous);
@@ -2382,13 +2590,13 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     const PreconditionedBoxMultifunction transformed(*autonomous, state.centre(),
                                                                      state.linear_map(), local_domain);
                     certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound));
-                    if (symbolic_initial) {
+                    if (symbolic_initial || coordinated != nullptr) {
                         // Preserve the actual absolute start in metadata;
                         // the native mean-velocity patch uses elapsed time.
                         const ValidatedIntegrationRequest numerical(
                             std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), duration, bound, request.initial_time());
-                        return finish_symbolic_inclusion(*autonomous, numerical, nullptr,
+                        return finish_carried_inclusion(*autonomous, numerical, nullptr,
                                                          "Inconsistent coordinated autonomous inclusion metadata");
                     }
                     return preconditioned_flow_step(*local, *autonomous, state, duration, bound,
@@ -2402,11 +2610,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                         const PreconditionedTimedBoxMultifunction transformed(clocked, state.centre(),
                                                                               state.linear_map(), local_domain);
                         certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound, UpperIntervalType(0u, duration), UpperBoxType(conditioning_domain)));
-                        if (symbolic_initial) {
+                        if (symbolic_initial || coordinated != nullptr) {
                             const ValidatedIntegrationRequest numerical(
                                 std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                                 state.local_domain(), StepSizeType(0u), duration, conditioning_domain, bound);
-                            return finish_symbolic_inclusion(clocked, numerical, &conditioning,
+                            return finish_carried_inclusion(clocked, numerical, &conditioning,
                                                              "Inconsistent coordinated correlated inclusion metadata");
                         }
                         return preconditioned_flow_step(*local, *timed, state, request.initial_clock(),
@@ -2415,11 +2623,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     const PreconditionedTimedBoxMultifunction transformed(*timed, state.centre(),
                                                                           state.linear_map(), local_domain);
                     certify_affine_inclusion_bound(state, duration, bound, transformed.evaluate(bound, UpperIntervalType(request.initial_time(), request.initial_time() + duration), UpperBoxType(parameters)));
-                    if (symbolic_initial) {
+                    if (symbolic_initial || coordinated != nullptr) {
                         const ValidatedIntegrationRequest numerical(
                             std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), request.initial_time(), duration, parameters, bound);
-                        return finish_symbolic_inclusion(*timed, numerical, nullptr,
+                        return finish_carried_inclusion(*timed, numerical, nullptr,
                                                          "Inconsistent coordinated timed inclusion metadata");
                     }
                     return preconditioned_flow_step(*local, *timed, state, request.initial_time(),

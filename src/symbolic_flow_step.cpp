@@ -960,9 +960,6 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     if (request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
         throw std::invalid_argument("Coordinated accuracy requires a supported physical backend without a caller-supplied local bound");
     }
-    if (policy == nullptr && !equation && has_composition_targets()) {
-        throw std::invalid_argument("Interval inclusion composition accuracy is not yet supported");
-    }
     if (first_order_inclusion &&
         (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated first-order inclusions require prescribed steps with a bound and no native retuning");
@@ -1311,16 +1308,12 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     const std::vector<ReconditioningAuxiliaryMap>& auxiliary) {
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
-    const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool inclusion = !equation &&
                            (dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr ||
                             dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr);
     if (request.has_affine_local_bound() || (!equation && !inclusion)) {
         throw std::invalid_argument("Coordinated reconditioning requires a supported physical backend without a caller-supplied local bound");
-    }
-    if (policy == nullptr && !equation && has_composition_targets()) {
-        throw std::invalid_argument("Interval inclusion composition accuracy is not yet supported");
     }
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");

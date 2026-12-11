@@ -467,6 +467,116 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    //! \brief Interval budgets exclude inherited and high-order intrinsic input errors.
+    void test_interval_inclusion_composition_accuracy() {
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType h(0.03125_x);
+        const FloatDP target(0.0000152587890625_x, dp);
+        const FloatDP inherited(0.015625_x, dp);
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(graded));
+        auto native_initial = P::identity(domain, graded);
+        native_initial.model(0u).set_error(P::ErrorType(inherited));
+        const ValidatedVectorMultivariateFunctionPatch initial(native_initial);
+        const auto coordinate = factory.create_coordinate(domain, 0u);
+        const auto clock = coordinate + X(2u, dp);
+        auto parameters = factory.create_zeros(1u, domain);
+        parameters[0u] = X(1u, dp) - coordinate;
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto input = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const ExactBoxType fixed{{0.5_x, 1.5_x}};
+        const ValidatedTimedInputFieldBoxAdapterDP field(
+            EffectiveVectorMultivariateFunction({time + parameter + input}),
+            BoxDomainType{{-4, 4}}, IntervalDomainType(1, 4), fixed,
+            BoxDomainType{{-0.125_x, 0.125_x}});
+        const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
+        TaylorMultifunctionIntegrator first_order;
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
+        SelectedParametricMultifunctionIntegrator high_order(
+            base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        const std::vector<FloatDP> budgets{target};
+        const CoordinatedAccuracyConfiguration settings{
+            CoordinatedAccuracyTargets{budgets, budgets}, 0u, true, std::nullopt,
+            std::nullopt, true
+        };
+        const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
+        for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&high_order)}) {
+            const bool high = solver == &high_order;
+            solver->set_function_factory(factory);
+            solver->set_remainder_policy(IntervalRemainderPolicy{});
+            solver->set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+            for (const bool affine: {false, true}) {
+                if (affine)
+                    solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-5));
+                else
+                    solver->clear_affine_preconditioning();
+                CoordinatedIntegrationController controller(settings);
+                const auto check_step = [&](const ValidatedIntegrationStep& step) {
+                    const auto summary = controller.last_attempt_summary();
+                    ARIADNE_TESTING_PROVE(summary.accepted);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                    ARIADNE_TESTING_PROVE(step.symbolic_continuation() == nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), affine);
+                    ARIADNE_TESTING_EXPECT_EQUAL(summary.reaches.size(), step.reach_models().size());
+                    ARIADNE_TESTING_REQUIRE(summary.endpoint.has_value());
+                    ARIADNE_TESTING_PROVE(summary.endpoint->complete);
+                    ARIADNE_TESTING_REQUIRE(summary.endpoint->certified_physical_errors.size() == 1u);
+                    ARIADNE_TESTING_PROVE(summary.endpoint->certified_physical_errors[0u] <= target);
+                    for (const auto& branch: summary.reaches) {
+                        ARIADNE_TESTING_PROVE(branch.complete);
+                        ARIADNE_TESTING_REQUIRE(branch.certified_physical_errors.size() == 1u);
+                        ARIADNE_TESTING_PROVE(branch.certified_physical_errors[0u] <= target);
+                    }
+                    if (high) {
+                        ARIADNE_TESTING_REQUIRE(summary.reach_input_approximation_errors.size() == 1u);
+                        ARIADNE_TESTING_REQUIRE(summary.endpoint_input_approximation_errors.size() == 1u);
+                        ARIADNE_TESTING_PROVE(summary.reach_input_approximation_errors[0u] > target);
+                    } else {
+                        ARIADNE_TESTING_PROVE(summary.reach_input_approximation_errors.empty());
+                        ARIADNE_TESTING_PROVE(summary.endpoint_input_approximation_errors.empty());
+                    }
+                    ARIADNE_TESTING_REQUIRE(step.directional_continuations().size() == 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.directional_continuations().front().evolve_model.domain(),
+                                                 step.evolve_model().domain());
+                };
+                const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, initial, clock, parameters, h, bound));
+                check_step(first);
+                const auto* native = dynamic_cast<const P*>(first.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(native != nullptr);
+                ARIADNE_TESTING_PROVE(native->model(0u).error().raw() > target);
+                const auto second = controller.step_reconditioned(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, first, first.endpoint_clock_map(clock),
+                    first.lift_map_to_endpoint_domain(parameters), h, bound), disabled);
+                ARIADNE_TESTING_REQUIRE(second.step.has_value());
+                check_step(*second.step);
+                const X elapsed(h + h, dp);
+                const X displacement = X(3u, dp) * elapsed + sqr(elapsed) / 2;
+                const X radius = X(0.125_x, dp) * elapsed + X(inherited);
+                const auto range = cast_singleton(second.step->evolve()[0u]);
+                ARIADNE_TESTING_PROVE(refines(displacement - radius, range));
+                ARIADNE_TESTING_PROVE(refines(displacement + radius, range));
+                ARIADNE_TESTING_PROVE(second.step->evolve_model().argument_size() >= first.evolve_model().argument_size());
+
+                // Fresh timed requests use the same controller, retaining fixed
+                // parameter coordinates without treating them as new input axes.
+                controller.reset_history();
+                const auto timed_first = controller.step(*solver, ValidatedIntegrationRequest(
+                    field_ref, domain, StepSizeType(2u), h, fixed, bound));
+                check_step(timed_first);
+                const auto timed_second = controller.step(*solver, ValidatedIntegrationRequest(
+                    field_ref, timed_first, h, bound));
+                check_step(timed_second);
+                ARIADNE_TESTING_EXPECT_EQUAL(timed_second.initial_time(), timed_first.final_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(timed_second.constant_parameter_domain(), fixed);
+            }
+        }
+    }
+
     void test_public_conditioned_inclusion_continuation() {
         check_public_conditioned_inclusion_continuation(false);
     }
@@ -709,6 +819,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_composition_accuracy_controller);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_inclusion_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_controller_retry);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_symbolic_directional_inclusion);

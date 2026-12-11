@@ -1967,3 +1967,32 @@ the target, temporal retry, two steps, directional evidence, TRANSLATE
 off/on, complete public certificates and a prescribed rejection preserving
 history. Keep the previous local-only scenario. No dependency update,
 apply-format or coverage campaign; no Evolution changes. CI pending.
+
+### 2026-12-11 — Closure I4b(2b): interval inclusion composition accuracy
+
+829a0aa passed Ubuntu, macOS and Sanitizers; Coverage and Windows were
+still running when this increment was prepared. Use the same native
+interval scalar and physical affine allocators for prescribed inclusions.
+First-order mean-velocity coordinates remain explicit, as in the existing
+interval representation; each reach slab and independent endpoint keeps
+its own input suffix. For selected high-order inclusions consume the local
+surrogate and intrinsic input radius separately, before carried
+composition, using the same native approximations as the symbolic path.
+Map each intrinsic radius outward through the absolute physical output
+matrix, add it exactly once to the interval model, and report it separately
+from the numerical composition certificate. Do not convert to symbolic.
+Use exact normalized coordinates when physical scaling of independent
+input/time/parameter coordinates would leave the certified local chart.
+Conditioned and unconditioned requests use the same numerical composition.
+The affine orientation comes from the fresh transition; the next interval
+frame is reconstructed from the accepted physical endpoint, not an
+independently composed surrogate. Preserve legacy uncontrolled paths.
+No native inclusion retuning, temporal shortening or new default.
+The separate fresh conditioning certificate remains future work.
+
+One targeted public regression exercises both inclusion methods, inherited
+radius exceeding the budget, intrinsic input evidence, correlated clock
+and parameter maps across two steps (disabled reconditioning), explicit
+fixed-parameter timed continuation, directional rows and TRANSLATE off/on.
+No dependency update, apply-format, coverage campaign or Evolution changes.
+Functional CI must qualify this increment.

@@ -259,6 +259,15 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedVectorMultivariateFunctionPatch* conditioning,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
 
+    //! \brief Compose a native interval inclusion without charging inherited or intrinsic input error.
+    ValidatedIntegrationStep _interval_inclusion_step(
+        const ValidatedIntegrationRequest& numerical,
+        const ValidatedVectorMultivariateFunctionPatch& previous,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+        const PreconditionedState* frame = nullptr,
+        ValidatedVectorMultivariateFunctionPatch* fresh_endpoint = nullptr) const;
+
     //! \brief Common ordinary symbolic numerical solve, composition and accuracy retry transaction.
     ValidatedIntegrationStep _symbolic_numerical_step(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
