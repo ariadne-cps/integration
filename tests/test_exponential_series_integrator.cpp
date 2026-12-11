@@ -1406,6 +1406,21 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                                                                               UpperBoxType({
                                                                                   {-1, 1}
         }))));
+        // A multifunction field is rejected.
+        BoxDomainType mf_domain({
+            {-1, 1}
+        });
+        ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        using Scalar = ValidatedIntervalTaylorFunctionModel<FloatDP>;
+        using VectorModel = ValidatedVectorIntervalTaylorFunctionModel<FloatDP>;
+        const VectorModel model({Scalar::coordinate(mf_domain, 0u, sweeper)});
+        const ValidatedIntervalTaylorBoxMultifunctionDP multifunction(model);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.step(ValidatedIntegrationRequest(std::cref(multifunction), domain,
+                                                                              StepSizeType(0.125_x),
+                                                                              UpperBoxType({
+                                                                                  {-1, 1}
+        }))));
     }
 
     //! \brief Non-finite residuals and over-tolerance flows are rejected.
