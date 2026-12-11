@@ -852,6 +852,29 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         accepted.endpoint->composition.failed_output = 0u;
         ARIADNE_TESTING_EXPECT_EXCEPTION(predict_coordinated_thresholds(accepted, cap));
 
+        // An empty scalar threshold history is rejected.
+        auto empty_history = exact;
+        empty_history.composition.thresholds = {{}};
+        empty_history.composition.attempts = {{}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(empty_history, cap));
+        // A certified error above the allowance is rejected.
+        auto over_budget = exact;
+        over_budget.allocation.total_targets = {eighth};
+        over_budget.allocation.horner_targets = {eighth};
+        over_budget.certified_scalar_errors = {cap};
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(over_budget, cap));
+        // Reach slabs with different output counts cannot be merged.
+        auto wide = exact;
+        wide.allocation.total_targets = {half, half};
+        wide.allocation.local_errors = {zero, zero};
+        wide.allocation.horner_targets = {half, half};
+        wide.certified_scalar_errors = {eighth, eighth};
+        wide.composition.thresholds = {{cap}, {cap}};
+        wide.composition.attempts = {{E(eighth)}, {E(eighth)}};
+        CoordinatedAccuracyStepRecord mixed;
+        mixed.reaches = {exact, wide};
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_coordinated_thresholds(mixed, cap));
+
         // A physical row certificate can have a different size and
         // allowance from the native Horner columns. Predict only columns.
         AffineCompositionAccuracyRecord affine;

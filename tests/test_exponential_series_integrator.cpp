@@ -254,6 +254,44 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                               forced.endpoint.model(chart.pivot()).error().raw());
     }
 
+    //! \brief Malformed chart directions and coordinate updates are rejected.
+    void test_directional_chart_rejection() {
+        using IntegrationDetail::choose_chart_direction;
+        using IntegrationDetail::directional_chart_update;
+        using IntegrationDetail::DirectionalFlowChart;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        // A 1x1 matrix has no two-coordinate direction and n < 2.
+        const Matrix<X> tiny(1u, 1u, X(1u, dp));
+        ARIADNE_TESTING_PROVE(!choose_chart_direction(tiny).has_value());
+        // A chart direction must be a single row.
+        const Matrix<X> two_rows(2u, 2u, X(1u, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{two_rows});
+        // Weights must be finite singletons.
+        Matrix<X> row(1u, 2u, X(1u, dp));
+        row[0u][0u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{row});
+        // A positive unit pivot is required.
+        const Matrix<X> no_unit(1u, 2u, X(FloatDP(0.5_x, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{no_unit});
+        // Incompatible update geometry is rejected.
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
+        const auto physical = P::identity(domain, sweeper);
+        const auto other = P::identity(ExactBoxType({
+                                           {-2, 2},
+                                           {-1, 1}
+        }),
+                                       sweeper);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      directional_chart_update(physical, other, 0u, X(1u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      directional_chart_update(physical, physical, 5u, X(1u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      directional_chart_update(physical, physical, 0u, X(FloatDP::inf(dp))));
+    }
+
     //! \brief Check rectangular interval matrix action, cancellation and uniform errors.
     void test_reference_matrix_product() {
         using M = ValidatedTaylorModelDP;
@@ -1404,6 +1442,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_flow_certificate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_general_field);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);
