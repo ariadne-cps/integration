@@ -263,6 +263,16 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         // A 1x1 matrix has no two-coordinate direction and n < 2.
         const Matrix<X> tiny(1u, 1u, X(1u, dp));
         ARIADNE_TESTING_PROVE(!choose_chart_direction(tiny).has_value());
+        // An exactly null column short-circuits to the near-null direction.
+        Matrix<X> null_column(2u, 2u, X(0u, dp));
+        null_column[0u][0u] = X(1u, dp);
+        ARIADNE_TESTING_PROVE(choose_chart_direction(null_column).has_value());
+        // Without a near-null direction, a non-singleton entry rejects the fallback.
+        Matrix<X> interval_entry(2u, 2u, X(0u, dp));
+        interval_entry[0u][0u] = X(2u, dp);
+        interval_entry[1u][1u] = X(1u, dp);
+        interval_entry[0u][1u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
+        ARIADNE_TESTING_PROVE(!choose_chart_direction(interval_entry).has_value());
         // A chart direction must be a single row.
         const Matrix<X> two_rows(2u, 2u, X(1u, dp));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{two_rows});
