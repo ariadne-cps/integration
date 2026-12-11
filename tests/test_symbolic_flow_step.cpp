@@ -192,6 +192,18 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const ValidatedIntegrationStep wrong_time(h, native.reach(), native.evolve(), {}, native.reach_models(),
                                                   native.evolve_model(), StepSizeType(0u), 0u);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, compose_symbolic_flow_step(wrong_time, carried));
+        // A composition domain mismatch is reported with stage context.
+        const BoxDomainType shifted_domain{
+            {-0.0625_x, 0.0625_x},
+            {-0.0625_x, 0.0625_x},
+            IntervalDomainType(0u, 0.125_x)
+        };
+        const P shifted_coordinates = P::identity(shifted_domain, sweeper);
+        const P shifted_patch({shifted_coordinates[0u], shifted_coordinates[1u]});
+        const FlowStepModelType shifted_flow{ValidatedVectorMultivariateFunctionPatch(shifted_patch)};
+        const auto shifted_local = validated_integration_step(
+            shifted_flow, Interval<StepSizeType>(StepSizeType(0u), h));
+        ARIADNE_TESTING_EXPECT_THROWS(DomainException, compose_symbolic_flow_step(shifted_local, carried));
     }
 
     //! \brief Exact flow maps retain shared error and original parameters across steps.
