@@ -86,6 +86,16 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const auto box = transformed.evaluate(point);
         ARIADNE_TESTING_PROVE(refines(X(2, dp), cast_singleton(box[0u])));
         ARIADNE_TESTING_PROVE(refines(X(-1, dp), cast_singleton(box[1u])));
+        // Evaluation outside the local domain or with the wrong dimension is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      transformed.evaluate(UpperBoxType({
+                                          {-2, 2},
+                                          {-2, 2}
+        })));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      transformed.evaluate(UpperBoxType({
+                                          {-1, 1}
+        })));
 
         const auto q = EffectiveScalarMultivariateFunction::coordinates(5u);
         // f=(x0+t+p+u,x1-u), at x=(2,1),t=2,p=1,u=1:
@@ -144,6 +154,9 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         Scalar uncertain = Scalar::constant(domain, Ivl(-1, 1, dp), sweeper);
         VectorModel model({uncertain});
         ValidatedIntervalTaylorBoxMultifunctionDP field(model);
+        // A constant model has no input coordinates; the structural
+        // representation still keeps a degenerate input axis.
+        ARIADNE_TESTING_EXPECT_EQUAL(field.inclusion_integrator_field().inputs.dimension(), 1u);
         TaylorMultifunctionIntegrator integrator;
         const IntegratorInterface& polymorphic = integrator;
 
