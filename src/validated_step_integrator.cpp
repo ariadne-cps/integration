@@ -1988,13 +1988,13 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
     const ValidatedIntegrationRequest numerical(clocked, physical, StepSizeType(0u),
                                                 suggest(maximum), domain);
     if (coordinated != nullptr) {
-        if (!symbolic || !request.step_size_is_maximum() || request.has_bounding_box()) {
-            throw std::invalid_argument("Coordinated correlated equations require an adaptive symbolic request without a supplied bound");
+        if (!request.step_size_is_maximum() || request.has_bounding_box()) {
+            throw std::invalid_argument("Coordinated correlated equations require an adaptive request without a supplied bound");
         }
-        // The supplied clock/parameter map errors are inherited input
-        // uncertainty. The local numerical chart bounds their full ranges;
-        // the symbolic argument lift retains their common parameterization.
-        return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, coordinated);
+        // Clock/parameter map errors are inherited input uncertainty.
+        if (symbolic)
+            return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, coordinated);
+        return this->_interval_equation_step(request, numerical, &conditioning, coordinated);
     }
     const auto local = this->_unconditioned_step(numerical);
     IntegrationDetail::validate_local_step_metadata(
@@ -2096,6 +2096,18 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         if (request.has_external_conditioning() || request.has_affine_local_bound()) {
             throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");
         }
+        if (coordinated != nullptr) {
+            auto numerical = request;
+            numerical._time_step = coordinated->attempt.dispatched_duration.value();
+            if (request.has_initial_mapping())
+                numerical._initial = cast_exact_box(UpperBoxType(request.initial_mapping().range()));
+            numerical._initial_mapping.reset();
+            numerical._affine_continuation.reset();
+            numerical._symbolic_initial_mapping.reset();
+            numerical._directional_continuations.reset();
+            numerical.validate();
+            return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
+        }
         auto result = this->_unconditioned_step(request);
         if (this->directional_continuation_enabled()) {
             this->_attach_directional_continuation(request, result);
@@ -2105,14 +2117,47 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     return this->_affine_step(request, symbolic_policy, coordinated);
 }
 
+ValidatedIntegrationStep IntegratorBase::_interval_equation_step(
+    const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    // The local solve starts on the certified physical image, not on the
+    // old map. Inspect its actual radii before inherited errors enter.
+    IntegrationDetail::CoordinatedNativeTrials trials(
+        *this, coordinated, numerical.step_size_is_maximum(), StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
+    for (;;) {
+        trials.record_proposal();
+        auto trial = trials.retuned_clone(*this);
+        const auto local = trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
+        IntegrationDetail::validate_local_step_metadata(
+            local, numerical.initial_time(), numerical.time_step(),
+            numerical.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
+                                             : IntegrationDetail::LocalDurationContract::Exact,
+            numerical.has_explicit_time(), numerical.constant_parameter_domain(),
+            "Incompatible coordinated interval local step metadata");
+        try {
+            coordinated->inspect_local(local);
+        } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
+            if (!trials.retry(failure, numerical._time_step))
+                throw;
+            numerical.validate();
+            continue;
+        }
+        if (!request.has_initial_mapping())
+            return local;
+        return conditioning != nullptr
+                   ? compose_conditioned_flow(local, request.initial_mapping(), *conditioning)
+                   : compose_validated_flow_step(local, request.initial_mapping());
+    }
+}
+
 ValidatedIntegrationStep IntegratorBase::_affine_step(
     const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* symbolic_policy,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     this->_validate_affine_request(request);
     if (coordinated != nullptr) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
-        if (symbolic_policy == nullptr ||
-            (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
+        if ((request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
              dynamic_cast<const TaylorMultifunctionIntegrator*>(this) == nullptr &&
              dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) == nullptr) ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||

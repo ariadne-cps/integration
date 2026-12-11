@@ -1909,3 +1909,21 @@ is not certified by this change. The new regression exercises interval
 duration coordination with directional continuation and TRANSLATE on/off,
 including a second step through the reconditioning API. CI pending.
 No format, coverage campaign or Evolution changes.
+
+
+### 2026-12-11 — Closure I4b(1): interval native local accuracy
+
+The controller must support the numerical impact of either carried
+remainder policy, without converting interval to symbolic. I4a passed
+Ubuntu, macOS and Sanitizers; other workflows were still running.
+For interval equations, inspect native local reach and endpoint radii
+before ordinary carried composition, using CoordinatedNativeTrials and
+the existing typed local/temporal retry policy. Reuse the existing
+ordinary/conditioned composition and affine numerical path. Directional
+publication remains outside the retry loop. Local predictions can use
+an interval native affine frame; frame identity distinguishes it from
+symbolic budget zero. No composition budget is claimed yet for interval
+remainders: it requires separate fresh versus inherited accounting.
+Add one regression with known native radius, inherited error larger
+than the local allowance, temporal retry, continuation and affine off/on.
+CI pending. No format, coverage campaign or Evolution changes.

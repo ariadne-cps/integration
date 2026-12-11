@@ -961,7 +961,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         throw std::invalid_argument("Coordinated accuracy requires a supported physical backend without a caller-supplied local bound");
     }
     if (policy == nullptr && requires_symbolic_accuracy()) {
-        throw std::invalid_argument("Fresh-error accuracy budgets and native predictions require the symbolic remainder policy");
+        throw std::invalid_argument("Fresh composition accuracy budgets require the symbolic remainder policy");
     }
     if (first_order_inclusion &&
         (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
@@ -983,7 +983,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     _attempt.dispatched_duration = dispatched;
     const auto previous_history = _history;
     auto candidate_history = *previous_history;
-    if (policy == nullptr) {
+    if (policy == nullptr && !_configuration.local) {
         // Duration proposals need no symbolic composition certificate.
         // Preserve the interval policy and execute exactly the standalone
         // physical dispatch with the capped request, including directional
@@ -1006,7 +1006,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         return result;
     }
     if (affine) {
-        // Only a carried symbolic frame can be the continuation of the
+        // Only a carried compatible frame can be the continuation of the
         // previous native chart. A freshly factored request starts clean.
         const auto* frame = request._affine_continuation.get();
         // Do not mix nullable-object guards with Ariadne numeric comparisons
@@ -1028,10 +1028,12 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
                 return false;
             }
             const auto* symbolic = frame->state.symbolic_mapping();
-            if (symbolic == nullptr) {
-                return false;
-            }
-            if (symbolic->physical_policy.max_generators != policy->max_generators) {
+            if (policy != nullptr) {
+                if (symbolic == nullptr)
+                    return false;
+                if (symbolic->physical_policy.max_generators != policy->max_generators)
+                    return false;
+            } else if (symbolic != nullptr) {
                 return false;
             }
             return candidate_history.affine_frame->compatible(AffinePredictionFrame::from(frame->strategy, frame->state));
@@ -1065,7 +1067,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         const auto* frame = result.affine_continuation();
         if (!request.has_external_conditioning() &&
             (_configuration.predict_compatible_affine || _configuration.predict_affine_scalar) &&
-            _attempt.affine_input_frame && frame != nullptr && frame->state.symbolic_mapping() != nullptr) {
+            _attempt.affine_input_frame && frame != nullptr) {
             auto outgoing = AffinePredictionFrame::from(frame->strategy, frame->state);
             const auto& input = *_attempt.affine_input_frame;
             publish_affine = _configuration.predict_compatible_affine && input.compatible(outgoing);
@@ -1110,8 +1112,12 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     // step, irrespective of its native solver or accuracy retry path.
     // It does not participate in the composition budgets or predictions.
     if (integrator.directional_continuation_enabled()) {
-        const auto initial = integrator._symbolic_initial_state(request, *policy, !equation);
-        integrator._attach_directional_continuation(request, result, &initial);
+        if (policy != nullptr) {
+            const auto initial = integrator._symbolic_initial_state(request, *policy, !equation);
+            integrator._attach_directional_continuation(request, result, &initial);
+        } else {
+            integrator._attach_directional_continuation(request, result);
+        }
     }
     // Allocate the replacement snapshot before changing the current one.
     // A failure in assembly, prediction or duration acceptance publishes
@@ -1310,7 +1316,7 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
         throw std::invalid_argument("Coordinated reconditioning requires a supported physical backend without a caller-supplied local bound");
     }
     if (policy == nullptr && requires_symbolic_accuracy()) {
-        throw std::invalid_argument("Fresh-error accuracy budgets and native predictions require the symbolic remainder policy");
+        throw std::invalid_argument("Fresh composition accuracy budgets require the symbolic remainder policy");
     }
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");

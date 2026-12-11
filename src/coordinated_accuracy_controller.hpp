@@ -69,20 +69,28 @@ struct AffinePredictionFrame {
     SizeType max_generators;
     std::optional<FloatDP> carried_threshold;
     bool graded_trials;
+    bool symbolic_remainder = true;
 
     static AffinePredictionFrame from(AffinePreconditioningStrategy strategy, const PreconditionedState& state) {
         const auto* symbolic = state.symbolic_mapping();
-        if (symbolic == nullptr) {
-            throw std::invalid_argument("Affine prediction requires a symbolic frame");
+        if (symbolic != nullptr) {
+            const auto properties = symbolic->local.properties();
+            return {strategy, state.linear_map(), state.parameter_domain(), symbolic->physical_policy.max_generators,
+                    properties.absolute_sweep_threshold(), properties.supports_graded_threshold_trials(), true};
         }
-        const auto properties = symbolic->local.properties();
-        return {strategy, state.linear_map(), state.parameter_domain(), symbolic->physical_policy.max_generators,
-                properties.absolute_sweep_threshold(), properties.supports_graded_threshold_trials()};
+        const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(
+            state.normalised_mapping().raw_pointer());
+        if (native == nullptr)
+            throw std::invalid_argument("Affine prediction requires a native Taylor frame");
+        const auto properties = native->properties();
+        return {strategy, state.linear_map(), state.parameter_domain(), 0u,
+                properties.absolute_sweep_threshold(), properties.supports_graded_threshold_trials(), false};
     }
 
     //! \brief Same continuation context, independent of orientation.
     bool same_context(const AffinePredictionFrame& other) const {
         if (strategy != other.strategy || !(domain == other.domain) ||
+            symbolic_remainder != other.symbolic_remainder ||
             max_generators != other.max_generators || graded_trials != other.graded_trials ||
             carried_threshold.has_value() != other.carried_threshold.has_value() ||
             linear.row_size() != other.linear.row_size() || linear.column_size() != other.linear.column_size()) {
@@ -280,10 +288,7 @@ class CoordinatedAccuracyController {
     //! \brief Whether the configured evidence needs the native symbolic error decomposition.
     bool requires_symbolic_accuracy() const {
         return _configuration.targets.reach.has_value() ||
-               _configuration.targets.endpoint.has_value() ||
-               _configuration.local.has_value() ||
-               _configuration.predict_compatible_affine ||
-               _configuration.predict_affine_scalar;
+               _configuration.targets.endpoint.has_value();
     }
 
   public:

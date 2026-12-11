@@ -253,6 +253,12 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
 
+    //! \brief Certify native local accuracy before ordinary interval composition.
+    ValidatedIntegrationStep _interval_equation_step(
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+
     //! \brief Common ordinary symbolic numerical solve, composition and accuracy retry transaction.
     ValidatedIntegrationStep _symbolic_numerical_step(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,

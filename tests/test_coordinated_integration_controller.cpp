@@ -68,6 +68,62 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    void test_interval_local_accuracy_controller() {
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        class RadiusSolver : public TaylorSeriesIntegrator {
+          public:
+            RadiusSolver() : TaylorSeriesIntegrator(StepMaximumError(0.125), Order(8u)) {}
+            RadiusSolver* clone() const override { return new RadiusSolver(*this); }
+
+          protected:
+            ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
+                const auto duration = request.time_step();
+                const auto domain = product(request.initial(), IntervalDomainType(0u, duration));
+                const auto coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+                P patch({coordinates[0u] + coordinates[1u]});
+                patch.model(0u).set_error(P::ErrorType((X(duration, dp) / X(4u, dp)).upper_raw()));
+                return validated_integration_step(FlowStepModelType{ValidatedVectorMultivariateFunctionPatch(patch)},
+                                                  Interval<StepSizeType>(StepSizeType(0u), duration), request.initial_time());
+            }
+        };
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.125_x);
+        const FloatDP limit(0.0234375_x, dp);
+        auto initial = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        initial.model(0u).set_error(P::ErrorType(FloatDP(0.0625_x, dp)));
+        const ValidatedVectorMultivariateFunctionPatch mapping(initial);
+        const EffectiveVectorMultivariateFunction field{
+            EffectiveScalarMultivariateFunction::constant(1u, 1)};
+        const CoordinatedAccuracyConfiguration settings{
+            {}, 1u, false, CoordinatedDurationConfiguration{h, 2u},
+            CoordinatedLocalAccuracyConfiguration{limit, 0u, true, std::nullopt, false}};
+        for (const bool affine: {false, true}) {
+            RadiusSolver solver;
+            solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+            if (affine)
+                solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.125));
+            CoordinatedIntegrationController controller(settings);
+            const auto first = controller.step(solver, ValidatedIntegrationRequest(field, mapping, suggest(h)));
+            const auto summary = controller.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(summary.accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(summary.rejected_attempt_count, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), hlf(h));
+            ARIADNE_TESTING_PROVE(first.symbolic_continuation() == nullptr);
+            ARIADNE_TESTING_PROVE(first.evolve_model().error() > limit);
+            const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(h)));
+            const auto accepted = controller.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(accepted.accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.rejected_attempt_count, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), hlf(h));
+            ARIADNE_TESTING_PROVE(second.symbolic_continuation() == nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.has_affine_continuation(), affine);
+            const auto value = second.evolve_model()(Vector<X>(1u, X(0u, dp)));
+            ARIADNE_TESTING_PROVE(refines(X(h, dp), value[0u]));
+            ARIADNE_TESTING_REQUIRE(second.directional_continuations().size() == 1u);
+        }
+    }
+
     void test_public_controller() {
         check_public_controller(false);
     }
@@ -586,6 +642,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_controller_retry);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_symbolic_directional_inclusion);
