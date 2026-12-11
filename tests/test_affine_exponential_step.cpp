@@ -185,6 +185,13 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         const Matrix<FloatDPBounds> rectangular(1u, 2u, zero);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       affine_exponential_step(rectangular, offset, domain, StepSizeType(0.5_x)));
+        // Non-finite offset and matrix entries are rejected.
+        const Vector<FloatDPBounds> inf_offset(1u, FloatDPBounds(FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      affine_exponential_step(linear, inf_offset, domain, StepSizeType(0.5_x)));
+        const Matrix<FloatDPBounds> inf_linear(1u, 1u, FloatDPBounds(FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      affine_exponential_step(inf_linear, offset, domain, StepSizeType(0.5_x)));
         // An inconclusive matrix function is rejected.
         const ExactDouble dbl_max(std::numeric_limits<double>::max());
         const Matrix<FloatDPBounds> huge(1u, 1u, FloatDPBounds(FloatDP(dbl_max, dp)));
