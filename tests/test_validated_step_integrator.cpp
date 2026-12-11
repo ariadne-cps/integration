@@ -1071,6 +1071,10 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                      : ValidatedIntegrationRequest(autonomous, initial, h, bound, origin);
                     if (qr) {
                         request.set_affine_local_bound(local_bound);
+                        ARIADNE_TESTING_PROVE(request.has_affine_local_bound());
+                        request.clear_affine_local_bound();
+                        ARIADNE_TESTING_PROVE(!request.has_affine_local_bound());
+                        request.set_affine_local_bound(local_bound);
                     }
                     const auto first = solver->step(request);
                     auto next = explicit_time ? ValidatedIntegrationRequest(timed, first, h, bound)

@@ -98,6 +98,48 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!certify_contractive_correction({}, one).has_value());
     }
 
+    //! \brief Invalid radii and overflowing images are rejected, not certified.
+    void test_invalid_radius_and_overflow_rejection() {
+        const FloatDP zero(0u, dp);
+        const FloatDP one(1u, dp);
+        const FloatDP negative(-1, dp);
+        const FloatDP huge = FloatDP::max(dp);
+        const PosteriorCorrectionBounds valid{one, zero};
+        // A negative trial radius is invalid even with valid bounds.
+        ARIADNE_TESTING_PROVE(!posterior_correction_image(valid, negative).has_value());
+        // Self-inclusion rejects an invalid image or an invalid trial radius.
+        ARIADNE_TESTING_PROVE(!posterior_strict_self_inclusion(negative, one));
+        ARIADNE_TESTING_PROVE(!posterior_strict_self_inclusion(one, negative));
+        ARIADNE_TESTING_PROVE(!posterior_strict_self_inclusion(FloatDP::inf(dp), one));
+        // max + max*max overflows to infinity under outward rounding.
+        const PosteriorCorrectionBounds overflowing{huge, huge};
+        ARIADNE_TESTING_PROVE(!posterior_correction_image(overflowing, huge).has_value());
+        ARIADNE_TESTING_PROVE(!posterior_correction_image(valid, FloatDP::inf(dp)).has_value());
+        // An invalid trial radius rejects the global certificate.
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{valid, valid}}, negative).has_value());
+        // A valid endpoint with an overflowing tube still rejects the certificate.
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{overflowing, valid}}, one).has_value());
+        // Localization propagates an overflowing image as nullopt.
+        ARIADNE_TESTING_PROVE(!localize_posterior_correction(overflowing, one).has_value());
+        // A localized image not smaller than the global radius returns the radius.
+        const FloatDP half(0.5_x, dp);
+        const PosteriorCorrectionBounds tight{zero, one};
+        const auto localized = localize_posterior_correction(tight, half);
+        ARIADNE_TESTING_PROVE(localized.has_value());
+        ARIADNE_TESTING_PROVE(localized.value() == half);
+        // An invalid trial radius rejects the sequential certificate.
+        const PosteriorSlabTransferBounds transfer{one, one, valid};
+        ARIADNE_TESTING_PROVE(!certify_sequential_correction({transfer}, negative).has_value());
+        // An invalid local bound rejects before any image is computed.
+        const PosteriorSlabTransferBounds bad_local{one, one, {negative, zero}};
+        ARIADNE_TESTING_PROVE(!certify_sequential_correction({bad_local}, one).has_value());
+        // A negative semigroup factor makes the propagated defect invalid.
+        const PosteriorSlabTransferBounds bad_factor{negative, one, valid};
+        ARIADNE_TESTING_PROVE(!certify_sequential_correction({bad_factor}, one).has_value());
+        const PosteriorSlabTransferBounds bad_endpoint_factor{one, negative, valid};
+        ARIADNE_TESTING_PROVE(!certify_sequential_correction({bad_endpoint_factor}, one).has_value());
+    }
+
     //! \brief Distinct tube and endpoint observations use one global certificate.
     void test_localization() {
         const FloatDP trial(0.25_x, dp);
@@ -267,6 +309,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_posterior_correction");
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_classical_picard);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_inclusion_and_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_invalid_radius_and_overflow_rejection);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_localization);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_contraction);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_endpoint_transfer);

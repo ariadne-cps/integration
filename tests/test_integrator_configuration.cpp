@@ -29,6 +29,7 @@
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 #include "function/taylor_function.hpp"
@@ -42,6 +43,34 @@
 using namespace Ariadne;
 
 namespace {
+
+//! \brief Minimal direct implementation exposing the documented interface defaults.
+class MinimalIntegratorInterface : public IntegratorInterface {
+    ValidatedFunctionPatchFactory _factory;
+  public:
+    MinimalIntegratorInterface()
+        : _factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp))) {}
+    IntegratorInterface* clone() const override { return new MinimalIntegratorInterface(*this); }
+    ValidatedIntegrationStep step(const ValidatedIntegrationRequest&) const override {
+        throw std::logic_error("MinimalIntegratorInterface has no numerical step");
+    }
+    const ValidatedFunctionPatchFactory& function_factory() const override { return _factory; }
+    OutputStream& _write(OutputStream& os) const override { return os << "MinimalIntegratorInterface"; }
+};
+
+//! \brief Minimal backend keeping the base-class capability defaults.
+class MinimalIntegratorBase : public IntegratorBase {
+  public:
+    using IntegratorBase::_supports_affine_flow_section_endpoint;
+    MinimalIntegratorBase() = default;
+    IntegratorBase* clone() const override { return new MinimalIntegratorBase(*this); }
+    OutputStream& _write(OutputStream& os) const override { return os << "MinimalIntegratorBase"; }
+  protected:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest&) const override {
+        throw std::logic_error("MinimalIntegratorBase has no numerical step");
+    }
+};
+
 class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
@@ -90,6 +119,14 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(cast_exact_box(selected.reach()) == cast_exact_box(ordinary.reach()));
     }
 
+    //! \brief The interface and base class provide documented capability defaults.
+    Void test_interface_default_capabilities() {
+        const MinimalIntegratorInterface interface;
+        ARIADNE_TESTING_PROVE(interface.reconditioning_strategy() == DEFAULT_RECONDITIONING_STRATEGY);
+        const MinimalIntegratorBase base;
+        ARIADNE_TESTING_PROVE(!base._supports_affine_flow_section_endpoint());
+    }
+
     //! \brief Shared abstraction of state, clock and protected parameter maps.
     Void test_reconditioning_parameter_plan() {
         using Scalar = ReconditioningPlan::ScalarPatch;
@@ -114,6 +151,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
             {    -1,     1}
         };
         ARIADNE_TESTING_PROVE(plan.target_domain() == target);
+        ARIADNE_TESTING_PROVE(plan.source_domain() == domain);
         ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes().size(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes()[0u], 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes()[1u], 2u);
@@ -128,6 +166,10 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
                                              {     -1,     1},
                                              {     -1,     1}
         }));
+        // A domain of the wrong dimension or outside the source domain is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.transform_domain(BoxDomainType({{-1, 1}})));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      plan.transform_domain(BoxDomainType({{-2, 2}, {-1, 1}, {0.25_x, 0.5_x}})));
 
         const auto new_state = plan.apply(state, {0u, 1u});
         const auto new_clock = plan.apply(clock);
@@ -176,6 +218,8 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(state, {0u, 0u}));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(state, {0u}));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(new_state));
+        // A scalar patch on the transformed domain is not in the source domain.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(Scalar::coordinate(target, 0u, exact)));
     }
 
     //! \brief Spatial and structural triggers are independent of step tolerances.
@@ -247,6 +291,19 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(inactive.status == ReconditioningDecisionStatus::Disabled && !inactive.plan);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, no_cap.decide(state, {true}));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, AdaptiveReconditioningPolicy({FloatDP(-1, dp)}));
+        ARIADNE_TESTING_PROVE(no_cap.configuration().maximum_spacial_error == limit);
+        // A non-finite certified error is rejected before any decision.
+        auto corrupted = state;
+        corrupted.model(0u).set_error(Scalar::ErrorType(FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, no_cap.decide(corrupted));
+        // An auxiliary trigger that is not usable for exposure is rejected.
+        const auto aux_map = Scalar::coordinate(domain, 3u, exact);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      no_cap.decide(state, protected_axes,
+                                                    {ReconditioningAuxiliaryMap{aux_map, false, FloatDP(-1, dp)}}));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      no_cap.decide(state, protected_axes,
+                                                    {ReconditioningAuxiliaryMap{aux_map, false, limit}}));
 
         // Zero-dependency removal needs no error slot and retains the
         // more influential axes. Equal scores use the source index.
@@ -319,6 +376,16 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         }
         const ReconditioningPlan insufficient(domain, {1u}, 1u);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, insufficient.apply_symbolic(state));
+        // A symbolic state on a different domain is rejected before abstraction.
+        const BoxDomainType shifted_domain{{-2, 2}, {-1, 1}, {0.25_x, 0.5_x}};
+        const auto a = Scalar::coordinate(shifted_domain, 0u, exact);
+        const auto b = Scalar::coordinate(shifted_domain, 1u, exact);
+        const auto c = Scalar::coordinate(shifted_domain, 2u, exact);
+        const Patch shifted_polynomial({a + b + c, a + b + c});
+        const State foreign(shifted_polynomial,
+                            State::Remainder(Vector<FloatDP>(2u, zero), Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
+                            SymbolicRemainderPolicy(1u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.abstract_symbolic(foreign));
         const AdaptiveReconditioningPolicy capped({FloatDP(0.0625_x, dp), 3u});
         const auto blocked = capped.decide(state, {true, true, true});
         ARIADNE_TESTING_PROVE(blocked.status == ReconditioningDecisionStatus::ParameterLimitBlocked && !blocked.plan);
@@ -642,6 +709,7 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_integrator_configuration");
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_strategy_selection);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_interface_default_capabilities);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_reconditioning_parameter_plan);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_adaptive_reconditioning_policy);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_symbolic_reconditioning_policy);
