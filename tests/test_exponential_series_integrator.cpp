@@ -517,6 +517,63 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(forcing.model(0u).error().raw(), FloatDP(0.0625_x, dp));
     }
 
+    //! \brief Malformed coefficient-matrix products are rejected.
+    void test_coefficient_matrix_rejection() {
+        using M = ValidatedTaylorModelDP;
+        const ExactBoxType domain{
+            {-1, 1}
+        };
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto patch = P::identity(domain, sweeper);
+        // Incompatible matrix dimensions.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          Matrix<X>(1u, 2u, X(1u, dp)), patch));
+        // Unsupported sweep policy on the reference component.
+        const Sweeper<FloatDP> thresholded = ThresholdSweeper<FloatDP>(dp, FloatDP(0.5_x, dp));
+        const auto odd = P::identity(domain, thresholded);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          Matrix<X>(1u, 1u, X(1u, dp)), odd));
+        // Non-finite matrix entry.
+        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          Matrix<X>(1u, 1u, X(FloatDP::inf(dp))), patch));
+        // Non-finite input remainder.
+        auto bad_error = P::identity(domain, sweeper);
+        bad_error.model(0u).set_error(M::ErrorType(FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          Matrix<X>(1u, 1u, X(1u, dp)), bad_error));
+        // Non-finite input coefficient.
+        auto bad_term = P::identity(domain, sweeper);
+        bad_term.model(0u)._append(MultiIndex{0}, FloatDP::inf(dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          Matrix<X>(1u, 1u, X(1u, dp)), bad_term));
+        // Inconsistent component sweep policies and argument dimensions.
+        const Sweeper<FloatDP> graded = GradedSweeper<FloatDP>(dp, 1u);
+        const auto graded_patch = P::identity(domain, graded);
+        const Matrix<X> weights(1u, 2u, X(1u, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          weights, domain, 2u,
+                                          [&](SizeType j) -> const M& {
+                                              return j == 0u ? graded_patch.model(0u) : patch.model(0u);
+                                          }));
+        const ExactBoxType domain2{
+            {-1, 1},
+            {-1, 1}
+        };
+        const auto wide = P::identity(domain2, sweeper);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          weights, domain, 2u,
+                                          [&](SizeType j) -> const M& {
+                                              return j == 0u ? patch.model(0u) : wide.model(0u);
+                                          }));
+    }
+
     //! \brief Direct normalized basis transform with exact cancellation and input errors.
     void test_normalized_temporal_polynomial() {
         using M = ValidatedTaylorModelDP;
@@ -1507,6 +1564,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_interval_tail);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_block_action);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_nonfinite_rejection);

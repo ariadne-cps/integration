@@ -1539,6 +1539,112 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         }),
                                                                                                          StepSizeType(0.25_x), UpperBoxType({{-1, 1}}))));
     }
+
+    //! \brief Valid box evaluation and remaining adapter/preconditioner rejections.
+    Void test_adapter_and_preconditioner_contracts() {
+        BoxDomainType domain({
+            {-1, 1}
+        });
+        ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        Scalar uncertain = Scalar::constant(domain, Ivl(-1, 1, dp), sweeper);
+        VectorModel model({uncertain});
+        ValidatedIntervalTaylorBoxMultifunctionDP mfield(model);
+        // A valid in-domain box evaluation.
+        const auto out = mfield.evaluate(UpperBoxType{
+            {-0.5_x, 0.5_x}
+        });
+        ARIADNE_TESTING_PROVE(out.dimension() == 1u);
+        // A timed adapter with mismatched field arity is rejected.
+        const auto q = EffectiveScalarMultivariateFunction::coordinates(4u);
+        const EffectiveVectorMultivariateFunction short_timed({q[0u] + q[2u], q[1u]});
+        const BoxDomainType physical{
+            {-10, 10},
+            {-10, 10}
+        };
+        const IntervalDomainType times(0, 4);
+        const BoxDomainType parameters{
+            {0, 2}
+        };
+        const BoxDomainType inputs{
+            {-1, 1}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedTimedInputFieldBoxAdapterDP(short_timed, physical, times, parameters, inputs));
+        // A timed adapter evaluation outside its domain is rejected.
+        const auto p = EffectiveScalarMultivariateFunction::coordinates(5u);
+        const EffectiveVectorMultivariateFunction timed_f({p[0u] + p[2u] + p[3u] + p[4u], p[1u] - p[4u]});
+        const ValidatedTimedInputFieldBoxAdapterDP timed(timed_f, physical, times, parameters, inputs);
+        const UpperBoxType point{
+            {1, 1},
+            {1, 1}
+        };
+        const UpperBoxType params{
+            {1, 1}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      timed.evaluate(point, UpperIntervalType(5, 5), params));
+        // A preconditioned timed multifunction over a non-provider field is rejected.
+        const Vector<FloatDP> centre({FloatDP(1u, dp), FloatDP(2u, dp)});
+        const Matrix<FloatDP> map({
+            {FloatDP(2u, dp), FloatDP(1u, dp)},
+            {FloatDP(1u, dp), FloatDP(2u, dp)}
+        });
+        const BoxDomainType local{
+            {-1, 1},
+            {-1, 1}
+        };
+        const PreconditionedTimedBoxMultifunction timed_local(timed, centre, map, local);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      timed_local.evaluate(point, UpperIntervalType(5, 5), params));
+    }
+
+    //! \brief Non-provider multifunctions cannot supply structured inclusion data.
+    Void test_non_provider_multifunctions() {
+        class PlainBoxMultifunction final : public ValidatedBoxMultifunctionInterface {
+          public:
+            explicit PlainBoxMultifunction(const BoxDomainType& domain) : _domain(domain) {}
+            SizeType argument_size() const override { return _domain.dimension(); }
+            SizeType result_size() const override { return _domain.dimension(); }
+            BoxDomainType domain() const override { return _domain; }
+            UpperBoxType evaluate(const UpperBoxType&) const override { return UpperBoxType(_domain.dimension()); }
+
+          private:
+            BoxDomainType _domain;
+        };
+        class PlainTimedMultifunction final : public ValidatedTimedBoxMultifunctionInterface {
+          public:
+            explicit PlainTimedMultifunction(const BoxDomainType& domain) : _domain(domain) {}
+            SizeType argument_size() const override { return _domain.dimension(); }
+            SizeType result_size() const override { return _domain.dimension(); }
+            BoxDomainType domain() const override { return _domain; }
+            IntervalDomainType time_domain() const override { return IntervalDomainType(0, 1); }
+            BoxDomainType parameter_domain() const override { return BoxDomainType(0u); }
+            UpperBoxType evaluate(const UpperBoxType&, const UpperIntervalType&,
+                                  const UpperBoxType&) const override { return UpperBoxType(_domain.dimension()); }
+
+          private:
+            BoxDomainType _domain;
+        };
+        const BoxDomainType local{
+            {-1, 1},
+            {-1, 1}
+        };
+        const BoxDomainType physical{
+            {-10, 10},
+            {-10, 10}
+        };
+        const PlainBoxMultifunction plain(physical);
+        const Vector<FloatDP> centre({FloatDP(1u, dp), FloatDP(2u, dp)});
+        Matrix<FloatDP> map({
+            {FloatDP(2u, dp), FloatDP(1u, dp)},
+            {FloatDP(1u, dp), FloatDP(2u, dp)}
+        });
+        const PreconditionedBoxMultifunction outer(plain, centre, map, local);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, outer.inclusion_integrator_field());
+        const PlainTimedMultifunction plain_timed(physical);
+        const PreconditionedTimedBoxMultifunction timed_outer(plain_timed, centre, map, local);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, timed_outer.timed_inclusion_integrator_field());
+    }
 };
 
 } // namespace
@@ -1560,6 +1666,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_time_varying_selection);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_uncertified_bound);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_dimension_mismatch);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_adapter_and_preconditioner_contracts);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_non_provider_multifunctions);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_interior_valid_step);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_boundary_domain_check);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_boundary_box_evaluation);
