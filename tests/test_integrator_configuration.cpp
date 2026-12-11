@@ -318,6 +318,14 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
                                                     {
                                                         ReconditioningAuxiliaryMap{aux_map, false, limit}
         }));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      no_cap.decide(state, protected_axes,
+                                                    {
+                                                        ReconditioningAuxiliaryMap{aux_map, true, FloatDP::inf(dp)}
+        }));
+        // An empty protection mask still ranks every axis when the cap applies.
+        const auto unmasked = capped.decide(state);
+        ARIADNE_TESTING_PROVE(unmasked.status == ReconditioningDecisionStatus::Ready);
 
         // Zero-dependency removal needs no error slot and retains the
         // more influential axes. Equal scores use the source index.

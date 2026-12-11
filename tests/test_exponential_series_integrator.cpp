@@ -1236,6 +1236,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL((model[{0, 3}]), FloatDP(-0.0078125_x, dp));
         ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
             model, FloatDP(0u, dp), FloatDP(0.0625_x, dp)));
+        // A sweep that removes no term leaves the model untouched.
+        M incompressible(1u, trivial);
+        incompressible._append(MultiIndex{0}, FloatDP(1u, dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+            incompressible, FloatDP(0.5_x, dp), FloatDP(1u, dp)));
+        ARIADNE_TESTING_EXPECT_EQUAL(incompressible.number_of_terms(), 1u);
         const bool accepted = IntegrationDetail::compress_exponential_output_model(
             model, threshold, FloatDP(0.0625_x, dp));
         ARIADNE_TESTING_PROVE(accepted);

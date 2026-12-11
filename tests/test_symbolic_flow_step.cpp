@@ -27,6 +27,7 @@
 #include "../src/coordinated_accuracy_allocation.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/coordinated_symbolic_composition.hpp"
+#include "../src/flow_argument_coordinates.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "../src/symbolic_flow_arguments.hpp"
 #include "integration/affine_exponential_step.hpp"
@@ -2367,6 +2368,40 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     //! \details At the centre of the original polynomial domain, initial states
     //! (r,r) evolve to (r+t*r^2,r). The projected error must cover these
     //! values while retaining a substantially tighter difference than a box.
+    //! \brief A null profile disables diagnostics but still restores the enclosing scope.
+    void test_sweeping_profile_null_scope() {
+        using IntegrationDetail::ScopedSweepingStepProfile;
+        using IntegrationDetail::SweepingStepProfile;
+        ARIADNE_TESTING_PROVE(ScopedSweepingStepProfile::current() == nullptr);
+        SweepingStepProfile profile;
+        {
+            const ScopedSweepingStepProfile outer(&profile);
+            ARIADNE_TESTING_PROVE(ScopedSweepingStepProfile::current() == &profile);
+            {
+                const ScopedSweepingStepProfile disabled(nullptr);
+                ARIADNE_TESTING_PROVE(ScopedSweepingStepProfile::current() == nullptr);
+            }
+            ARIADNE_TESTING_PROVE(ScopedSweepingStepProfile::current() == &profile);
+        }
+        ARIADNE_TESTING_PROVE(ScopedSweepingStepProfile::current() == nullptr);
+    }
+
+    //! \brief A degenerate source interval is lifted as-is, without the [-1,1] chart change.
+    void test_structural_flow_coordinate_degenerate_interval() {
+        using IntegrationDetail::structural_flow_coordinate;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType domain{{IntervalDomainType(0.25_x, 0.5_x)}};
+        BoxDomainType outer = domain;
+        const auto lifted = structural_flow_coordinate(domain, 0u, 0u, outer, sweeper);
+        ARIADNE_TESTING_PROVE(outer == domain);
+        ARIADNE_TESTING_PROVE(lifted.domain() == domain);
+        const BoxDomainType degenerate{{IntervalDomainType(0.5_x, 0.5_x)}};
+        BoxDomainType outer_degenerate = degenerate;
+        const auto point = structural_flow_coordinate(degenerate, 0u, 0u, outer_degenerate, sweeper);
+        ARIADNE_TESTING_PROVE(outer_degenerate == degenerate);
+        ARIADNE_TESTING_PROVE(point.domain() == degenerate);
+    }
+
     void test_nonlinear_solver() {
         const auto initial = initial_state();
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
@@ -3148,5 +3183,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_timed_slabs);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_rounded_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_exponential_solver);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_sweeping_profile_null_scope);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_flow_coordinate_degenerate_interval);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

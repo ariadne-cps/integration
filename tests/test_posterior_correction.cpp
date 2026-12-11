@@ -26,6 +26,7 @@
  *  @brief Tests of method-independent correction certificates.
  */
 
+#include "../src/state_jacobian_bound.hpp"
 #include "../src/vector_posterior_correction.hpp"
 #include "integration/posterior_correction.hpp"
 #include "logging/test_runner.hpp"
@@ -268,6 +269,27 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Non-finite Jacobian discrepancies and overflowing row sums are rejected.
+    void test_residual_lipschitz_rejection() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const EffectiveVectorMultivariateFunction field({x + y});
+        const BoxDomainType arguments{
+            {-1, 1},
+            {-1, 1}
+        };
+        const Matrix<X> zero_linear(1u, 2u, X(0u, dp));
+        ARIADNE_TESTING_PROVE(IntegrationDetail::residual_lipschitz(field, arguments, zero_linear).has_value());
+        // A non-finite linear entry makes the discrepancy non-finite.
+        Matrix<X> bad_linear(1u, 2u, X(0u, dp));
+        bad_linear[0u][0u] = X(FloatDP::inf(dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::residual_lipschitz(field, arguments, bad_linear).has_value());
+        // Finite discrepancies whose row sum overflows are also rejected.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const EffectiveVectorMultivariateFunction huge({x * dbl_max + y * dbl_max});
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::residual_lipschitz(huge, arguments, zero_linear).has_value());
+    }
+
     //! \brief Uniform bounds must cover interior times, not just endpoints.
     //! \details From (1/8,0), w=(exp(-t)/8,t*exp(-t)/8).
     void test_comparison_incoming() {
@@ -325,5 +347,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_sequential_endpoint_transfer);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_damping);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_incoming);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_residual_lipschitz_rejection);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

@@ -64,6 +64,17 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
                 InputApproximation(PiecewiseApproximation())};
     }
 
+    //! \brief Type dispatch accepts the stored approximation and rejects the others.
+    Void test_approximation_type_dispatch() {
+        const InputApproximation zero_input{ZeroApproximation()};
+        ARIADNE_TESTING_PROVE(zero_input.handles(ZeroApproximation()));
+        ARIADNE_TESTING_PROVE(!zero_input.handles(ConstantApproximation()));
+        ARIADNE_TESTING_PROVE(!zero_input.handles(AffineApproximation()));
+        const InputApproximation piecewise_input{PiecewiseApproximation()};
+        ARIADNE_TESTING_PROVE(piecewise_input.handles(PiecewiseApproximation()));
+        ARIADNE_TESTING_PROVE(!piecewise_input.handles(SinusoidalApproximation()));
+    }
+
     Void test_approximation_metadata() {
         auto x = EffectiveFormula::coordinate(0u);
         auto u = EffectiveFormula::coordinate(1u);
@@ -407,6 +418,7 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_inclusion_integrator");
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_approximation_metadata);
+    ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_approximation_type_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_numeric_helpers);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_separated_local_approximation);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_error_constant_dimensions_and_values);
