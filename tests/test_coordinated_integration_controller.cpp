@@ -117,7 +117,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const std::vector<FloatDP> targets{limit};
         const CoordinatedAccuracyConfiguration settings{
             composition ? CoordinatedAccuracyTargets{targets, targets}
-              : CoordinatedAccuracyTargets{},
+                        : CoordinatedAccuracyTargets{},
             1u, composition, CoordinatedDurationConfiguration{h, 2u},
             composition ? std::nullopt : std::optional(CoordinatedLocalAccuracyConfiguration{limit, 0u, true, std::nullopt, false}
               ),
@@ -635,7 +635,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 // certificate. Prescribed duration bypasses the proposed cap.
                 const CoordinatedAccuracyConfiguration duration_settings{
                     {},
-                    0u, false, CoordinatedDurationConfiguration{hlf(h), 2u}
+                    0u,
+                    false,
+                    CoordinatedDurationConfiguration{hlf(h), 2u}
                 };
                 CoordinatedIntegrationController duration_only(duration_settings);
                 const auto unbudgeted = duration_only.step(*solver, ValidatedIntegrationRequest::with_conditioning(
