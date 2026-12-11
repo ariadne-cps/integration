@@ -204,6 +204,42 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
         ARIADNE_TESTING_EXPECT_EXCEPTION(solver.step(field, initial, StepSizeType(0u)));
     }
+
+    //! \brief Malformed solver configuration and requests are rejected.
+    void test_contract_violations() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {x};
+        const ExactBoxType initial{
+            {0.0_x, 1.0_x}
+        };
+        const StepSizeType h(0.125_x);
+        // Invalid solver configuration is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, PosteriorTaylorIntegrator(StepMaximumError(0)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      PosteriorTaylorIntegrator(StepMaximumError(1e-8), SpacialOrder(0u)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      PosteriorTaylorIntegrator(StepMaximumError(1e-8), SpacialOrder(6u), TemporalOrder(10u)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      PosteriorTaylorIntegrator(StepMaximumError(1e-3), SpacialOrder(6u),
+                                                                TemporalOrder(6u), MinimumStepSize(0)));
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-3));
+        // The timed, parameterised step overload is exercised.
+        const EffectiveVectorMultivariateFunction timed_field{
+            EffectiveScalarMultivariateFunction::coordinate(2u, 0u)};
+        const auto timed = solver.step(timed_field, initial, StepSizeType(0u), h, ExactBoxType(0u));
+        ARIADNE_TESTING_PROVE(timed.time_step() == h);
+        ARIADNE_TESTING_PROVE(timed.has_explicit_time());
+        // An initial domain outside the supplied bound is rejected.
+        const UpperBoxType tight{
+            {0.5_x, 0.75_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.step(ValidatedIntegrationRequest(field, initial, h, tight)));
+        // Overflowing coefficients are rejected as non-finite.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const EffectiveVectorMultivariateFunction huge({x * dbl_max});
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, solver.step(huge, initial, h));
+    }
 };
 
 } // namespace
@@ -214,5 +250,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_timed_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_rejection_and_retry);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_contract_violations);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
