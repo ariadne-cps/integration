@@ -2026,3 +2026,14 @@ accepted certificates, chart/time metadata and analytic sections.
 The Function fresh-input API remains to be connected when an explicitly
 identified additional input increment is available; no existing clock
 radius is reclassified. No gitlink changes, format or coverage campaign.
+
+### 2026-12-11 — I4b(3a) regression compilation correction
+
+710e84c failed functional CI compilation: the native common
+ValidatedIntegrationStep exposes reach_sections, not the single-section
+symbolic convenience method reach_section. Require one section for this
+single-slab fixture, check its domain, and evaluate that patch at the
+same original analytic sample points. The existing reach and independent
+endpoint assertions are unchanged. No production modification.
+Close Integration, including remaining I4b work and functional CI,
+before starting any further Evolution changes. No format or gitlink update.

@@ -3016,7 +3016,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(interval.constant_parameter_domain(), parameters);
         ARIADNE_TESTING_PROVE(interval.has_explicit_time());
         for (const auto& instant: {start, finish}) {
-            const auto section = interval.reach_section(instant);
+            const auto sections = interval.reach_sections(instant);
+            ARIADNE_TESTING_REQUIRE(sections.size() == 1u);
+            const auto& section = sections[0u];
+            ARIADNE_TESTING_EXPECT_EQUAL(section.domain(), domain);
             for (const auto& parameter_value: {X(0.5_x, dp), X(0.75_x, dp)}) {
                 const Vector<X> point({X(zero), parameter_value});
                 const X value = X(instant - start, dp) * parameter_value;
