@@ -237,6 +237,16 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         // Without external conditioning there is no clock or parameter map.
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, request.initial_clock());
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, request.parameter_mapping());
+        // A box-only request has no initial mapping.
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, request.initial_mapping());
+        // A bounding box with the wrong dimension is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationRequest(field, initial, maximum,
+                                                                  UpperBoxType({
+                                                                      {-1, 1},
+                                                                      {-1, 1}
+        }),
+                                                                  origin));
     }
 
     Void test_maximum_duration_and_correlated_continuation() {
