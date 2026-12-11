@@ -118,6 +118,22 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const Matrix<FloatDP> singular(2u, 2u, FloatDP(1u, dp));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       PreconditionedBoxMultifunction(field, centre, singular, local));
+        // A nonfinite linear entry is rejected by the exact inverse.
+        Matrix<FloatDP> nonfinite_map = map;
+        nonfinite_map[0u][0u] = FloatDP::inf(dp);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      PreconditionedBoxMultifunction(field, centre, nonfinite_map, local));
+        // A nonfinite centre is rejected before any inversion.
+        Vector<FloatDP> nonfinite_centre = centre;
+        nonfinite_centre[0u] = FloatDP::inf(dp);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      PreconditionedBoxMultifunction(field, nonfinite_centre, map, local));
+        // Incompatible state dimension between centre and local domain.
+        const BoxDomainType wrong_local{
+            {-1, 1}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      PreconditionedBoxMultifunction(field, centre, map, wrong_local));
     }
 
     Void test_constant_inclusion() {

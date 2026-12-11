@@ -161,11 +161,12 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                                                                {}, gappy, native.evolve_model(),
                                                                StepSizeType(0u), 1u));
         // An endpoint model with the wrong state dimension is rejected.
+        const UpperBoxType wide({
+            {-1, 1},
+            {-1, 1}
+        });
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                                      ValidatedIntegrationStep(h, native.reach(), UpperBoxType({
-                                                                                      {-1, 1},
-                                                                                      {-1, 1}
-        }),
+                                      ValidatedIntegrationStep(h, wide, wide,
                                                                {}, {}, native.evolve_model(),
                                                                StepSizeType(0u), std::nullopt));
         // A box-only step has no structured reach sections.

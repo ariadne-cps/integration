@@ -113,6 +113,15 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(boxes.time_step, h);
         ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.reach)));
         ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.evolve)));
+        // A structured step without reach models cannot produce interval bounds.
+        const SelectedInclusionStep no_reach{h, {}, step.evolve_model};
+        ARIADNE_TESTING_EXPECT_THROWS(FlowBoundsException, no_reach.bounding_step());
+        // Multiple reach patches are hulled together.
+        const SelectedInclusionStep multi{
+            h, {step.reach_models[0u], step.reach_models[0u]},
+             step.evolve_model
+        };
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(multi.bounding_step().reach)));
     }
 
     Void test_same_method_and_nonrigorous_endpoint_strategy() {
