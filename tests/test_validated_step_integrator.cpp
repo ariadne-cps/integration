@@ -248,6 +248,13 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                                                       {-1, 1}
         }),
                                                                   origin));
+        // A timed request whose field arity mismatches the chart is rejected.
+        const EffectiveVectorMultivariateFunction wide = {EffectiveScalarMultivariateFunction::coordinate(3u, 0u)};
+        ControlledStepIntegrator native(StepSizeType(0.5_x));
+        const IntegratorInterface& adapter = native;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      adapter.step(ValidatedIntegrationRequest(wide, initial, StepSizeType(0u),
+                                                                               maximum, ExactBoxType(0u), bound)));
     }
 
     //! \brief An installed profile measures the timed composition stages of a continuation.
