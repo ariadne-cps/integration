@@ -1800,3 +1800,19 @@ after retries and continuation; check per-slab/endpoint directional maps
 through active reconditioning for both inclusion solvers and QR/off.
 No coverage campaign, apply-format or Evolution dependency update. The
 maintainer will format and push before Evolution consumes the new tip.
+
+
+### 2026-12-11 — Standalone carried inclusion kernels
+
+23cf42e passed all six workflows. Remove the remaining artificial controller
+requirement in symbolic inclusion dispatch. Use the same high-order
+surrogate composition and independent intrinsic input errors with an
+optional accuracy candidate; first-order composition uses the existing
+velocity abstraction with absent targets. Affine symbolic inclusion uses
+the same kernel with or without a controller. Correlated interval inclusion
+composes the native reach and endpoint on the caller's clock and parameter
+maps, preserving each independent input suffix. No implicit controller,
+new numerical retry or change to accepted defaults. One targeted regression
+exercises two carried steps and directional certificates for both inclusion
+solvers, interval/symbolic remainder and QR/off. CI pending. Evolution is
+not updated until the maintainer formats and pushes this increment.

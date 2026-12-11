@@ -206,15 +206,15 @@ class IntegratorBase : public IntegratorInterface {
         bool first_order_inclusion = false) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
-    //! \brief Coordinated high-order inclusion with separate input error.
+    //! \brief Common symbolic high-order inclusion with separate input error and optional accuracy control.
     //! \details Borrow the prepared carried state and its symbolic flow domain
     //! in numerical coordinates. For external conditioning, the numerical
     //! request supplies the elapsed-time field and fixed-coordinate domain;
     //! conditioning maps these coordinates to the original carried arguments.
     //! An affine caller supplies the native symbolic state, not its widened box.
-    ValidatedIntegrationStep _coordinated_high_order_step(
+    ValidatedIntegrationStep _symbolic_high_order_step(
         const ValidatedIntegrationRequest& numerical, SymbolicRemainderPolicy policy,
-        IntegrationDetail::CoordinatedAccuracyCandidate& candidate,
+        IntegrationDetail::CoordinatedAccuracyCandidate* candidate,
         const SymbolicTaylorState& previous, const ExactBoxType& domain,
         const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
         const PreconditionedState* frame = nullptr,
@@ -223,8 +223,8 @@ class IntegratorBase : public IntegratorInterface {
     //! \details Both inclusion backends borrow the same numerical clocked
     //! request; high_order selects the independent surrogate/error path.
     ValidatedIntegrationStep _conditioned_inclusion_step(
-        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-        IntegrationDetail::CoordinatedAccuracyCandidate& candidate, bool high_order) const;
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* candidate) const;
     ValidatedIntegrationStep _symbolic_step(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;

@@ -175,6 +175,77 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     }
 
     //! \brief Consume a correlated inclusion across active reconditioning and three steps.
+    //! \brief The same carried inclusion kernels work without a controller.
+    void test_standalone_symbolic_directional_inclusion() {
+        using P = ReconditioningPlan::VectorPatch;
+        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0x1p-30_x, dp));
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(graded));
+        const ValidatedVectorMultivariateFunctionPatch initial(P::identity(domain, graded));
+        const auto coordinate = factory.create_coordinate(domain, 0u);
+        const auto clock = coordinate + X(2u, dp);
+        auto parameters = factory.create_zeros(1u, domain);
+        parameters[0u] = X(1u, dp) - coordinate;
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const ValidatedTimedInputFieldBoxAdapterDP field(
+            EffectiveVectorMultivariateFunction({t + p + u}),
+            BoxDomainType{{-4, 4}}, IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
+            BoxDomainType{{-0.125_x, 0.125_x}});
+        const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
+        const StepSizeType h(0.03125_x);
+        const UpperBoxType bound{{-2, 2}};
+        TaylorMultifunctionIntegrator first_order;
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
+        SelectedParametricMultifunctionIntegrator high_order(
+            base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&high_order)}) {
+            solver->set_function_factory(factory);
+            solver->set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+            for (const bool symbolic: {false, true}) {
+                if (symbolic)
+                    solver->set_remainder_policy(SymbolicRemainderPolicy(32u));
+                else
+                    solver->set_remainder_policy(IntervalRemainderPolicy{});
+                for (const bool affine: {false, true}) {
+                    if (affine)
+                        solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+                    else
+                        solver->clear_affine_preconditioning();
+                    const auto first = solver->step(ValidatedIntegrationRequest::with_conditioning(
+                        field_ref, initial, clock, parameters, h, bound));
+                    const auto second = solver->step(ValidatedIntegrationRequest::with_conditioning(
+                        field_ref, first, first.endpoint_clock_map(clock),
+                        first.lift_map_to_endpoint_domain(parameters), h, bound));
+                    ARIADNE_TESTING_PROVE((second.symbolic_continuation() != nullptr) == symbolic);
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.has_affine_continuation(), affine);
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+                    for (const auto* step: {&first, &second}) {
+                        const auto& rows = step->directional_continuations();
+                        ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+                        ARIADNE_TESTING_EXPECT_EQUAL(rows.front().evolve_model.domain(), step->evolve_model().domain());
+                        ARIADNE_TESTING_EXPECT_EQUAL(rows.front().reach_models.size(), step->reach_models().size());
+                        for (SizeType i = 0u; i != rows.front().reach_models.size(); ++i)
+                            ARIADNE_TESTING_EXPECT_EQUAL(rows.front().reach_models[i].domain(), step->reach_models()[i].domain());
+                    }
+                    const auto end = second.evolve_model().domain();
+                    Vector<X> sample(end.dimension(), X(0u, dp));
+                    for (SizeType i = 0u; i != end.dimension(); ++i)
+                        sample[i] = cast_singleton(end[i]);
+                    sample[0u] = X(0.125_x, dp);
+                    const X elapsed(h + h, dp);
+                    const X centre = sample[0u] + 3 * elapsed + sqr(elapsed) / 2;
+                    const X radius = X(0.125_x, dp) * elapsed;
+                    const auto value = second.directional_continuations().front().evolve_model(sample);
+                    ARIADNE_TESTING_PROVE(refines(centre - radius, value));
+                    ARIADNE_TESTING_PROVE(refines(centre + radius, value));
+                }
+            }
+        }
+    }
+
     void test_public_conditioned_inclusion_continuation() {
         check_public_conditioned_inclusion_continuation(false);
     }
@@ -416,6 +487,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_controller_retry);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_symbolic_directional_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_conditioned_inclusion_reconditioning);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
