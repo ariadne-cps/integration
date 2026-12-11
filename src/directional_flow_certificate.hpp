@@ -114,15 +114,9 @@ inline std::optional<Matrix<FloatDPBounds>> choose_near_null_direction(
         }
     }
     const double scale = weights[rank][largest];
-    if (!std::isfinite(scale) || scale == 0.0) {
-        return std::nullopt;
-    }
     Matrix<X> direction(1u, n, X(0u, dp));
     for (SizeType j = 0u; j != n; ++j) {
         const double normalized = weights[rank][j] / scale;
-        if (!std::isfinite(normalized) || std::abs(normalized) > 1.0) {
-            return std::nullopt;
-        }
         // 24 fractional bits fit in an ordinary signed int, including MSVC.
         const int numerator = static_cast<int>(std::round(std::ldexp(normalized, 24)));
         direction[0u][j] = X(FloatDP(Dyadic(numerator, 24u), dp));
