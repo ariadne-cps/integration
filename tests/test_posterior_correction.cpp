@@ -290,6 +290,31 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!IntegrationDetail::residual_lipschitz(huge, arguments, zero_linear).has_value());
     }
 
+    //! \brief Malformed comparison-slab inputs are rejected with nullopt.
+    void test_comparison_slab_rejection() {
+        using IntegrationDetail::certify_comparison_slab;
+        const FloatDP zero(0u, dp);
+        const FloatDP one(1u, dp);
+        Matrix<X> comparison(2u, 2u, X(zero));
+        comparison[0u][0u] = X(-1, dp);
+        comparison[1u][0u] = X(1u, dp);
+        comparison[1u][1u] = X(-1, dp);
+        // Non-square comparison matrix.
+        const Matrix<X> rectangular(2u, 3u, X(zero));
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(rectangular, {zero, zero}, {zero, zero}, X(one), one).has_value());
+        // Wrong-size incoming vector and invalid trial radius.
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero}, {zero, zero}, X(one), one).has_value());
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero, zero}, {zero, zero}, X(one), FloatDP(-1, dp)).has_value());
+        // Zero or negative slab length.
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero, zero}, {zero, zero}, X(zero), one).has_value());
+        // Negative incoming error.
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {FloatDP(-1, dp), zero}, {zero, zero}, X(one), one).has_value());
+        // Non-singleton comparison entry.
+        Matrix<X> wide = comparison;
+        wide[0u][0u] = X(FloatDP(-1, dp), FloatDP(-0.5_x, dp));
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(wide, {zero, zero}, {zero, zero}, X(one), one).has_value());
+    }
+
     //! \brief Uniform bounds must cover interior times, not just endpoints.
     //! \details From (1/8,0), w=(exp(-t)/8,t*exp(-t)/8).
     void test_comparison_incoming() {
@@ -348,5 +373,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_damping);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_incoming);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_residual_lipschitz_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorCorrection, test_comparison_slab_rejection);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
