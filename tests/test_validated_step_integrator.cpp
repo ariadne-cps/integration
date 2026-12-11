@@ -392,6 +392,22 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(fallback.directional_continuations().empty());
     }
 
+    //! \brief Malformed explicit directional rows are rejected.
+    Void test_directional_row_contract_violations() {
+        using X = FloatDPBounds;
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.set_directional_directions(Matrix<X>(0u, 1u, X(1u, dp))));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.set_directional_directions(Matrix<X>(1u, 0u, X(1u, dp))));
+        const Matrix<X> nonfinite(1u, 1u, X(FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.set_directional_directions(nonfinite));
+        const Matrix<X> wide_entry(1u, 1u, X(FloatDP(0.5_x, dp), FloatDP(0.75_x, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.set_directional_directions(wide_entry));
+        const Matrix<X> zero_row(1u, 2u, X(0u, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.set_directional_directions(zero_row));
+    }
+
     Void test_explicit_directional_rows() {
         using X = FloatDPBounds;
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
@@ -2739,6 +2755,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_composition_profile_measurement);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_directional_rows);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_row_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_timed_equation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_timed_attempt_profile);
