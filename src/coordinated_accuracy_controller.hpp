@@ -285,8 +285,8 @@ class CoordinatedAccuracyController {
     std::shared_ptr<const CoordinatedAccuracyHistory> _history;
     CoordinatedAccuracyAttemptReport _attempt;
 
-    //! \brief Whether the configured evidence needs the native symbolic error decomposition.
-    bool requires_symbolic_accuracy() const {
+    //! \brief Whether either branch requests fresh composition accuracy.
+    bool has_composition_targets() const {
         return _configuration.targets.reach.has_value() ||
                _configuration.targets.endpoint.has_value();
     }

@@ -960,8 +960,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     if (request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
         throw std::invalid_argument("Coordinated accuracy requires a supported physical backend without a caller-supplied local bound");
     }
-    if (policy == nullptr && requires_symbolic_accuracy()) {
-        throw std::invalid_argument("Fresh composition accuracy budgets require the symbolic remainder policy");
+    if (policy == nullptr && !equation && has_composition_targets()) {
+        throw std::invalid_argument("Interval inclusion composition accuracy is not yet supported");
     }
     if (first_order_inclusion &&
         (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
@@ -983,7 +983,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     _attempt.dispatched_duration = dispatched;
     const auto previous_history = _history;
     auto candidate_history = *previous_history;
-    if (policy == nullptr && !_configuration.local) {
+    if (policy == nullptr && !_configuration.local && !has_composition_targets()) {
         // Duration proposals need no symbolic composition certificate.
         // Preserve the interval policy and execute exactly the standalone
         // physical dispatch with the capped request, including directional
@@ -1085,7 +1085,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
             }
         }
     } else if (_configuration.predict_thresholds) {
-        const auto properties = result.symbolic_continuation()->evolve_model().properties();
+        const auto properties = policy != nullptr
+                                    ? result.symbolic_continuation()->evolve_model().properties()
+                                    : taylor_patch(result.evolve_model()).properties();
         const auto carried_threshold = properties.absolute_sweep_threshold();
         if (properties.supports_graded_threshold_trials() && carried_threshold) {
             next.suggestions = predict_coordinated_thresholds(_attempt.record, *carried_threshold);
@@ -1317,8 +1319,8 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     if (request.has_affine_local_bound() || (!equation && !inclusion)) {
         throw std::invalid_argument("Coordinated reconditioning requires a supported physical backend without a caller-supplied local bound");
     }
-    if (policy == nullptr && requires_symbolic_accuracy()) {
-        throw std::invalid_argument("Fresh composition accuracy budgets require the symbolic remainder policy");
+    if (policy == nullptr && !equation && has_composition_targets()) {
+        throw std::invalid_argument("Interval inclusion composition accuracy is not yet supported");
     }
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");

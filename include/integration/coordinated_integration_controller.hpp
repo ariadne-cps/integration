@@ -67,9 +67,10 @@ struct CoordinatedAccuracyAttemptSummary {
  *  trajectories. Concurrent use of the same controller requires synchronization.
  *  Supports physical symbolic equations, including supported affine/timed and
  *  conditioned paths, and prescribed bound-supplied symbolic inclusions without
- *  native retuning. Interval equations support duration and native local
- *  accuracy coordination (including compatible affine local proposals).
- *  Fresh composition targets still require symbolic error decomposition.
+ *  native retuning. Native interval equations also support duration, local
+ *  and fresh composition accuracy, including native affine certificates
+ *  and compatible affine prediction. Interval inclusion composition
+ *  targets are not yet supported.
  *  No implicit remainder conversion is made.
  *  Optional directional certificates are constructed on the
  *  accepted physical step and their endpoint maps follow reconditioning.

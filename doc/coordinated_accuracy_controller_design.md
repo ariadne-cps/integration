@@ -1937,3 +1937,33 @@ scalar Taylor radius through its typed model instead. Keep the original
 strict comparison with the local allowance, ensuring inherited error is
 not charged to the current native solve. No production change or weaker
 assertion. CI pending.
+
+### 2026-12-11 — Closure I4b(2a): interval equation composition accuracy
+
+Function c9748ef contains the native interval budget kernels and the
+corrected degree-only affine reconstruction after accepted Horner trials.
+Ubuntu, macOS, Coverage, Sanitizers and Format passed; Windows was in
+progress at preparation time. Integration's maintainer updated the
+Function gitlink in cebf2da before this increment.
+
+Use the existing ordinary and conditioned interval argument lifting and
+independent reach/endpoint assembly. A controlled branch invokes Function's
+native budget kernel through the shared scalar allocator; native affine
+branches use the original local polynomial and the actual physical output
+map, not the independently reconstructed intermediate patch. Share the
+physical allocator, typed failures, bounded native/temporal retries and
+transactional prediction history with symbolic composition. Uncontrolled
+branches retain the existing numerical path and legacy affine guard.
+Clock/parameter radii in the supplied maps are inherited; a separate fresh
+conditioning certificate is not yet available for interval. No symbolic
+conversion, extra axes or changed native solver. An actual controlled
+composition requires the carried graded threshold trial capability.
+Interval inclusion composition remains explicitly unsupported pending its
+own native branch assembly and intrinsic-input error accounting.
+
+Extend the existing interval local-accuracy scenario with a separate
+composition test: both reach and endpoint targets, inherited error above
+the target, temporal retry, two steps, directional evidence, TRANSLATE
+off/on, complete public certificates and a prescribed rejection preserving
+history. Keep the previous local-only scenario. No dependency update,
+apply-format or coverage campaign; no Evolution changes. CI pending.

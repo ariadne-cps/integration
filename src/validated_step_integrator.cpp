@@ -505,11 +505,50 @@ void observe_composition_shape(FlowCompositionProfile& profile, const char* role
     }
 }
 
-} // namespace
+//! \brief Certify one interval branch using the same physical allocator as symbolic composition.
+ValidatedVectorMultivariateFunctionPatch compose_interval_branch(
+    const ValidatedVectorMultivariateFunctionPatch& physical_outer,
+    const ValidatedVectorMultivariateFunctionPatch& native_outer,
+    const ValidatedVectorMultivariateFunctionPatch& arguments, bool reach,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+    const PreconditionedState* frame) {
+    if (coordinated != nullptr) {
+        const auto& targets = coordinated->configuration.targets;
+        const auto& target = reach ? targets.reach : targets.endpoint;
+        if (target) {
+            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+            const auto* outer = dynamic_cast<const Native*>(native_outer.raw_pointer());
+            const auto* inner = dynamic_cast<const Native*>(arguments.raw_pointer());
+            if (outer == nullptr || inner == nullptr) {
+                throw std::invalid_argument("Interval composition accuracy requires native DP Taylor patches");
+            }
+            const auto& suggestions = reach ? coordinated->history.suggestions.reach
+                                            : coordinated->history.suggestions.endpoint;
+            if (frame != nullptr) {
+                auto& attempt = coordinated->attempt.affine_record;
+                if (!attempt)
+                    attempt.emplace();
+                auto& branch = reach ? attempt->reaches.emplace_back() : attempt->endpoint.emplace();
+                return ValidatedVectorMultivariateFunctionPatch(
+                    IntegrationDetail::compose_affine_with_allocated_accuracy(
+                        Matrix<FloatDPBounds>(frame->linear_map()), frame->centre(),
+                        *outer, *inner, *target, branch, suggestions));
+            }
+            auto& record = coordinated->attempt.record;
+            auto& branch = reach ? record.reaches.emplace_back() : record.endpoint.emplace();
+            return ValidatedVectorMultivariateFunctionPatch(
+                IntegrationDetail::compose_with_allocated_accuracy(*outer, *inner, *target, branch, suggestions));
+        }
+    }
+    return ValidatedVectorMultivariateFunctionPatch(compose(physical_outer, arguments));
+}
 
-ValidatedIntegrationStep compose_validated_flow_step(
+ValidatedIntegrationStep compose_interval_flow_step(
     const ValidatedIntegrationStep& local,
-    const ValidatedVectorMultivariateFunctionPatch& previous) {
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
+    const PreconditionedState* frame = nullptr,
+    const ValidatedIntegrationStep* native_local = nullptr) {
     const SizeType n = previous.result_size();
     const auto parameters = local.constant_parameter_domain();
     const SizeType np = parameters.dimension();
@@ -545,7 +584,8 @@ ValidatedIntegrationStep compose_validated_flow_step(
             });
         const auto reach = measured_composition_operation(
             profile ? &profile->reach.composition_seconds : nullptr, [&] {
-                return ValidatedVectorMultivariateFunctionPatch(compose(model, arguments));
+                const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
+                return compose_interval_branch(model, native, arguments, true, coordinated, frame);
             });
         const auto box = measured_composition_operation(
             profile ? &profile->reach.range_seconds : nullptr, [&] {
@@ -566,7 +606,8 @@ ValidatedIntegrationStep compose_validated_flow_step(
         });
     const auto evolve = measured_composition_operation(
         profile ? &profile->endpoint.composition_seconds : nullptr, [&] {
-            return ValidatedVectorMultivariateFunctionPatch(compose(endpoint, arguments));
+            const auto& native = native_local != nullptr ? native_local->evolve_model() : endpoint;
+            return compose_interval_branch(endpoint, native, arguments, false, coordinated, frame);
         });
     const auto endpoint_box = measured_composition_operation(
         profile ? &profile->endpoint.range_seconds : nullptr, [&] {
@@ -581,6 +622,14 @@ ValidatedIntegrationStep compose_validated_flow_step(
     return ValidatedIntegrationStep(local.time_step(), tube.value(), endpoint_box,
                                     {}, std::move(reaches), evolve, local.initial_time(), previous.argument_size(),
                                     local.has_explicit_time(), parameters, local.reach_time_offset());
+}
+
+} // namespace
+
+ValidatedIntegrationStep compose_validated_flow_step(
+    const ValidatedIntegrationStep& local,
+    const ValidatedVectorMultivariateFunctionPatch& previous) {
+    return compose_interval_flow_step(local, previous);
 }
 
 namespace {
@@ -837,7 +886,10 @@ ValidatedVectorMultivariateFunctionPatch conditioned_flow_arguments(
 ValidatedIntegrationStep compose_conditioned_flow(
     const ValidatedIntegrationStep& local,
     const ValidatedVectorMultivariateFunctionPatch& previous,
-    const ValidatedVectorMultivariateFunctionPatch& conditioning) {
+    const ValidatedVectorMultivariateFunctionPatch& conditioning,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
+    const PreconditionedState* frame = nullptr,
+    const ValidatedIntegrationStep* native_local = nullptr) {
     const SizeType n = previous.result_size(), np = conditioning.result_size();
     if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
         throw std::invalid_argument("Conditioned equation requires structured local certificates");
@@ -857,13 +909,15 @@ ValidatedIntegrationStep compose_conditioned_flow(
         }
         const auto domain = model.domain();
         const auto arguments = conditioned_flow_arguments(previous, conditioning, domain[index], index);
-        const ValidatedVectorMultivariateFunctionPatch reach(compose(model, arguments));
+        const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
+        const auto reach = compose_interval_branch(model, native, arguments, true, coordinated, frame);
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
         reaches.append(reach);
     }
     const auto arguments = conditioned_flow_arguments(previous, conditioning, std::nullopt, n);
-    const ValidatedVectorMultivariateFunctionPatch endpoint(compose(local.evolve_model(), arguments));
+    const auto& native = native_local != nullptr ? native_local->evolve_model() : local.evolve_model();
+    const auto endpoint = compose_interval_branch(local.evolve_model(), native, arguments, false, coordinated, frame);
     return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
                                     std::move(reaches), endpoint, StepSizeType(0u), previous.argument_size(),
                                     false, ExactBoxType(0u), local.reach_time_offset());
@@ -1403,8 +1457,10 @@ PreconditionedFlowStep finish_preconditioned_flow(
         local.has_explicit_time(), parameters, local.reach_time_offset());
     affine_phase.switch_to(AffineProfileStage::Composition);
     auto physical = conditioning
-                      ? compose_conditioned_flow(physical_local, previous.normalised_mapping(), *conditioning)
-                      : compose_validated_flow_step(physical_local, previous.normalised_mapping());
+                      ? compose_conditioned_flow(physical_local, previous.normalised_mapping(), *conditioning,
+                                                 coordinated, &previous, &local)
+                      : compose_interval_flow_step(physical_local, previous.normalised_mapping(),
+                                                   coordinated, &previous, &local);
     // The full local certificate also covers every correlated choice of
     // external conditioning arguments. Do not evaluate the clocked field
     // using the output's elapsed-time-only metadata.
@@ -2137,17 +2193,22 @@ ValidatedIntegrationStep IntegratorBase::_interval_equation_step(
             "Incompatible coordinated interval local step metadata");
         try {
             coordinated->inspect_local(local);
+            const auto& targets = coordinated->configuration.targets;
+            if (!request.has_initial_mapping() && !targets.reach && !targets.endpoint)
+                return local;
+            const auto previous = request.has_initial_mapping()
+                                      ? request.initial_mapping()
+                                      : this->function_factory().create_projection(
+                                            product(request.initial(), request.constant_parameter_domain()),
+                                            range(0u, request.initial().dimension()));
+            return conditioning != nullptr
+                     ? compose_conditioned_flow(local, previous, *conditioning, coordinated)
+                     : compose_interval_flow_step(local, previous, coordinated);
         } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
             if (!trials.retry(failure, numerical._time_step))
                 throw;
             numerical.validate();
-            continue;
         }
-        if (!request.has_initial_mapping())
-            return local;
-        return conditioning != nullptr
-                 ? compose_conditioned_flow(local, request.initial_mapping(), *conditioning)
-                 : compose_validated_flow_step(local, request.initial_mapping());
     }
 }
 

@@ -203,17 +203,15 @@ void allocate_affine_composition_accuracy(
 //! \details The actual mapped combined scalar charge and validated output
 //! arithmetic are supplied by Function. The inherited transported remainder
 //! is not counted again. No local or temporal retry is owned here.
-template<class Patch, class State>
-State compose_affine_with_allocated_accuracy(
-    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
-    const Patch& outer, const State& inner, SymbolicRemainderPolicy physical_policy,
+template<class Patch, class Composition>
+auto certify_allocated_affine_composition(
+    const Matrix<FloatDPBounds>& output, const Patch& outer,
     const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
-    const std::vector<FloatDP>& suggestions = {}) {
+    const Composition& compose_candidate) {
     allocate_affine_composition_accuracy(output, outer, targets, record);
     const auto result = [&] {
         try {
-            return compose_affine_with_budget(output, offset, outer, inner,
-                                              record.native_horner_targets, physical_policy, record.composition, suggestions);
+            return compose_candidate(record.native_horner_targets, record.composition);
         } catch (const std::runtime_error&) {
             if (record.composition.local.failed_output) {
                 throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError,
@@ -235,6 +233,34 @@ State compose_affine_with_allocated_accuracy(
     }
     record.accepted = true;
     return result;
+}
+
+//! \brief Symbolic affine composition using the common physical allocator.
+template<class Patch, class State>
+State compose_affine_with_allocated_accuracy(
+    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Patch& outer, const State& inner, SymbolicRemainderPolicy physical_policy,
+    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
+    const std::vector<FloatDP>& suggestions = {}) {
+    return certify_allocated_affine_composition(output, outer, targets, record,
+        [&](const auto& allowances, auto& report) {
+            return compose_affine_with_budget(output, offset, outer, inner,
+                                              allowances, physical_policy, report, suggestions);
+        });
+}
+
+//! \brief Native interval affine composition with identical physical acceptance.
+template<class Patch>
+Patch compose_affine_with_allocated_accuracy(
+    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Patch& outer, const Patch& inner,
+    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
+    const std::vector<FloatDP>& suggestions = {}) {
+    return certify_allocated_affine_composition(output, outer, targets, record,
+        [&](const auto& allowances, auto& report) {
+            return compose_affine_with_budget(output, offset, outer, inner,
+                                              allowances, report, suggestions);
+        });
 }
 
 //! \brief Read-only numerical evidence of one controlled composition branch.
