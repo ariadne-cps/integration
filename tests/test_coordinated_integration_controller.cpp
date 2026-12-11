@@ -29,6 +29,14 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 
     //! \brief Force one temporal retry with a known native scalar radius.
     void test_public_controller() {
+        check_public_controller(false);
+    }
+
+    void test_directional_controller_retry() {
+        check_public_controller(true);
+    }
+
+    void check_public_controller(bool directional) {
         using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
         class RadiusSolver : public TaylorSeriesIntegrator {
           public:
@@ -73,6 +81,11 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         for (const bool affine: {false, true}) {
             RadiusSolver solver;
             solver.set_remainder_policy(policy);
+            if (directional) {
+                Matrix<X> direction(1u, 2u, X(1u, dp));
+                direction[0u][1u] = X(-1, dp);
+                solver.set_directional_directions(direction);
+            }
             if (affine) {
                 solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.25));
             }
@@ -104,6 +117,14 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_PROVE(refines(X(hlf(h), dp), end[0u]));
             ARIADNE_TESTING_PROVE(refines(X(hlf(h), dp), end[1u]));
             ARIADNE_TESTING_PROVE(result.has_affine_continuation() == affine);
+            if (directional) {
+                const auto& rows = result.directional_continuations();
+                ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(rows.front().evolve_model.domain(), result.evolve_model().domain());
+                const auto value = rows.front().evolve_model(Vector<X>(2u, X(0u, dp)));
+                ARIADNE_TESTING_PROVE(refines(X(0u, dp), value));
+                ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() < FloatDP(0.0009765625_x, dp));
+            }
 
             auto fork = controller;
             fork.reset_history();
@@ -143,11 +164,26 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_EXPECT_EQUAL(continued.step->time_step(), hlf(h));
             const auto continued_summary = controller.last_attempt_summary();
             ARIADNE_TESTING_PROVE(continued_summary.accepted);
+            if (directional) {
+                const auto& rows = continued.step->directional_continuations();
+                ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+                const auto value = rows.front().evolve_model(Vector<X>(2u, X(0u, dp)));
+                ARIADNE_TESTING_PROVE(refines(X(0u, dp), value));
+                ARIADNE_TESTING_PROVE(value.upper_raw() - value.lower_raw() < FloatDP(0.0009765625_x, dp));
+            }
         }
     }
 
     //! \brief Consume a correlated inclusion across active reconditioning and three steps.
     void test_public_conditioned_inclusion_continuation() {
+        check_public_conditioned_inclusion_continuation(false);
+    }
+
+    void test_directional_conditioned_inclusion_reconditioning() {
+        check_public_conditioned_inclusion_continuation(true);
+    }
+
+    void check_public_conditioned_inclusion_continuation(bool directional) {
         using P = ReconditioningPlan::VectorPatch;
         const BoxDomainType domain{
             {-0.125_x, 0.125_x}
@@ -196,6 +232,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             const SizeType fresh = solver == &high_order ? 1u : 0u;
             solver->set_function_factory(factory);
             solver->set_remainder_policy(SymbolicRemainderPolicy(32u));
+            if (directional)
+                solver->set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
             for (const bool affine: {false, true}) {
                 if (affine) {
                     solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
@@ -233,6 +271,16 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                     ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
                     ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), StepSizeType(0u));
                     ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), affine);
+                    if (directional) {
+                        const auto& rows = step.directional_continuations();
+                        ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+                        const auto& row = rows.front();
+                        ARIADNE_TESTING_EXPECT_EQUAL(row.evolve_model.domain(), step.evolve_model().domain());
+                        ARIADNE_TESTING_EXPECT_EQUAL(row.reach_models.size(), step.reach_models().size());
+                        for (SizeType i = 0u; i != row.reach_models.size(); ++i)
+                            ARIADNE_TESTING_EXPECT_EQUAL(row.reach_models[i].domain(), step.reach_models()[i].domain());
+                        ARIADNE_TESTING_PROVE(refines(X(1u, dp), row.direction[0u][0u]));
+                    }
                 };
                 const auto first = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
                                                                 field_ref, initial, clock, parameters, h, bound));
@@ -366,6 +414,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_controller_retry);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_conditioned_inclusion_reconditioning);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

@@ -1776,3 +1776,27 @@ invalid test or a change to the integration policy. The existing new
 Evolution regression exercises this case without changing its assertions,
 inputs, accuracy or durations. No apply-format or local build; exact-SHA
 functional CI must verify the fix.
+
+
+### 2026-12-11 — Compose directional continuation and coordinated accuracy
+
+Start from a0c6909, including the maintainer's latest formatted changes.
+Directional certification and numerical accuracy control are orthogonal.
+Remove their mutual exclusion, validate explicit row dimensions as on a
+standalone step, and attach optional directional evidence exactly once
+on the accepted physical result, after native retries and before history
+publication. Both inclusion kernels and all supported affine strategies
+use the same attachment. No additional integration, retry policy, error
+budget, or semantics-specific branch. The uncoordinated path is unchanged.
+A Ready reconditioning plan transforms each previous directional endpoint
+on the prepared chart, using the existing scalar map transformation with
+uniform error and no additional error slots. Retired reach slabs are not
+reused. The accepted history and old maps remain transactional.
+
+Add two focused public regressions by reusing the existing retry and
+conditioned inclusion scenarios with directional enabled, preserving the
+original tests and their assertions. Check independent observable precision
+after retries and continuation; check per-slab/endpoint directional maps
+through active reconditioning for both inclusion solvers and QR/off.
+No coverage campaign, apply-format or Evolution dependency update. The
+maintainer will format and push before Evolution consumes the new tip.

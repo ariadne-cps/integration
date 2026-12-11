@@ -2297,7 +2297,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }
             result.physical._affine_continuation = std::make_shared<const AffineContinuation>(
                 AffineContinuation{strategy, std::move(result.next)});
-            if (this->directional_continuation_enabled()) {
+            if (coordinated == nullptr && this->directional_continuation_enabled()) {
                 this->_attach_directional_continuation(request, result.physical,
                                                        symbolic_initial ? &*symbolic_initial : nullptr);
             }

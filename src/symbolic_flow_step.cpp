@@ -941,6 +941,10 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
+    if (integrator._directional_directions &&
+        integrator._directional_directions->column_size() != request.initial().dimension()) {
+        throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
+    }
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     const bool affine = integrator._affine_configuration.has_value();
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
@@ -952,7 +956,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated high-order inclusion requires a prescribed step with a bound and no native retuning");
     }
-    if (policy == nullptr || integrator.directional_continuation_enabled() ||
+    if (policy == nullptr ||
         request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
         throw std::invalid_argument("Coordinated accuracy requires a supported physical symbolic backend");
     }
@@ -1093,6 +1097,13 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     if (request.step_size_is_maximum() && next.duration) {
         next.duration->accept(dispatched, accepted);
     }
+    // Directional evidence is derived once from the accepted physical
+    // step, irrespective of its native solver or accuracy retry path.
+    // It does not participate in the composition budgets or predictions.
+    if (integrator.directional_continuation_enabled()) {
+        const auto initial = integrator._symbolic_initial_state(request, *policy, !equation);
+        integrator._attach_directional_continuation(request, result, &initial);
+    }
     // Allocate the replacement snapshot before changing the current one.
     // A failure in assembly, prediction or duration acceptance publishes
     // neither proposals nor an accepted report.
@@ -1117,7 +1128,7 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     const bool inclusion = !equation &&
                            (dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr ||
                             dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr);
-    if (policy == nullptr || integrator.directional_continuation_enabled() ||
+    if (policy == nullptr ||
         request.has_affine_local_bound() || (!equation && !inclusion)) {
         throw std::invalid_argument("Coordinated reconditioning requires a supported physical symbolic backend");
     }
@@ -1205,7 +1216,25 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
         // metadata and requested duration; replace only the carried chart.
         numerical._initial = symbolic_flow_domain(*prepared.physical);
         numerical._initial_mapping.reset();
-        numerical._directional_continuations.reset();
+        // The preceding reach slabs belong to the retired chart. Carry
+        // only their independent endpoint observable, transformed by the
+        // same plan as the physical state and conditioning maps. Its
+        // error stays uniform; do not allocate another uncertainty axis.
+        if (request._directional_continuations) {
+            List<DirectionalContinuation> carried;
+            for (const auto& certificate: *request._directional_continuations) {
+                const auto* endpoint = dynamic_cast<const S*>(certificate.evolve_model.raw_pointer());
+                if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
+                    carried.append(DirectionalContinuation{
+                        certificate.direction, {},
+                        ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply(*endpoint)),
+                        certificate.dynamically_selected});
+                }
+            }
+            numerical._directional_continuations = carried.empty()
+                ? nullptr
+                : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
+        }
         numerical._set_symbolic_initial_mapping(*prepared.physical);
         numerical._affine_continuation = prepared.affine
                                            ? std::make_shared<const AffineContinuation>(std::move(*prepared.affine))
@@ -1420,7 +1449,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
             const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
             return retain_symbolic_continuation(std::move(symbolic_flow));
         }();
-        if (this->directional_continuation_enabled()) {
+        if (coordinated == nullptr && this->directional_continuation_enabled()) {
             this->_attach_directional_continuation(request, result, &previous);
         }
         return result;

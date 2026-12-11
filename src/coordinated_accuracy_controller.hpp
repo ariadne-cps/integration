@@ -353,7 +353,8 @@ class CoordinatedAccuracyController {
     //! append their independent error slots after caller auxiliary slots on a Ready
     //! plan, and return the transformed start clock and constant parameter maps.
     //! Their errors do not independently trigger reconditioning. The caller advances
-    //! the returned clock by the accepted duration. Directional continuation is unsupported.
+    //! the returned clock by the accepted duration. Carry directional endpoint
+    //! maps through the same plan, keeping their errors uniform.
     ReconditionedAccuracyStep step_reconditioned(
         const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
         const AdaptiveReconditioningPolicy& reconditioning,

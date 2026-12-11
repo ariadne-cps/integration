@@ -86,8 +86,10 @@ struct CoordinatedAccuracyAttemptSummary {
  *  trajectories. Concurrent use of the same controller requires synchronization.
  *  Supports physical symbolic equations, including supported affine/timed and
  *  conditioned paths, and prescribed bound-supplied symbolic inclusions without
- *  native retuning. Directional continuation and caller-supplied affine local
- *  bounds are not supported. The original integrator and request are unchanged.
+ *  native retuning. Optional directional certificates are constructed on the
+ *  accepted physical step and their endpoint maps follow reconditioning.
+ *  Caller-supplied affine local bounds are not supported.
+ *  The original integrator and request are unchanged.
  *  Numerical proposal history is a heuristic, not a certificate.
  */
 class CoordinatedIntegrationController {
