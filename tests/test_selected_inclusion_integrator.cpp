@@ -826,6 +826,43 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       selected.step(domain, initial, bound, TimeStepType(0u), StepSizeType(0u)));
     }
+
+    //! \brief Adapter accessors are exposed and non-provider fields are rejected by high-order inclusion.
+    Void test_adapter_accessors_and_nonprovider_rejection() {
+        class PlainBox final : public ValidatedBoxMultifunctionInterface {
+          public:
+            explicit PlainBox(const BoxDomainType& domain) : _domain(domain) {}
+            SizeType argument_size() const override { return _domain.dimension(); }
+            SizeType result_size() const override { return _domain.dimension(); }
+            BoxDomainType domain() const override { return _domain; }
+            UpperBoxType evaluate(const UpperBoxType&) const override { return UpperBoxType(_domain.dimension()); }
+
+          private:
+            BoxDomainType _domain;
+        };
+        BoxDomainType state_domain({
+            {-1.0_x, 1.0_x}
+        });
+        const ValidatedInputFieldBoxAdapterDP adapter(field(), inputs(), state_domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(adapter.vector_field().result_size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(adapter.inputs(), inputs());
+        ARIADNE_TESTING_EXPECT_EQUAL(adapter.domain(), state_domain);
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-6, order = 8);
+        SelectedParametricMultifunctionIntegrator high_order(base,
+                                                             InputApproximation(ZeroApproximation()),
+                                                             InputApproximation(AffineApproximation()));
+        const PlainBox plain(state_domain);
+        const ExactBoxType initial({
+            {0.0_x, 0.125_x}
+        });
+        const UpperBoxType bound({
+            {-1.0_x, 1.0_x}
+        });
+        const IntegratorInterface& common = high_order;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      common.step(ValidatedIntegrationRequest(std::cref(plain), initial,
+                                                                              StepSizeType(0.03125_x), bound)));
+    }
 };
 
 } // namespace
@@ -840,6 +877,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_unequal_step_durations_remain_bound_to_results);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_reject_incompatible_step_mapping_domains);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_invalid_time_step);
+    ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_adapter_accessors_and_nonprovider_rejection);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_parametric_box_extension_and_low_order_bridge);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_high_order_common_integrator_bridge);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_high_order_interval_taylor_via_parametric_conversion);
