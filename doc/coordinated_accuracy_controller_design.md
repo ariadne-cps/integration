@@ -2067,3 +2067,10 @@ functional completion criterion. No further speculative features or
 refactoring are required for closure. Qualify functional CI and format
 before closing Integration; do not touch Evolution until then. No
 apply-format, dependency changes or benchmark/coverage campaign here.
+
+The completion-review commit ddfb004 failed compilation because its new
+private local-step structure used ErrorType, an alias declared in
+inclusion_integrator.hpp rather than visible from integrator_base.hpp.
+Use FloatDPError directly, exactly the type of the existing intrinsic
+error vector, without introducing an inclusion-header dependency. No
+numerical, test or dependency changes; functional CI pending.

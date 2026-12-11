@@ -230,8 +230,8 @@ class IntegratorBase : public IntegratorInterface {
     struct HighOrderInclusionLocalStep {
         ValidatedVectorMultivariateTaylorFunctionModelDP reach;
         ValidatedVectorMultivariateTaylorFunctionModelDP endpoint;
-        Vector<ErrorType> reach_input_errors;
-        Vector<ErrorType> endpoint_input_errors;
+        Vector<FloatDPError> reach_input_errors;
+        Vector<FloatDPError> endpoint_input_errors;
     };
 
     //! \brief Shared high-order numerical preparation, independent of the carried remainder policy.
