@@ -318,6 +318,18 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         Matrix<X> wide = comparison;
         wide[0u][0u] = X(FloatDP(-1, dp), FloatDP(-0.5_x, dp));
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(wide, {zero, zero}, {zero, zero}, X(one), one).has_value());
+        // A failed matrix exponential of the comparison slab is inconclusive.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        Matrix<X> huge(2u, 2u, X(zero));
+        huge[0u][0u] = X(FloatDP(dbl_max, dp));
+        huge[1u][1u] = X(-1, dp);
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(huge, {one, zero}, {zero, zero}, X(one), FloatDP(2u, dp)).has_value());
+        // A rate that overflows to infinity is inconclusive.
+        Matrix<X> overflow(2u, 2u, X(zero));
+        overflow[0u][1u] = X(one);
+        overflow[1u][1u] = X(-1, dp);
+        const FloatDP big(ExactDouble(0.75 * std::numeric_limits<double>::max()), dp);
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(overflow, {zero, big}, {FloatDP(dbl_max, dp), zero}, X(one), FloatDP(dbl_max, dp)).has_value());
     }
 
     //! \brief Uniform bounds must cover interior times, not just endpoints.

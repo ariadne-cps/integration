@@ -577,6 +577,32 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(result.error().raw() < FloatDP(Dyadic(1, 45u), dp));
     }
 
+    //! \brief Non-finite temporal coefficients and remainders are rejected.
+    void test_normalized_temporal_nonfinite_rejection() {
+        using M = ValidatedTaylorModelDP;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        // An infinite coefficient overflows the rounded centre.
+        M infinite(1u, sweeper);
+        infinite._append(MultiIndex{0}, FloatDP::inf(dp));
+        M zero(1u, sweeper);
+        zero._append(MultiIndex{0}, FloatDP(0u, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial({&infinite, &zero}));
+        // An infinite input remainder overflows the final remainder.
+        M huge_error(1u, sweeper);
+        huge_error._append(MultiIndex{0}, FloatDP(1u, dp));
+        huge_error.set_error(M::ErrorType(FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial({&huge_error}));
+        // Maximal finite coefficients overflow the directed roundoff bound.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        M c0(1u, sweeper), c1(1u, sweeper);
+        c0._append(MultiIndex{0}, FloatDP(dbl_max, dp));
+        c1._append(MultiIndex{0}, FloatDP(dbl_max, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial({&c0, &c1}));
+    }
+
     //! \brief Check the entire degree-64 transform against exact dyadic Pascal weights.
     void test_normalized_temporal_high_degree() {
         using M = ValidatedTaylorModelDP;
@@ -1483,6 +1509,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_block_action);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_nonfinite_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_high_degree);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_profile);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_polynomial_forcing);

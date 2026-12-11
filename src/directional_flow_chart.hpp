@@ -66,9 +66,6 @@ inline std::optional<Matrix<FloatDPBounds>> choose_chart_direction(
             scale = std::max(scale, std::abs(entry.lower_raw().get_d()));
         }
     }
-    if (!(scale > 0.0)) {
-        return std::nullopt;
-    }
     double best = std::numeric_limits<double>::infinity();
     std::optional<Matrix<X>> result;
     for (SizeType i = 0u; i != n; ++i) {
