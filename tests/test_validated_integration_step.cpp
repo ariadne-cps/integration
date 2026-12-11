@@ -117,6 +117,64 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                                           StepSizeType(0.5_x), std::nullopt, true));
     }
 
+    //! \brief Malformed structured certificates are rejected at construction.
+    Void test_reject_inconsistent_structured_certificates() {
+        const EffectiveVectorMultivariateFunction field = {
+            EffectiveScalarMultivariateFunction::constant(1u, 1)};
+        const ExactBoxType initial({
+            {0.0_x, 0.125_x}
+        });
+        const UpperBoxType bound({
+            {-1.0_x, 1.0_x}
+        });
+        const StepSizeType h(0.03125_x);
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
+        const auto flow = solver.flow_step(field, initial, h, bound);
+        const auto native = validated_integration_step(
+            flow, Interval<StepSizeType>(StepSizeType(0u), h));
+        const ValidatedVectorMultivariateFunctionPatch full = flow;
+
+        // A reach model whose result size differs from the reach box is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationStep(h, UpperBoxType({
+                                                                      {-1, 1},
+                                                                      {-1, 1}
+        }),
+                                                               native.evolve(),
+                                                               {}, native.reach_models(), native.evolve_model(),
+                                                               StepSizeType(0u), 1u));
+        // A time index beyond the model arguments is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationStep(h, native.reach(), native.evolve(),
+                                                               {}, native.reach_models(), native.evolve_model(),
+                                                               StepSizeType(0u), 5u));
+        // A gap between consecutive reach patches is rejected.
+        const auto early = restriction(full, product(
+                                                 BoxDomainType(initial), IntervalDomainType(0.0_x, 0.015625_x)));
+        const auto late = restriction(full, product(
+                                                BoxDomainType(initial), IntervalDomainType(0.0234375_x, 0.03125_x)));
+        List<ValidatedVectorMultivariateFunctionPatch> gappy;
+        gappy.append(early);
+        gappy.append(late);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationStep(h, native.reach(), native.evolve(),
+                                                               {}, gappy, native.evolve_model(),
+                                                               StepSizeType(0u), 1u));
+        // An endpoint model with the wrong state dimension is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationStep(h, native.reach(), UpperBoxType({
+                                                                                      {-1, 1},
+                                                                                      {-1, 1}
+        }),
+                                                               {}, {}, native.evolve_model(),
+                                                               StepSizeType(0u), std::nullopt));
+        // A box-only step has no structured reach sections.
+        const ValidatedIntegrationStep box_only(h, native.reach(), native.evolve());
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, box_only.reach_sections(StepSizeType(0u)));
+        // A section time outside the step is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range, native.reach_sections(native.final_time() + h));
+    }
+
     Void test_piecewise_reach_sections_cover_every_time() {
         // Two consecutive restrictions of one certified flow cover the
         // whole step and both certify the section at the shared boundary.
@@ -717,5 +775,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_local_step_metadata_contract);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_endpoint_continuation_maps);
     ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_reject_inconsistent_basic_result);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedIntegrationStep, test_reject_inconsistent_structured_certificates);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

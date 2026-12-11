@@ -345,6 +345,8 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
                                               capped.local_approximation(domain, bound, start, h));
             }
             const auto method = (sinusoidal ? uncapped_factory : factory).create(field, inputs, approximation);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                          method.local_approximation(domain, bound, start, StepSizeType(0u)));
             const auto local = method.local_approximation(domain, bound, start, h);
             ARIADNE_TESTING_EXPECT_EQUAL(local.reach_rigorous, method.is_reach_rigorous());
             ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.result_size(), 1u);
