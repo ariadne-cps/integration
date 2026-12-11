@@ -31,6 +31,7 @@
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <type_traits>
 
 #include "affine_step_profile.hpp"
 #include "coordinated_accuracy_controller.hpp"
@@ -1116,6 +1117,178 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     return result;
 }
 
+struct IntegratorBase::PreparedReconditionedRequest {
+    std::optional<ValidatedIntegrationRequest> request;
+    ReconditionedIntegrationStep result;
+};
+
+IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditioned_request(
+    const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
+    const auto* policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+    const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool inclusion = !equation &&
+                           (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
+                            dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr);
+    if (request.has_affine_local_bound() || (!equation && !inclusion))
+        throw std::invalid_argument("Reconditioning requires a supported physical backend without a caller-supplied local bound");
+    if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box()))
+        throw std::invalid_argument("Inclusion reconditioning requires a prescribed step with a bound");
+
+    const auto prepare = [&](const auto& physical) -> PreparedReconditionedRequest {
+        constexpr bool symbolic = std::is_same_v<std::decay_t<decltype(physical)>, SymbolicTaylorState>;
+        const SizeType dimension = physical.argument_size();
+        if (!protected_axes.empty() && protected_axes.size() != dimension) {
+            throw std::invalid_argument("Invalid reconditioning protection mask");
+        }
+        auto protection = protected_axes.empty() ? std::vector<bool>(dimension, false) : protected_axes;
+        const SizeType parameters = request.constant_parameter_domain().dimension();
+        if (parameters != 0u || (!symbolic && !request.has_external_conditioning())) {
+            // Preserve the legacy positional prefix until an explicitly
+            // general carried request is used. Correlated maps protect
+            // their dependencies independently below.
+            const SizeType n = physical.result_size();
+            if (n > dimension || parameters > dimension - n) {
+                throw std::invalid_argument("Invalid fixed-parameter reconditioning prefix");
+            }
+            for (SizeType i = 0u; i != n + parameters; ++i) {
+                protection[i] = true;
+            }
+        }
+        // The request owns its correlated maps; include them in the very
+        // same plan as caller-supplied auxiliary maps. Protect dependencies
+        // of both the clock and constant parameters from independent abstraction.
+        auto maps = auxiliary;
+        const S* clock = nullptr;
+        const P* parameters_map = nullptr;
+        if (request.has_external_conditioning()) {
+            clock = dynamic_cast<const S*>(request.initial_clock().raw_pointer());
+            parameters_map = dynamic_cast<const P*>(request.parameter_mapping().raw_pointer());
+            if (clock == nullptr || parameters_map == nullptr ||
+                !(clock->domain() == physical.domain()) || !(parameters_map->domain() == physical.domain())) {
+                throw std::invalid_argument("Correlated reconditioning requires native DP maps on the carried domain");
+            }
+            const auto append = [&](const S& map) {
+                for (const auto& term: map.model().expansion()) {
+                    for (SizeType axis = 0u; axis != dimension; ++axis) {
+                        if (term.index()[axis] != 0u) {
+                            protection[axis] = true;
+                        }
+                    }
+                }
+                // Expose existing independent radii only when the common
+                // policy requests a plan; no new clock/parameter trigger.
+                maps.push_back({map, true});
+            };
+            append(*clock);
+            for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
+                append(parameters_map->get(i));
+            }
+        }
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(physical.properties()));
+        auto prepared = prepare_reconditioning(reconditioning, physical, factory,
+                                               this->affine_preconditioning(), protection, maps);
+        if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
+            return {std::nullopt, ReconditionedIntegrationStep{std::move(prepared.decision), std::nullopt, {}}};
+        }
+
+        auto numerical = request;
+        std::vector<ReconditioningPlan::ScalarPatch> transformed;
+        transformed.reserve(auxiliary.size());
+        const bool changed = prepared.decision.status == ReconditioningDecisionStatus::Ready;
+        if (changed) {
+            for (SizeType i = 0u; i != auxiliary.size(); ++i) {
+                transformed.push_back(prepared.decision.plan->apply(auxiliary[i].map,
+                                                                    prepared.decision.auxiliary_error_slots.at(i)));
+            }
+            if (clock != nullptr) {
+                const auto& plan = *prepared.decision.plan;
+                const auto& slots = prepared.decision.auxiliary_error_slots;
+                const SizeType offset = auxiliary.size();
+                std::vector<std::optional<SizeType>> parameter_slots;
+                for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
+                    parameter_slots.push_back(slots.at(offset + 1u + i));
+                }
+                numerical._external_conditioning.emplace(ValidatedIntegrationRequest::ExternalConditioning{
+                    ValidatedScalarMultivariateFunctionPatch(plan.apply(*clock, slots.at(offset))),
+                    ValidatedVectorMultivariateFunctionPatch(plan.apply(*parameters_map, parameter_slots))});
+            }
+            // Keep the field, physical bound, clock semantics, fixed-parameter
+            // metadata and requested duration; replace only the carried chart.
+            if constexpr (symbolic) {
+                numerical._initial = symbolic_flow_domain(*prepared.physical);
+                numerical._initial_mapping.reset();
+                numerical._set_symbolic_initial_mapping(*prepared.physical);
+            } else {
+                numerical._symbolic_initial_mapping.reset();
+                numerical._initial_mapping.emplace(*prepared.physical);
+                numerical._initial = request.has_external_conditioning()
+                                        ? cast_exact_box(UpperBoxType(prepared.physical->range()))
+                                        : ExactBoxType(prepared.physical->domain()[range(0u, physical.result_size())]);
+            }
+            // The preceding reach slabs belong to the retired chart. Carry
+            // only their independent endpoint observable, transformed by the
+            // same plan as the physical state and conditioning maps. Its
+            // error stays uniform; do not allocate another uncertainty axis.
+            if (request._directional_continuations) {
+                List<DirectionalContinuation> carried;
+                for (const auto& certificate: *request._directional_continuations) {
+                    const auto* endpoint = dynamic_cast<const S*>(certificate.evolve_model.raw_pointer());
+                    if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
+                        carried.append(DirectionalContinuation{
+                            certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply(*endpoint)), certificate.dynamically_selected});
+                    }
+                }
+                numerical._directional_continuations = carried.empty()
+                                                         ? nullptr
+                                                         : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
+            }
+            numerical._affine_continuation = prepared.affine
+                                               ? std::make_shared<const AffineContinuation>(std::move(*prepared.affine))
+                                               : nullptr;
+            numerical.validate();
+        } else {
+            for (const auto& entry: auxiliary) {
+                transformed.push_back(entry.map);
+            }
+        }
+
+        ReconditionedIntegrationStep result{std::move(prepared.decision), std::nullopt, std::move(transformed)};
+        if (changed) {
+            if constexpr (symbolic)
+                result.initial_state.emplace(prepared.physical->materialize());
+            else
+                result.initial_state.emplace(*prepared.physical);
+        }
+        if (numerical.has_external_conditioning()) {
+            result.initial_clock = numerical.initial_clock();
+            result.parameters = numerical.parameter_mapping();
+        }
+        return {std::move(numerical), std::move(result)};
+    };
+    if (policy != nullptr)
+        return prepare(this->_symbolic_initial_state(request, *policy, inclusion));
+    if (request._symbolic_initial_mapping && !request.has_initial_mapping())
+        throw std::invalid_argument("Interval reconditioning requires a materialized initial map");
+    const auto mapping = request.has_initial_mapping()
+                           ? request.initial_mapping()
+                           : this->function_factory().create_projection(
+                                 product(request.initial(), request.constant_parameter_domain()),
+                                 range(0u, request.initial().dimension()));
+    return prepare(taylor_patch(mapping));
+}
+
+ReconditionedIntegrationStep IntegratorBase::step_reconditioned(
+    const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
+    auto prepared = this->_prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary);
+    if (prepared.request)
+        prepared.result.step.emplace(this->step(*prepared.request));
+    return std::move(prepared.result);
+}
+
 IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccuracyController::step_reconditioned(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
     const AdaptiveReconditioningPolicy& reconditioning,
@@ -1135,141 +1308,24 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");
     }
-    const auto physical = integrator._symbolic_initial_state(request, *policy, inclusion);
-    const SizeType dimension = physical.argument_size();
-    if (!protected_axes.empty() && protected_axes.size() != dimension) {
-        throw std::invalid_argument("Invalid coordinated reconditioning protection mask");
-    }
-    auto protection = protected_axes.empty() ? std::vector<bool>(dimension, false) : protected_axes;
-    const SizeType parameters = request.constant_parameter_domain().dimension();
-    if (parameters != 0u) {
-        // Fixed parameters have a positional contract in the ordinary
-        // numerical chart. Protect the entire prefix, not merely the
-        // parameter axes, so that a surviving parameter never shifts.
-        const SizeType n = physical.result_size();
-        if (n > dimension || parameters > dimension - n) {
-            throw std::invalid_argument("Invalid fixed-parameter reconditioning prefix");
-        }
-        for (SizeType i = 0u; i != n + parameters; ++i) {
-            protection[i] = true;
-        }
-    }
-    // The request owns its correlated maps; include them in the very
-    // same plan as caller-supplied auxiliary maps. Protect dependencies
-    // of both the clock and constant parameters from independent abstraction.
-    auto maps = auxiliary;
-    const S* clock = nullptr;
-    const P* parameters_map = nullptr;
-    if (request.has_external_conditioning()) {
-        clock = dynamic_cast<const S*>(request.initial_clock().raw_pointer());
-        parameters_map = dynamic_cast<const P*>(request.parameter_mapping().raw_pointer());
-        if (clock == nullptr || parameters_map == nullptr ||
-            !(clock->domain() == physical.domain()) || !(parameters_map->domain() == physical.domain())) {
-            throw std::invalid_argument("Correlated reconditioning requires native DP maps on the carried domain");
-        }
-        const auto append = [&](const S& map) {
-            for (const auto& term: map.model().expansion()) {
-                for (SizeType axis = 0u; axis != dimension; ++axis) {
-                    if (term.index()[axis] != 0u) {
-                        protection[axis] = true;
-                    }
-                }
-            }
-            // Expose existing independent radii only when the common
-            // policy requests a plan; no new clock/parameter trigger.
-            maps.push_back({map, true});
-        };
-        append(*clock);
-        for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
-            append(parameters_map->get(i));
-        }
-    }
-    const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(physical.properties()));
-    auto prepared = prepare_reconditioning(reconditioning, physical, factory,
-                                           integrator.affine_preconditioning(), protection, maps);
-    if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
-        return {std::move(prepared.decision), std::nullopt, {}};
-    }
+    auto prepared = integrator._prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary);
+    if (!prepared.request)
+        return std::move(prepared.result);
 
-    auto numerical = request;
-    std::vector<ReconditioningPlan::ScalarPatch> transformed;
-    transformed.reserve(auxiliary.size());
-    const bool changed = prepared.decision.status == ReconditioningDecisionStatus::Ready;
-    if (changed) {
-        for (SizeType i = 0u; i != auxiliary.size(); ++i) {
-            transformed.push_back(prepared.decision.plan->apply(auxiliary[i].map,
-                                                                prepared.decision.auxiliary_error_slots.at(i)));
-        }
-        if (clock != nullptr) {
-            const auto& plan = *prepared.decision.plan;
-            const auto& slots = prepared.decision.auxiliary_error_slots;
-            const SizeType offset = auxiliary.size();
-            std::vector<std::optional<SizeType>> parameter_slots;
-            for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
-                parameter_slots.push_back(slots.at(offset + 1u + i));
-            }
-            numerical._external_conditioning.emplace(ValidatedIntegrationRequest::ExternalConditioning{
-                ValidatedScalarMultivariateFunctionPatch(plan.apply(*clock, slots.at(offset))),
-                ValidatedVectorMultivariateFunctionPatch(plan.apply(*parameters_map, parameter_slots))});
-        }
-        // Keep the field, physical bound, clock semantics, fixed-parameter
-        // metadata and requested duration; replace only the carried chart.
-        numerical._initial = symbolic_flow_domain(*prepared.physical);
-        numerical._initial_mapping.reset();
-        // The preceding reach slabs belong to the retired chart. Carry
-        // only their independent endpoint observable, transformed by the
-        // same plan as the physical state and conditioning maps. Its
-        // error stays uniform; do not allocate another uncertainty axis.
-        if (request._directional_continuations) {
-            List<DirectionalContinuation> carried;
-            for (const auto& certificate: *request._directional_continuations) {
-                const auto* endpoint = dynamic_cast<const S*>(certificate.evolve_model.raw_pointer());
-                if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
-                    carried.append(DirectionalContinuation{
-                        certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply(*endpoint)), certificate.dynamically_selected});
-                }
-            }
-            numerical._directional_continuations = carried.empty()
-                                                     ? nullptr
-                                                     : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
-        }
-        numerical._set_symbolic_initial_mapping(*prepared.physical);
-        numerical._affine_continuation = prepared.affine
-                                           ? std::make_shared<const AffineContinuation>(std::move(*prepared.affine))
-                                           : nullptr;
-        numerical.validate();
-    } else {
-        for (const auto& entry: auxiliary) {
-            transformed.push_back(entry.map);
-        }
-    }
-
-    // Work on a private history snapshot. The old accepted chart and its
-    // proposals survive even if the new chart fails during the native solve,
-    // physical certification or assembly. Prepare all maps before stepping.
+    // Only the controller owns the transactional proposal history.
     auto trial = *this;
-    if (changed) {
+    if (prepared.result.decision.status == ReconditioningDecisionStatus::Ready)
         trial.reset_history();
-    }
-    std::optional<ValidatedIntegrationStep> result;
     try {
-        result.emplace(trial.step(integrator, numerical));
+        prepared.result.step.emplace(trial.step(integrator, *prepared.request));
     } catch (...) {
         _attempt = std::move(trial._attempt);
         _attempt.accepted = false;
         throw;
     }
-    ReconditionedAccuracyStep accepted{std::move(prepared.decision), std::move(result), std::move(transformed)};
-    if (changed) {
-        accepted.initial_state.emplace(prepared.physical->materialize());
-    }
-    if (numerical.has_external_conditioning()) {
-        accepted.initial_clock = numerical.initial_clock();
-        accepted.parameters = numerical.parameter_mapping();
-    }
     _attempt = std::move(trial._attempt);
     _history = std::move(trial._history);
-    return accepted;
+    return std::move(prepared.result);
 }
 
 ValidatedIntegrationStep IntegratorBase::_symbolic_high_order_step(

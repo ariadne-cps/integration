@@ -36,6 +36,7 @@
 
 #include "function/taylor_remainder_policy.hpp"
 #include "integration/preconditioning.hpp"
+#include "integration/validated_integration_step.hpp"
 
 namespace Ariadne {
 
@@ -546,6 +547,28 @@ inline PreparedReconditioning<ReconditioningPlan::SymbolicState> prepare_recondi
     }
     return {std::move(decision), std::move(replacement), std::move(frame)};
 }
+
+//! \brief A reconditioning decision and, when permitted, the next certified step.
+//! \details Auxiliary maps are transformed to the step's initial parameter
+//! domain, not advanced in time by the numerical solve. For a high-order inclusion
+//! use the step's endpoint map-lifting queries to carry these maps forward.
+//! A blocked decision has
+//! no step or auxiliary replacement. Inactive decisions retain the maps.
+struct ReconditionedIntegrationStep {
+    ReconditioningDecision decision;
+    std::optional<ValidatedIntegrationStep> step;
+    std::vector<ReconditioningPlan::ScalarPatch> auxiliary;
+    //! \brief Correlated clock at the start of the accepted step, on its carried domain.
+    std::optional<ValidatedScalarMultivariateFunctionPatch> initial_clock = std::nullopt;
+    //! \brief Correlated trajectory-constant parameters on the same domain.
+    std::optional<ValidatedVectorMultivariateFunctionPatch> parameters = std::nullopt;
+    //! \brief Physical START map, materialized from the actual prepared physical state.
+    //! \details Present only when an accepted Ready decision changes the chart.
+    //! For an unchanged chart the caller already owns its source map.
+    //! Use this map for queries at the source of the accepted step (e.g. hybrid
+    //! guards). It is not a new numerical continuation or the endpoint.
+    std::optional<ValidatedVectorMultivariateFunctionPatch> initial_state = std::nullopt;
+};
 
 } // namespace Ariadne
 

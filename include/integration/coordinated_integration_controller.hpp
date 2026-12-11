@@ -26,27 +26,8 @@ namespace IntegrationDetail {
 class CoordinatedAccuracyController;
 }
 
-//! \brief A reconditioning decision and, when permitted, the next certified step.
-//! \details Auxiliary maps are transformed to the step's initial parameter
-//! domain, not advanced in time by the controller. For a high-order inclusion
-//! use the step's endpoint map-lifting queries to carry these maps forward.
-//! A blocked decision has
-//! no step or auxiliary replacement. Inactive decisions retain the maps.
-struct ReconditionedAccuracyStep {
-    ReconditioningDecision decision;
-    std::optional<ValidatedIntegrationStep> step;
-    std::vector<ReconditioningPlan::ScalarPatch> auxiliary;
-    //! \brief Correlated clock at the start of the accepted step, on its carried domain.
-    std::optional<ValidatedScalarMultivariateFunctionPatch> initial_clock = std::nullopt;
-    //! \brief Correlated trajectory-constant parameters on the same domain.
-    std::optional<ValidatedVectorMultivariateFunctionPatch> parameters = std::nullopt;
-    //! \brief Physical START map, materialized from the actual prepared symbolic state.
-    //! \details Present only when an accepted Ready decision changes the chart.
-    //! For an unchanged chart the caller already owns its source map.
-    //! Use this map for queries at the source of the accepted step (e.g. hybrid
-    //! guards). It is not a new numerical continuation or the endpoint.
-    std::optional<ValidatedVectorMultivariateFunctionPatch> initial_state = std::nullopt;
-};
+//! \brief Compatibility name for the common reconditioned numerical result.
+using ReconditionedAccuracyStep = ReconditionedIntegrationStep;
 
 //! \brief Physical numerical evidence of one controlled branch.
 //! \details The errors exclude inherited uncertainty and intrinsic input

@@ -1816,3 +1816,20 @@ new numerical retry or change to accepted defaults. One targeted regression
 exercises two carried steps and directional certificates for both inclusion
 solvers, interval/symbolic remainder and QR/off. CI pending. Evolution is
 not updated until the maintainer formats and pushes this increment.
+
+
+### 2026-12-11 — Closure I1: common reconditioning transaction
+
+Start from da3a9d3. Extract the preparation of a reconditioned numerical
+request into IntegratorBase, shared by its standalone step_reconditioned
+and the existing coordinated controller. Return a neutral
+ReconditionedIntegrationStep (preserve ReconditionedAccuracyStep as an
+alias). Native interval and symbolic states use their existing respective
+reconditioning plans, with the same auxiliary/clock/parameter and
+optional directional endpoint transformation. The controller alone forks,
+resets and commits accuracy history. No implicit controller or new
+numerical kernel. The interval nonconditioned legacy state prefix remains
+protected until the general chart contract is completed in I3. The
+caller-supplied affine local bound cannot survive a change of frame; its
+existing explicit restriction is retained. CI pending. No apply-format,
+coverage campaign or Evolution changes.

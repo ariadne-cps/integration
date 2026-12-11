@@ -38,6 +38,7 @@
 #include "integration/bounder.hpp"
 #include "integration/integrator_interface.hpp"
 #include "integration/preconditioning.hpp"
+#include "integration/reconditioning.hpp"
 
 namespace Ariadne {
 
@@ -81,6 +82,15 @@ class IntegratorBase : public IntegratorInterface {
     IntegratorBase* clone() const override = 0;
     //! \brief Dispatch the configured continuation around the native numerical step.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const final;
+
+    //! \brief Prepare a common carried chart and certify a step without an accuracy controller.
+    //! \details A blocked plan returns no step. Ready transforms the physical state,
+    //! clock, parameters, auxiliary maps and directional endpoints together.
+    //! The original request and solver are unchanged; returned maps are START maps.
+    ReconditionedIntegrationStep step_reconditioned(
+        const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
+        const std::vector<bool>& protected_axes = {},
+        const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) const;
 
     //! \brief Select how the remainder is carried by common equation steps.
     //! \details Interval is the default. Symbolic continuation currently
@@ -204,6 +214,12 @@ class IntegratorBase : public IntegratorInterface {
     SymbolicTaylorState _symbolic_initial_state(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
         bool first_order_inclusion = false) const;
+
+    struct PreparedReconditionedRequest;
+    //! \brief Prepare the same numerical request for controlled and uncontrolled execution.
+    PreparedReconditionedRequest _prepare_reconditioned_request(
+        const ValidatedIntegrationRequest&, const AdaptiveReconditioningPolicy&,
+        const std::vector<bool>&, const std::vector<ReconditioningAuxiliaryMap>&) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
     //! \brief Common symbolic high-order inclusion with separate input error and optional accuracy control.

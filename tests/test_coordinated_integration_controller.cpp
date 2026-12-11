@@ -176,6 +176,66 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 
     //! \brief Consume a correlated inclusion across active reconditioning and three steps.
     //! \brief The same carried inclusion kernels work without a controller.
+    void test_standalone_reconditioning() {
+        using P = ReconditioningPlan::VectorPatch;
+        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0x1p-30_x, dp));
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(sweeper));
+        auto native = P::identity(domain, sweeper);
+        native.model(0u).set_error(ErrorType(FloatDP(0.015625_x, dp)));
+        const ValidatedVectorMultivariateFunctionPatch initial(native);
+        const auto coordinate = factory.create_coordinate(domain, 0u);
+        const auto clock = coordinate + X(2u, dp);
+        auto parameters = factory.create_zeros(1u, domain);
+        parameters[0u] = X(1u, dp) - coordinate;
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const EffectiveVectorMultivariateFunction field{time + parameter};
+        const StepSizeType h(0.03125_x);
+        const AdaptiveReconditioningPolicy enabled({FloatDP(0.001953125_x, dp)});
+        const AdaptiveReconditioningPolicy blocked({FloatDP(0.001953125_x, dp), 1u});
+        for (const bool symbolic: {false, true}) {
+            TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, order = 8);
+            solver.set_function_factory(factory);
+            if (symbolic)
+                solver.set_remainder_policy(SymbolicRemainderPolicy(32u));
+            solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+            for (const bool affine: {false, true}) {
+                if (affine)
+                    solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+                else
+                    solver.clear_affine_preconditioning();
+                const auto request = ValidatedIntegrationRequest::with_conditioning(field, initial, clock, parameters, suggest(h));
+                const auto rejected = solver.step_reconditioned(request, blocked);
+                ARIADNE_TESTING_PROVE(!rejected.step);
+                ARIADNE_TESTING_EXPECT_EQUAL(rejected.decision.status, ReconditioningDecisionStatus::ParameterLimitBlocked);
+                const auto accepted = solver.step_reconditioned(request, enabled);
+                ARIADNE_TESTING_REQUIRE(accepted.step && accepted.initial_state && accepted.initial_clock && accepted.parameters);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.decision.status, ReconditioningDecisionStatus::Ready);
+                const auto& step = *accepted.step;
+                const auto& rows = step.directional_continuations();
+                ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(rows.front().evolve_model.domain(), step.evolve_model().domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_state->domain(), accepted.initial_clock->domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_state->domain(), accepted.parameters->domain());
+                ARIADNE_TESTING_PROVE(accepted.initial_state->argument_size() > domain.dimension());
+                ARIADNE_TESTING_PROVE((step.symbolic_continuation() != nullptr) == symbolic);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), affine);
+                const auto next_clock = step.endpoint_clock_map(*accepted.initial_clock);
+                const auto next_parameters = step.lift_map_to_endpoint_domain(*accepted.parameters);
+                const auto next = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                    field, step, next_clock, next_parameters, suggest(h)));
+                Vector<X> sample(next.evolve_model().argument_size(), X(0u, dp));
+                sample[0u] = X(0.125_x, dp);
+                const X elapsed(step.time_step() + next.time_step(), dp);
+                const auto value = next.evolve_model()(sample);
+                ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) + 3 * elapsed + sqr(elapsed) / 2, value[0u]));
+                ARIADNE_TESTING_EXPECT_EQUAL(initial.domain(), domain);
+            }
+        }
+    }
+
     void test_standalone_symbolic_directional_inclusion() {
         using P = ReconditioningPlan::VectorPatch;
         const BoxDomainType domain{{-0.125_x, 0.125_x}};
@@ -488,6 +548,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_controller_retry);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_symbolic_directional_inclusion);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_reconditioning);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_conditioned_inclusion_reconditioning);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
