@@ -112,6 +112,29 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_model().argument_size(), 3u);
     }
 
+    //! \brief Malformed local steps are rejected by symbolic composition.
+    void test_continuation_contract_violations() {
+        const auto carried = initial_state();
+        const Sweeper<FloatDP> sweeper = carried.properties();
+        const StepSizeType h(0.125_x);
+        const BoxDomainType state_domain{
+            {0.0_x, 0.125_x},
+            {0.0_x, 0.125_x}
+        };
+        const BoxDomainType local_domain{state_domain[0u], state_domain[1u], IntervalDomainType(0u, 0.125_x)};
+        const P coordinates = P::identity(local_domain, sweeper);
+        const P patch({coordinates[0u], coordinates[1u]});
+        const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
+        const auto native = validated_integration_step(flow, Interval<StepSizeType>(StepSizeType(0u), h));
+        // A box-only local step cannot be composed symbolically.
+        const ValidatedIntegrationStep box_only(h, UpperBoxType(state_domain), UpperBoxType(state_domain));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, compose_symbolic_flow_step(box_only, carried));
+        // A time index pointing at a state coordinate is rejected.
+        const ValidatedIntegrationStep wrong_time(h, native.reach(), native.evolve(), {}, native.reach_models(),
+                                                  native.evolve_model(), StepSizeType(0u), 0u);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, compose_symbolic_flow_step(wrong_time, carried));
+    }
+
     //! \brief Exact flow maps retain shared error and original parameters across steps.
     void test_composition() {
         const auto initial = initial_state();
@@ -3289,6 +3312,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_continuation_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
