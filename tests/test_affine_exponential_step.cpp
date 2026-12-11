@@ -164,6 +164,37 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(fast_end[1u].lower_raw() <= (-fast_reference).upper_raw());
         ARIADNE_TESTING_PROVE(fast_end[1u].upper_raw() >= (-fast_reference).lower_raw());
     }
+
+    //! \brief Malformed affine exponential steps are rejected.
+    void test_contract_violations() {
+        const FloatDPBounds zero(0u, dp);
+        const Matrix<FloatDPBounds> linear(1u, 1u, FloatDPBounds(1u, dp));
+        const Vector<FloatDPBounds> offset(1u, FloatDPBounds(1u, dp));
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
+        // Invalid configuration and dimensions are rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      affine_exponential_step(linear, offset, domain, StepSizeType(0u)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      affine_exponential_step(linear, offset, domain, StepSizeType(0.5_x),
+                                                              StepMaximumError(1e-8), TemporalOrder(0u)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      affine_exponential_step(linear, offset, domain, StepSizeType(0.5_x),
+                                                              StepMaximumError(1e-8), TemporalOrder(8u), 0u));
+        const Matrix<FloatDPBounds> rectangular(1u, 2u, zero);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      affine_exponential_step(rectangular, offset, domain, StepSizeType(0.5_x)));
+        // An inconclusive matrix function is rejected.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const Matrix<FloatDPBounds> huge(1u, 1u, FloatDPBounds(FloatDP(dbl_max, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error,
+                                      affine_exponential_step(huge, offset, domain, StepSizeType(0.5_x)));
+        // An over-tight tolerance is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      affine_exponential_step(linear, offset, domain, StepSizeType(0.5_x),
+                                                              StepMaximumError(1e-300)));
+    }
 };
 
 } // namespace
@@ -173,5 +204,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_nilpotent_affine);
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_stiff_diagonal);
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_rotated_modes);
+    ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_contract_violations);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
