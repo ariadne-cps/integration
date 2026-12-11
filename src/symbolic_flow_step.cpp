@@ -1226,14 +1226,12 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
                 const auto* endpoint = dynamic_cast<const S*>(certificate.evolve_model.raw_pointer());
                 if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
                     carried.append(DirectionalContinuation{
-                        certificate.direction, {},
-                        ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply(*endpoint)),
-                        certificate.dynamically_selected});
+                        certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply(*endpoint)), certificate.dynamically_selected});
                 }
             }
             numerical._directional_continuations = carried.empty()
-                ? nullptr
-                : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
+                                                     ? nullptr
+                                                     : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
         }
         numerical._set_symbolic_initial_mapping(*prepared.physical);
         numerical._affine_continuation = prepared.affine
