@@ -215,6 +215,30 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(fresh.propose(remaining), cap);
     }
 
+    //! \brief Request accessors reject inconsistent or absent conditioning data.
+    Void test_request_contract_violations() {
+        const ValidatedVectorMultivariateFunction field = {ValidatedScalarMultivariateFunction::constant(1u, 1)};
+        const ExactBoxType initial({
+            {0.0_x, 0.125_x}
+        });
+        const StepSizeType maximum(0.125_x), origin(2u);
+        const UpperBoxType bound({
+            {-1.0_x, 1.0_x}
+        });
+        auto request = ValidatedIntegrationRequest(field, initial, maximum, bound, origin);
+        // An affine local bound must match the state dimension and be a finite nonempty box.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      request.set_affine_local_bound(UpperBoxType({
+                                          {-1, 1},
+                                          {-1, 1}
+        })));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      request.set_affine_local_bound(UpperBoxType(0u)));
+        // Without external conditioning there is no clock or parameter map.
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, request.initial_clock());
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, request.parameter_mapping());
+    }
+
     Void test_maximum_duration_and_correlated_continuation() {
         const ValidatedVectorMultivariateFunction field = {ValidatedScalarMultivariateFunction::constant(1u, 1)};
         const ExactBoxType initial({
@@ -2671,6 +2695,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_validated_step_integrator");
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_step_proposal);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_request_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_directional_rows);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
