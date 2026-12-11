@@ -1996,3 +1996,33 @@ and parameter maps across two steps (disabled reconditioning), explicit
 fixed-parameter timed continuation, directional rows and TRANSLATE off/on.
 No dependency update, apply-format, coverage campaign or Evolution changes.
 Functional CI must qualify this increment.
+
+### 2026-12-11 — I4b(3a): exact argument lifting and conditioning provenance
+
+Integration 227b9e1 and Function 08b471e passed Ubuntu, macOS,
+Sanitizers and Coverage; Windows remained in progress at preparation.
+Do not update the Function gitlink until its functional qualification.
+Audit the actual argument lifting: native embed and join are structural;
+supplied clock and parameter scalar radii are inherited. Independent
+physical coordinate construction can introduce rounding and can even
+leave the outer domain although the exact coordinate is admissible.
+Symbolic and interval inclusion already have the exact normalization
+remedy; interval equation branches still used the older physical lift.
+Extract one common structural coordinate helper and reuse the native
+interval chart preparation for all controlled equation and inclusion
+branches, ordinary and affine, including correlated clocks. Leave the
+uncontrolled path unchanged. An exact common coordinate does not
+produce a fresh conditioning error; never manufacture one by treating
+its representation error as inherent physical uncertainty. Controlled
+affine equation endpoints now also seed the next interval frame from
+the actual accepted physical endpoint, avoiding an independent legacy
+composition that would bypass the normalized chart and accepted Horner
+terms. Orientation still comes from the fresh transition.
+
+Extend the existing rounded-coordinate regression (actual binary64
+endpoints of the LALO20 failure) to the native interval controller,
+using the same independently certified reach and endpoint, and check
+accepted certificates, chart/time metadata and analytic sections.
+The Function fresh-input API remains to be connected when an explicitly
+identified additional input increment is available; no existing clock
+radius is reclassified. No gitlink changes, format or coverage campaign.

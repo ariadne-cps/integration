@@ -15,6 +15,7 @@
 
 #include "affine_step_profile.hpp"
 #include "coordinated_accuracy_controller.hpp"
+#include "flow_argument_coordinates.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/flow_composition_profile.hpp"
@@ -505,6 +506,28 @@ void observe_composition_shape(FlowCompositionProfile& profile, const char* role
     }
 }
 
+//! \brief Native chart and lifted arguments of one controlled interval branch.
+//! \details Independent coordinates are represented exactly whenever their
+//! certified domains coincide. Supplied clock/parameter errors remain inherited.
+struct IntervalCompositionChart {
+    ValidatedVectorMultivariateFunctionPatch outer;
+    ValidatedVectorMultivariateFunctionPatch arguments;
+};
+
+IntervalCompositionChart prepare_interval_composition_chart(
+    const ValidatedVectorMultivariateFunctionPatch& outer,
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& parameters, const std::optional<SizeType>& time,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning);
+
+bool controls_interval_branch(const IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+                              bool reach) {
+    if (coordinated == nullptr)
+        return false;
+    const auto& targets = coordinated->configuration.targets;
+    return reach ? targets.reach.has_value() : targets.endpoint.has_value();
+}
+
 //! \brief Certify one interval branch using the same physical allocator as symbolic composition.
 ValidatedVectorMultivariateFunctionPatch compose_interval_branch(
     const ValidatedVectorMultivariateFunctionPatch& physical_outer,
@@ -578,14 +601,17 @@ ValidatedIntegrationStep compose_interval_flow_step(
             throw std::invalid_argument("Local reach has incompatible state, time or parameter coordinates");
         }
         const auto domain = model.domain();
-        const auto arguments = measured_composition_operation(
+        const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
+        const auto chart = measured_composition_operation(
             profile ? &profile->reach.arguments_seconds : nullptr, [&] {
-                return ordinary_flow_arguments(previous, parameters, domain[index], index);
+                if (controls_interval_branch(coordinated, true))
+                    return prepare_interval_composition_chart(native, previous, parameters, index, nullptr);
+                return IntervalCompositionChart{native, ordinary_flow_arguments(previous, parameters, domain[index], index)};
             });
+        const auto& arguments = chart.arguments;
         const auto reach = measured_composition_operation(
             profile ? &profile->reach.composition_seconds : nullptr, [&] {
-                const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
-                return compose_interval_branch(model, native, arguments, true, coordinated, frame);
+                return compose_interval_branch(model, chart.outer, arguments, true, coordinated, frame);
             });
         const auto box = measured_composition_operation(
             profile ? &profile->reach.range_seconds : nullptr, [&] {
@@ -600,14 +626,17 @@ ValidatedIntegrationStep compose_interval_flow_step(
         tube = tube.has_value() ? hull(tube.value(), box) : box;
         reaches.append(reach);
     }
-    const auto arguments = measured_composition_operation(
+    const auto& native = native_local != nullptr ? native_local->evolve_model() : endpoint;
+    const auto chart = measured_composition_operation(
         profile ? &profile->endpoint.arguments_seconds : nullptr, [&] {
-            return ordinary_flow_arguments(previous, parameters, std::nullopt, n);
+            if (controls_interval_branch(coordinated, false))
+                return prepare_interval_composition_chart(native, previous, parameters, std::nullopt, nullptr);
+            return IntervalCompositionChart{native, ordinary_flow_arguments(previous, parameters, std::nullopt, n)};
         });
+    const auto& arguments = chart.arguments;
     const auto evolve = measured_composition_operation(
         profile ? &profile->endpoint.composition_seconds : nullptr, [&] {
-            const auto& native = native_local != nullptr ? native_local->evolve_model() : endpoint;
-            return compose_interval_branch(endpoint, native, arguments, false, coordinated, frame);
+            return compose_interval_branch(endpoint, chart.outer, arguments, false, coordinated, frame);
         });
     const auto endpoint_box = measured_composition_operation(
         profile ? &profile->endpoint.range_seconds : nullptr, [&] {
@@ -908,16 +937,20 @@ ValidatedIntegrationStep compose_conditioned_flow(
             throw std::invalid_argument("Incompatible conditioned reach coordinates");
         }
         const auto domain = model.domain();
-        const auto arguments = conditioned_flow_arguments(previous, conditioning, domain[index], index);
         const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
-        const auto reach = compose_interval_branch(model, native, arguments, true, coordinated, frame);
+        const auto chart = controls_interval_branch(coordinated, true)
+                               ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), index, &conditioning)
+                               : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, domain[index], index)};
+        const auto reach = compose_interval_branch(model, chart.outer, chart.arguments, true, coordinated, frame);
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
         reaches.append(reach);
     }
-    const auto arguments = conditioned_flow_arguments(previous, conditioning, std::nullopt, n);
     const auto& native = native_local != nullptr ? native_local->evolve_model() : local.evolve_model();
-    const auto endpoint = compose_interval_branch(local.evolve_model(), native, arguments, false, coordinated, frame);
+    const auto chart = controls_interval_branch(coordinated, false)
+                           ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), std::nullopt, &conditioning)
+                           : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, std::nullopt, n)};
+    const auto endpoint = compose_interval_branch(local.evolve_model(), chart.outer, chart.arguments, false, coordinated, frame);
     return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
                                     std::move(reaches), endpoint, StepSizeType(0u), previous.argument_size(),
                                     false, ExactBoxType(0u), local.reach_time_offset());
@@ -1023,27 +1056,11 @@ ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
                                                                    : (i < prefix ? n + parameter++ : m + nt + input++);
         if (normalized_chart != nullptr) {
             using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-            using Scalar = ValidatedScalarMultivariateTaylorFunctionModelDP;
             const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
             if (native == nullptr)
-                throw std::invalid_argument("Controlled inclusion requires a native DP Taylor chart");
-            const auto properties = native->properties();
-            const auto chart = arguments.domain();
-            auto value = Scalar::coordinate(chart, coordinate, properties);
-            const auto& interval = chart[coordinate];
-            // If physical scaling cannot represent an independent coordinate
-            // exactly, use its exact normalized coordinate instead. Reinterpret
-            // the corresponding outer expansion on [-1,1], as in the symbolic
-            // path; do not extend the certified local domain.
-            if (interval == (*normalized_chart)[i] && interval.lower_bound() != interval.upper_bound()) {
-                const auto bounds = cast_singleton(value.range());
-                if (value.model().error().raw() != FloatDP(0u, dp) ||
-                    Dyadic(bounds.lower_raw()) < Dyadic(interval.lower_bound()) ||
-                    Dyadic(bounds.upper_raw()) > Dyadic(interval.upper_bound())) {
-                    (*normalized_chart)[i] = IntervalDomainType(-1, 1);
-                    value = Scalar(chart, Scalar::ModelType::coordinate(chart.dimension(), coordinate, properties));
-                }
-            }
+                throw std::invalid_argument("Controlled interval composition requires a native DP Taylor chart");
+            const auto value = IntegrationDetail::structural_flow_coordinate(
+                arguments.domain(), coordinate, i, *normalized_chart, native->properties());
             arguments = join(arguments, ValidatedScalarMultivariateFunctionPatch(value));
         } else {
             arguments = join(arguments, creator.create(
@@ -1051,6 +1068,23 @@ ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
         }
     }
     return arguments;
+}
+
+//! \brief Common chart preparation for controlled interval equation and inclusion branches.
+IntervalCompositionChart prepare_interval_composition_chart(
+    const ValidatedVectorMultivariateFunctionPatch& outer,
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& parameters, const std::optional<SizeType>& time,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto* native = dynamic_cast<const Native*>(outer.raw_pointer());
+    if (native == nullptr)
+        throw std::invalid_argument("Controlled interval composition requires a native DP Taylor patch");
+    auto chart = native->domain();
+    auto arguments = inclusion_flow_arguments(previous, outer.domain(), parameters, time, conditioning, &chart);
+    if (chart == native->domain())
+        return {outer, std::move(arguments)};
+    return {ValidatedVectorMultivariateFunctionPatch(Native(chart, native->models())), std::move(arguments)};
 }
 
 //! \brief Lift each inclusion branch on its own independent input chart.
@@ -1063,23 +1097,10 @@ ValidatedVectorMultivariateFunctionPatch compose_interval_inclusion_branch(
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
     const PreconditionedState* frame = nullptr) {
-    if (coordinated != nullptr) {
-        const auto& targets = coordinated->configuration.targets;
-        if (time ? targets.reach.has_value() : targets.endpoint.has_value()) {
-            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-            const auto* outer = dynamic_cast<const Native*>(native_outer.raw_pointer());
-            if (outer == nullptr)
-                throw std::invalid_argument("Controlled inclusion requires a native DP Taylor patch");
-            auto chart = outer->domain();
-            const auto arguments = inclusion_flow_arguments(previous, native_outer.domain(), parameters,
-                                                            time, conditioning, &chart);
-            if (chart == outer->domain())
-                return compose_interval_branch(physical_outer, native_outer, arguments,
-                                               time.has_value(), coordinated, frame);
-            const ValidatedVectorMultivariateFunctionPatch normalized(Native(chart, outer->models()));
-            return compose_interval_branch(physical_outer, normalized, arguments,
-                                           time.has_value(), coordinated, frame);
-        }
+    if (controls_interval_branch(coordinated, time.has_value())) {
+        const auto chart = prepare_interval_composition_chart(native_outer, previous, parameters, time, conditioning);
+        return compose_interval_branch(physical_outer, chart.outer, chart.arguments,
+                                       time.has_value(), coordinated, frame);
     }
     const auto arguments = inclusion_flow_arguments(previous, physical_outer.domain(), parameters, time, conditioning);
     return ValidatedVectorMultivariateFunctionPatch(compose(physical_outer, arguments));
@@ -1553,6 +1574,16 @@ PreconditionedFlowStep finish_preconditioned_flow(
     // The local endpoint's argument domain is [old local state, parameters].
     affine_phase.switch_to(AffineProfileStage::Transition);
     const auto transition = factor_transition();
+    if (controlled_endpoint) {
+        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const auto* carried = dynamic_cast<const Native*>(previous.normalised_mapping().raw_pointer());
+        if (carried == nullptr)
+            throw std::invalid_argument("Controlled affine equation requires a native interval frame");
+        const ValidatedFunctionPatchFactory carried_factory(
+            make_taylor_function_patch_factory(carried->properties()));
+        auto next = interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+        return PreconditionedFlowStep{std::move(physical), std::move(next)};
+    }
     const auto arguments = conditioning
                              ? conditioned_flow_arguments(previous.normalised_mapping(), *conditioning,
                                                           std::nullopt, previous.centre().size())

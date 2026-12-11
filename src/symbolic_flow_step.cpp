@@ -42,6 +42,7 @@
 #include "local_step_metadata.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
+#include "flow_argument_coordinates.hpp"
 
 namespace Ariadne {
 namespace {
@@ -60,27 +61,6 @@ const P& taylor_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
         throw std::invalid_argument("Symbolic continuation requires a native DP Taylor flow patch");
     }
     return *concrete;
-}
-
-//! \brief Lift an independent exact coordinate, normalizing its chart if necessary.
-//! \details Physical DP scaling can have a rounded midpoint or half-width.
-//! If source and outer intervals agree, use the exact unit coordinate and
-//! reinterpret the outer model on [-1,1]. Its stored normalized coefficients
-//! and uniform error are unchanged. This is a chart change, not extrapolation.
-S structural_coordinate(const BoxDomainType& domain, SizeType source, SizeType target,
-                        BoxDomainType& outer_domain, const Sweeper<Raw>& properties) {
-    auto coordinate = S::coordinate(domain, source, properties);
-    const auto& interval = domain[source];
-    if (interval == outer_domain[target] && interval.lower_bound() != interval.upper_bound()) {
-        const auto bounds = cast_singleton(coordinate.range());
-        if (coordinate.model().error().raw() != Raw(0u, dp) ||
-            Dyadic(bounds.lower_raw()) < Dyadic(interval.lower_bound()) ||
-            Dyadic(bounds.upper_raw()) > Dyadic(interval.upper_bound())) {
-            outer_domain[target] = IntervalDomainType(-1, 1);
-            return S(domain, S::ModelType::coordinate(domain.dimension(), source, properties));
-        }
-    }
-    return coordinate;
 }
 
 //! \brief Lift the carried state into the local flow's argument coordinates.
@@ -131,10 +111,10 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     SizeType parameter = 0u;
     for (SizeType i = n; i != count; ++i) {
         if (time && i == local_time_index) {
-            polynomial = join(polynomial, structural_coordinate(argument_domain, m + fresh_inputs.dimension(),
+            polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, m + fresh_inputs.dimension(),
                                                                 i, outer_domain, properties));
         } else if (i >= prefix) {
-            polynomial = join(polynomial, structural_coordinate(argument_domain, m + i - prefix,
+            polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, m + i - prefix,
                                                                 i, outer_domain, properties));
         } else if (conditioning != nullptr) {
             auto value = conditioning->get(parameter++);
@@ -143,7 +123,7 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
             }
             polynomial = join(polynomial, time ? embed(BoxDomainType(0u), value, BoxDomainType(1u, *time)) : value);
         } else {
-            polynomial = join(polynomial, structural_coordinate(argument_domain, n + parameter++, i, outer_domain, properties));
+            polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, n + parameter++, i, outer_domain, properties));
         }
     }
     return IntegrationDetail::pad_symbolic_flow_arguments(std::move(polynomial), previous);

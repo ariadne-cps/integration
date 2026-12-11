@@ -2983,6 +2983,48 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         CoordinatedAccuracyStepRecord record;
         const auto controlled = CoordinatedSymbolicComposition::compose(local, state, targets, record);
         const auto ordinary = compose_symbolic_flow_step(local, state);
+        // Exercise the identical rounded chart through native interval
+        // controller dispatch, not a symbolic conversion of its result.
+        class FixedLocalSolver : public TaylorSeriesIntegrator {
+            ValidatedIntegrationStep _local;
+          public:
+            explicit FixedLocalSolver(const ValidatedIntegrationStep& local)
+                : TaylorSeriesIntegrator(StepMaximumError(1e-6), Order(8u)), _local(local) {}
+            FixedLocalSolver* clone() const override { return new FixedLocalSolver(*this); }
+          protected:
+            ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest&) const override {
+                return _local;
+            }
+        };
+        FixedLocalSolver solver(local);
+        solver.set_remainder_policy(IntervalRemainderPolicy{});
+        const EffectiveVectorMultivariateFunction field{
+            EffectiveScalarMultivariateFunction::coordinate(2u, 1u)};
+        const ValidatedVectorMultivariateFunctionPatch mapping(P({initial[0u]}));
+        CoordinatedAccuracyController interval_controller(targets, 0u, true);
+        const auto interval = interval_controller.step(
+            solver, ValidatedIntegrationRequest(field, mapping, start, suggest(h), parameters));
+        const auto& interval_attempt = interval_controller.last_attempt();
+        ARIADNE_TESTING_PROVE(interval_attempt.accepted);
+        ARIADNE_TESTING_PROVE(interval.symbolic_continuation() == nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(interval_attempt.record.reaches.size(), 1u);
+        ARIADNE_TESTING_REQUIRE(interval_attempt.record.endpoint.has_value());
+        ARIADNE_TESTING_PROVE(interval_attempt.record.reaches.at(0u).certified_scalar_errors.at(0u) <= limit);
+        ARIADNE_TESTING_PROVE(interval_attempt.record.endpoint->certified_scalar_errors.at(0u) <= limit);
+        ARIADNE_TESTING_EXPECT_EQUAL(interval.evolve_model().domain(), domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(interval.reach_time_index().value(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(interval.constant_parameter_domain(), parameters);
+        ARIADNE_TESTING_PROVE(interval.has_explicit_time());
+        for (const auto& instant: {start, finish}) {
+            const auto section = interval.reach_section(instant);
+            for (const auto& parameter_value: {X(0.5_x, dp), X(0.75_x, dp)}) {
+                const Vector<X> point({X(zero), parameter_value});
+                const X value = X(instant - start, dp) * parameter_value;
+                ARIADNE_TESTING_PROVE(refines(value, section(point)[0u]));
+                if (instant == finish)
+                    ARIADNE_TESTING_PROVE(refines(value, interval.evolve_model()(point)[0u]));
+            }
+        }
         ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), 1u);
         ARIADNE_TESTING_PROVE(record.reaches.at(0u).certified_scalar_errors.at(0u) <= limit);
         ARIADNE_TESTING_PROVE(record.endpoint.value().certified_scalar_errors.at(0u) <= limit);
