@@ -400,6 +400,20 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
                                       solver.flow_step(timed, initial, StepSizeType(0.0625_x), bound));
     }
 
+    //! \brief All correction/candidate/evaluation variants print their names.
+    Void test_graded_integrator_write_variants() {
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, FloatDP(0.125_x, dp));
+        GradedTaylorSeriesIntegrator solver(StepMaximumError(0.25), graded);
+        solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        solver.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
+        solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
+        std::ostringstream text;
+        text << solver;
+        ARIADNE_TESTING_PROVE(text.str().find("GRONWALL_WITH_SERIES_FALLBACK") != std::string::npos);
+        ARIADNE_TESTING_PROVE(text.str().find("PHYSICAL_AFFINE_PATCH") != std::string::npos);
+        ARIADNE_TESTING_PROVE(text.str().find("TRANSFORMED_FUNCTION") != std::string::npos);
+    }
+
     //! \brief Retune native accuracy without mutating any baseline solver.
     Void test_local_accuracy_trials() {
         const FloatDP zero(0u, dp), threshold(0.125_x, dp), smaller(0.0625_x, dp);
@@ -553,6 +567,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_spiral);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_diagnostics);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_contract);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_integrator_write_variants);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_local_accuracy_trials);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_taylor_series_step_maximum_error);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_bounder_time_dependent_flow);
