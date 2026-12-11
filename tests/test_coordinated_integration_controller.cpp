@@ -562,6 +562,51 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 ARIADNE_TESTING_PROVE(refines(displacement + radius, range));
                 ARIADNE_TESTING_PROVE(second.step->evolve_model().argument_size() >= first.evolve_model().argument_size());
 
+                // Active and blocked reconditioning use the same accepted
+                // source chart, including the correlated clock and parameters.
+                const auto carried = first.evolve_model().domain();
+                const auto continuation = ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, first, first.endpoint_clock_map(clock),
+                    first.lift_map_to_endpoint_domain(parameters), h, bound);
+                const AdaptiveReconditioningPolicy blocked_policy({FloatDP(0.001953125_x, dp), 1u});
+                const AdaptiveReconditioningPolicy enabled({FloatDP(0.001953125_x, dp)});
+                const auto fork = controller;
+                const auto blocked = controller.step_reconditioned(*solver, continuation, blocked_policy);
+                ARIADNE_TESTING_PROVE(blocked.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+                ARIADNE_TESTING_PROVE(!blocked.step && !blocked.initial_state);
+                const auto failed = controller.last_attempt_summary();
+                ARIADNE_TESTING_PROVE(!failed.accepted && failed.reaches.empty() && !failed.endpoint);
+                const auto fork_report = fork.last_attempt_summary();
+                ARIADNE_TESTING_PROVE(fork_report.accepted);
+                const auto ready = controller.step_reconditioned(*solver, continuation, enabled);
+                ARIADNE_TESTING_PROVE(ready.decision.status == ReconditioningDecisionStatus::Ready);
+                ARIADNE_TESTING_REQUIRE(ready.step && ready.initial_state && ready.initial_clock && ready.parameters && ready.decision.plan);
+                check_step(*ready.step);
+                const auto changed = ready.decision.plan->target_domain();
+                ARIADNE_TESTING_EXPECT_EQUAL(ready.initial_state->domain(), changed);
+                ARIADNE_TESTING_EXPECT_EQUAL(ready.initial_clock->domain(), changed);
+                ARIADNE_TESTING_EXPECT_EQUAL(ready.parameters->domain(), changed);
+                const auto expected = ready.decision.plan->apply(*native, ready.decision.state_error_slots);
+                Vector<X> sample(changed.dimension(), X(0u, dp));
+                for (SizeType i = 0u; i != changed.dimension(); ++i)
+                    sample[i] = cast_singleton(changed[i]);
+                ARIADNE_TESTING_PROVE(refines(expected(sample)[0u], (*ready.initial_state)(sample)[0u]));
+                ARIADNE_TESTING_PROVE(refines((*ready.initial_state)(sample)[0u], expected(sample)[0u]));
+                const auto ready_range = cast_singleton(ready.step->evolve()[0u]);
+                ARIADNE_TESTING_PROVE(refines(displacement - radius, ready_range));
+                ARIADNE_TESTING_PROVE(refines(displacement + radius, ready_range));
+                const auto third = controller.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, *ready.step, ready.step->endpoint_clock_map(*ready.initial_clock),
+                    ready.step->lift_map_to_endpoint_domain(*ready.parameters), h, bound));
+                check_step(third);
+                const X third_elapsed(h + h + h, dp);
+                const X third_displacement = X(3u, dp) * third_elapsed + sqr(third_elapsed) / 2;
+                const X third_radius = X(0.125_x, dp) * third_elapsed + X(inherited);
+                const auto third_range = cast_singleton(third.evolve()[0u]);
+                ARIADNE_TESTING_PROVE(refines(third_displacement - third_radius, third_range));
+                ARIADNE_TESTING_PROVE(refines(third_displacement + third_radius, third_range));
+                ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), carried);
+
                 // Fresh timed requests use the same controller, retaining fixed
                 // parameter coordinates without treating them as new input axes.
                 controller.reset_history();
@@ -573,6 +618,28 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 check_step(timed_second);
                 ARIADNE_TESTING_EXPECT_EQUAL(timed_second.initial_time(), timed_first.final_time());
                 ARIADNE_TESTING_EXPECT_EQUAL(timed_second.constant_parameter_domain(), fixed);
+
+                // An absent numerical target is not an absent intrinsic
+                // certificate. Prescribed duration bypasses the proposed cap.
+                const CoordinatedAccuracyConfiguration duration_settings{
+                    {}, 0u, false, CoordinatedDurationConfiguration{hlf(h), 2u}
+                };
+                CoordinatedIntegrationController duration_only(duration_settings);
+                const auto unbudgeted = duration_only.step(*solver, ValidatedIntegrationRequest::with_conditioning(
+                    field_ref, initial, clock, parameters, h, bound));
+                const auto evidence = duration_only.last_attempt_summary();
+                ARIADNE_TESTING_PROVE(evidence.accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(unbudgeted.time_step(), h);
+                ARIADNE_TESTING_PROVE(evidence.reaches.empty() && !evidence.endpoint);
+                if (high) {
+                    ARIADNE_TESTING_REQUIRE(evidence.reach_input_approximation_errors.size() == 1u);
+                    ARIADNE_TESTING_REQUIRE(evidence.endpoint_input_approximation_errors.size() == 1u);
+                    ARIADNE_TESTING_PROVE(evidence.reach_input_approximation_errors[0u] > target);
+                } else {
+                    ARIADNE_TESTING_PROVE(evidence.reach_input_approximation_errors.empty());
+                    ARIADNE_TESTING_PROVE(evidence.endpoint_input_approximation_errors.empty());
+                }
+                ARIADNE_TESTING_REQUIRE(unbudgeted.directional_continuations().size() == 1u);
             }
         }
     }

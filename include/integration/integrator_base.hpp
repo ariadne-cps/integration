@@ -226,6 +226,19 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _dispatch_step(
         const ValidatedIntegrationRequest& request,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+    //! \brief Native local surrogate certificates before carried composition.
+    struct HighOrderInclusionLocalStep {
+        ValidatedVectorMultivariateTaylorFunctionModelDP reach;
+        ValidatedVectorMultivariateTaylorFunctionModelDP endpoint;
+        Vector<ErrorType> reach_input_errors;
+        Vector<ErrorType> endpoint_input_errors;
+    };
+
+    //! \brief Shared high-order numerical preparation, independent of the carried remainder policy.
+    HighOrderInclusionLocalStep _high_order_inclusion_local_step(
+        const ValidatedIntegrationRequest& numerical, const ExactBoxType& domain,
+        IntegrationDetail::CoordinatedAccuracyCandidate* candidate) const;
+
     //! \brief Common symbolic high-order inclusion with separate input error and optional accuracy control.
     //! \details Borrow the prepared carried state and its symbolic flow domain
     //! in numerical coordinates. For external conditioning, the numerical

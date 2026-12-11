@@ -2037,3 +2037,33 @@ same original analytic sample points. The existing reach and independent
 endpoint assertions are unchanged. No production modification.
 Close Integration, including remaining I4b work and functional CI,
 before starting any further Evolution changes. No format or gitlink update.
+
+### 2026-12-11 — Integration completion review
+
+The complete functional matrix passed on c093a1a. Function's speculative
+fresh-input addition was reverted; fcfc550 pins the latest Function
+4ab783e (tree identical to qualified c9748ef; Format passed). No extra
+fresh-input API is required: argument lifting is structural, independent
+coordinates are normalized exactly, and supplied clock and parameter
+uncertainty is inherited. Do not introduce a new charge or modify a
+lower-level repository to complete this work.
+
+The remaining concrete parity gap was high-order interval evidence when
+no numerical target was configured. Route that case through the existing
+candidate and retain intrinsic reach/endpoint radii, without creating
+numerical branch certificates or shortening prescribed durations. Share
+the local surrogate solve and independent endpoint section between native
+interval and symbolic high-order inclusion paths. Their distinct remainder
+transport remains intentional. No change to uncoordinated paths, defaults,
+unsupported native inclusion retuning, prescribed inclusion bounds or
+caller-supplied affine local-bound contracts.
+
+Extend the existing native interval public regression with active and
+blocked reconditioning, returned source maps and common chart, a third
+correlated directional step, and no-budget intrinsic evidence. Preserve
+all previous scenarios. Together with the existing equation, inclusion,
+heterogeneous slab, general-chart and symbolic regressions, this is the
+functional completion criterion. No further speculative features or
+refactoring are required for closure. Qualify functional CI and format
+before closing Integration; do not touch Evolution until then. No
+apply-format, dependency changes or benchmark/coverage campaign here.

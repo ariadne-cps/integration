@@ -946,7 +946,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     }
     if (equation && request.has_external_conditioning() &&
         (!request.step_size_is_maximum() || request.has_bounding_box())) {
-        throw std::invalid_argument("Coordinated correlated equations require an adaptive symbolic request without a supplied bound");
+        throw std::invalid_argument("Coordinated correlated equations require an adaptive request without a supplied bound");
     }
     if (_configuration.targets.reach) {
         validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.reach);
@@ -960,8 +960,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     _attempt.dispatched_duration = dispatched;
     const auto previous_history = _history;
     auto candidate_history = *previous_history;
-    if (policy == nullptr && !_configuration.local && !has_composition_targets()) {
-        // Duration proposals need no symbolic composition certificate.
+    if (policy == nullptr && !_configuration.local && !has_composition_targets() && !high_order_inclusion) {
+        // Duration proposals need no composition certificate. High-order
+        // inclusions still use the common candidate to report intrinsic radii.
         // Preserve the interval policy and execute exactly the standalone
         // physical dispatch with the capped request, including directional
         // evidence. Publish history only after successful certification.
@@ -1318,6 +1319,31 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     return std::move(prepared.result);
 }
 
+IntegratorBase::HighOrderInclusionLocalStep IntegratorBase::_high_order_inclusion_local_step(
+    const ValidatedIntegrationRequest& numerical, const ExactBoxType& domain,
+    IntegrationDetail::CoordinatedAccuracyCandidate* candidate) const {
+    const auto& solver = dynamic_cast<const SelectedParametricMultifunctionIntegrator&>(*this);
+    const auto* field = numerical.field_as<ValidatedBoxMultifunctionInterface>();
+    const auto* timed = numerical.field_as<ValidatedTimedBoxMultifunctionInterface>();
+    if (field == nullptr && timed == nullptr)
+        throw std::invalid_argument("High-order inclusion requires a box multifunction");
+    const auto& bound = numerical.bounding_box();
+    if (!definitely(subset(domain, cast_exact_box(bound))))
+        throw FlowBoundsException("High-order inclusion initial domain exceeds the supplied bound");
+    const auto h = numerical.time_step();
+    const auto start = numerical.initial_time();
+    const auto parameters = numerical.constant_parameter_domain();
+    auto [reach, endpoint] = timed != nullptr
+                               ? solver._local_approximations(*timed, domain, start, h, parameters, bound)
+                               : solver._local_approximations(*field, domain, start, h, bound);
+    if (candidate != nullptr)
+        candidate->attempt.local_duration = h;
+    return {taylor_patch(reach.surrogate_flow),
+            partial_evaluate(taylor_patch(endpoint.surrogate_flow),
+                             domain.dimension() + parameters.dimension(), X(start + h, dp)),
+            std::move(reach.input_approximation_errors), std::move(endpoint.input_approximation_errors)};
+}
+
 ValidatedIntegrationStep IntegratorBase::_symbolic_high_order_step(
     const ValidatedIntegrationRequest& numerical, SymbolicRemainderPolicy policy,
     IntegrationDetail::CoordinatedAccuracyCandidate* candidate,
@@ -1325,23 +1351,11 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_high_order_step(
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     const PreconditionedState* frame,
     ValidatedVectorMultivariateFunctionPatch* fresh_endpoint) const {
-    const auto& solver = dynamic_cast<const SelectedParametricMultifunctionIntegrator&>(*this);
-    const auto* field = numerical.field_as<ValidatedBoxMultifunctionInterface>();
-    const auto* timed = numerical.field_as<ValidatedTimedBoxMultifunctionInterface>();
-    if (field == nullptr && timed == nullptr) {
-        throw std::invalid_argument("Symbolic high-order inclusion requires a box multifunction");
-    }
-    const auto& bound = numerical.bounding_box();
-    check_symbolic_initial_bound(domain, bound);
     const auto h = numerical.time_step();
     const auto start = numerical.initial_time();
     const auto parameters = numerical.constant_parameter_domain();
     const auto* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
-    auto [reach, endpoint] = timed != nullptr
-                               ? solver._local_approximations(*timed, domain, start, h, parameters, bound)
-                               : solver._local_approximations(*field, domain, start, h, bound);
-    if (candidate != nullptr)
-        candidate->attempt.local_duration = h;
+    const auto local = this->_high_order_inclusion_local_step(numerical, domain, candidate);
     const SizeType n = previous.result_size();
     const auto add_input_error = [&](const SymbolicTaylorState& state, const Vector<ErrorType>& errors,
                                      std::vector<FloatDP>* evidence) {
@@ -1400,15 +1414,12 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_high_order_step(
                                    tube ? std::optional<SizeType>(time_index) : std::nullopt,
                                    conditioning_patch, inputs, operation);
     };
-    const auto& local_reach = taylor_patch(reach.surrogate_flow);
-    const auto local_endpoint = partial_evaluate(taylor_patch(endpoint.surrogate_flow),
-                                                 n + parameters.dimension(), X(start + h, dp));
     if (fresh_endpoint != nullptr) {
-        *fresh_endpoint = ValidatedVectorMultivariateFunctionPatch(local_endpoint);
+        *fresh_endpoint = ValidatedVectorMultivariateFunctionPatch(local.endpoint);
     }
-    auto reach_result = add_input_error(compose_branch(local_reach, true), reach.input_approximation_errors,
+    auto reach_result = add_input_error(compose_branch(local.reach, true), local.reach_input_errors,
                                         candidate != nullptr ? &candidate->attempt.reach_input_approximation_errors : nullptr);
-    auto endpoint_result = add_input_error(compose_branch(local_endpoint, false), endpoint.input_approximation_errors,
+    auto endpoint_result = add_input_error(compose_branch(local.endpoint, false), local.endpoint_input_errors,
                                            candidate != nullptr ? &candidate->attempt.endpoint_input_approximation_errors : nullptr);
     // Assemble the actual certified physical maps, not a surrogate step.
     // Time is already absolute in the local chart (elapsed for conditioning).
@@ -1417,7 +1428,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_high_order_step(
     reaches.push_back(std::move(reach_result));
     return retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep>(
         new SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint_result),
-                                   start, h, StepSizeType(0u), timed != nullptr && conditioning == nullptr,
+                                   start, h, StepSizeType(0u), numerical.has_explicit_time() && conditioning == nullptr,
                                    conditioning != nullptr ? ExactBoxType(0u) : parameters)));
 }
 

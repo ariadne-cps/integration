@@ -2310,26 +2310,13 @@ ValidatedIntegrationStep IntegratorBase::_interval_inclusion_step(
     const SizeType m = previous.argument_size();
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
-    if (const auto* selected = dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this)) {
-        // Obtain the native surrogate and intrinsic input error separately,
-        // before any carried composition or output transformation.
-        const auto* timed = numerical.field_as<ValidatedTimedBoxMultifunctionInterface>();
-        const auto* field = numerical.field_as<ValidatedBoxMultifunctionInterface>();
-        if (timed == nullptr && field == nullptr)
-            throw std::invalid_argument("Controlled high-order inclusion requires a box multifunction");
-        const auto& bound = numerical.bounding_box();
-        const auto& domain = numerical.initial();
-        auto [reach, endpoint] = timed != nullptr
-            ? selected->_local_approximations(*timed, domain, start, h, parameters, bound)
-            : selected->_local_approximations(*field, domain, start, h, bound);
-        coordinated->attempt.local_duration = h;
+    if (dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr) {
+        // Use the same native local surrogates and independent endpoint
+        // section as the symbolic remainder path.
+        const auto local = this->_high_order_inclusion_local_step(numerical, numerical.initial(), coordinated);
         using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-        const auto* local_endpoint = dynamic_cast<const Native*>(endpoint.surrogate_flow.raw_pointer());
-        if (local_endpoint == nullptr)
-            throw std::invalid_argument("Controlled high-order inclusion requires a native Taylor endpoint");
         const SizeType time_index = n + parameters.dimension();
-        const ValidatedVectorMultivariateFunctionPatch native_endpoint(
-            partial_evaluate(*local_endpoint, time_index, FloatDPBounds(start + h, dp)));
+        const ValidatedVectorMultivariateFunctionPatch native_reach(local.reach), native_endpoint(local.endpoint);
         if (fresh_endpoint != nullptr)
             *fresh_endpoint = native_endpoint;
 
@@ -2366,8 +2353,8 @@ ValidatedIntegrationStep IntegratorBase::_interval_inclusion_step(
             evidence = std::move(radii);
             return ValidatedVectorMultivariateFunctionPatch(result);
         };
-        auto physical_reach = compose_branch(reach.surrogate_flow, reach.input_approximation_errors, true);
-        auto physical_endpoint = compose_branch(native_endpoint, endpoint.input_approximation_errors, false);
+        auto physical_reach = compose_branch(native_reach, local.reach_input_errors, true);
+        auto physical_endpoint = compose_branch(native_endpoint, local.endpoint_input_errors, false);
         const UpperBoxType box(physical_reach.range());
         reaches.append(physical_reach);
         return ValidatedIntegrationStep(h, box, UpperBoxType(physical_endpoint.range()), {},
