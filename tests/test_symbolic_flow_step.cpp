@@ -27,6 +27,7 @@
 #include "../src/coordinated_accuracy_allocation.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/coordinated_symbolic_composition.hpp"
+#include "../src/directional_flow_certificate.hpp"
 #include "../src/flow_argument_coordinates.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "../src/symbolic_flow_arguments.hpp"
@@ -110,6 +111,37 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto result = compose_symbolic_flow_step(local, carried);
         ARIADNE_TESTING_PROVE(result.evolve_model().domain() == carried.domain());
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_model().argument_size(), 3u);
+    }
+
+    //! \brief Directional reach-slab integration rejects bad parameters and non-finite derivatives.
+    void test_directional_slab_rejection() {
+        using IntegrationDetail::integrate_directional_reach_slabs;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const StepSizeType h(0.125_x);
+        const BoxDomainType local_domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x},
+            IntervalDomainType(0u, 0.125_x)
+        };
+        const P coordinates = P::identity(local_domain, sweeper);
+        const P patch({coordinates[0u], coordinates[1u]});
+        const FlowStepModelType flow{ValidatedVectorMultivariateFunctionPatch(patch)};
+        const auto step = validated_integration_step(flow, Interval<StepSizeType>(StepSizeType(0u), h));
+        const auto unit = [](const UpperBoxType&, const StepSizeType&, const StepSizeType&) -> X {
+            return X(1u, dp);
+        };
+        const auto nonfinite = [](const UpperBoxType&, const StepSizeType&, const StepSizeType&) -> X {
+            return X(FloatDP::inf(dp));
+        };
+        // The ordinary projection succeeds.
+        ARIADNE_TESTING_PROVE(integrate_directional_reach_slabs(step, nullptr, unit).has_value());
+        // A mismatched common parameter domain is rejected.
+        const BoxDomainType wrong_params{
+            {-1, 1}
+        };
+        ARIADNE_TESTING_PROVE(!integrate_directional_reach_slabs(step, &wrong_params, unit).has_value());
+        // A non-finite derivative is rejected.
+        ARIADNE_TESTING_PROVE(!integrate_directional_reach_slabs(step, nullptr, nonfinite).has_value());
     }
 
     //! \brief Malformed local steps are rejected by symbolic composition.
@@ -3313,6 +3345,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_continuation_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_slab_rejection);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
