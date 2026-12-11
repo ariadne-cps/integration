@@ -1384,6 +1384,30 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, make_solver(129u));
     }
 
+    //! \brief Malformed exponential series requests are rejected.
+    void test_request_contract_violations() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {x};
+        const ExactBoxType domain{
+            {0.0_x, 0.125_x}
+        };
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
+        // The initial domain must lie inside the supplied bound.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.step(ValidatedIntegrationRequest(field, domain, StepSizeType(0.125_x),
+                                                                              UpperBoxType({
+                                                                                  {-1, 0}
+        }))));
+        // A timed request with a mismatched field arity is rejected.
+        const EffectiveVectorMultivariateFunction wide = {EffectiveScalarMultivariateFunction::coordinate(3u, 0u)};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.step(ValidatedIntegrationRequest(wide, domain, StepSizeType(0u),
+                                                                              StepSizeType(0.125_x), ExactBoxType(0u),
+                                                                              UpperBoxType({
+                                                                                  {-1, 1}
+        }))));
+    }
+
     //! \brief Non-finite residuals and over-tolerance flows are rejected.
     void test_nonfinite_step_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -1624,6 +1648,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_defect_order);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonfinite_step_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_request_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_budget);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_flow);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_profile);
