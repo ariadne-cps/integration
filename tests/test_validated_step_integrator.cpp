@@ -853,6 +853,58 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
     }
 
+    Void test_general_carried_chart() {
+        using X = FloatDPBounds;
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, 1e-10);
+        const auto a = P::identity(domain, sweeper).get(0u);
+        const P initial({a, -a});
+        const ValidatedVectorMultivariateFunctionPatch map(initial);
+        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        const StepSizeType h(0.03125_x);
+        const auto one = EffectiveScalarMultivariateFunction::constant(2u, 1);
+        const EffectiveVectorMultivariateFunction equation{one, -one};
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedInputFieldBoxAdapterDP inclusion(
+            EffectiveVectorMultivariateFunction{u, -u},
+            BoxDomainType{{-0.125_x, 0.125_x}}, BoxDomainType{{-2, 2}, {-2, 2}});
+        const ValidatedIntegrationStep seed(h, UpperBoxType(map.range()), UpperBoxType(map.range()), {}, {}, map);
+        TaylorSeriesIntegrator equation_solver(sweeper, step_maximum_error = 1e-6, order = 8);
+        TaylorMultifunctionIntegrator first_order;
+        SelectedParametricMultifunctionIntegrator high_order(
+            equation_solver, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        for (const bool affine: {false, true}) {
+            for (IntegratorBase* solver: {static_cast<IntegratorBase*>(&equation_solver),
+                                          static_cast<IntegratorBase*>(&first_order),
+                                          static_cast<IntegratorBase*>(&high_order)}) {
+                if (affine)
+                    solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
+                else
+                    solver->clear_affine_preconditioning();
+                solver->set_directional_directions(Matrix<X>(1u, 2u, X(1u, dp)));
+                const bool deterministic = solver == &equation_solver;
+                const auto first = deterministic
+                    ? solver->step(ValidatedIntegrationRequest(equation, map, suggest(h)))
+                    : solver->step(ValidatedIntegrationRequest(inclusion, seed, h, bound));
+                const auto second = deterministic
+                    ? solver->step(ValidatedIntegrationRequest(equation, first, suggest(h)))
+                    : solver->step(ValidatedIntegrationRequest(inclusion, first, h, bound));
+                for (const auto* step: {&first, &second}) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(step->evolve_model().domain()[range(0u, 1u)], domain);
+                    const auto& rows = step->directional_continuations();
+                    ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(rows.front().evolve_model.domain(), step->evolve_model().domain());
+                    const auto& row = rows.front().evolve_model;
+                    Vector<X> sample(row.argument_size(), X(0u, dp));
+                    sample[0u] = X(0.125_x, dp);
+                    ARIADNE_TESTING_PROVE(refines(X(0u, dp), row(sample)));
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            }
+        }
+    }
+
     Void test_directional_multiple_reach_slabs() {
         using X = FloatDPBounds;
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
@@ -2615,6 +2667,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_heterogeneous_inclusion_slabs);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_general_carried_chart);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_failures_do_not_select_another_solver);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_common_polymorphic_step_for_both_field_capabilities);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_equation_solvers_and_clone);

@@ -1144,10 +1144,9 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
         }
         auto protection = protected_axes.empty() ? std::vector<bool>(dimension, false) : protected_axes;
         const SizeType parameters = request.constant_parameter_domain().dimension();
-        if (parameters != 0u || (!symbolic && !request.has_external_conditioning())) {
-            // Preserve the legacy positional prefix until an explicitly
-            // general carried request is used. Correlated maps protect
-            // their dependencies independently below.
+        if (parameters != 0u) {
+            // Only the explicit legacy fixed-parameter representation
+            // needs the positional prefix. General carried charts do not.
             const SizeType n = physical.result_size();
             if (n > dimension || parameters > dimension - n) {
                 throw std::invalid_argument("Invalid fixed-parameter reconditioning prefix");
@@ -1223,9 +1222,7 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
             } else {
                 numerical._symbolic_initial_mapping.reset();
                 numerical._initial_mapping.emplace(*prepared.physical);
-                numerical._initial = request.has_external_conditioning()
-                                        ? cast_exact_box(UpperBoxType(prepared.physical->range()))
-                                        : ExactBoxType(prepared.physical->domain()[range(0u, physical.result_size())]);
+                numerical._initial = cast_exact_box(UpperBoxType(prepared.physical->range()));
             }
             // The preceding reach slabs belong to the retired chart. Carry
             // only their independent endpoint observable, transformed by the

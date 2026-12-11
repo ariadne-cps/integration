@@ -101,6 +101,7 @@ class ValidatedIntegrationRequest {
     /** @brief Start an adaptive autonomous equation from a validated state map.
      *  Preserve the caller's original parameterization, including singleton
      *  physical states represented on non-singleton parameter domains.
+     *  The parameter dimension is independent of the physical state dimension.
      */
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const ValidatedVectorMultivariateFunctionPatch& initial,
@@ -197,9 +198,9 @@ class ValidatedIntegrationRequest {
                                 const ExactBoxType& constant_parameters,
                                 const UpperBoxType& bounding_box);
 
-    /** @brief Derive the original state coordinates from a structured result,
-     *  or conservatively restart with the full previous endpoint box.
-     *  This does not select or retry a numerical algorithm.
+    /** @brief Legacy original state-prefix query, or the physical endpoint
+     *  hull when a result has no such prefix. Continuation requests retain
+     *  the complete endpoint map, including charts with fewer than n axes.
      */
     static ExactBoxType continuation_domain(const ValidatedIntegrationStep& previous);
 

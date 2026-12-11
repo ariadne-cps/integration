@@ -1862,3 +1862,22 @@ Separate the pointer guard from the validated domain comparison. The
 optional common-domain check remains unchanged for equations, and both
 regressions retain their original scenarios and assertions. No new test,
 numerical change, apply-format or Evolution update. CI pending.
+
+
+### 2026-12-11 — Closure I3: general carried charts
+
+The I2 sanitizer fix passed Ubuntu, macOS, Coverage and Sanitizers;
+Windows was still running. General ordinary maps no longer require a
+physical state-coordinate prefix. Requests preserve the entire map and
+use its physical range; the legacy fixed-parameter positional contract
+remains explicit. Retain the old continuation_domain query for callers.
+Remove artificial argument-count guards from ordinary composition and
+preconditioning when no fixed parameters are present. For selected
+inclusions retain the native legacy composition when its prefix is
+usable; otherwise certify the same local method on the physical image
+and compose all slabs and the independent endpoint with the original
+map. Reconditioning need only protect the explicit legacy fixed-parameter
+prefix or the dependencies of external conditioning. Add one regression
+for a two-state one-axis chart, directional rows and two consecutive
+steps, for equations and both inclusion methods, NONE and QR. CI pending.
+No format, coverage campaign or Evolution changes.

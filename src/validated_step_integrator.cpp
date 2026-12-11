@@ -65,10 +65,10 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     : _field(field), _initial(0u), _time_step(maximum_step.suggestion()),
       _initial_time(initial_time), _initial_mapping(initial), _maximum_step(true) {
     const SizeType n = initial.result_size();
-    if (n == 0u || initial.argument_size() < n) {
-        throw std::invalid_argument("Initial state mapping has too few state coordinates");
+    if (n == 0u) {
+        throw std::invalid_argument("Initial state mapping must have a physical state");
     }
-    _initial = ExactBoxType(initial.domain()[range(0u, n)]);
+    _initial = cast_exact_box(UpperBoxType(initial.range()));
     this->validate();
 }
 
@@ -197,7 +197,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                              _initial(continuation_domain(previous)),
                                                                                              _time_step(time_step), _initial_time(previous.final_time()),
                                                                                              _bounding_box(bounding_box),
-                                                                                             _initial_mapping(previous.has_evolve_model() && previous.evolve_model().argument_size() >= _initial.dimension()
+                                                                                             _initial_mapping(previous.has_evolve_model()
                                                                                                                   ? std::optional<ValidatedVectorMultivariateFunctionPatch>(previous.evolve_model())
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
@@ -208,6 +208,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
         _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
     }
+    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
+        _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
 }
 
@@ -228,6 +230,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
         _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
     }
+    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
+        _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
 }
 
@@ -248,6 +252,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
         _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
     }
+    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
+        _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
 }
 
@@ -265,9 +271,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     if (n == 0u || !(clock.domain() == initial.domain()) || !(parameters.domain() == initial.domain())) {
         throw std::invalid_argument("External conditioning must share the original state-map domain");
     }
-    _initial = initial.argument_size() < n
-                 ? cast_exact_box(UpperBoxType(initial.range()))
-                 : ExactBoxType(initial.domain()[range(0u, n)]);
+    _initial = cast_exact_box(UpperBoxType(initial.range()));
     this->validate();
 }
 
@@ -361,12 +365,8 @@ const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationRequest::par
 ExactBoxType ValidatedIntegrationRequest::continuation_domain(const ValidatedIntegrationStep& previous) {
     if (previous.has_evolve_model()) {
         const SizeType n = previous.evolve().dimension();
-        if (previous.evolve_model().argument_size() < n) {
-            if (previous.symbolic_continuation() != nullptr) {
-                return cast_exact_box(previous.evolve());
-            }
-            throw std::invalid_argument("Previous endpoint mapping has too few state coordinates");
-        }
+        if (previous.evolve_model().argument_size() < n)
+            return cast_exact_box(previous.evolve());
         return ExactBoxType(previous.evolve_model().domain()[range(0u, n)]);
     }
     return cast_exact_box(previous.evolve());
@@ -420,12 +420,6 @@ void ValidatedIntegrationRequest::validate() const {
     if (_initial_mapping) {
         if (_initial_mapping->result_size() != _initial.dimension()) {
             throw std::invalid_argument("Validated continuation mapping has an incompatible result size");
-        }
-        if (!_external_conditioning) {
-            if (_initial_mapping->argument_size() < _initial.dimension() ||
-                !(_initial_mapping->domain()[range(0u, _initial.dimension())] == _initial)) {
-                throw std::invalid_argument("Validated continuation mapping has an incompatible initial-state domain");
-            }
         }
     }
     if (_initial_mapping && _constant_parameter_domain.dimension() != 0u) {
@@ -524,7 +518,7 @@ ValidatedIntegrationStep compose_validated_flow_step(
         throw std::invalid_argument("Ordinary continuation requires local reach and endpoint maps");
     }
     const SizeType index = local_time.value();
-    if (index < n || index > n + np || previous.argument_size() < n + np) {
+    if (index < n || index > n + np || (np != 0u && previous.argument_size() < n + np)) {
         throw std::invalid_argument("Ordinary continuation has incompatible argument coordinates");
     }
     const auto previous_domain = previous.domain();
@@ -623,7 +617,7 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
     if (n == 0u || field.result_size() != n ||
         field.argument_size() != n + (timed ? 1u + np : 0u) ||
         mapping.result_size() != n ||
-        ((previous.symbolic_mapping() == nullptr || np != 0u) && mapping.argument_size() < n + np) ||
+        (np != 0u && mapping.argument_size() < n + np) ||
         previous.local_domain().dimension() != n ||
         previous.linear_map().row_size() != n || previous.linear_map().column_size() != n ||
         !(tolerance > 0.0_x)) {
@@ -920,7 +914,7 @@ ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
     const SizeType n = previous.result_size(), m = previous.argument_size();
     const SizeType np = parameters.dimension(), nt = time_index ? 1u : 0u;
     const SizeType prefix = n + np + nt;
-    if ((!conditioning && m < n + np) || local_domain.dimension() < prefix ||
+    if ((!conditioning && np != 0u && m < n + np) || local_domain.dimension() < prefix ||
         (time_index && (*time_index < n || *time_index > n + np))) {
         throw std::invalid_argument("Incompatible local inclusion arguments");
     }
@@ -979,7 +973,7 @@ void check_inclusion_geometry(
     const SizeType n = previous.centre().size(), np = parameters.dimension();
     const auto& mapping = previous.normalised_mapping();
     if (!(duration > StepSizeType(0u)) || n == 0u ||
-        mapping.result_size() != n || (!external_conditioning && mapping.argument_size() < n + np) ||
+        mapping.result_size() != n || (!external_conditioning && np != 0u && mapping.argument_size() < n + np) ||
         local_bound.dimension() != n ||
         !definitely(subset(previous.local_domain(), cast_exact_box(local_bound))) ||
         !definitely(subset(cast_exact_box(UpperBoxType(mapping.range())), previous.local_domain()))) {
@@ -2445,12 +2439,56 @@ ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_uncondition
     if (request.step_size_is_maximum()) {
         throw std::invalid_argument("This inclusion adapter requires an exact step and a state bound");
     }
+    // The legacy selected backend inserts time after a positional state
+    // prefix. General carried charts need not contain that prefix at all.
+    // Certify the same local kernel on the physical image and compose each
+    // independent reach/endpoint patch with the complete original map.
+    if (request.has_initial_mapping()) {
+        const auto& previous = request.initial_mapping();
+        const SizeType n = previous.result_size();
+        const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+        const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
+        if (timed == nullptr && field == nullptr)
+            throw std::invalid_argument("Structured inclusion integration requires a validated box multifunction");
+        const auto field_domain = timed != nullptr ? timed->domain() : field->domain();
+        const auto parameters = request.constant_parameter_domain();
+        bool legacy = false;
+        if (previous.argument_size() >= n)
+            legacy = definitely(subset(previous.domain()[range(0u, n)], field_domain));
+        if (!legacy) {
+            if (parameters.dimension() != 0u)
+                throw std::invalid_argument("General inclusion chart with fixed parameters requires external conditioning");
+            const auto physical = cast_exact_box(UpperBoxType(previous.range()));
+            const auto local = timed != nullptr
+                ? validated_integration_step(this->timed_structured_step(*timed, physical, request.initial_time(),
+                      request.time_step(), parameters, request.bounding_box()), request.initial_time(), true, parameters, n)
+                : validated_integration_step(this->structured_step(*field, physical, request.initial_time(),
+                      request.time_step(), request.bounding_box()), request.initial_time(), false, parameters);
+            List<ValidatedVectorMultivariateFunctionPatch> reaches;
+            std::optional<UpperBoxType> tube;
+            for (const auto& model: local.reach_models()) {
+                const ValidatedVectorMultivariateFunctionPatch reach(compose(
+                    model, inclusion_flow_arguments(previous, model.domain(), parameters, local.reach_time_index())));
+                const UpperBoxType box(reach.range());
+                tube = tube ? hull(*tube, box) : box;
+                reaches.append(reach);
+            }
+            const auto& model = local.evolve_model();
+            const ValidatedVectorMultivariateFunctionPatch endpoint(compose(
+                model, inclusion_flow_arguments(previous, model.domain(), parameters, std::nullopt)));
+            return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
+                std::move(reaches), endpoint, local.initial_time(), previous.argument_size(),
+                local.has_explicit_time(), parameters, local.reach_time_offset());
+        }
+    }
     if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
         const auto* previous = request.has_initial_mapping()
                                  ? &request.initial_mapping()
                                  : nullptr;
         const auto native = this->timed_structured_step(
-            *timed, request.initial(), request.initial_time(), request.time_step(),
+            *timed, previous != nullptr
+                        ? ExactBoxType(previous->domain()[range(0u, previous->result_size())])
+                        : request.initial(), request.initial_time(), request.time_step(),
             request.constant_parameter_domain(), request.bounding_box(), previous);
         const SizeType time_index =
             request.initial().dimension() + request.constant_parameter_domain().dimension();
@@ -2464,7 +2502,7 @@ ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_uncondition
     }
     if (request.has_initial_mapping()) {
         return validated_integration_step(this->structured_step(
-                                              *field, request.initial(), request.initial_mapping(),
+                                              *field, ExactBoxType(request.initial_mapping().domain()[range(0u, request.initial_mapping().result_size())]), request.initial_mapping(),
                                               request.initial_time(), request.time_step(), request.bounding_box()),
                                           request.initial_time(), request.has_explicit_time(),
                                           request.constant_parameter_domain());
