@@ -862,6 +862,19 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       common.step(ValidatedIntegrationRequest(std::cref(plain), initial,
                                                                               StepSizeType(0.03125_x), bound)));
+        // An equation field cannot drive high-order inclusion.
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction equation = {x};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      common.step(ValidatedIntegrationRequest(equation, initial,
+                                                                              StepSizeType(0.03125_x), bound)));
+        // An initial domain outside the supplied bound is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      common.step(ValidatedIntegrationRequest(std::cref(adapter), initial,
+                                                                              StepSizeType(0.03125_x),
+                                                                              UpperBoxType({
+                                                                                  {0.5_x, 1.0_x}
+        }))));
     }
 };
 
