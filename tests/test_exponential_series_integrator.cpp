@@ -504,7 +504,17 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_normalized_temporal_polynomial() {
         using M = ValidatedTaylorModelDP;
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        // Degree bounds and coefficient arity are validated.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial({}));
+        M wide(2u, sweeper);
+        wide._append(MultiIndex{0u, 0u}, FloatDP(1u, dp));
         M c0(1u, sweeper);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial({&c0, &wide}));
+        const std::vector<const M*> too_many(66u, &c0);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial(too_many));
         c0._append(MultiIndex{1}, FloatDP(-1, dp));
         c0._append(MultiIndex{0}, FloatDP(1u, dp));
         c0.set_error(M::ErrorType(FloatDP(0.0625_x, dp)));
