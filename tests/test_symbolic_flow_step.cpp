@@ -804,6 +804,24 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Separate residual allowances drive proposals, including the reach minimum.
+    //! \brief Nonfinite certificates and mismatched affine geometry are rejected at allocation.
+    void test_allocation_contract_violations() {
+        using namespace IntegrationDetail;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ExactBoxType domain{
+            {-1, 1}
+        };
+        auto patch = P::identity(domain, sweeper);
+        patch.model(0u).set_error(P::ErrorType(FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      allocate_composition_accuracy(patch, std::vector<FloatDP>{FloatDP(1u, dp)}));
+        const Matrix<X> output(2u, 2u, X(1u, dp));
+        AffineCompositionAccuracyRecord record;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      allocate_affine_composition_accuracy(
+                                          output, patch, {FloatDP(1u, dp), FloatDP(1u, dp)}, record));
+    }
+
     void test_coordinated_threshold_prediction() {
         using namespace IntegrationDetail;
         using E = FloatError<FloatDP::PrecisionType>;
@@ -3184,6 +3202,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocation_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_affine_composition);
