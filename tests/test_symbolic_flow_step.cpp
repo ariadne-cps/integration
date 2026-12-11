@@ -820,6 +820,81 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       allocate_affine_composition_accuracy(
                                           output, patch, {FloatDP(1u, dp), FloatDP(1u, dp)}, record));
+        // A non-finite native local error is rejected at affine allocation.
+        auto inf_patch = P::identity(domain, sweeper);
+        inf_patch.model(0u).set_error(P::ErrorType(FloatDP::inf(dp)));
+        const Matrix<X> unit(1u, 1u, X(1u, dp));
+        AffineCompositionAccuracyRecord inf_record;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      allocate_affine_composition_accuracy(
+                                          unit, inf_patch, {FloatDP(1u, dp)}, inf_record));
+        // A non-finite accuracy matrix entry is rejected.
+        auto good = P::identity(domain, sweeper);
+        const Matrix<X> bad_entry(1u, 1u, X(FloatDP::inf(dp)));
+        AffineCompositionAccuracyRecord bad_record;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      allocate_affine_composition_accuracy(
+                                          bad_entry, good, {FloatDP(1u, dp)}, bad_record));
+        // An overflowing accuracy row norm is rejected.
+        const ExactBoxType domain2{
+            {-1, 1},
+            {-1, 1}
+        };
+        auto good2 = P::identity(domain2, sweeper);
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const Matrix<X> huge_row(1u, 2u, X(FloatDP(dbl_max, dp)));
+        AffineCompositionAccuracyRecord huge_record;
+        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
+                                      allocate_affine_composition_accuracy(
+                                          huge_row, good2, {FloatDP(1u, dp)}, huge_record));
+        // A throwing composition candidate is rethrown, with or without a failed output index.
+        auto throw_plain = [](const std::vector<FloatDP>&, auto&) -> int {
+            throw std::runtime_error("boom");
+        };
+        AffineCompositionAccuracyRecord plain_record;
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error,
+                                      certify_allocated_affine_composition(
+                                          unit, good, {FloatDP(1u, dp)}, plain_record, throw_plain));
+        auto throw_indexed = [](const std::vector<FloatDP>&, auto& report) -> int {
+            report.local.failed_output = 0u;
+            throw std::runtime_error("boom");
+        };
+        AffineCompositionAccuracyRecord indexed_record;
+        ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+                                      certify_allocated_affine_composition(
+                                          unit, good, {FloatDP(1u, dp)}, indexed_record, throw_indexed));
+        // A candidate that skips the physical certificate is rejected.
+        auto skip_certificate = [](const std::vector<FloatDP>&, auto&) -> int { return 0; };
+        AffineCompositionAccuracyRecord skip_record;
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                                      certify_allocated_affine_composition(
+                                          unit, good, {FloatDP(1u, dp)}, skip_record, skip_certificate));
+    }
+
+    //! \brief Invalid coordinated controller configurations are rejected up front.
+    void test_coordinated_controller_configuration_contract() {
+        using namespace IntegrationDetail;
+        // Retries require a target and a limit of at most 16.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      CoordinatedAccuracyController(
+                                          CoordinatedAccuracyConfiguration{{}, 17u, false, std::nullopt}));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      CoordinatedAccuracyController(
+                                          CoordinatedAccuracyConfiguration{{}, 1u, false, std::nullopt}));
+        // Threshold prediction requires a reach or endpoint target.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      CoordinatedAccuracyController(
+                                          CoordinatedAccuracyConfiguration{{}, 0u, true, std::nullopt}));
+        // Affine scalar prediction requires local accuracy prediction.
+        const CoordinatedLocalAccuracyConfiguration no_predict{FloatDP(0.0009765625_x, dp), 2u, false};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      CoordinatedAccuracyController(
+                                          CoordinatedAccuracyConfiguration{
+                                              {}, 0u, false, std::nullopt, no_predict, false, true}));
+        // Duration proposals require a positive remaining duration.
+        const CoordinatedAccuracyController controller(CoordinatedAccuracyConfiguration{});
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      controller.propose_maximum_duration(StepSizeType(0u)));
     }
 
     void test_coordinated_threshold_prediction() {
@@ -3222,6 +3297,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocation_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_controller_configuration_contract);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_affine_composition);
