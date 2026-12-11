@@ -1759,3 +1759,20 @@ symbolic state remains the continuation used by the integrator. Verify the
 changed chart and point evaluations against the existing plan's symbolic
 operation in the correlated inclusion regression. No numerical policy,
 accuracy targets, defaults, or benchmark changes.
+
+
+### 2026-12-11 — Clock-only correlated inclusion conditioning
+
+Evolution cc50d40's new hybrid inclusion continuation regression aborts
+in ClockedTimedInclusion::evaluate (validated_step_integrator.cpp:1033).
+A valid autonomous inclusion with no constant physical parameters still
+uses the carried absolute clock. Its conditioning dimension is one,
+and the generator constructor for the projected zero-dimensional box
+asserts n != 0. Allocate the parameter box by dimension and copy the
+physical suffix explicitly, including the empty suffix. The original
+field receives the same clock, states and parameters as before for
+nonempty parameter spaces. This is a numerical adapter defect, not an
+invalid test or a change to the integration policy. The existing new
+Evolution regression exercises this case without changing its assertions,
+inputs, accuracy or durations. No apply-format or local build; exact-SHA
+functional CI must verify the fix.

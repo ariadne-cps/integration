@@ -1029,8 +1029,13 @@ class ClockedTimedInclusion final : public ValidatedTimedBoxMultifunctionInterfa
             !definitely(subset(conditioning, _conditioning))) {
             throw std::invalid_argument("Elapsed inclusion evaluation outside conditioning domain");
         }
-        const UpperBoxType parameters(conditioning.dimension() - 1u,
-                                      [&](SizeType j) { return conditioning[j + 1u]; });
+        // The carried clock is always present, but the physical parameter
+        // space may be zero-dimensional. The generator constructor of
+        // Vector requires a nonzero size.
+        UpperBoxType parameters(conditioning.dimension() - 1u);
+        for (SizeType j = 0u; j != parameters.dimension(); ++j) {
+            parameters[j] = conditioning[j + 1u];
+        }
         return _field.evaluate(states, elapsed + conditioning[0u], parameters);
     }
 
