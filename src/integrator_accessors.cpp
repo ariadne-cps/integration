@@ -73,8 +73,8 @@ Void GradedTaylorPicardIntegrator::set_order(Nat m) {
     ARIADNE_PRECONDITION(m <= std::numeric_limits<DegreeType>::max());
     const DegreeType order = static_cast<DegreeType>(m);
     this->_order = order;
-    this->_sweeper = GradedThresholdSweeper<FloatDP>(DoublePrecision(), order, FloatDP(cast_exact(this->_sweep_threshold), DoublePrecision()));
-    this->set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(this->_sweeper)));
+    this->_sweeper = GradedThresholdSweeper<FloatDP>(dp, order, this->_sweeper.absolute_sweep_threshold().value());
+    this->_set_native_taylor_factory(this->_sweeper);
 }
 
 ExactDouble GradedTaylorPicardIntegrator::step_maximum_error() const { return this->_step_maximum_error; }
@@ -114,7 +114,7 @@ const Sweeper<FloatDP>& TaylorSeriesIntegrator::sweeper() const { return this->_
 
 Void TaylorSeriesIntegrator::set_sweeper(const Sweeper<FloatDP>& sweeper) {
     _sweeper = sweeper;
-    this->set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(_sweeper)));
+    this->_set_native_taylor_factory(_sweeper);
 }
 
 TaylorSeriesIntegrator* TaylorSeriesIntegrator::clone() const { return new TaylorSeriesIntegrator(*this); }
@@ -141,7 +141,7 @@ const Sweeper<FloatDP>& GradedTaylorSeriesIntegrator::sweeper() const { return t
 
 Void GradedTaylorSeriesIntegrator::set_sweeper(const Sweeper<FloatDP>& sweeper) {
     _sweeper = sweeper;
-    this->set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(_sweeper)));
+    this->_set_native_taylor_factory(_sweeper);
 }
 
 ExactDouble GradedTaylorSeriesIntegrator::step_maximum_error() const { return this->_step_maximum_error; }
@@ -150,43 +150,80 @@ Void GradedTaylorSeriesIntegrator::set_step_maximum_error(ApproximateDouble e) {
 
 GradedTaylorSeriesIntegrator* GradedTaylorSeriesIntegrator::clone() const { return new GradedTaylorSeriesIntegrator(*this); }
 
-Bool PreconditionedTaylorSeriesState::has_physical_mapping() const { return static_cast<Bool>(_physical_mapping != nullptr); }
-
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesState::physical_mapping() const { return *_physical_mapping; }
-
-const Vector<FloatDP>& PreconditionedTaylorSeriesState::centre() const { return _centre; }
-
-const Matrix<FloatDP>& PreconditionedTaylorSeriesState::linear_map() const { return _linear_map; }
-
-const ExactBoxType& PreconditionedTaylorSeriesState::local_domain() const { return _local_domain; }
-
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesState::normalised_mapping() const { return _normalised_mapping; }
-
-const ExactBoxType PreconditionedTaylorSeriesState::parameter_domain() const { return _normalised_mapping.domain(); }
-
-const StepSizeType& PreconditionedTaylorSeriesStep::time_step() const { return _time_step; }
-
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesStep::flowpipe_mapping() const { return _flowpipe_mapping; }
-
-const ValidatedVectorMultivariateFunctionPatch& PreconditionedTaylorSeriesStep::evolved_mapping() const { return _evolved_mapping; }
-
-const PreconditionedTaylorSeriesState& PreconditionedTaylorSeriesStep::final_state() const { return _final_state; }
-
-TaylorSeriesPreconditioning PreconditionedGradedTaylorSeriesIntegrator::preconditioning() const { return _preconditioning; }
-
-Void PreconditionedGradedTaylorSeriesIntegrator::set_preconditioning(TaylorSeriesPreconditioning value) { _preconditioning = value; }
-
-Bool PreconditionedGradedTaylorSeriesIntegrator::diagnostics() const { return _diagnostics; }
-
-Void PreconditionedGradedTaylorSeriesIntegrator::set_diagnostics(Bool value) { _diagnostics = value; }
-
-Bool PreconditionedGradedTaylorSeriesIntegrator::carried_expansion_diagnostics() const { return _carried_expansion_diagnostics; }
-
-Void PreconditionedGradedTaylorSeriesIntegrator::set_carried_expansion_diagnostics(Bool value) { _carried_expansion_diagnostics = value; }
-
-PreconditionedGradedTaylorSeriesIntegrator* PreconditionedGradedTaylorSeriesIntegrator::clone() const {
-    return new PreconditionedGradedTaylorSeriesIntegrator(*this);
+std::optional<LocalAccuracySettings> TaylorPicardIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_step_maximum_error, _sweeper};
 }
+
+Void TaylorPicardIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                                   const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
+
+std::optional<LocalAccuracySettings> GradedTaylorPicardIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_step_maximum_error, _sweeper};
+}
+
+Void GradedTaylorPicardIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                                         const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
+
+std::optional<LocalAccuracySettings> TaylorSeriesIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_has_step_maximum_error ? std::optional<ExactDouble>(_step_maximum_error) : std::nullopt, _sweeper};
+}
+
+Void TaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                                   const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+        _has_step_maximum_error = true;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
+
+std::optional<LocalAccuracySettings> GradedTaylorSeriesIntegrator::_local_accuracy_settings() const {
+    return LocalAccuracySettings{_step_maximum_error, _sweeper};
+}
+
+Void GradedTaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                                         const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (tolerance) {
+        _step_maximum_error = *tolerance;
+    }
+    if (sweeper) {
+        _sweeper = *sweeper;
+        this->_set_native_taylor_factory(_sweeper);
+    }
+}
+
+Bool PreconditionedState::has_physical_mapping() const { return static_cast<Bool>(_physical_mapping != nullptr); }
+
+const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::physical_mapping() const { return *_physical_mapping; }
+
+const Vector<FloatDP>& PreconditionedState::centre() const { return _centre; }
+
+const Matrix<FloatDP>& PreconditionedState::linear_map() const { return _linear_map; }
+
+const ExactBoxType& PreconditionedState::local_domain() const { return _local_domain; }
+
+const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::normalised_mapping() const { return _normalised_mapping; }
+
+const ExactBoxType PreconditionedState::parameter_domain() const { return _normalised_mapping.domain(); }
 
 DegreeType AffineIntegrator::spacial_order() const { return this->_spacial_order; }
 
@@ -194,7 +231,7 @@ DegreeType AffineIntegrator::temporal_order() const { return this->_temporal_ord
 
 AffineIntegrator* AffineIntegrator::clone() const { return new AffineIntegrator(*this); }
 
-PreconditionedTaylorSeriesState::PreconditionedTaylorSeriesState(
+PreconditionedState::PreconditionedState(
     Vector<FloatDP> centre,
     Matrix<FloatDP> linear_map,
     ExactBoxType local_domain,
@@ -203,7 +240,7 @@ PreconditionedTaylorSeriesState::PreconditionedTaylorSeriesState(
                                                                    _local_domain(std::move(local_domain)),
                                                                    _normalised_mapping(std::move(normalised_mapping)) {}
 
-PreconditionedTaylorSeriesState::PreconditionedTaylorSeriesState(
+PreconditionedState::PreconditionedState(
     Vector<FloatDP> centre,
     Matrix<FloatDP> linear_map,
     ExactBoxType local_domain,
@@ -214,14 +251,5 @@ PreconditionedTaylorSeriesState::PreconditionedTaylorSeriesState(
                                                                  _normalised_mapping(std::move(normalised_mapping)),
                                                                  _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(
                                                                      std::move(physical_mapping))) {}
-
-PreconditionedTaylorSeriesStep::PreconditionedTaylorSeriesStep(
-    StepSizeType time_step,
-    ValidatedVectorMultivariateFunctionPatch flowpipe_mapping,
-    ValidatedVectorMultivariateFunctionPatch evolved_mapping,
-    PreconditionedTaylorSeriesState final_state) : _time_step(time_step),
-                                                   _flowpipe_mapping(std::move(flowpipe_mapping)),
-                                                   _evolved_mapping(std::move(evolved_mapping)),
-                                                   _final_state(std::move(final_state)) {}
 
 } // namespace Ariadne

@@ -29,9 +29,10 @@
 #include <stdexcept>
 #include <string>
 
-#include "ariadne-benchmarking.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/affine_exponential_step.hpp"
+
+#include "ariadne-benchmarking.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -82,9 +83,9 @@ void verify_endpoint(const ValidatedVectorMultivariateFunctionPatch& patch,
     const FloatDPBounds fast = exp(-FloatDPBounds(rate, dp));
     // b=0, sample=(1,0). The rotated eigenvectors are (1,1),(1,-1).
     const Vector<FloatDPBounds> expected = rotated
-        ? Vector<FloatDPBounds>({(slow + fast) / FloatDPBounds(2u, dp),
-                                 (slow - fast) / FloatDPBounds(2u, dp)})
-        : Vector<FloatDPBounds>({fast, FloatDPBounds(0u, dp)});
+                                             ? Vector<FloatDPBounds>({(slow + fast) / FloatDPBounds(2u, dp),
+                                                                      (slow - fast) / FloatDPBounds(2u, dp)})
+                                             : Vector<FloatDPBounds>({fast, FloatDPBounds(0u, dp)});
     const auto value = native_patch(patch)(sample);
     for (SizeType i = 0u; i != 2u; ++i) {
         if (value[i].lower_raw() > expected[i].upper_raw() ||
@@ -118,20 +119,19 @@ void measure_workload(bool rotated, unsigned rate, const Bench::Runner& runner,
         linear[1u][1u] = -one;
     }
     const Vector<FloatDPBounds> offset(2u, zero);
-    const ExactBoxType domain{{-1, 1}, {-1, 1}};
+    const ExactBoxType domain{
+        {-1, 1},
+        {-1, 1}
+    };
     const Vector<FloatDPBounds> sample({one, zero});
     const StepSizeType duration(1u);
     const StepMaximumError tolerance(1e-7);
     const std::string prefix = workload + "/" + rate_label + "/";
     std::optional<ValidatedVectorMultivariateFunctionPatch> endpoint;
     try {
-        const auto samples = runner.run(prefix + "endpoint", samples_per_case,
-            [&] { endpoint.reset(); },
-            [&] {
+        const auto samples = runner.run(prefix + "endpoint", samples_per_case, [&] { endpoint.reset(); }, [&] {
                 endpoint.emplace(affine_exponential_endpoint(linear, offset, domain, duration, tolerance));
-                Bench::keep_alive(*endpoint);
-            },
-            [&] { verify_endpoint(*endpoint, domain, rate, rotated, sample); });
+                Bench::keep_alive(*endpoint); }, [&] { verify_endpoint(*endpoint, domain, rate, rotated, sample); });
         timings.add_row({workload, rate_label, "endpoint", "-"}, Bench::summarize(samples));
         const auto& patch = native_patch(*endpoint);
         quality.add_row({workload, rate_label, "endpoint", "-", "ok", "-",
@@ -145,20 +145,15 @@ void measure_workload(bool rotated, unsigned rate, const Bench::Runner& runner,
         const std::string degree_label = std::to_string(static_cast<unsigned>(slab_degree));
         std::optional<ValidatedIntegrationStep> step;
         try {
-            const auto samples = runner.run(prefix + "full/" + degree_label, samples_per_case,
-                [&] { step.reset(); },
-                [&] {
+            const auto samples = runner.run(prefix + "full/" + degree_label, samples_per_case, [&] { step.reset(); }, [&] {
                     step.emplace(affine_exponential_step(linear, offset, domain, duration,
                                                          tolerance, TemporalOrder(slab_degree), patch_budget));
-                    Bench::keep_alive(*step);
-                },
-                [&] {
+                    Bench::keep_alive(*step); }, [&] {
                     if (step->time_step() != duration || !step->has_reach_models() ||
                         step->reach_models().size() > patch_budget) {
                         throw std::runtime_error("Affine benchmark step has incompatible duration or tube");
                     }
-                    verify_endpoint(step->evolve_model(), domain, rate, rotated, sample);
-                });
+                    verify_endpoint(step->evolve_model(), domain, rate, rotated, sample); });
             timings.add_row({workload, rate_label, "full", degree_label}, Bench::summarize(samples));
             FloatDP maximum_error(0u, dp);
             for (const auto& model: step->reach_models()) {
@@ -208,13 +203,18 @@ int main(int argc, const char* argv[]) {
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
         timings.set_parameter_header("DP | h=1 | D=[-1,1]^2 | b=0 | tolerance=1e-7 | budget=4096 | 7 samples");
         Bench::Table quality({
-            {"Modes"}, {"Rate"}, {"Work"}, {"Degree"}, {"Status"},
-            {"Patches", 0u, Bench::TableAlignment::Right},
-            {"End err x1e9", 0u, Bench::TableAlignment::Right},
-            {"Tube err x1e9", 0u, Bench::TableAlignment::Right},
-            {"End width x1e9", 0u, Bench::TableAlignment::Right},
-            {"Transient width x1e9", 0u, Bench::TableAlignment::Right}
-        }, style);
+                                 {"Modes"},
+                                 {"Rate"},
+                                 {"Work"},
+                                 {"Degree"},
+                                 {"Status"},
+                                 {"Patches", 0u, Bench::TableAlignment::Right},
+                                 {"End err x1e9", 0u, Bench::TableAlignment::Right},
+                                 {"Tube err x1e9", 0u, Bench::TableAlignment::Right},
+                                 {"End width x1e9", 0u, Bench::TableAlignment::Right},
+                                 {"Transient width x1e9", 0u, Bench::TableAlignment::Right}
+        },
+                             style);
         for (bool rotated: {false, true}) {
             for (unsigned rate: {1u, 16u, 128u, 1024u}) {
                 measure_workload(rotated, rate, runner, timings, quality);

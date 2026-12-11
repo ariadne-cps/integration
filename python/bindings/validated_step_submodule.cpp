@@ -26,9 +26,10 @@
  */
 
 #include "function/taylor_function.hpp"
-#include "integration/validated_step_integrator.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/posterior_taylor_integrator.hpp"
+#include "integration/symbolic_flow_step.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "pybind11.hpp"
 
 using namespace Ariadne;
@@ -45,6 +46,20 @@ std::vector<ValidatedVectorMultivariateFunctionPatch> python_patches(
 Void export_validated_steps(pybind11::module& module) {
     namespace py = pybind11;
 
+    py::class_<DirectionalContinuation>(module, "DirectionalContinuation")
+        .def_property_readonly("direction", [](const DirectionalContinuation& data) { return data.direction; })
+        .def_readonly("dynamically_selected", &DirectionalContinuation::dynamically_selected)
+        .def_property_readonly("reach_models", [](const DirectionalContinuation& data) {
+            return std::vector<ValidatedScalarMultivariateFunctionPatch>(
+                data.reach_models.begin(), data.reach_models.end());
+        })
+        .def_property_readonly("evolve_model", [](const DirectionalContinuation& data) { return data.evolve_model; });
+
+    py::class_<SymbolicTaylorFlowStep>(module, "SymbolicTaylorFlowStep")
+        .def("reach_models", &SymbolicTaylorFlowStep::reach_models, py::return_value_policy::copy)
+        .def("reach_sections", &SymbolicTaylorFlowStep::reach_sections)
+        .def("evolve_model", &SymbolicTaylorFlowStep::evolve_model, py::return_value_policy::copy);
+
     py::class_<ValidatedIntegrationStep>(module, "ValidatedIntegrationStep")
         .def("time_step", &ValidatedIntegrationStep::time_step, py::return_value_policy::copy)
         .def("initial_time", &ValidatedIntegrationStep::initial_time, py::return_value_policy::copy)
@@ -60,6 +75,12 @@ Void export_validated_steps(pybind11::module& module) {
         .def("reach_sections", [](const ValidatedIntegrationStep& step, const StepSizeType& time) {
             return python_patches(step.reach_sections(time));
         })
+        .def("has_affine_continuation", &ValidatedIntegrationStep::has_affine_continuation)
+        .def("directional_continuations", [](const ValidatedIntegrationStep& step) {
+            const auto& certificates = step.directional_continuations();
+            return std::vector<DirectionalContinuation>(certificates.begin(), certificates.end());
+        })
+        .def("symbolic_continuation", &ValidatedIntegrationStep::symbolic_continuation, py::return_value_policy::reference_internal)
         .def("has_evolve_model", &ValidatedIntegrationStep::has_evolve_model)
         .def("evolve_model", &ValidatedIntegrationStep::evolve_model, py::return_value_policy::copy);
 
@@ -87,14 +108,36 @@ Void export_validated_steps(pybind11::module& module) {
         .def(py::init<const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&, const StepSizeType&>(),
              py::arg("field"), py::arg("initial"), py::arg("time_step"), py::arg("bounding_box"), py::arg("initial_time") = StepSizeType(0u))
         .def(py::init<const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>())
+        .def(py::init<const ValidatedVectorMultivariateFunction&, const SymbolicTaylorState&, const StepSizeType&, const UpperBoxType&, const StepSizeType&>(),
+             py::arg("field"), py::arg("initial"), py::arg("time_step"), py::arg("bounding_box"), py::arg("initial_time") = StepSizeType(0u))
+        .def(py::init<const ValidatedVectorMultivariateFunction&, const SymbolicTaylorState&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>(),
+             py::arg("field"), py::arg("initial"), py::arg("initial_time"), py::arg("time_step"), py::arg("constant_parameters"), py::arg("bounding_box"))
         .def(py::init<const ValidatedVectorMultivariateFunction&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>())
         // Keep the Python field alive as long as this borrowing request.
-        .def(py::init<const ValidatedBoxMultifunctionInterface&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
+        .def(py::init<const ValidatedBoxMultifunctionInterface&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&, const StepSizeType&>(),
+             py::arg("field"), py::arg("initial"), py::arg("time_step"), py::arg("bounding_box"),
+             py::arg("initial_time") = StepSizeType(0u), py::keep_alive<1, 2>())
         .def(py::init<const ValidatedBoxMultifunctionInterface&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def(py::init<const ValidatedTimedBoxMultifunctionInterface&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def(py::init<const ValidatedTimedBoxMultifunctionInterface&, const ValidatedIntegrationStep&, const StepSizeType&, const UpperBoxType&>(), py::keep_alive<1, 2>())
         .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial, const StepSizeType& maximum, const StepSizeType& origin) { return ValidatedIntegrationRequest(field, initial, suggest(maximum), origin); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time") = StepSizeType(0u))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& initial, const StepSizeType& maximum, const StepSizeType& origin) { return ValidatedIntegrationRequest(field, initial, suggest(maximum), origin); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time") = StepSizeType(0u))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial, const StepSizeType& maximum, const StepSizeType& origin) { return ValidatedIntegrationRequest(field, initial, suggest(maximum), origin); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time") = StepSizeType(0u))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial, const StepSizeType& maximum, const StepSizeType& origin, const ExactBoxType& parameters) { return ValidatedIntegrationRequest(field, initial, origin, suggest(maximum), parameters); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time"), py::arg("constant_parameters"))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& initial, const StepSizeType& maximum, const StepSizeType& origin, const ExactBoxType& parameters) { return ValidatedIntegrationRequest(field, initial, origin, suggest(maximum), parameters); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time"), py::arg("constant_parameters"))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial, const StepSizeType& maximum, const StepSizeType& origin, const ExactBoxType& parameters) { return ValidatedIntegrationRequest(field, initial, origin, suggest(maximum), parameters); }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time"), py::arg("constant_parameters"))
         .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const ValidatedIntegrationStep& previous, const StepSizeType& maximum) { return ValidatedIntegrationRequest(field, previous, suggest(maximum)); }, py::arg("field"), py::arg("previous"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& initial, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& maximum) { return ValidatedIntegrationRequest::with_conditioning(field, initial, clock, parameters, suggest(maximum)); }, py::arg("field"), py::arg("initial"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& maximum) { return ValidatedIntegrationRequest::with_conditioning(field, initial, clock, parameters, suggest(maximum)); }, py::arg("field"), py::arg("initial"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field, const ValidatedIntegrationStep& previous, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& maximum) { return ValidatedIntegrationRequest::with_conditioning(field, previous, clock, parameters, suggest(maximum)); }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedTimedBoxMultifunctionInterface& field, const ValidatedVectorMultivariateFunctionPatch& initial, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& duration, const UpperBoxType& bound) { return ValidatedIntegrationRequest::with_conditioning(std::cref(field), initial, clock, parameters, duration, bound); }, py::arg("field"), py::arg("initial"), py::arg("clock"), py::arg("parameters"), py::arg("duration"), py::arg("physical_bound"), py::keep_alive<0, 1>())
+        .def_static("with_conditioning", [](const ValidatedTimedBoxMultifunctionInterface& field, const ValidatedIntegrationStep& previous, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& duration, const UpperBoxType& bound) { return ValidatedIntegrationRequest::with_conditioning(std::cref(field), previous, clock, parameters, duration, bound); }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"), py::arg("duration"), py::arg("physical_bound"), py::keep_alive<0, 1>())
+        .def("set_affine_local_bound", &ValidatedIntegrationRequest::set_affine_local_bound)
+        .def("clear_affine_local_bound", &ValidatedIntegrationRequest::clear_affine_local_bound)
+        .def("has_affine_local_bound", &ValidatedIntegrationRequest::has_affine_local_bound)
+        .def("has_external_conditioning", &ValidatedIntegrationRequest::has_external_conditioning)
+        .def("initial_clock", &ValidatedIntegrationRequest::initial_clock, py::return_value_policy::copy)
+        .def("parameter_mapping", &ValidatedIntegrationRequest::parameter_mapping, py::return_value_policy::copy)
         .def("step_size_is_maximum", &ValidatedIntegrationRequest::step_size_is_maximum)
         .def("has_bounding_box", &ValidatedIntegrationRequest::has_bounding_box)
         .def("initial", &ValidatedIntegrationRequest::initial, py::return_value_policy::copy)
@@ -117,11 +160,9 @@ Void export_validated_steps(pybind11::module& module) {
         .def(py::init([](const InputApproximationInterface& approximation) { return InputApproximation(approximation.clone()); }))
         .def("is_reach_rigorous", &InputApproximation::is_reach_rigorous);
 
-    py::class_<MultifunctionIntegratorInterface>(module, "MultifunctionIntegratorInterface");
-    py::class_<TimedMultifunctionIntegratorInterface>(module, "TimedMultifunctionIntegratorInterface");
-    py::class_<FirstOrderMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface, TimedMultifunctionIntegratorInterface>(module, "FirstOrderMultifunctionIntegrator")
+    py::class_<TaylorMultifunctionIntegrator, IntegratorBase>(module, "TaylorMultifunctionIntegrator")
         .def(py::init<>());
-    py::class_<SelectedParametricMultifunctionIntegrator, IntegratorBase, MultifunctionIntegratorInterface>(module, "SelectedParametricMultifunctionIntegrator")
+    py::class_<SelectedParametricMultifunctionIntegrator, IntegratorBase>(module, "SelectedParametricMultifunctionIntegrator")
         .def(py::init<const SingleFlowIntegratorBase&, const InputApproximation&, const InputApproximation&>(),
              py::arg("integrator"), py::arg("reach_approximation"), py::arg("evolve_approximation"))
         .def("reach_index", &SelectedParametricMultifunctionIntegrator::reach_index)
@@ -140,24 +181,24 @@ Void export_validated_steps(pybind11::module& module) {
                          ExponentialResidualConstruction construction,
                          ExponentialGradedCandidatePolicy policy,
                          unsigned defect_order, bool compress_output) {
-            return ExponentialSeriesIntegrator(StepMaximumError(tolerance), SpacialOrder(spatial),
-                TemporalOrder(slab), maximum_patches, MinimumStepSize(minimum_step),
-                TemporalOrder(residual), refinements, construction, policy, defect_order, compress_output);
-        }), py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 4u,
-            py::arg("slab_degree") = 8u, py::arg("maximum_patches") = 4096u,
-            py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value(),
-            py::arg("residual_order") = 0u, py::arg("refinement_iterations") = 2u,
-            py::arg("residual_construction") = ExponentialResidualConstruction::INTERPOLATION,
-            py::arg("graded_policy") = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED,
-            py::arg("defect_order") = 0u, py::arg("compress_output") = false);
+                 return ExponentialSeriesIntegrator(StepMaximumError(tolerance), SpacialOrder(spatial),
+                                                    TemporalOrder(slab), maximum_patches, MinimumStepSize(minimum_step),
+                                                    TemporalOrder(residual), refinements, construction, policy, defect_order, compress_output);
+             }),
+             py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 4u,
+             py::arg("slab_degree") = 8u, py::arg("maximum_patches") = 4096u,
+             py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value(),
+             py::arg("residual_order") = 0u, py::arg("refinement_iterations") = 2u,
+             py::arg("residual_construction") = ExponentialResidualConstruction::INTERPOLATION,
+             py::arg("graded_policy") = ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED,
+             py::arg("defect_order") = 0u, py::arg("compress_output") = false);
     py::class_<PosteriorTaylorIntegrator, IntegratorBase>(module, "PosteriorTaylorIntegrator")
         .def(py::init([](double tolerance, DegreeType spatial, DegreeType temporal,
                          const ExactDouble& minimum_step) {
-            return PosteriorTaylorIntegrator(StepMaximumError(tolerance), SpacialOrder(spatial),
-                TemporalOrder(temporal), MinimumStepSize(minimum_step));
-        }), py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 6u,
-            py::arg("temporal_degree") = 6u,
-            py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
-    py::class_<MultiflowStepIntegratorAdapter, IntegratorBase>(module, "MultiflowStepIntegratorAdapter")
-        .def(py::init<const MultifunctionIntegratorInterface&>(), py::keep_alive<1, 2>());
+                 return PosteriorTaylorIntegrator(StepMaximumError(tolerance), SpacialOrder(spatial),
+                                                  TemporalOrder(temporal), MinimumStepSize(minimum_step));
+             }),
+             py::arg("tolerance") = 1e-8, py::arg("spatial_degree") = 6u,
+             py::arg("temporal_degree") = 6u,
+             py::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
 }

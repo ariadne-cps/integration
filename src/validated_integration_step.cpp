@@ -12,6 +12,53 @@
 
 namespace Ariadne {
 
+namespace {
+
+//! \brief Return the suffix of a chart after an exact carried prefix.
+//! \details Guard native dimensions before indexing validated quantities;
+//! overloaded logical comparisons need not short-circuit.
+ExactBoxType added_parameter_domain(const ExactBoxType& domain, const ExactBoxType& carried,
+                                    const char* diagnostic) {
+    const SizeType m = carried.dimension();
+    if (m > domain.dimension()) {
+        throw std::invalid_argument(diagnostic);
+    }
+    for (SizeType i = 0u; i != m; ++i) {
+        if (!definitely(domain[i] == carried[i])) {
+            throw std::invalid_argument(diagnostic);
+        }
+    }
+    return ExactBoxType(domain[range(m, domain.dimension())]);
+}
+
+//! \brief Extend a carried map to the original full reach chart.
+//! \pre The caller has checked its non-time domain prefix and the time index.
+//! \details Append or prepend independent axes when possible. For an interior
+//! time coordinate, use a validated projection, without reordering the state model.
+template<class Patch>
+Patch lift_to_full_reach_domain(const Patch& map,
+                                const ValidatedVectorMultivariateFunctionPatch& model,
+                                SizeType time) {
+    const auto domain = model.domain();
+    const SizeType m = map.argument_size();
+    if (time >= m) {
+        return embed(map, ExactBoxType(domain[range(m, domain.dimension())]));
+    }
+    if (time == 0u) {
+        return embed(ExactBoxType(domain[range(0u, 1u)]), map,
+                     ExactBoxType(domain[range(m + 1u, domain.dimension())]));
+    }
+    auto creator = factory(model);
+    auto arguments = creator.create_zeros(m);
+    for (SizeType i = 0u; i != m; ++i) {
+        arguments[i] = creator.create(ValidatedScalarMultivariateFunction::coordinate(
+            domain.dimension(), i < time ? i : i + 1u));
+    }
+    return compose(map, arguments);
+}
+
+} // namespace
+
 ValidatedIntegrationStep::ValidatedIntegrationStep(const StepSizeType& time_step,
                                                    const UpperBoxType& reach,
                                                    const UpperBoxType& evolve,
@@ -58,55 +105,40 @@ ValidatedIntegrationStep::ValidatedIntegrationStep(const StepSizeType& time_step
             }
         }
     };
-    for (const auto& model: _reach_models) {
-        if (model.result_size() != reach.dimension() ||
-            not _reach_time_index || *_reach_time_index >= model.argument_size()) {
-            throw std::invalid_argument("Validated reach model has incompatible state or time coordinates");
-        }
-        validate_parameters(model, _reach_time_index);
-        // Backend time may be local to the step or already absolute.
-        // Each certified patch must lie within the correctly shifted
-        // step interval; different patches may cover different parts.
+    if (!_reach_models.empty()) {
         const IntervalDomainType model_step_time(
             _initial_time - _reach_time_offset,
             _initial_time + _time_step - _reach_time_offset);
-        if (not definitely(subset(model.domain()[*_reach_time_index], model_step_time))) {
-            throw std::invalid_argument("Validated reach patch lies outside the step's time interval");
-        }
-        // The common reach box must enclose ALL states certified by
-        // every reach patch. A contradictory box is not a valid
-        // lossy projection of a structured reach certificate.
-        if (not definitely(subset(cast_exact_box(UpperBoxType(model.range())),
-                                  cast_exact_box(_reach)))) {
-            throw std::invalid_argument("Validated reach box does not enclose a reach patch");
-        }
-    }
-    if (not _reach_models.empty()) {
-        // Individual patch intervals may be split, overlap and arrive
-        // unsorted. The structured reach must nonetheless certify a
-        // section throughout the WHOLE step. Otherwise callers could
-        // silently miss trajectories at intermediate physical times.
-        const IntervalDomainType model_step_time(
-            _initial_time - _reach_time_offset,
-            _initial_time + _time_step - _reach_time_offset);
-        auto covered = model_step_time.lower_bound();
-        while (covered < model_step_time.upper_bound()) {
-            auto next = covered;
-            for (const auto& model: _reach_models) {
-                // domain() returns a box BY VALUE. Retaining a reference
-                // to one of its elements after this expression would
-                // dangle, corrupting the time coverage comparison.
-                const auto domain = model.domain();
-                const auto& interval = domain[*_reach_time_index];
-                if (interval.lower_bound() <= covered && interval.upper_bound() > next) {
-                    next = interval.upper_bound();
-                }
+        auto previous_start = model_step_time.lower_bound();
+        auto covered_until = previous_start;
+        for (const auto& model: _reach_models) {
+            if (model.result_size() != reach.dimension() ||
+                !_reach_time_index || *_reach_time_index >= model.argument_size()) {
+                throw std::invalid_argument("Validated reach model has incompatible state or time coordinates");
             }
-            if (not(next > covered)) {
-                throw std::invalid_argument(
-                    "Validated reach patches do not cover the whole step time interval");
+            validate_parameters(model, _reach_time_index);
+            const auto domain = model.domain();
+            const auto& interval = domain[*_reach_time_index];
+            if (!definitely(subset(interval, model_step_time))) {
+                throw std::invalid_argument("Validated reach patch lies outside the step's time interval");
             }
-            covered = next;
+            if (interval.lower_bound() < previous_start) {
+                throw std::invalid_argument("Validated reach patches must be ordered by start time");
+            }
+            if (interval.lower_bound() > covered_until) {
+                throw std::invalid_argument("Validated reach patches do not cover the whole step time interval");
+            }
+            previous_start = interval.lower_bound();
+            covered_until = max(covered_until, interval.upper_bound());
+
+            // The common reach box must enclose every structured patch.
+            if (!definitely(subset(cast_exact_box(UpperBoxType(model.range())),
+                                   cast_exact_box(_reach)))) {
+                throw std::invalid_argument("Validated reach box does not enclose a reach patch");
+            }
+        }
+        if (covered_until < model_step_time.upper_bound()) {
+            throw std::invalid_argument("Validated reach patches do not cover the whole step time interval");
         }
     }
     if (_evolve_model && _evolve_model->result_size() != evolve.dimension()) {
@@ -178,6 +210,94 @@ const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationStep::evolve
         throw std::logic_error("This integration step has no structured endpoint model");
     }
     return *_evolve_model;
+}
+
+const ValidatedVectorMultivariateFunctionPatch& ValidatedIntegrationStep::checked_reach_model(SizeType slab) const {
+    if (_reach_models.empty()) {
+        throw std::logic_error("This integration step has no structured reach models");
+    }
+    if (slab >= _reach_models.size()) {
+        throw std::out_of_range("Reach slab index lies outside the integration step");
+    }
+    return _reach_models[slab];
+}
+
+ExactBoxType ValidatedIntegrationStep::reach_parameter_domain(SizeType slab) const {
+    const auto domain = checked_reach_model(slab).domain();
+    // Construction has checked the common time index for every slab.
+    const SizeType time = _reach_time_index.value();
+    ExactBoxType parameters(domain.dimension() - 1u);
+    for (SizeType i = 0u; i != parameters.dimension(); ++i) {
+        parameters[i] = domain[i < time ? i : i + 1u];
+    }
+    return parameters;
+}
+
+ExactBoxType ValidatedIntegrationStep::reach_added_parameter_domain(
+    SizeType slab, const ExactBoxType& carried_domain) const {
+    return added_parameter_domain(reach_parameter_domain(slab), carried_domain,
+                                  "Reach continuation must retain the carried domain prefix");
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_parameter_domain(
+    SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const {
+    const auto extra = reach_added_parameter_domain(slab, map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedVectorMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_parameter_domain(
+    SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const {
+    const auto extra = reach_added_parameter_domain(slab, map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_domain(
+    SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const {
+    (void)reach_added_parameter_domain(slab, map.domain());
+    return lift_to_full_reach_domain(map, checked_reach_model(slab), _reach_time_index.value());
+}
+
+ValidatedVectorMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_reach_domain(
+    SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const {
+    (void)reach_added_parameter_domain(slab, map.domain());
+    return lift_to_full_reach_domain(map, checked_reach_model(slab), _reach_time_index.value());
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::reach_elapsed_time_map(SizeType slab) const {
+    const auto& model = checked_reach_model(slab);
+    auto creator = factory(model);
+    const auto coordinate = creator.create(ValidatedScalarMultivariateFunction::coordinate(
+        model.argument_size(), _reach_time_index.value()));
+    const StepSizeType shift = reach_time_offset() - initial_time();
+    return coordinate + shift;
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::reach_clock_map(
+    SizeType slab, const ValidatedScalarMultivariateFunctionPatch& initial_clock) const {
+    const auto lifted = lift_map_to_reach_domain(slab, initial_clock);
+    return lifted + reach_elapsed_time_map(slab);
+}
+
+ExactBoxType ValidatedIntegrationStep::endpoint_added_parameter_domain(const ExactBoxType& carried_domain) const {
+    return added_parameter_domain(evolve_model().domain(), carried_domain,
+                                  "Endpoint continuation must retain the carried domain prefix");
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_endpoint_domain(
+    const ValidatedScalarMultivariateFunctionPatch& map) const {
+    const auto extra = endpoint_added_parameter_domain(map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedVectorMultivariateFunctionPatch ValidatedIntegrationStep::lift_map_to_endpoint_domain(
+    const ValidatedVectorMultivariateFunctionPatch& map) const {
+    const auto extra = endpoint_added_parameter_domain(map.domain());
+    return extra.dimension() == 0u ? map : embed(map, extra);
+}
+
+ValidatedScalarMultivariateFunctionPatch ValidatedIntegrationStep::endpoint_clock_map(
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock) const {
+    return lift_map_to_endpoint_domain(initial_clock) + time_step();
 }
 
 bool ValidatedIntegrationStep::has_representation() const { return _representation.has_value(); }

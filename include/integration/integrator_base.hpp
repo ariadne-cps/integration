@@ -28,11 +28,46 @@
 #ifndef ARIADNE_INTEGRATOR_BASE_HPP
 #define ARIADNE_INTEGRATOR_BASE_HPP
 
+#include <memory>
+#include <optional>
+#include <variant>
+
 #include "algebra/sweeper.hpp"
 #include "function/function_patch.hpp"
+#include "function/taylor_remainder_policy.hpp"
+#include "integration/bounder.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/preconditioning.hpp"
+#include "integration/reconditioning.hpp"
 
 namespace Ariadne {
+
+struct PreconditionedFlowStep;
+
+namespace IntegrationDetail {
+class CoordinatedAccuracyController;
+struct CoordinatedAccuracyCandidate;
+} // namespace IntegrationDetail
+
+//! \brief Native solver accuracy settings, not a local flow certificate.
+//! \details An absent step tolerance means the backend has no configured
+//! acceptance tolerance. The sweeper controls individual arithmetic sweeps,
+//! not the aggregate local or trajectory error.
+struct LocalAccuracySettings {
+    std::optional<ExactDouble> step_maximum_error;
+    Sweeper<FloatDP> sweeper;
+};
+
+//! \brief Immutable trial changes to native solver accuracy.
+//! \details Absent entries retain the baseline settings. Specify at most
+//! one of the absolute threshold and ordinary budget. The sweeper family,
+//! degree cap, orders, precision, bounder and numerical method are unchanged.
+//! A requested native tolerance must be finite and strictly positive.
+struct LocalAccuracyProposal {
+    std::optional<ExactDouble> step_maximum_error;
+    std::optional<FloatDP> absolute_sweep_threshold;
+    std::optional<FloatDP> ordinary_sweep_budget;
+};
 
 //! \brief Shared configuration for every native validated integrator.
 //! \details The factory represents validated function patches; it does not
@@ -45,11 +80,238 @@ class IntegratorBase : public IntegratorInterface {
 
   public:
     IntegratorBase* clone() const override = 0;
+    //! \brief Dispatch the configured continuation around the native numerical step.
+    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const final;
+
+    //! \brief Prepare a common carried chart and certify a step without an accuracy controller.
+    //! \details A blocked plan returns no step. Ready transforms the physical state,
+    //! clock, parameters, auxiliary maps and directional endpoints together.
+    //! The original request and solver are unchanged; returned maps are START maps.
+    ReconditionedIntegrationStep step_reconditioned(
+        const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
+        const std::vector<bool>& protected_axes = {},
+        const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) const;
+
+    //! \brief Select how the remainder is carried by common equation steps.
+    //! \details Interval is the default. Symbolic continuation currently
+    //! requires native DP Taylor maps. It can be combined with affine
+    //! preconditioning for native equation conditioning.
+    using RemainderPolicy = std::variant<IntervalRemainderPolicy, SymbolicRemainderPolicy>;
+    Void set_remainder_policy(RemainderPolicy policy) { _remainder_policy = policy; }
+    RemainderPolicy remainder_policy() const { return _remainder_policy; }
+
+    //! \brief Select the strategy used when the caller reconditions an enclosure.
+    Void set_reconditioning_strategy(ReconditioningStrategy strategy) { _reconditioning_strategy = strategy; }
+    ReconditioningStrategy reconditioning_strategy() const override { return _reconditioning_strategy; }
+
+    //! \brief Enable the automatic dynamic selection of a physical observable.
+    //! \details Disabled by default. Independent of explicitly requested rows.
+    //! A failed directional proof leaves the validated step intact.
+    Void set_dynamic_directional_continuation(bool enabled) { _directional_continuation_enabled = enabled; }
+    bool dynamic_directional_continuation_enabled() const { return _directional_continuation_enabled; }
+    //! \brief Supply exact nonzero physical rows for independent certification.
+    //! \details Reject nonfinite, nonsingleton or zero rows; check their
+    //! physical dimension at step dispatch. No property threshold is stored.
+    Void set_directional_directions(const Matrix<FloatDPBounds>& directions);
+    Void clear_directional_directions() { _directional_directions.reset(); }
+    //! \brief Whether either automatic or explicit selection is enabled.
+    bool directional_continuation_enabled() const {
+        return _directional_continuation_enabled || _directional_directions.has_value();
+    }
+
+    //! \brief Configure affine preconditioning for common step requests.
+    //! \details Disabled by default. TRANSLATE centres without rotating.
+    //! The physical error budget is distinct from the numerical local budget.
+    //! For coordinated symbolic equations a configured physical branch
+    //! target supersedes this intermediate physical-local radius guard
+    //! on that branch. Uncontrolled branches retain the guard.
+    //! Supported for common autonomous, timed and externally conditioned
+    //! equations and structured inclusion requests. Unsupported numerical
+    //! solver/field combinations are rejected, not silently replaced.
+    Void set_affine_preconditioning(AffinePreconditioningStrategy strategy,
+                                    const ExactDouble& physical_maximum_error,
+                                    const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
+    //! \brief Disable affine continuation (ordinary numerical step).
+    //! \details Direct flow_step calls are native operations regardless of this configuration.
+    Void clear_affine_preconditioning();
+    std::optional<AffinePreconditioningStrategy> affine_preconditioning() const;
+    ExactDouble affine_physical_maximum_error() const;
+    ExactDouble affine_minimum_step() const;
+    //! \brief Override the bounder for explicit affine bounding paths.
+    //! \details Used for prescribed timed and correlated equations and explicit autonomous kernels.
+    //! By default a bounded numerical solver's own bounder is used;
+    //! otherwise use EulerBounder. Configuration owns a clone.
+    Void set_affine_bounder(const BounderInterface& bounder);
+    Void clear_affine_bounder();
+    const BounderInterface& affine_bounder() const;
+    //! \brief Select how the autonomous affine equation's flow bound is computed.
+    //! \details NATIVE is the default; PHYSICAL uses affine_bounder().
+    //! The physical option is currently restricted to autonomous equations.
+    Void set_affine_bounding_coordinates(AffineBoundingCoordinates coordinates);
+    AffineBoundingCoordinates affine_bounding_coordinates() const;
+    //! \brief Select the order of endpoint evaluation in affine continuation.
+    //! \details NATIVE_ENDPOINT is default. PHYSICAL_FLOW_SECTION is
+    //! supported for autonomous single-flow solvers only.
+    Void set_affine_endpoint_evaluation(AffineEndpointEvaluation evaluation);
+    AffineEndpointEvaluation affine_endpoint_evaluation() const;
     const ValidatedFunctionPatchFactory& function_factory() const override;
+    //! \brief Install an externally supplied factory; native retuning is disabled.
     Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
 
+    //! \brief Native local accuracy settings, or no capability for this backend/factory.
+    std::optional<LocalAccuracySettings> local_accuracy_settings() const;
+    //! \brief Clone and configure a native local accuracy trial.
+    //! \details Unsupported or invalid changes throw. Never modify this
+    //! solver or replace an externally supplied factory implicitly.
+    //! A successful clone still needs independent validation of its flow.
+    std::unique_ptr<IntegratorBase> with_local_accuracy(const LocalAccuracyProposal& proposal) const;
+
+  protected:
+    //! \brief Install a factory generated from the backend's own native sweeper.
+    Void _set_native_taylor_factory(const Sweeper<FloatDP>& sweeper);
+    //! \brief Backend capability; unsupported by default.
+    virtual std::optional<LocalAccuracySettings> _local_accuracy_settings() const { return std::nullopt; }
+    //! \brief Apply validated trial settings to a private clone.
+    virtual Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                       const std::optional<Sweeper<FloatDP>>& sweeper);
+
+    //! \brief Native numerical step without the common affine orchestration.
+    virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
+    virtual const BounderInterface& _default_affine_bounder() const;
+
+    //! \brief Reject unsupported combinations before starting an affine request.
+    virtual Void _validate_affine_request(const ValidatedIntegrationRequest& request) const;
+    //! \brief Whether the backend's endpoint is a section of its sole flow patch.
+    virtual bool _supports_affine_flow_section_endpoint() const { return false; }
+    //! \brief Autonomous numerical capability, with common carried continuation.
+    virtual PreconditionedFlowStep _affine_autonomous_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedState& previous,
+        const Suggestion<StepSizeType>& maximum_step,
+        AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
+        const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
+    //! \brief Compute one certified local step with explicit validated bounds.
+    //! \details physical_bound encloses the same trajectories as local_bound.
+    //! physical_error is the caller's physical budget, independent of the local
+    //! solver's disabled affine configuration. The default uses the ordinary
+    //! fixed-step solver on the transformed field.
+    virtual ValidatedIntegrationStep _affine_bounded_local_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunction& transformed,
+        const PreconditionedState& previous,
+        const StepSizeType& duration, const UpperBoxType& local_bound,
+        const UpperBoxType& physical_bound, const ExactDouble& physical_error,
+        const StepSizeType& initial_time) const;
+    //! \brief Shared bounding, adaptive retry and composition for explicit-bound kernels.
+    PreconditionedFlowStep _explicit_affine_autonomous_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedState& previous,
+        const Suggestion<StepSizeType>& maximum_step,
+        AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
+        const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const;
+
   private:
+    SymbolicTaylorState _symbolic_initial_state(
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+        bool first_order_inclusion = false) const;
+
+    struct PreparedReconditionedRequest;
+    //! \brief Prepare the same numerical request for controlled and uncontrolled execution.
+    PreparedReconditionedRequest _prepare_reconditioned_request(
+        const ValidatedIntegrationRequest&, const AdaptiveReconditioningPolicy&,
+        const std::vector<bool>&, const std::vector<ReconditioningAuxiliaryMap>&) const;
+
+    friend class IntegrationDetail::CoordinatedAccuracyController;
+    //! \brief Common numerical dispatch, with optional fresh-error accuracy evidence.
+    ValidatedIntegrationStep _dispatch_step(
+        const ValidatedIntegrationRequest& request,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+    //! \brief Native local surrogate certificates before carried composition.
+    struct HighOrderInclusionLocalStep {
+        ValidatedVectorMultivariateTaylorFunctionModelDP reach;
+        ValidatedVectorMultivariateTaylorFunctionModelDP endpoint;
+        Vector<FloatDPError> reach_input_errors;
+        Vector<FloatDPError> endpoint_input_errors;
+    };
+
+    //! \brief Shared high-order numerical preparation, independent of the carried remainder policy.
+    HighOrderInclusionLocalStep _high_order_inclusion_local_step(
+        const ValidatedIntegrationRequest& numerical, const ExactBoxType& domain,
+        IntegrationDetail::CoordinatedAccuracyCandidate* candidate) const;
+
+    //! \brief Common symbolic high-order inclusion with separate input error and optional accuracy control.
+    //! \details Borrow the prepared carried state and its symbolic flow domain
+    //! in numerical coordinates. For external conditioning, the numerical
+    //! request supplies the elapsed-time field and fixed-coordinate domain;
+    //! conditioning maps these coordinates to the original carried arguments.
+    //! An affine caller supplies the native symbolic state, not its widened box.
+    ValidatedIntegrationStep _symbolic_high_order_step(
+        const ValidatedIntegrationRequest& numerical, SymbolicRemainderPolicy policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* candidate,
+        const SymbolicTaylorState& previous, const ExactBoxType& domain,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+        const PreconditionedState* frame = nullptr,
+        ValidatedVectorMultivariateFunctionPatch* fresh_endpoint = nullptr) const;
+    //! \brief Prepare a prescribed correlated inclusion in elapsed time.
+    //! \details Both inclusion backends borrow the same numerical clocked
+    //! request; the selected native backend determines the composition path.
+    ValidatedIntegrationStep _conditioned_inclusion_step(
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* candidate) const;
+    ValidatedIntegrationStep _symbolic_step(
+        const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
+
+    ValidatedIntegrationStep _conditioned_equation_step(
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
+
+    //! \brief Certify native local accuracy before ordinary interval composition.
+    ValidatedIntegrationStep _interval_equation_step(
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+
+    //! \brief Compose a native interval inclusion without charging inherited or intrinsic input error.
+    ValidatedIntegrationStep _interval_inclusion_step(
+        const ValidatedIntegrationRequest& numerical,
+        const ValidatedVectorMultivariateFunctionPatch& previous,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+        const PreconditionedState* frame = nullptr,
+        ValidatedVectorMultivariateFunctionPatch* fresh_endpoint = nullptr) const;
+
+    //! \brief Common ordinary symbolic numerical solve, composition and accuracy retry transaction.
+    ValidatedIntegrationStep _symbolic_numerical_step(
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
+        const SymbolicTaylorState& previous,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+
+    //! \brief Common affine orchestration with optional coordinated native accuracy.
+    ValidatedIntegrationStep _affine_step(
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
+
+    Void _attach_directional_continuation(
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
+        const SymbolicTaylorState* symbolic_initial = nullptr) const;
+
+    bool _directional_continuation_enabled = false;
+    std::optional<Matrix<FloatDPBounds>> _directional_directions;
+    struct AffineConfiguration {
+        AffinePreconditioningStrategy strategy;
+        ExactDouble physical_maximum_error;
+        MinimumStepSize minimum_step;
+    };
     ValidatedFunctionPatchFactory _function_factory;
+    bool _native_taylor_factory = false;
+    RemainderPolicy _remainder_policy = IntervalRemainderPolicy{};
+    ReconditioningStrategy _reconditioning_strategy = DEFAULT_RECONDITIONING_STRATEGY;
+    std::optional<AffineConfiguration> _affine_configuration;
+    std::shared_ptr<const BounderInterface> _affine_bounder_override;
+    AffineBoundingCoordinates _affine_bounding_coordinates = AffineBoundingCoordinates::NATIVE;
+    AffineEndpointEvaluation _affine_endpoint_evaluation = AffineEndpointEvaluation::NATIVE_ENDPOINT;
 };
 
 } // namespace Ariadne

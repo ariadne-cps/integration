@@ -31,18 +31,19 @@
 
 #include "integration/affine_exponential_step.hpp"
 #include "integration/bounder.hpp"
+#include "integration/coordinated_integration_controller.hpp"
 #include "integration/exponential_bounder.hpp"
 #include "integration/exponential_series_integrator.hpp"
-#include "integration/posterior_taylor_integrator.hpp"
 #include "integration/inclusion_integrator.hpp"
 #include "integration/integrator.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/posterior_taylor_integrator.hpp"
 #include "integration/runge_kutta_integrator.hpp"
 // Public numerical step API shared by equation and inclusion solvers.
 // Concrete numerical solvers and their common validated step interface.
-#include "integration/validated_step_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
+#include "integration/validated_integration_request.hpp"
 
 #include "ariadne-function.hpp"
 

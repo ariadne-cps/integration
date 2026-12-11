@@ -75,7 +75,7 @@ inline std::optional<FloatDP> posterior_correction_image(
         return std::nullopt;
     }
     const FloatDPBounds image = FloatDPBounds(bounds.defect) +
-        FloatDPBounds(bounds.contraction)*FloatDPBounds(radius);
+                                FloatDPBounds(bounds.contraction) * FloatDPBounds(radius);
     if (!PosteriorDetail::valid_bound(image.upper_raw())) {
         return std::nullopt;
     }
@@ -147,7 +147,7 @@ inline std::optional<FloatDP> certify_contractive_correction(
         return std::nullopt;
     }
     const FloatDPBounds refined = FloatDPBounds(maximum_defect) /
-        (FloatDPBounds(one) - FloatDPBounds(maximum_contraction));
+                                  (FloatDPBounds(one) - FloatDPBounds(maximum_contraction));
     if (PosteriorDetail::valid_bound(refined.upper_raw()) &&
         refined.upper_raw() < maximum_image) {
         return refined.upper_raw();
@@ -213,17 +213,15 @@ inline std::optional<std::vector<PosteriorSlabCorrectionRadii>> certify_sequenti
             return std::nullopt;
         }
         const PosteriorSlabBounds observation{
-            {tube_defect.value(), transfer.local.contraction},
-            {endpoint_defect.value(), transfer.local.contraction}};
+            {    tube_defect.value(), transfer.local.contraction},
+            {endpoint_defect.value(), transfer.local.contraction}
+        };
         const auto radius = certify_contractive_correction({observation}, trial_radius);
         if (!radius.has_value()) {
             return std::nullopt;
         }
         const auto tube = localize_posterior_correction(observation.tube, radius.value());
         const auto endpoint = localize_posterior_correction(observation.endpoint, radius.value());
-        if (!tube.has_value() || !endpoint.has_value()) {
-            return std::nullopt;
-        }
         radii.push_back({tube.value(), endpoint.value()});
         incoming = endpoint.value();
     }

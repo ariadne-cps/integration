@@ -31,8 +31,8 @@
 
 #include <iosfwd>
 #include <memory>
-#include <string>
 #include <stdexcept>
+#include <string>
 
 #include "algebra/declarations.hpp"
 #include "function/declarations.hpp"
@@ -79,8 +79,16 @@ typedef Dyadic StepSizeType;
 
 class ValidatedIntegrationRequest;
 class ValidatedIntegrationStep;
-template<class P> class FunctionPatchFactory;
+template<class P>
+class FunctionPatchFactory;
 using ValidatedFunctionPatchFactory = FunctionPatchFactory<ValidatedTag>;
+
+//! \brief Strategy for explicit reconditioning of a complete enclosure.
+//! \details KUHN combines reduction of eligible Taylor terms with exposure
+//! of uniform error as new parameters. The enclosure owner decides when to
+//! apply the complete operation and may supply a limit on new parameters.
+enum class ReconditioningStrategy { KUHN };
+inline constexpr ReconditioningStrategy DEFAULT_RECONDITIONING_STRATEGY = ReconditioningStrategy::KUHN;
 
 //! \ingroup DifferentialEquationSubModule
 //! \brief Common numerical interface for validated equation and inclusion solvers.
@@ -97,6 +105,9 @@ class IntegratorInterface {
 
     //! \brief Factory for validated function patches used by clients of the solver.
     virtual const ValidatedFunctionPatchFactory& function_factory() const = 0;
+
+    //! \brief Strategy for callers that explicitly recondition their enclosure.
+    virtual ReconditioningStrategy reconditioning_strategy() const { return DEFAULT_RECONDITIONING_STRATEGY; }
 
     //! \brief Write to an output stream.
     virtual OutputStream& _write(OutputStream& os) const = 0;

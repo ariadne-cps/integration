@@ -64,6 +64,17 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
                 InputApproximation(PiecewiseApproximation())};
     }
 
+    //! \brief Type dispatch accepts the stored approximation and rejects the others.
+    Void test_approximation_type_dispatch() {
+        const InputApproximation zero_input{ZeroApproximation()};
+        ARIADNE_TESTING_PROVE(zero_input.handles(ZeroApproximation()));
+        ARIADNE_TESTING_PROVE(!zero_input.handles(ConstantApproximation()));
+        ARIADNE_TESTING_PROVE(!zero_input.handles(AffineApproximation()));
+        const InputApproximation piecewise_input{PiecewiseApproximation()};
+        ARIADNE_TESTING_PROVE(piecewise_input.handles(PiecewiseApproximation()));
+        ARIADNE_TESTING_PROVE(!piecewise_input.handles(SinusoidalApproximation()));
+    }
+
     Void test_approximation_metadata() {
         auto x = EffectiveFormula::coordinate(0u);
         auto u = EffectiveFormula::coordinate(1u);
@@ -298,6 +309,85 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(errors[0u].raw() >= exact_error.upper().raw());
     }
 
+    //! \brief Retain input-approximation provenance before adding Taylor errors.
+    Void test_separated_local_approximation() {
+        using X = FloatDPBounds;
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const auto x = EffectiveFormula::coordinate(0u);
+        const auto u = EffectiveFormula::coordinate(1u);
+        const EffectiveVectorMultivariateFunction field =
+            EffectiveVectorMultivariateFormulaFunction(2u, Vector<EffectiveFormula>{x + u});
+        const BoxDomainType inputs{
+            {-0.125_x, 0.125_x}
+        };
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1, 1}
+        };
+        const StepSizeType h(0.03125_x);
+        const TimeStepType start(0u);
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
+        InclusionIntegratorFactory factory(base);
+        // Keep the same order and sweeper for both configurations.
+        // The uncapped solver is used only to inspect a valid but
+        // insufficiently accurate sinusoidal surrogate certificate.
+        TaylorSeriesIntegrator uncapped(base.sweeper(), lipschitz_tolerance = 0.5_x, order = 8);
+        InclusionIntegratorFactory uncapped_factory(uncapped);
+        const auto identity = base.function_factory().create_identity(domain);
+        for (const auto& approximation: approximations()) {
+            ARIADNE_TESTING_NOTE("Separated local certificate under " << approximation);
+            const bool sinusoidal = approximation.handles(SinusoidalApproximation());
+            if (sinusoidal) {
+                const auto capped = factory.create(field, inputs, approximation);
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                              capped.local_approximation(domain, bound, start, h));
+            }
+            const auto method = (sinusoidal ? uncapped_factory : factory).create(field, inputs, approximation);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                          method.local_approximation(domain, bound, start, StepSizeType(0u)));
+            const auto local = method.local_approximation(domain, bound, start, h);
+            ARIADNE_TESTING_EXPECT_EQUAL(local.reach_rigorous, method.is_reach_rigorous());
+            ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.result_size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.argument_size(), 2u + method.num_params_per_input());
+            ARIADNE_TESTING_EXPECT_EQUAL(local.input_approximation_errors.size(), 1u);
+            const auto& native = dynamic_cast<const P&>(local.surrogate_flow.reference());
+            const auto numerical_radius = native.model(0u).error().raw();
+            const auto input_radius = local.input_approximation_errors[0u].raw();
+            ARIADNE_TESTING_PROVE(std::isfinite(numerical_radius.get_d()) && numerical_radius >= FloatDP(0u, dp));
+            ARIADNE_TESTING_PROVE(std::isfinite(input_radius.get_d()) && input_radius >= FloatDP(0u, dp));
+            if (sinusoidal) {
+                // A valid enclosure is not necessarily accurate enough.
+                // Never reclassify this excess numerical radius as input error.
+                ARIADNE_TESTING_PROVE(numerical_radius > FloatDP(base.step_maximum_error(), dp));
+            } else if (!approximation.handles(PiecewiseApproximation())) {
+                ARIADNE_TESTING_PROVE(numerical_radius <= FloatDP(base.step_maximum_error(), dp));
+            } else {
+                // Both certified stages and their composition contribute
+                // to the final surrogate radius; a per-stage cap is not
+                // a whole-step cap. Verify its endpoint below.
+                ARIADNE_TESTING_PROVE(!local.reach_rigorous);
+                ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.domain()[1u].lower_bound(), hlf(h));
+            }
+            if (approximation.handles(ZeroApproximation())) {
+                ARIADNE_TESTING_PROVE(input_radius > FloatDP(0.00390625_x, dp));
+                ARIADNE_TESTING_PROVE(input_radius > numerical_radius);
+            }
+            const auto direct = partial_evaluate(local.surrogate_flow, 1u, h);
+            const auto reaches = method.reach(domain, identity, bound, start, h);
+            ARIADNE_TESTING_REQUIRE(reaches.size() == 1u);
+            const auto merged = method.evolve(reaches.front(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(direct.domain(), merged.domain());
+            const Vector<X> sample(direct.argument_size(), X(0u, dp));
+            const auto centre = direct(sample)[0u];
+            const auto enclosure = merged(sample)[0u];
+            ARIADNE_TESTING_PROVE(refines(centre - X(input_radius), enclosure));
+            ARIADNE_TESTING_PROVE(refines(centre + X(input_radius), enclosure));
+            ARIADNE_TESTING_PROVE(native.model(0u).error().raw() == numerical_radius);
+        }
+    }
+
     Void test_numeric_helpers() {
         ARIADNE_TESTING_EXPECT_EQUAL(lower_bound(Real(0.125_x)), TimeStepType(0.125_x));
         Vector<ErrorType> errors({ErrorType(1u, dp), ErrorType(2u, dp)});
@@ -330,7 +420,9 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_inclusion_integrator");
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_approximation_metadata);
+    ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_approximation_type_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_numeric_helpers);
+    ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_separated_local_approximation);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_error_constant_dimensions_and_values);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_error_dimension_contracts);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_contracting_drift_zero_approximation);

@@ -26,12 +26,12 @@
  *  @brief Analytic and failure tests of polynomial convolution and residual certification.
  */
 
-#include "integration/exponential_series_integrator.hpp"
-#include "integration/exponential_integration_profile.hpp"
+#include "../src/directional_flow_chart.hpp"
+#include "../src/exponential_coefficient_matrix.hpp"
 #include "../src/exponential_output_compression.hpp"
 #include "../src/exponential_temporal_polynomial.hpp"
-#include "../src/exponential_coefficient_matrix.hpp"
-#include "../src/directional_flow_certificate.hpp"
+#include "integration/exponential_integration_profile.hpp"
+#include "integration/exponential_series_integrator.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -90,7 +90,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     //! tube and endpoint certificate on [0,1/8]. The first field preserves
     //! x+y, the second does not, although both have zero Jacobians.
     void test_directional_flow_certificate() {
-        const ExactBoxType domain{{-1,1},{-1,1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const StepSizeType duration(0.125_x);
         const FloatDP radius(0.125_x, dp);
@@ -102,10 +105,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         List<ValidatedVectorMultivariateFunctionPatch> reaches;
         reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
         const ValidatedIntegrationStep local(duration, UpperBoxType(reach.range()),
-            UpperBoxType(endpoint.range()), {}, reaches, ValidatedVectorMultivariateFunctionPatch(endpoint));
+                                             UpperBoxType(endpoint.range()), {}, reaches, ValidatedVectorMultivariateFunctionPatch(endpoint));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
-        const EffectiveVectorMultivariateFunction conservative = {1+0*x,-1+0*x};
-        const EffectiveVectorMultivariateFunction drifting = {1+0*x,0*x};
+        const EffectiveVectorMultivariateFunction conservative = {1 + 0 * x, -1 + 0 * x};
+        const EffectiveVectorMultivariateFunction drifting = {1 + 0 * x, 0 * x};
         Matrix<X> direction(1u, 2u, X(1u, dp));
         const auto preserved = IntegrationDetail::certify_directional_flow_error(conservative, local, direction);
         ARIADNE_TESTING_PROVE(preserved.has_value());
@@ -128,11 +131,192 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_directional_flow_error(conservative, local, direction).has_value());
     }
 
+    //! \brief Continue two certified coarse translation steps in a fixed chart.
+    //! \details Retain original point arguments, full tube and independent
+    //! endpoint. A nonconservative constant field must advance the
+    //! directional coordinate rather than erroneously pinning it.
+    void test_directional_chart_continuation() {
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const StepSizeType duration(0.125_x);
+        const FloatDP radius(0.125_x, dp);
+        auto local_endpoint = P::identity(domain, sweeper);
+        for (SizeType i = 0u; i != 2u; ++i) {
+            local_endpoint.model(i).set_error(P::ErrorType(radius));
+        }
+        const auto local_reach = embed(local_endpoint, IntervalDomainType(StepSizeType(0u), duration));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(local_reach));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const Matrix<X> row(1u, 2u, X(1u, dp));
+        const IntegrationDetail::DirectionalFlowChart chart(row);
+        const Vector<X> probe(2u, X(0u, dp));
+        const P initial = P::constant(domain, probe, sweeper);
+        for (const bool conservative: {true, false}) {
+            const EffectiveVectorMultivariateFunction field = {1 + 0 * x,
+                                                               (conservative ? -1 : 0) + 0 * x};
+            auto current = chart.encode(initial);
+            for (SizeType step = 0u; step != 2u; ++step) {
+                const auto start = step == 0u ? StepSizeType(0u) : duration;
+                const ValidatedIntegrationStep local(duration, UpperBoxType(local_reach.range()),
+                                                     UpperBoxType(local_endpoint.range()), {}, reaches,
+                                                     ValidatedVectorMultivariateFunctionPatch(local_endpoint),
+                                                     start, 2u, false, ExactBoxType(0u), start);
+                const auto cert = IntegrationDetail::certify_directional_flow_error(field, local, row);
+                ARIADNE_TESTING_PROVE(cert.has_value());
+                if (!cert.has_value()) {
+                    return;
+                }
+                const auto composed = IntegrationDetail::compose_directional_chart_step(
+                    chart, current, local, cert.value());
+                ARIADNE_TESTING_EXPECT_EQUAL(composed.reaches.size(), std::size_t(1u));
+                ARIADNE_TESTING_PROVE(composed.endpoint.domain() == domain);
+                const auto q = chart.observable(row, composed.endpoint)(probe)[0u];
+                const FloatDP expected = conservative ? FloatDP(0u, dp)
+                                                      : (step == 0u ? radius : FloatDP(0.25_x, dp));
+                ARIADNE_TESTING_PROVE(q.lower_raw() == expected);
+                ARIADNE_TESTING_PROVE(q.upper_raw() == expected);
+                const auto physical = chart.physical(composed.endpoint)(probe);
+                const FloatDP position = step == 0u ? radius : FloatDP(0.25_x, dp);
+                const FloatDP second = conservative ? -position : FloatDP(0u, dp);
+                ARIADNE_TESTING_PROVE(physical[0u].lower_raw() <= position);
+                ARIADNE_TESTING_PROVE(physical[0u].upper_raw() >= position);
+                ARIADNE_TESTING_PROVE(physical[1u].lower_raw() <= second);
+                ARIADNE_TESTING_PROVE(physical[1u].upper_raw() >= second);
+                // A physical affine guard can be evaluated directly through
+                // its transformed row. Boxing each physical component
+                // first loses the cancellation in the conservative case.
+                const FloatDP threshold(0.0625_x, dp);
+                if (conservative) {
+                    ARIADNE_TESTING_PROVE(q.upper_raw() < threshold);
+                    const X boxed_guard = physical[0u] + physical[1u];
+                    ARIADNE_TESTING_PROVE(boxed_guard.upper_raw() >= threshold);
+                } else {
+                    ARIADNE_TESTING_PROVE(q.lower_raw() > threshold);
+                }
+                const Vector<X> tube_probe({X(0u, dp), X(0u, dp), X(0.0625_x, dp)});
+                const auto tube_q = chart.observable(row, composed.reaches.front())(tube_probe)[0u];
+                const FloatDP expected_mid = conservative ? FloatDP(0u, dp)
+                                                          : (step == 0u ? FloatDP(0.0625_x, dp) : FloatDP(0.1875_x, dp));
+                ARIADNE_TESTING_PROVE(tube_q.lower_raw() <= expected_mid);
+                ARIADNE_TESTING_PROVE(tube_q.upper_raw() >= expected_mid);
+                if (conservative) {
+                    ARIADNE_TESTING_PROVE(tube_q.lower_raw() == FloatDP(0u, dp));
+                    ARIADNE_TESTING_PROVE(tube_q.upper_raw() == FloatDP(0u, dp));
+                }
+                current = composed.endpoint;
+            }
+        }
+    }
+
+    //! \brief Select a direction even for a nonsingular field and retain
+    //! a precise projected coordinate when the integral bound is coarse.
+    void test_directional_general_field() {
+        Matrix<X> jacobian(2u, 2u, X(0u, dp));
+        jacobian[0u][0u] = X(2u, dp);
+        jacobian[1u][1u] = X(1u, dp);
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::choose_near_null_direction(jacobian).has_value());
+        const auto row = IntegrationDetail::choose_chart_direction(jacobian);
+        ARIADNE_TESTING_PROVE(row.has_value());
+        if (!row.has_value()) {
+            return;
+        }
+        const IntegrationDetail::DirectionalFlowChart chart(row.value());
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const StepSizeType duration(0.125_x);
+        const auto initial = P::identity(domain, sweeper);
+        const auto reach = embed(initial, IntervalDomainType(StepSizeType(0u), duration));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
+        const ValidatedIntegrationStep local(duration, UpperBoxType(reach.range()),
+                                             UpperBoxType(initial.range()), {}, reaches,
+                                             ValidatedVectorMultivariateFunctionPatch(initial), StepSizeType(0u), 2u);
+        // Zero field with an intentionally loose but valid signed integral.
+        const FloatDP radius(0.125_x, dp);
+        const X coarse(-radius, radius);
+        const IntegrationDetail::DirectionalFlowCertificate certificate{
+            {radius}, radius, radius, radius, {coarse}, coarse};
+        const auto prior = chart.encode(initial);
+        const auto forced = IntegrationDetail::compose_directional_chart_step(
+            chart, prior, local, certificate);
+        const auto guarded = IntegrationDetail::compose_directional_chart_step(
+            chart, prior, local, certificate, true);
+        ARIADNE_TESTING_PROVE(forced.endpoint_integral_used);
+        ARIADNE_TESTING_PROVE(!guarded.endpoint_integral_used);
+        ARIADNE_TESTING_PROVE(guarded.endpoint.model(chart.pivot()).error().raw() <
+                              forced.endpoint.model(chart.pivot()).error().raw());
+    }
+
+    //! \brief Malformed chart directions and coordinate updates are rejected.
+    void test_directional_chart_rejection() {
+        using IntegrationDetail::choose_chart_direction;
+        using IntegrationDetail::directional_chart_update;
+        using IntegrationDetail::DirectionalFlowChart;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        // A 1x1 matrix has no two-coordinate direction and n < 2.
+        const Matrix<X> tiny(1u, 1u, X(1u, dp));
+        ARIADNE_TESTING_PROVE(!choose_chart_direction(tiny).has_value());
+        // An exactly null column short-circuits to the near-null direction.
+        Matrix<X> null_column(2u, 2u, X(0u, dp));
+        null_column[0u][0u] = X(1u, dp);
+        ARIADNE_TESTING_PROVE(choose_chart_direction(null_column).has_value());
+        // Without a near-null direction, a non-singleton entry rejects the fallback.
+        Matrix<X> interval_entry(2u, 2u, X(0u, dp));
+        interval_entry[0u][0u] = X(2u, dp);
+        interval_entry[1u][1u] = X(1u, dp);
+        interval_entry[0u][1u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
+        ARIADNE_TESTING_PROVE(!choose_chart_direction(interval_entry).has_value());
+        // choose_near_null_direction rejects non-square, non-singleton, and degenerate matrices.
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::choose_near_null_direction(Matrix<X>(1u, 2u, X(1u, dp))).has_value());
+        Matrix<X> bad_weight(2u, 2u, X(1u, dp));
+        bad_weight[0u][1u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::choose_near_null_direction(bad_weight).has_value());
+        const Matrix<X> zero_matrix(2u, 2u, X(0u, dp));
+        ARIADNE_TESTING_PROVE(IntegrationDetail::choose_near_null_direction(zero_matrix).has_value());
+        // A chart direction must be a single row.
+        const Matrix<X> two_rows(2u, 2u, X(1u, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{two_rows});
+        // Weights must be finite singletons.
+        Matrix<X> row(1u, 2u, X(1u, dp));
+        row[0u][0u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{row});
+        // A positive unit pivot is required.
+        const Matrix<X> no_unit(1u, 2u, X(FloatDP(0.5_x, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{no_unit});
+        // Incompatible update geometry is rejected.
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
+        const auto physical = P::identity(domain, sweeper);
+        const auto other = P::identity(ExactBoxType({
+                                           {-2, 2},
+                                           {-1, 1}
+        }),
+                                       sweeper);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      directional_chart_update(physical, other, 0u, X(1u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      directional_chart_update(physical, physical, 5u, X(1u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      directional_chart_update(physical, physical, 0u, X(FloatDP::inf(dp))));
+    }
+
     //! \brief Check rectangular interval matrix action, cancellation and uniform errors.
     void test_reference_matrix_product() {
         using M = ValidatedTaylorModelDP;
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         M first(2u, sweeper), second(2u, sweeper);
         first._append(MultiIndex{0, 1}, FloatDP(3u, dp));
         first._append(MultiIndex{1, 0}, FloatDP(2u, dp));
@@ -165,10 +349,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         for (const auto& aa: {Dyadic(-1, 1u), Dyadic(-1, 2u)}) {
             for (const auto& bb: {Dyadic(1, 1u), Dyadic(3, 2u)}) {
                 Dyadic discrepancy(0u);
-                discrepancy += abs(Dyadic(interval[{0, 1}]) - (Dyadic(3u)*aa-Dyadic(2u)*bb));
-                discrepancy += abs(Dyadic(interval[{1, 0}]) - (Dyadic(2u)*aa+Dyadic(2u)*bb));
-                discrepancy += abs(Dyadic(interval[{0, 0}]) - (aa+Dyadic(4u)*bb));
-                discrepancy += abs(aa)*Dyadic(1, 4u) + abs(bb)*Dyadic(1, 5u);
+                discrepancy += abs(Dyadic(interval[{0, 1}]) - (Dyadic(3u) * aa - Dyadic(2u) * bb));
+                discrepancy += abs(Dyadic(interval[{1, 0}]) - (Dyadic(2u) * aa + Dyadic(2u) * bb));
+                discrepancy += abs(Dyadic(interval[{0, 0}]) - (aa + Dyadic(4u) * bb));
+                discrepancy += abs(aa) * Dyadic(1, 4u) + abs(bb) * Dyadic(1, 5u);
                 ARIADNE_TESTING_PROVE(Dyadic(interval.error().raw()) >= discrepancy);
             }
         }
@@ -182,14 +366,16 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     //! \brief Bound a nonrepresentable exact matrix dot product.
     void test_reference_matrix_roundoff() {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         const Dyadic tiny(1, 53u);
         const auto patch = P::constant(domain,
-            Vector<X>({X(1u, dp), X(tiny, dp)}), sweeper);
+                                       Vector<X>({X(1u, dp), X(tiny, dp)}), sweeper);
         const Matrix<X> matrix(1u, 2u, X(1u, dp));
         const auto result = IntegrationDetail::coefficient_matrix_product(matrix, patch);
         const auto& model = result.model(0u);
-        const Dyadic discrepancy = abs(Dyadic(model[{0}]) - (Dyadic(1u)+tiny));
+        const Dyadic discrepancy = abs(Dyadic(model[{0}]) - (Dyadic(1u) + tiny));
         ARIADNE_TESTING_PROVE(discrepancy > Dyadic(0u));
         ARIADNE_TESTING_PROVE(Dyadic(model.error().raw()) >= discrepancy);
         ARIADNE_TESTING_PROVE(model.error().raw() < FloatDP(Dyadic(1, 45u), dp));
@@ -200,7 +386,9 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         using M = ValidatedTaylorModelDP;
         const Sweeper<FloatDP> trivial = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> graded = GradedSweeper<FloatDP>(dp, 1u);
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         M first(1u, trivial), second(1u, trivial);
         first._append(MultiIndex{3}, FloatDP(3u, dp));
         first._append(MultiIndex{2}, FloatDP(2u, dp));
@@ -272,7 +460,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         using M = ValidatedTaylorModelDP;
         const Sweeper<FloatDP> trivial = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> graded = GradedSweeper<FloatDP>(dp, 1u);
-        const ExactBoxType domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
         M model(2u, trivial);
         model._append(MultiIndex{1, 1}, FloatDP(2u, dp));
         model._append(MultiIndex{1, 0}, FloatDP(1u, dp));
@@ -302,10 +493,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
     //! \brief Apply one block matrix to scalar models from distinct vector patches.
     void test_coefficient_matrix_block_action() {
-        const ExactBoxType domain{{-1, 1}};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const auto identity = P::identity(domain, sweeper);
-        auto state = X(2u, dp)*identity;
+        auto state = X(2u, dp) * identity;
         state.model(0u).set_error(P::ErrorType(FloatDP(0.125_x, dp)));
         auto forcing = P::constant(domain, Vector<X>(1u, X(4u, dp)), sweeper);
         forcing.model(0u).set_error(P::ErrorType(FloatDP(0.0625_x, dp)));
@@ -313,9 +506,9 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         weights[0u][0u] = X(-0.5_x, dp);
         weights[0u][1u] = X(0.25_x, dp);
         const auto result = IntegrationDetail::coefficient_matrix_product(weights, domain, 2u,
-            [&](SizeType j) -> const ValidatedTaylorModelDP& {
-                return j == 0u ? state.model(0u) : forcing.model(0u);
-            });
+                                                                          [&](SizeType j) -> const ValidatedTaylorModelDP& {
+                                                                              return j == 0u ? state.model(0u) : forcing.model(0u);
+                                                                          });
         const auto& model = result.model(0u);
         ARIADNE_TESTING_EXPECT_EQUAL((model[{1}]), FloatDP(-1, dp));
         ARIADNE_TESTING_EXPECT_EQUAL((model[{0}]), FloatDP(1u, dp));
@@ -328,7 +521,17 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_normalized_temporal_polynomial() {
         using M = ValidatedTaylorModelDP;
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        // Degree bounds and coefficient arity are validated.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial({}));
+        M wide(2u, sweeper);
+        wide._append(MultiIndex{0u, 0u}, FloatDP(1u, dp));
         M c0(1u, sweeper);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial({&c0, &wide}));
+        const std::vector<const M*> too_many(66u, &c0);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::assemble_normalized_temporal_polynomial(too_many));
         c0._append(MultiIndex{1}, FloatDP(-1, dp));
         c0._append(MultiIndex{0}, FloatDP(1u, dp));
         c0.set_error(M::ErrorType(FloatDP(0.0625_x, dp)));
@@ -406,17 +609,19 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
     //! \brief Count the new reference stages on a single exact polynomial slab.
     void test_reference_profile() {
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const auto identity = P::identity(domain, sweeper);
         const Matrix<X> linear(1u, 1u, X(0u, dp));
-        const std::vector<P> forcing{identity, X(2u, dp)*identity};
+        const std::vector<P> forcing{identity, X(2u, dp) * identity};
         const StepSizeType duration(0.5_x);
         ExponentialIntegrationProfile collection;
         const auto step = [&]() {
             const ScopedExponentialIntegrationProfile scope(&collection);
             return exponential_polynomial_step(linear, forcing, duration,
-                StepMaximumError(1e-8), TemporalOrder(4u), 16u);
+                                               StepMaximumError(1e-8), TemporalOrder(4u), 16u);
         }();
         ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().size(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::ReferenceSection).calls, 2u);
@@ -432,16 +637,18 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
     //! \brief Divided-power forcing with a singular L and exact dyadic references.
     void test_polynomial_forcing() {
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const auto identity = P::identity(domain, sweeper);
         const Matrix<X> linear(1u, 1u, X(0u, dp));
         const auto constant = P::constant(domain, Vector<X>(1u, X(6u, dp)), sweeper);
-        const std::vector<P> forcing{identity, X(2u, dp)*identity, constant};
+        const std::vector<P> forcing{identity, X(2u, dp) * identity, constant};
         const StepSizeType duration(0.5_x);
         const StepSizeType start(0.25_x);
         const auto step = exponential_polynomial_step(linear, forcing, duration,
-                                                       StepMaximumError(1e-8), TemporalOrder(4u), 16u, start);
+                                                      StepMaximumError(1e-8), TemporalOrder(4u), 16u, start);
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
         ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), StepSizeType(0.75_x));
         ARIADNE_TESTING_PROVE(step.evolve_model().domain() == domain);
@@ -464,23 +671,25 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
     //! \brief A nonzero phi_2 contribution and a stiff transient across time slabs.
     void test_stiff_forcing() {
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const auto identity = P::identity(domain, sweeper);
         const X stiffness(128u, dp);
         const Matrix<X> linear(1u, 1u, -stiffness);
-        const std::vector<P> forcing{X(0u, dp)*identity, identity};
+        const std::vector<P> forcing{X(0u, dp) * identity, identity};
         const StepSizeType duration(1u);
         const auto step = exponential_polynomial_step(linear, forcing, duration,
-                                                       StepMaximumError(1e-7), TemporalOrder(8u));
+                                                      StepMaximumError(1e-7), TemporalOrder(8u));
         ARIADNE_TESTING_PROVE(step.reach_models().size() > 1u);
         const X initial(0.125_x, dp);
         const X one(1u, dp);
         for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.0078125_x),
-                                         StepSizeType(0.5_x), duration}) {
+                                        StepSizeType(0.5_x), duration}) {
             const X elapsed(time, dp);
-            const X decay = exp(-stiffness*elapsed);
-            const X reference = initial*(decay+elapsed/stiffness-(one-decay)/sqr(stiffness));
+            const X decay = exp(-stiffness * elapsed);
+            const X reference = initial * (decay + elapsed / stiffness - (one - decay) / sqr(stiffness));
             for (const auto& section: step.reach_sections(time)) {
                 const auto actual = evaluate_scalar(section, initial);
                 ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.upper_raw());
@@ -496,47 +705,49 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
 
     //! \brief Split a DP duration whose exact three-quarter point needs 55 bits.
     void test_nonrepresentable_slab_midpoints() {
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const auto identity = P::identity(domain, sweeper);
         const X stiffness(128u, dp);
         const Matrix<X> linear(1u, 1u, -stiffness);
-        const std::vector<P> forcing{X(0u, dp)*identity, identity};
-        const StepSizeType duration = StepSizeType(1u)-StepSizeType(1,53u);
-        const StepSizeType three_quarters = hlf(duration+hlf(duration));
-        ARIADNE_TESTING_PROVE(Dyadic(FloatDP(duration,dp)) == duration);
-        ARIADNE_TESTING_PROVE(Dyadic(FloatDP(three_quarters,FloatDP::ROUND_DOWNWARD,dp)) < three_quarters);
+        const std::vector<P> forcing{X(0u, dp) * identity, identity};
+        const StepSizeType duration = StepSizeType(1u) - StepSizeType(1, 53u);
+        const StepSizeType three_quarters = hlf(duration + hlf(duration));
+        ARIADNE_TESTING_PROVE(Dyadic(FloatDP(duration, dp)) == duration);
+        ARIADNE_TESTING_PROVE(Dyadic(FloatDP(three_quarters, FloatDP::ROUND_DOWNWARD, dp)) < three_quarters);
         // Keep absolute time exact even when it is not DP-representable.
-        const StepSizeType start = StepSizeType(1u)+StepSizeType(1,54u);
-        const auto step = exponential_polynomial_step(linear,forcing,duration,
-            StepMaximumError(1e-7),TemporalOrder(8u),4096u,start);
-        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(),duration);
-        ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(),start);
-        ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(),start+duration);
+        const StepSizeType start = StepSizeType(1u) + StepSizeType(1, 54u);
+        const auto step = exponential_polynomial_step(linear, forcing, duration,
+                                                      StepMaximumError(1e-7), TemporalOrder(8u), 4096u, start);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.final_time(), start + duration);
         ARIADNE_TESTING_PROVE(step.reach_models().size() > 2u);
         StepSizeType previous_end(0u);
         for (const auto& patch: step.reach_models()) {
             const auto time_domain = patch.domain()[1u];
             const StepSizeType left(time_domain.lower_bound());
             const StepSizeType right(time_domain.upper_bound());
-            ARIADNE_TESTING_EXPECT_EQUAL(left,previous_end);
+            ARIADNE_TESTING_EXPECT_EQUAL(left, previous_end);
             ARIADNE_TESTING_PROVE(right > left);
             previous_end = right;
         }
-        ARIADNE_TESTING_EXPECT_EQUAL(previous_end,duration);
-        const X initial(0.125_x,dp);
-        for (const StepSizeType& time: {StepSizeType(0u),StepSizeType(0.5_x),duration}) {
-            const X elapsed(time,dp);
-            const X decay = exp(-stiffness*elapsed);
-            const X reference = initial*(decay+
-                (elapsed/stiffness-(X(1u,dp)-decay)/sqr(stiffness))/X(duration,dp));
-            for (const auto& section: step.reach_sections(start+time)) {
-                const auto actual = evaluate_scalar(section,initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(previous_end, duration);
+        const X initial(0.125_x, dp);
+        for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.5_x), duration}) {
+            const X elapsed(time, dp);
+            const X decay = exp(-stiffness * elapsed);
+            const X reference = initial * (decay +
+                                           (elapsed / stiffness - (X(1u, dp) - decay) / sqr(stiffness)) / X(duration, dp));
+            for (const auto& section: step.reach_sections(start + time)) {
+                const auto actual = evaluate_scalar(section, initial);
                 ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.upper_raw());
                 ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.lower_raw());
             }
             if (time == duration) {
-                const auto actual = evaluate_scalar(step.evolve_model(),initial);
+                const auto actual = evaluate_scalar(step.evolve_model(), initial);
                 ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.upper_raw());
                 ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.lower_raw());
             }
@@ -546,8 +757,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     //! \brief A nonlinear stiff unit step certified independently of any bounder.
     void test_nonlinear_stiff() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
-        const EffectiveVectorMultivariateFunction field = {-128*x+sqr(x)};
-        const ExactBoxType domain{{-0.015625_x, 0.015625_x}};
+        const EffectiveVectorMultivariateFunction field = {-128 * x + sqr(x)};
+        const ExactBoxType domain{
+            {-0.015625_x, 0.015625_x}
+        };
         const StepSizeType duration(1u);
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
         const auto step = solver.step(field, domain, duration);
@@ -558,9 +771,9 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const X one(1u, dp);
         for (const X& initial: {X(-0.015625_x, dp), X(0u, dp), X(0.015625_x, dp)}) {
             for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.0078125_x),
-                                             StepSizeType(0.5_x), duration}) {
-                const X decay = exp(-stiffness*X(time, dp));
-                const X reference = stiffness*initial*decay/(stiffness-initial*(one-decay));
+                                            StepSizeType(0.5_x), duration}) {
+                const X decay = exp(-stiffness * X(time, dp));
+                const X reference = stiffness * initial * decay / (stiffness - initial * (one - decay));
                 for (const auto& section: step.reach_sections(time)) {
                     const auto actual = evaluate_scalar(section, initial);
                     ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.lower_raw());
@@ -584,8 +797,11 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_vector_comparison_nonlinear() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
-        const EffectiveVectorMultivariateFunction field = {-128*x+sqr(x), 0*y};
-        const ExactBoxType domain{{-0.015625_x, 0.015625_x}, {-0.125_x, 0.125_x}};
+        const EffectiveVectorMultivariateFunction field = {-128 * x + sqr(x), 0 * y};
+        const ExactBoxType domain{
+            {-0.015625_x, 0.015625_x},
+            {   -0.125_x,    0.125_x}
+        };
         const StepSizeType duration(1u);
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
         ExponentialIntegrationProfile profile;
@@ -598,8 +814,8 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const X neutral(0.125_x, dp);
         for (const X& initial: {X(-0.015625_x, dp), X(0u, dp), X(0.015625_x, dp)}) {
             for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.5_x), duration}) {
-                const X decay = exp(-stiffness*X(time, dp));
-                const X exact = stiffness*initial*decay/(stiffness-initial*(one-decay));
+                const X decay = exp(-stiffness * X(time, dp));
+                const X exact = stiffness * initial * decay / (stiffness - initial * (one - decay));
                 const auto check = [&](const auto& patch) {
                     const auto* native = dynamic_cast<const P*>(patch.raw_pointer());
                     if (native == nullptr) {
@@ -629,13 +845,15 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_residual_refinement() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction field = {sqr(x)};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType duration(0.25_x);
         const StepSizeType start(0.5_x);
         const StepMaximumError tolerance(2e-5);
         const ExponentialSeriesIntegrator constant(tolerance, SpacialOrder(8u), TemporalOrder(8u));
         const ExponentialSeriesIntegrator refined(tolerance, SpacialOrder(8u), TemporalOrder(8u),
-                                                   4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 2u);
+                                                  4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 2u);
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, constant.step(field, domain, duration, start));
         const auto result = refined.step(field, domain, duration, start);
         ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
@@ -644,15 +862,15 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const X one(1u, dp);
         for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
             for (const StepSizeType& time: {StepSizeType(0u), StepSizeType(0.0625_x),
-                                             StepSizeType(0.125_x), duration}) {
-                const X reference = initial/(one-initial*X(time, dp));
+                                            StepSizeType(0.125_x), duration}) {
+                const X reference = initial / (one - initial * X(time, dp));
                 for (const auto& section: result.reach_sections(start + time)) {
                     const X actual = evaluate_scalar(section, initial);
                     ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.lower_raw());
                     ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.upper_raw());
                 }
             }
-            const X reference = initial/(one-initial*X(duration, dp));
+            const X reference = initial / (one - initial * X(duration, dp));
             const X actual = evaluate_scalar(result.evolve_model(), initial);
             ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.lower_raw());
             ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.upper_raw());
@@ -660,7 +878,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const auto* native = dynamic_cast<const P*>(result.evolve_model().raw_pointer());
         ARIADNE_TESTING_PROVE(native != nullptr);
         if (native != nullptr) {
-            const auto limit = (X(1u, dp)/X(50000u, dp)).upper_raw();
+            const auto limit = (X(1u, dp) / X(50000u, dp)).upper_raw();
             ARIADNE_TESTING_PROVE(native->error().raw() <= limit);
         }
     }
@@ -668,8 +886,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     //! \brief Check that decay of earlier defects is reflected in the endpoint radius.
     void test_dissipative_defect_localization() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
-        const EffectiveVectorMultivariateFunction field = {-128*x+sqr(x)};
-        const ExactBoxType domain{{-0.015625_x, 0.015625_x}};
+        const EffectiveVectorMultivariateFunction field = {-128 * x + sqr(x)};
+        const ExactBoxType domain{
+            {-0.015625_x, 0.015625_x}
+        };
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
         const auto result = solver.step(field, domain, StepSizeType(1u));
         const auto* endpoint = dynamic_cast<const P*>(result.evolve_model().raw_pointer());
@@ -696,14 +916,20 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
-        const EffectiveVectorMultivariateFunction field = {-128*x+time+parameter};
-        const ExactBoxType domain{{-0.015625_x, 0.015625_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const EffectiveVectorMultivariateFunction field = {-128 * x + time + parameter};
+        const ExactBoxType domain{
+            {-0.015625_x, 0.015625_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         const StepSizeType start(0.5_x);
         const StepSizeType duration(1u);
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-6), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
-        const UpperBoxType bounding(ExactBoxType{{-0.125_x, 0.125_x}});
+                                                 TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+        const UpperBoxType bounding(ExactBoxType{
+            {-0.125_x, 0.125_x}
+        });
         const auto result = solver.step(ValidatedIntegrationRequest(field, domain, start, duration,
                                                                     parameters, bounding));
         ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
@@ -717,16 +943,16 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(result.reach_models().size() > 1u);
         const X stiffness(128u, dp);
         const X one(1u, dp);
-        const auto width_limit = (X(1u, dp)/X(100000u, dp)).lower_raw();
+        const auto width_limit = (X(1u, dp) / X(100000u, dp)).lower_raw();
         for (const X& initial: {X(-0.015625_x, dp), X(0.015625_x, dp)}) {
             for (const X& fixed: {X(0.25_x, dp), X(0.5_x, dp)}) {
                 for (const StepSizeType& elapsed: {StepSizeType(0u), StepSizeType(0.0078125_x),
-                                                    StepSizeType(0.5_x), duration}) {
+                                                   StepSizeType(0.5_x), duration}) {
                     const X dt(elapsed, dp);
-                    const X decay = exp(-stiffness*dt);
-                    const X offset = X(start, dp)+fixed;
-                    const X expected = decay*initial + (offset+dt)/stiffness -
-                        one/sqr(stiffness) - decay*(offset/stiffness-one/sqr(stiffness));
+                    const X decay = exp(-stiffness * dt);
+                    const X offset = X(start, dp) + fixed;
+                    const X expected = decay * initial + (offset + dt) / stiffness -
+                                       one / sqr(stiffness) - decay * (offset / stiffness - one / sqr(stiffness));
                     for (const auto& section: result.reach_sections(start + elapsed)) {
                         const X actual = evaluate_parametric(section, initial, fixed);
                         ARIADNE_TESTING_PROVE(actual.lower_raw() <= expected.upper_raw());
@@ -751,11 +977,13 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_timed_only() {
         const auto time = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction field = {time};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType start(0.5_x);
         const StepSizeType duration(0.5_x);
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-8), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+                                                 TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
         const auto result = solver.step(field, domain, start, duration, ExactBoxType(0u));
         ARIADNE_TESTING_PROVE(result.has_explicit_time());
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_time_index().value(), 1u);
@@ -771,19 +999,25 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
-        const EffectiveVectorMultivariateFunction field = {-128*x+time+parameter};
-        const ExactBoxType domain{{-0.015625_x, 0.015625_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const EffectiveVectorMultivariateFunction field = {-128 * x + time + parameter};
+        const ExactBoxType domain{
+            {-0.015625_x, 0.015625_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         const StepSizeType start(0.5_x);
         const StepSizeType h(0.125_x);
-        const UpperBoxType bound{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{
+            {-0.125_x, 0.125_x}
+        };
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-6), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+                                                 TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
         const auto first = solver.step(ValidatedIntegrationRequest(field, domain, start, h, parameters, bound));
         const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
-        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start+h);
-        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start+h+h);
-        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), start+h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start + h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), start + h + h);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_offset(), start + h);
         ARIADNE_TESTING_EXPECT_EQUAL(second.reach_time_index().value(), 2u);
         ARIADNE_TESTING_PROVE(second.has_explicit_time());
         ARIADNE_TESTING_PROVE(second.constant_parameter_domain() == parameters);
@@ -791,22 +1025,22 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(second.reach_models().size() > 1u);
         const X stiffness(128u, dp);
         const X one(1u, dp);
-        const auto width_limit = (X(1u, dp)/X(100000u, dp)).lower_raw();
+        const auto width_limit = (X(1u, dp) / X(100000u, dp)).lower_raw();
         for (const X& initial: {X(-0.015625_x, dp), X(0.015625_x, dp)}) {
             for (const X& fixed: {X(0.25_x, dp), X(0.5_x, dp)}) {
-                for (const StepSizeType& elapsed: {h, h+StepSizeType(0.0625_x), h+h}) {
+                for (const StepSizeType& elapsed: {h, h + StepSizeType(0.0625_x), h + h}) {
                     const X dt(elapsed, dp);
-                    const X decay = exp(-stiffness*dt);
-                    const X offset = X(start, dp)+fixed;
-                    const X expected = decay*initial + (offset+dt)/stiffness -
-                        one/sqr(stiffness) - decay*(offset/stiffness-one/sqr(stiffness));
-                    for (const auto& section: second.reach_sections(start+elapsed)) {
+                    const X decay = exp(-stiffness * dt);
+                    const X offset = X(start, dp) + fixed;
+                    const X expected = decay * initial + (offset + dt) / stiffness -
+                                       one / sqr(stiffness) - decay * (offset / stiffness - one / sqr(stiffness));
+                    for (const auto& section: second.reach_sections(start + elapsed)) {
                         const X actual = evaluate_parametric(section, initial, fixed);
                         ARIADNE_TESTING_PROVE(actual.lower_raw() <= expected.upper_raw());
                         ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
                         ARIADNE_TESTING_PROVE(sub(up, actual.upper_raw(), actual.lower_raw()) < width_limit);
                     }
-                    if (elapsed == h+h) {
+                    if (elapsed == h + h) {
                         const X actual = evaluate_parametric(second.evolve_model(), initial, fixed);
                         ARIADNE_TESTING_PROVE(actual.lower_raw() <= expected.upper_raw());
                         ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
@@ -822,8 +1056,10 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     //! \brief Adaptive ordinary continuation retains the original autonomous domain.
     void test_adaptive_continuation() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
-        const EffectiveVectorMultivariateFunction field = {-16*x};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const EffectiveVectorMultivariateFunction field = {-16 * x};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType h(0.125_x);
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-6));
         const auto first = solver.step(ValidatedIntegrationRequest(field, domain, suggest(h)));
@@ -832,7 +1068,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
         ARIADNE_TESTING_PROVE(second.evolve_model().domain() == domain);
         const X initial(0.125_x, dp);
-        const X expected = initial*exp(X(-16, dp)*X(second.final_time(), dp));
+        const X expected = initial * exp(X(-16, dp) * X(second.final_time(), dp));
         const X actual = evaluate_scalar(second.evolve_model(), initial);
         ARIADNE_TESTING_PROVE(actual.lower_raw() <= expected.upper_raw());
         ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
@@ -844,27 +1080,29 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_graded_residual() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction field = {sqr(x)};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType h(0.25_x);
         const StepMaximumError tolerance(2e-5);
         const ExponentialSeriesIntegrator baseline(tolerance, SpacialOrder(8u), TemporalOrder(8u));
         const ExponentialSeriesIntegrator graded(tolerance, SpacialOrder(8u), TemporalOrder(8u),
-            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
-            ExponentialResidualConstruction::GRADED);
+                                                 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+                                                 ExponentialResidualConstruction::GRADED);
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, baseline.step(field, domain, h));
         const auto result = graded.step(field, domain, h);
         ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
         ARIADNE_TESTING_PROVE(result.evolve_model().domain() == domain);
         for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
             for (const StepSizeType& elapsed: {StepSizeType(0u), StepSizeType(0.125_x), h}) {
-                const X exact = initial/(X(1u, dp)-initial*X(elapsed, dp));
+                const X exact = initial / (X(1u, dp) - initial * X(elapsed, dp));
                 for (const auto& section: result.reach_sections(elapsed)) {
                     const X actual = evaluate_scalar(section, initial);
                     ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
                     ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
                 }
             }
-            const X exact = initial/(X(1u, dp)-initial*X(h, dp));
+            const X exact = initial / (X(1u, dp) - initial * X(h, dp));
             const X actual = evaluate_scalar(result.evolve_model(), initial);
             ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
             ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
@@ -875,15 +1113,17 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_graded_candidate_policy() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction field = {sqr(x)};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType h(0.25_x);
         const StepMaximumError tolerance(2e-5);
         const ExponentialSeriesIntegrator both(tolerance, SpacialOrder(8u), TemporalOrder(8u),
-            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
-            ExponentialResidualConstruction::GRADED);
+                                               4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+                                               ExponentialResidualConstruction::GRADED);
         const ExponentialSeriesIntegrator direct(tolerance, SpacialOrder(8u), TemporalOrder(8u),
-            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
-            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+                                                 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+                                                 ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
         ExponentialIntegrationProfile both_profile, direct_profile;
         const auto expected = [&]() {
             const ScopedExponentialIntegrationProfile scope(&both_profile);
@@ -909,22 +1149,22 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
             const auto prior = evaluate_scalar(expected.evolve_model(), initial);
             const auto actual = evaluate_scalar(result.evolve_model(), initial);
-            const X exact = initial/(X(1u, dp)-initial*X(h, dp));
+            const X exact = initial / (X(1u, dp) - initial * X(h, dp));
             ARIADNE_TESTING_PROVE(actual.lower_raw() == prior.lower_raw());
             ARIADNE_TESTING_PROVE(actual.upper_raw() == prior.upper_raw());
             ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
             ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
             for (const auto& section: result.reach_sections(StepSizeType(0.125_x))) {
-                const X middle = initial/(X(1u, dp)-initial*X(0.125_x, dp));
+                const X middle = initial / (X(1u, dp) - initial * X(0.125_x, dp));
                 const auto enclosed = evaluate_scalar(section, initial);
                 ARIADNE_TESTING_PROVE(enclosed.lower_raw() <= middle.lower_raw());
                 ARIADNE_TESTING_PROVE(enclosed.upper_raw() >= middle.upper_raw());
             }
         }
-        const EffectiveVectorMultivariateFunction affine = {-16*x};
+        const EffectiveVectorMultivariateFunction affine = {-16 * x};
         const ExponentialSeriesIntegrator constant(tolerance, SpacialOrder(4u), TemporalOrder(8u),
-            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(0u), 0u,
-            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+                                                   4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(0u), 0u,
+                                                   ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
         ExponentialIntegrationProfile zero_profile;
         const auto zero_result = [&]() {
             const ScopedExponentialIntegrationProfile scope(&zero_profile);
@@ -935,31 +1175,35 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(zero_profile.measurement(ExponentialProfileStage::GradedForcing).calls,
                                      std::size_t(0u));
         const X initial(0.125_x, dp);
-        const X exact = initial*exp(X(-16, dp)*X(h, dp));
+        const X exact = initial * exp(X(-16, dp) * X(h, dp));
         const X actual = evaluate_scalar(zero_result.evolve_model(), initial);
         ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.upper_raw());
         ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.lower_raw());
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            ExponentialSeriesIntegrator(tolerance, SpacialOrder(4u), TemporalOrder(8u),
-                4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u,
-                ExponentialResidualConstruction::INTERPOLATION, ExponentialGradedCandidatePolicy::GRADED_ONLY));
+                                      ExponentialSeriesIntegrator(tolerance, SpacialOrder(4u), TemporalOrder(8u),
+                                                                  4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u,
+                                                                  ExponentialResidualConstruction::INTERPOLATION, ExponentialGradedCandidatePolicy::GRADED_ONLY));
     }
 
     //! \brief Graded timed residual retains absolute time and parameter coordinates.
     void test_graded_timed_parametric() {
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
-        const EffectiveVectorMultivariateFunction field = {time+parameter};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const EffectiveVectorMultivariateFunction field = {time + parameter};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         const StepSizeType start(0.5_x);
         const StepSizeType h(0.25_x);
         const ExponentialSeriesIntegrator graded(StepMaximumError(1e-8), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
-            ExponentialResidualConstruction::GRADED);
+                                                 TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+                                                 ExponentialResidualConstruction::GRADED);
         const ExponentialSeriesIntegrator direct(StepMaximumError(1e-8), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
-            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+                                                 TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+                                                 ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
         const auto result = direct.step(field, domain, start, h, parameters);
         const auto prior = graded.step(field, domain, start, h, parameters);
         ARIADNE_TESTING_EXPECT_EQUAL(prior.time_step(), result.time_step());
@@ -970,15 +1214,15 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
             const X initial(0.125_x, dp);
             for (const StepSizeType& elapsed: {StepSizeType(0.125_x), h}) {
                 const X dt(elapsed, dp);
-                const X exact = initial+dt*(X(start, dp)+fixed)+sqr(dt)/X(2u, dp);
-                for (const auto& section: result.reach_sections(start+elapsed)) {
+                const X exact = initial + dt * (X(start, dp) + fixed) + sqr(dt) / X(2u, dp);
+                for (const auto& section: result.reach_sections(start + elapsed)) {
                     const X actual = evaluate_parametric(section, initial, fixed);
                     ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
                     ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
                 }
             }
             const X dt(h, dp);
-            const X exact = initial+dt*(X(start, dp)+fixed)+sqr(dt)/X(2u, dp);
+            const X exact = initial + dt * (X(start, dp) + fixed) + sqr(dt) / X(2u, dp);
             const X actual = evaluate_parametric(result.evolve_model(), initial, fixed);
             ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
             ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
@@ -989,13 +1233,15 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_defect_order() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction field = {sqr(x)};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType h(0.125_x);
         const StepMaximumError tolerance(2e-5);
         const auto make_solver = [&](unsigned selected_defect_order) {
             return ExponentialSeriesIntegrator(tolerance, SpacialOrder(8u), TemporalOrder(8u),
-                4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
-                ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY, selected_defect_order);
+                                               4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 0u,
+                                               ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY, selected_defect_order);
         };
         const auto automatic = make_solver(0u).step(field, domain, h);
         const auto explicit_sum = make_solver(16u).step(field, domain, h);
@@ -1005,7 +1251,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(automatic.reach_models().size(), explicit_sum.reach_models().size());
         ARIADNE_TESTING_PROVE(reduced.evolve_model().domain() == domain);
         for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-            const X exact = initial/(X(1u, dp)-initial*X(h, dp));
+            const X exact = initial / (X(1u, dp) - initial * X(h, dp));
             const X prior = evaluate_scalar(automatic.evolve_model(), initial);
             const X same = evaluate_scalar(explicit_sum.evolve_model(), initial);
             const X actual = evaluate_scalar(reduced.evolve_model(), initial);
@@ -1014,7 +1260,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
             ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
             ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
             const StepSizeType middle(0.0625_x);
-            const X exact_middle = initial/(X(1u, dp)-initial*X(middle, dp));
+            const X exact_middle = initial / (X(1u, dp) - initial * X(middle, dp));
             for (const auto& section: reduced.reach_sections(middle)) {
                 const X enclosed = evaluate_scalar(section, initial);
                 ARIADNE_TESTING_PROVE(enclosed.lower_raw() <= exact_middle.lower_raw());
@@ -1027,7 +1273,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
             ValidatedIntegrationRequest(transcendental, domain, suggest(h)));
         ARIADNE_TESTING_PROVE(nonpolynomial.time_step() > StepSizeType(0u));
         for (const X& initial: {X(-0.125_x, dp), X(0.125_x, dp)}) {
-            const X exact = log(exp(initial)+X(nonpolynomial.time_step(), dp));
+            const X exact = log(exp(initial) + X(nonpolynomial.time_step(), dp));
             const X actual = evaluate_scalar(nonpolynomial.evolve_model(), initial);
             ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
             ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
@@ -1055,6 +1301,18 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL((model[{0, 3}]), FloatDP(-0.0078125_x, dp));
         ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
             model, FloatDP(0u, dp), FloatDP(0.0625_x, dp)));
+        // A sweep that removes no term leaves the model untouched.
+        M incompressible(1u, trivial);
+        incompressible._append(MultiIndex{0}, FloatDP(1u, dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+            incompressible, FloatDP(0.5_x, dp), FloatDP(1u, dp)));
+        ARIADNE_TESTING_EXPECT_EQUAL(incompressible.number_of_terms(), 1u);
+        // Sweeping maximal terms charges a nonfinite remainder, so compression is refused.
+        M huge(2u, trivial);
+        huge._append(MultiIndex{0u, 0u}, FloatDP::max(dp));
+        huge._append(MultiIndex{0u, 1u}, FloatDP::max(dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+            huge, FloatDP::max(dp), FloatDP::max(dp)));
         const bool accepted = IntegrationDetail::compress_exponential_output_model(
             model, threshold, FloatDP(0.0625_x, dp));
         ARIADNE_TESTING_PROVE(accepted);
@@ -1073,14 +1331,16 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_output_compression_flow() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction field = {x};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType duration(0.125_x);
         const StepSizeType start(0.25_x);
         const auto solver = [](bool compression) {
             return ExponentialSeriesIntegrator(StepMaximumError(1e-5), SpacialOrder(4u),
-                TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(0u), 2u,
-                ExponentialResidualConstruction::INTERPOLATION,
-                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, 0u, compression);
+                                               TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(0u), 2u,
+                                               ExponentialResidualConstruction::INTERPOLATION,
+                                               ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, 0u, compression);
         };
         const auto ordinary = solver(false).step(field, domain, duration, start);
         const auto compressed = solver(true).step(field, domain, duration, start);
@@ -1094,18 +1354,22 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const auto verify = [&](const auto& before, const auto& after) {
             const auto* old = dynamic_cast<const P*>(before.raw_pointer());
             const auto* sparse = dynamic_cast<const P*>(after.raw_pointer());
-            if (!old || !sparse) { throw std::runtime_error("Expected native Taylor patches"); }
+            if (!old || !sparse) {
+                throw std::runtime_error("Expected native Taylor patches");
+            }
             ARIADNE_TESTING_PROVE(old->domain() == sparse->domain());
             const auto& a = old->model(0u);
             const auto& b = sparse->model(0u);
             ARIADNE_TESTING_PROVE(b.number_of_terms() <= a.number_of_terms());
-            if (b.number_of_terms() < a.number_of_terms()) { reduced = true; }
+            if (b.number_of_terms() < a.number_of_terms()) {
+                reduced = true;
+            }
             // Exact coefficient difference plus old remainder, independently of
             // the threshold and its upward floating-point accumulation.
             Dyadic required(a.error().raw());
             for (auto iter = a.begin(); iter != a.end(); ++iter) {
                 const MultiIndex index(iter->index());
-                required += abs(Dyadic(FloatDP(iter->coefficient()))-Dyadic(FloatDP(b[index])));
+                required += abs(Dyadic(FloatDP(iter->coefficient())) - Dyadic(FloatDP(b[index])));
             }
             for (auto iter = b.begin(); iter != b.end(); ++iter) {
                 const MultiIndex index(iter->index());
@@ -1120,13 +1384,13 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         verify(ordinary.evolve_model(), compressed.evolve_model());
         ARIADNE_TESTING_PROVE(reduced);
         for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-            const auto exact = initial*exp(X(duration, dp));
+            const auto exact = initial * exp(X(duration, dp));
             const auto end = evaluate_scalar(compressed.evolve_model(), initial);
             ARIADNE_TESTING_PROVE(end.lower_raw() <= exact.lower_raw());
             ARIADNE_TESTING_PROVE(end.upper_raw() >= exact.upper_raw());
             const StepSizeType middle(0.0625_x);
-            const auto exact_middle = initial*exp(X(middle, dp));
-            for (const auto& section: compressed.reach_sections(start+middle)) {
+            const auto exact_middle = initial * exp(X(middle, dp));
+            for (const auto& section: compressed.reach_sections(start + middle)) {
                 const auto actual = evaluate_scalar(section, initial);
                 ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact_middle.lower_raw());
                 ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact_middle.upper_raw());
@@ -1138,7 +1402,9 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_profile() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction field = {sqr(x)};
-        const ExactBoxType domain{{1, 1.125_x}};
+        const ExactBoxType domain{
+            {1, 1.125_x}
+        };
         const StepSizeType duration(2u);
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
         const ValidatedIntegrationRequest request(field, domain, suggest(duration));
@@ -1160,7 +1426,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(accepted, std::size_t(1u));
         ARIADNE_TESTING_PROVE(rejected > 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(collection.measurement(ExponentialProfileStage::Linearization).calls,
-                                     accepted+rejected);
+                                     accepted + rejected);
         ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::MatrixPhi).calls > 0u);
         ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::BaselineCertified).calls > 0u);
         ARIADNE_TESTING_PROVE(collection.measurement(ExponentialProfileStage::SlabAccepted).calls > 0u);
@@ -1183,7 +1449,9 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     void test_adaptive_and_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction field = {sqr(x)};
-        const ExactBoxType domain{{1, 1.125_x}};
+        const ExactBoxType domain{
+            {1, 1.125_x}
+        };
         const StepSizeType duration(2u);
         const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(field, domain, duration));
@@ -1191,7 +1459,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
         ARIADNE_TESTING_PROVE(result.time_step() < StepSizeType(0.5_x));
         const X initial(1.125_x, dp);
-        const X reference = initial/(X(1u, dp)-initial*X(result.time_step(), dp));
+        const X reference = initial / (X(1u, dp) - initial * X(result.time_step(), dp));
         const auto actual = evaluate_scalar(result.evolve_model(), initial);
         ARIADNE_TESTING_PROVE(actual.lower_raw() <= reference.lower_raw());
         ARIADNE_TESTING_PROVE(actual.upper_raw() >= reference.upper_raw());
@@ -1205,6 +1473,9 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_exponential_series_integrator");
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_candidate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_flow_certificate);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_general_field);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);

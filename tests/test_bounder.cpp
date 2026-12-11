@@ -203,6 +203,10 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         std::ostringstream printed;
         cloned->_write(printed);
         ARIADNE_TESTING_EXPECT_EQUAL(printed.str(), "EulerBounder");
+        const BounderInterface& as_interface = original;
+        std::ostringstream via_interface;
+        as_interface._write(via_interface);
+        ARIADNE_TESTING_EXPECT_EQUAL(via_interface.str(), "EulerBounder");
 
         ExactBoxType D = {
             {0.0_x, 0.0_x}

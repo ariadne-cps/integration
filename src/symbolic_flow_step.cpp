@@ -28,6 +28,22 @@
 
 #include "integration/symbolic_flow_step.hpp"
 
+#include <limits>
+#include <memory>
+#include <sstream>
+#include <type_traits>
+
+#include "affine_step_profile.hpp"
+#include "coordinated_accuracy_controller.hpp"
+#include "coordinated_symbolic_composition.hpp"
+#include "flow_argument_coordinates.hpp"
+#include "integration/integrator_base.hpp"
+#include "integration/multifunction_integrator.hpp"
+#include "integration/selected_inclusion_integrator.hpp"
+#include "local_step_metadata.hpp"
+#include "sweeping_step_profile.hpp"
+#include "symbolic_flow_arguments.hpp"
+
 namespace Ariadne {
 namespace {
 
@@ -49,54 +65,144 @@ const P& taylor_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
 
 //! \brief Lift the carried state into the local flow's argument coordinates.
 //! \details Use ordinary polynomial embedding and coordinate construction;
-//! only the output-space remainder needs to be padded. A zero row in the
-//! embedding matrix means there is no unknown carried error in that coordinate.
+//! only the output-space remainder needs to be padded, without changing
+//! the old residual radii or generator ordering.
 SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
                                    const ExactBoxType& parameters,
                                    const std::optional<IntervalDomainType>& time,
-                                   SizeType local_time_index) {
+                                   SizeType local_time_index,
+                                   const P* conditioning,
+                                   BoxDomainType& outer_domain,
+                                   const BoxDomainType& fresh_inputs = BoxDomainType(0u)) {
     const SizeType n = previous.result_size();
     const SizeType np = parameters.dimension();
     const SizeType m = previous.argument_size();
     const auto domain = previous.domain();
-    if (np != 0u && m < n + np) {
-        throw std::invalid_argument("Symbolic state has too few fixed-parameter coordinates");
-    }
-    for (SizeType j = 0u; j != np; ++j) {
-        if (not(domain[n + j] == parameters[j])) {
-            throw std::invalid_argument("Symbolic state has an incompatible fixed-parameter domain");
+    if (conditioning != nullptr) {
+        if (conditioning->result_size() != np || !(conditioning->domain() == domain)) {
+            throw std::invalid_argument("Symbolic conditioning must share the carried parameter domain");
+        }
+    } else {
+        if (np != 0u && m < n + np) {
+            throw std::invalid_argument("Symbolic state has too few fixed-parameter coordinates");
+        }
+        for (SizeType j = 0u; j != np; ++j) {
+            if (!(domain[n + j] == parameters[j])) {
+                throw std::invalid_argument("Symbolic state has an incompatible fixed-parameter domain");
+            }
         }
     }
-    if (!time && np == 0u) {
+    if (!time && np == 0u && fresh_inputs.dimension() == 0u) {
         return previous;
     }
-    P polynomial = time ? embed(previous.polynomial_part(), *time) : previous.polynomial_part();
+    // Append fresh inclusion axes before time so removing the reach
+    // time coordinate gives the endpoint parameter order.
+    P polynomial = previous.polynomial_part();
+    for (SizeType j = 0u; j != fresh_inputs.dimension(); ++j) {
+        polynomial = embed(polynomial, fresh_inputs[j]);
+    }
+    if (time) {
+        polynomial = embed(polynomial, *time);
+    }
     const auto argument_domain = polynomial.domain();
     const auto properties = polynomial.properties();
-    const SizeType count = n + np + (time.has_value() ? 1u : 0u);
+    const SizeType prefix = n + np + (time.has_value() ? 1u : 0u);
+    const SizeType count = prefix + fresh_inputs.dimension();
     SizeType parameter = 0u;
     for (SizeType i = n; i != count; ++i) {
-        const SizeType coordinate = time.has_value() && i == local_time_index
-            ? m : n + parameter++;
-        polynomial = join(polynomial, S::coordinate(argument_domain, coordinate, properties));
+        if (time && i == local_time_index) {
+            polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, m + fresh_inputs.dimension(),
+                                                                                        i, outer_domain, properties));
+        } else if (i >= prefix) {
+            polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, m + i - prefix,
+                                                                                        i, outer_domain, properties));
+        } else if (conditioning != nullptr) {
+            auto value = conditioning->get(parameter++);
+            for (SizeType j = 0u; j != fresh_inputs.dimension(); ++j) {
+                value = embed(BoxDomainType(0u), value, BoxDomainType(1u, fresh_inputs[j]));
+            }
+            polynomial = join(polynomial, time ? embed(BoxDomainType(0u), value, BoxDomainType(1u, *time)) : value);
+        } else {
+            polynomial = join(polynomial, IntegrationDetail::structural_flow_coordinate(argument_domain, n + parameter++, i, outer_domain, properties));
+        }
     }
-    Matrix<Raw> lift(n + np + (time ? 1u : 0u), n, Raw(0u, dp));
-    for (SizeType i = 0u; i != n; ++i) {
-        lift[i][i] = Raw(1u, dp);
+    return IntegrationDetail::pad_symbolic_flow_arguments(std::move(polynomial), previous);
+}
+
+SymbolicTaylorState translate_symbolic_mapping(const SymbolicTaylorState& state,
+                                               const Vector<Raw>& offset,
+                                               SymbolicRemainderPolicy policy) {
+    auto polynomial = state.polynomial_part();
+    for (SizeType i = 0u; i != state.result_size(); ++i) {
+        if (offset[i] != Raw(0u, dp)) {
+            polynomial.model(i) += X(offset[i]);
+        }
     }
-    return SymbolicTaylorState(std::move(polynomial),
-                              previous.symbolic_remainder().linear_image(lift),
-                              previous.remainder_policy());
+    return SymbolicTaylorState(std::move(polynomial), state.symbolic_remainder(), policy);
+}
+
+SymbolicPreconditionedMapping local_symbolic_mapping(const SymbolicTaylorState& physical,
+                                                     const Vector<Raw>& centre,
+                                                     const Matrix<Raw>& linear_map) {
+    if (centre.size() != physical.result_size() || linear_map.row_size() != centre.size() ||
+        linear_map.column_size() != centre.size()) {
+        throw std::invalid_argument("Invalid symbolic affine frame dimensions");
+    }
+    // The generator budget is measured in physical coordinates. Delay
+    // reduction until the flow result has been mapped back to that space.
+    const SymbolicRemainderPolicy unbounded(std::numeric_limits<SizeType>::max());
+    const auto centred = translate_symbolic_mapping(physical, -centre, unbounded);
+    return {centred.linear_image(inverse(linear_map)), physical.remainder_policy()};
+}
+
+void check_symbolic_initial_bound(const ExactBoxType& domain, const UpperBoxType& bound) {
+    if (!definitely(subset(domain, cast_exact_box(bound)))) {
+        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
+    }
+}
+
+// The explicit symbolic helper owns its carried state and its budget. Its
+// backend must produce ordinary local maps even when configured symbolically.
+ValidatedIntegrationStep ordinary_local_step(const IntegratorInterface& integrator,
+                                             const ValidatedIntegrationRequest& request) {
+    const auto* base = dynamic_cast<const IntegratorBase*>(&integrator);
+    if (base != nullptr && std::holds_alternative<SymbolicRemainderPolicy>(base->remainder_policy())) {
+        std::unique_ptr<IntegratorBase> local(base->clone());
+        local->set_remainder_policy(IntervalRemainderPolicy{});
+        return local->step(request);
+    }
+    return integrator.step(request);
 }
 
 } // namespace
 
+PreconditionedState::PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP> linear_map,
+                                         const SymbolicTaylorState& physical_mapping)
+    : _centre(std::move(centre)), _linear_map(std::move(linear_map)),
+      _symbolic_mapping(std::make_shared<const SymbolicPreconditionedMapping>(
+          local_symbolic_mapping(physical_mapping, _centre, _linear_map))),
+      _local_domain(0u), _normalised_mapping(_symbolic_mapping->local.materialize()),
+      _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(
+          physical_mapping.materialize())) {
+    const UpperBoxType segment_domain(symbolic_flow_domain(_symbolic_mapping->local));
+    _local_domain = cast_exact_box(widen(hull(segment_domain, UpperBoxType(_normalised_mapping.range()))));
+}
+
 SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
-                                               const ValidatedIntegrationStep& local)
+                                               const ValidatedIntegrationStep& local, bool externally_conditioned)
+    : SymbolicTaylorFlowStep(std::move(reaches), std::move(evolve),
+                             local.initial_time(), local.time_step(), local.reach_time_offset(),
+                             !externally_conditioned && local.has_explicit_time(),
+                             externally_conditioned ? ExactBoxType(0u) : local.constant_parameter_domain()) {}
+
+SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
+                                               const StepSizeType& initial_time, const StepSizeType& duration,
+                                               const StepSizeType& reach_time_offset, bool explicit_time,
+                                               ExactBoxType parameters)
     : _reach_models(std::move(reaches)), _evolve_model(std::move(evolve)),
-      _initial_time(local.initial_time()), _time_step(local.time_step()),
-      _reach_time_offset(local.reach_time_offset()), _has_explicit_time(local.has_explicit_time()),
-      _constant_parameter_domain(local.constant_parameter_domain()) {}
+      _initial_time(initial_time), _time_step(duration),
+      _reach_time_offset(reach_time_offset), _has_explicit_time(explicit_time),
+      _constant_parameter_domain(std::move(parameters)) {}
 
 const SymbolicTaylorState& SymbolicTaylorFlowStep::reach_model() const {
     if (_reach_models.size() != 1u) {
@@ -155,6 +261,13 @@ ValidatedIntegrationStep SymbolicTaylorFlowStep::materialize() const {
                                     _reach_time_offset);
 }
 
+ValidatedIntegrationStep retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep> symbolic) {
+    ARIADNE_PRECONDITION(symbolic != nullptr);
+    auto step = symbolic->materialize();
+    step._symbolic_continuation = std::move(symbolic);
+    return step;
+}
+
 ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state) {
     const auto polynomial_range = state.polynomial_part().range();
     const auto remainder = state.symbolic_remainder().bounding_box();
@@ -172,8 +285,92 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state) {
     return result;
 }
 
-SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
-                                                 const SymbolicTaylorState& previous) {
+namespace {
+
+//! \brief Enrich a failed inclusion check without changing its acceptance rule.
+template<class Composition>
+SymbolicTaylorState compose_with_domain_context(const Composition& compose_map,
+                                                const P& outer,
+                                                const SymbolicTaylorState& inner,
+                                                const SymbolicTaylorState& previous,
+                                                const char* stage) {
+    try {
+        return compose_map(outer, inner);
+    } catch (const DomainException& failure) {
+        const auto segment = symbolic_flow_domain(inner);
+        const auto before = symbolic_flow_domain(previous);
+        const auto domain = outer.domain();
+        std::ostringstream message;
+        message << failure.what() << " | stage=" << stage;
+        for (SizeType i = 0u; i != segment.dimension(); ++i) {
+            const auto& si = segment[i];
+            const auto& di = domain[i];
+            if (Dyadic(si.lower_bound()) < Dyadic(di.lower_bound()) ||
+                Dyadic(si.upper_bound()) > Dyadic(di.upper_bound())) {
+                message << " | coordinate=" << i
+                        << " segment=[" << Dyadic(si.lower_bound()) << "," << Dyadic(si.upper_bound()) << "]"
+                        << " outer=[" << Dyadic(di.lower_bound()) << "," << Dyadic(di.upper_bound()) << "]";
+                if (i < before.dimension()) {
+                    message << " before-lift=[" << Dyadic(before[i].lower_bound())
+                            << "," << Dyadic(before[i].upper_bound()) << "]";
+                }
+            }
+        }
+        throw DomainException(message.str());
+    }
+}
+
+// First-order inclusions use local velocity axes as an integration
+// device, not as trajectory parameters. Abstract only these new axes
+// into the output remainder after the certified numerical composition.
+// Preserve every carried coordinate, including any earlier input axes
+// from a different backend, and the reach time.
+SymbolicTaylorState absorb_first_order_velocity_axes(const SymbolicTaylorState& state,
+                                                     SizeType carried, SizeType count) {
+    if (count == 0u) {
+        return state;
+    }
+    std::vector<SizeType> discarded;
+    for (SizeType i = 0u; i != count; ++i) {
+        discarded.push_back(carried + i);
+    }
+    const ReconditioningPlan projection(state.domain(), discarded, 0u);
+    const auto abstracted = projection.abstract_symbolic(state);
+    return SymbolicTaylorState(abstracted.polynomial_part(), abstracted.symbolic_remainder(),
+                               state.remainder_policy());
+}
+
+//! \brief Compose one local chart on the shared carried domain.
+//! \details The caller specifies the branch's own fresh input axes.
+//! The numerical kernel is independent of chart normalization and
+//! conditioning; keep the outer model unchanged when no normalization
+//! is necessary.
+template<class Composition>
+SymbolicTaylorState compose_local_chart(
+    const P& outer, const SymbolicTaylorState& previous,
+    const ExactBoxType& parameters, std::optional<SizeType> time_index,
+    const P* conditioning, const BoxDomainType& fresh_inputs,
+    const Composition& operation) {
+    auto chart = outer.domain();
+    const auto time = time_index ? std::optional<IntervalDomainType>(chart[*time_index]) : std::nullopt;
+    const auto arguments = flow_arguments(previous, parameters, time,
+                                          time_index.value_or(previous.result_size()), conditioning, chart, fresh_inputs);
+    const char* role = time_index ? "reach" : "endpoint";
+    if (chart == outer.domain()) {
+        return compose_with_domain_context(operation, outer, arguments, previous, role);
+    }
+    const P normalized(chart, outer.models());
+    return compose_with_domain_context(operation, normalized, arguments, previous, role);
+}
+
+template<class Composition, class EndpointComposition>
+auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
+                           const SymbolicTaylorState& previous,
+                           const Composition& compose_map,
+                           const EndpointComposition& compose_endpoint,
+                           AffineEndpointEvaluation endpoint_evaluation,
+                           const ValidatedVectorMultivariateFunctionPatch* conditioning,
+                           bool first_order_inclusion = false) {
     const SizeType n = previous.result_size();
     const SizeType np = local.constant_parameter_domain().dimension();
     const auto time = local.reach_time_index();
@@ -184,70 +381,1158 @@ SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep
     if (local_time_index < n || local_time_index > n + np) {
         throw std::invalid_argument("Symbolic continuation has an incompatible local time coordinate");
     }
-    const P& endpoint = taylor_patch(local.evolve_model());
-    if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
+    std::optional<P> endpoint_section;
+    if (endpoint_evaluation == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
+        if (local.reach_models().size() != 1u || local.has_explicit_time() || np != 0u) {
+            throw std::invalid_argument("Symbolic physical flow section requires one autonomous reach patch");
+        }
+        const auto final_time = local.final_time() - local.reach_time_offset();
+        endpoint_section = partial_evaluate(taylor_patch(local.reach_models().front()), local_time_index, X(final_time, dp));
+    }
+    const P& endpoint = endpoint_section ? *endpoint_section : taylor_patch(local.evolve_model());
+    if (endpoint.result_size() != n || endpoint.argument_size() < n + np ||
+        (!first_order_inclusion && endpoint.argument_size() != n + np)) {
         throw std::invalid_argument("Local Taylor endpoint has incompatible state or parameter dimensions");
     }
+    const auto fresh_inputs = BoxDomainType(endpoint.domain()[range(n + np, endpoint.argument_size())]);
     const auto parameters = local.constant_parameter_domain();
+    const P* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
     std::vector<SymbolicTaylorState> reaches;
     reaches.reserve(local.reach_models().size());
     for (const auto& model: local.reach_models()) {
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Reach);
         const P& reach = taylor_patch(model);
-        if (reach.result_size() != n || reach.argument_size() != n + 1u + np) {
+        if (reach.result_size() != n || reach.argument_size() != n + 1u + np + fresh_inputs.dimension()) {
             throw std::invalid_argument("Local Taylor reach patch has incompatible state, time or parameter dimensions");
         }
         const auto reach_domain = reach.domain();
+        if (first_order_inclusion &&
+            !(reach_domain[range(n + np + 1u, reach.argument_size())] == fresh_inputs)) {
+            throw std::invalid_argument("First-order inclusion reach and endpoint must share fresh velocity axes");
+        }
         // These are restrictions of one local flow, not successive ODE steps.
         // Each patch starts from the same carried symbolic state.
-        const auto reach_arguments = flow_arguments(previous, parameters, reach_domain[local_time_index], local_time_index);
-        reaches.push_back(compose(reach, reach_arguments));
+        reaches.push_back(compose_local_chart(reach, previous, parameters, local_time_index,
+                                              conditioning_patch, fresh_inputs, compose_map));
     }
     // Keep the tighter endpoint error and linear image instead of reusing
     // any of the necessarily time-uniform propagated tube remainders.
-    const auto endpoint_arguments = flow_arguments(previous, parameters, std::nullopt, n);
-    return SymbolicTaylorFlowStep(std::move(reaches),
-                                  compose(endpoint, endpoint_arguments), local);
+    const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Endpoint);
+    return std::pair(std::move(reaches), compose_local_chart(endpoint, previous, parameters,
+                                                             std::nullopt, conditioning_patch, fresh_inputs, compose_endpoint));
 }
 
-SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const StepSizeType& time_step,
-                                        const UpperBoxType& bounding_box,
-                                        const StepSizeType& initial_time) {
-    const auto domain = symbolic_flow_domain(previous);
-    if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
-        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
+} // namespace
+
+SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
+                                                  const SymbolicTaylorState& previous,
+                                                  const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    const auto compose_reach = [](const P& outer, const SymbolicTaylorState& inner) { return compose(outer, inner); };
+    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_reach,
+                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
+}
+
+namespace {
+//! \brief The common branch allocator; an absent target means validated
+//! composition without additional numerical accuracy control.
+//! \details Reach slabs each have their own record and share the same
+//! allowance; endpoint allocation is independent. Intrinsic inclusion
+//! errors are added by the caller, never passed to these allocators.
+SymbolicTaylorState compose_coordinated_branch(
+    const P& outer, const SymbolicTaylorState& inner, bool tube,
+    const IntegrationDetail::CoordinatedAccuracyTargets& targets,
+    IntegrationDetail::CoordinatedAccuracyStepRecord& record,
+    const IntegrationDetail::CoordinatedThresholdSuggestions& suggestions) {
+    const auto& target = tube ? targets.reach : targets.endpoint;
+    if (!target) {
+        return compose(outer, inner);
     }
-    const auto local = integrator.step(ValidatedIntegrationRequest(
-        field, domain, time_step, bounding_box, initial_time));
-    return compose_symbolic_flow_step(local, previous);
+    auto& branch = tube ? record.reaches.emplace_back() : record.endpoint.emplace();
+    return IntegrationDetail::compose_with_allocated_accuracy(
+        outer, inner, *target, branch, tube ? suggestions.reach : suggestions.endpoint);
 }
 
-SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const Suggestion<StepSizeType>& maximum_step,
-                                        const StepSizeType& initial_time) {
-    const auto local = integrator.step(ValidatedIntegrationRequest(
-        field, symbolic_flow_domain(previous), maximum_step, initial_time));
-    return compose_symbolic_flow_step(local, previous);
-}
-
-SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
-                                        const ValidatedVectorMultivariateFunction& field,
-                                        const SymbolicTaylorState& previous,
-                                        const StepSizeType& initial_time,
-                                        const StepSizeType& time_step,
-                                        const ExactBoxType& constant_parameters,
-                                        const UpperBoxType& bounding_box) {
-    const auto domain = symbolic_flow_domain(previous);
-    if (!definitely(subset(domain, cast_exact_box(bounding_box)))) {
-        throw FlowBoundsException("Symbolic initial domain exceeds the supplied state bound");
+SymbolicTaylorState compose_coordinated_branch(
+    const P& outer, const SymbolicTaylorState& inner, bool tube,
+    const Matrix<X>& physical_output, const Vector<Raw>& centre, SymbolicRemainderPolicy policy,
+    const IntegrationDetail::CoordinatedAccuracyTargets& targets,
+    IntegrationDetail::CoordinatedAffineAccuracyStepRecord& record,
+    const IntegrationDetail::CoordinatedThresholdSuggestions& suggestions) {
+    const auto& target = tube ? targets.reach : targets.endpoint;
+    if (!target) {
+        return translate_symbolic_mapping(compose_linear_image(physical_output, outer, inner), centre, policy);
     }
-    const auto local = integrator.step(ValidatedIntegrationRequest(
-        field, domain, initial_time, time_step, constant_parameters, bounding_box));
-    return compose_symbolic_flow_step(local, previous);
+    auto& branch = tube ? record.reaches.emplace_back() : record.endpoint.emplace();
+    return IntegrationDetail::compose_affine_with_allocated_accuracy(
+        physical_output, centre, outer, inner, policy, *target, branch,
+        tube ? suggestions.reach : suggestions.endpoint);
+}
+
+void abstract_first_order_inputs(std::vector<SymbolicTaylorState>& reaches,
+                                 SymbolicTaylorState& endpoint, SizeType carried) {
+    const SizeType count = endpoint.argument_size() - carried;
+    for (auto& reach: reaches) {
+        reach = absorb_first_order_velocity_axes(reach, carried, count);
+    }
+    endpoint = absorb_first_order_velocity_axes(endpoint, carried, count);
+}
+} // namespace
+
+SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
+    const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
+    const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
+    const CoordinatedThresholdSuggestions& suggestions,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning, bool first_order_inclusion) {
+    record = CoordinatedAccuracyStepRecord{};
+    if (targets.reach) {
+        validate_composition_accuracy_targets(previous.result_size(), *targets.reach);
+    }
+    if (targets.endpoint) {
+        validate_composition_accuracy_targets(previous.result_size(), *targets.endpoint);
+    }
+    const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
+        return compose_coordinated_branch(outer, inner, true, targets, record, suggestions);
+    };
+    const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
+        return compose_coordinated_branch(outer, inner, false, targets, record, suggestions);
+    };
+    auto [reaches, endpoint] = compose_symbolic_maps(local, previous, compose_reach, compose_endpoint,
+                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT,
+                                                     conditioning, first_order_inclusion);
+    if (first_order_inclusion) {
+        abstract_first_order_inputs(reaches, endpoint, previous.argument_size());
+    }
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
+}
+
+SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose_affine(
+    const ValidatedIntegrationStep& local, const PreconditionedState& previous,
+    const CoordinatedAccuracyTargets& targets, CoordinatedAffineAccuracyStepRecord& record,
+    const CoordinatedThresholdSuggestions& suggestions,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning, bool first_order_inclusion) {
+    record = CoordinatedAffineAccuracyStepRecord{};
+    const auto* symbolic = previous.symbolic_mapping();
+    if (symbolic == nullptr) {
+        throw std::invalid_argument("Coordinated affine composition requires a native symbolic frame");
+    }
+    const Matrix<X> physical_output(previous.linear_map());
+    if (targets.reach) {
+        validate_composition_accuracy_targets(physical_output.row_size(), *targets.reach);
+    }
+    if (targets.endpoint) {
+        validate_composition_accuracy_targets(physical_output.row_size(), *targets.endpoint);
+    }
+    const auto compose_reach = [&](const P& outer, const SymbolicTaylorState& inner) {
+        return compose_coordinated_branch(outer, inner, true, physical_output, previous.centre(),
+                                          symbolic->physical_policy, targets, record, suggestions);
+    };
+    const auto compose_endpoint = [&](const P& outer, const SymbolicTaylorState& inner) {
+        return compose_coordinated_branch(outer, inner, false, physical_output, previous.centre(),
+                                          symbolic->physical_policy, targets, record, suggestions);
+    };
+    auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_reach, compose_endpoint,
+                                                     AffineEndpointEvaluation::NATIVE_ENDPOINT, conditioning, first_order_inclusion);
+    if (first_order_inclusion) {
+        abstract_first_order_inputs(reaches, endpoint, symbolic->local.argument_size());
+    }
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
+}
+
+SymbolicTaylorFlowStep compose_affine_symbolic_flow_step(const ValidatedIntegrationStep& local,
+                                                         const PreconditionedState& previous,
+                                                         AffineEndpointEvaluation endpoint_evaluation,
+                                                         const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    const auto* symbolic = previous.symbolic_mapping();
+    if (symbolic == nullptr) {
+        throw std::invalid_argument("Affine symbolic composition requires a native local symbolic state");
+    }
+    const Matrix<X> physical_output(previous.linear_map());
+    const auto compose_physical = [&](const P& outer, const SymbolicTaylorState& inner) {
+        return translate_symbolic_mapping(compose_linear_image(physical_output, outer, inner),
+                                          previous.centre(), symbolic->physical_policy);
+    };
+    auto [reaches, endpoint] = compose_symbolic_maps(local, symbolic->local, compose_physical, compose_physical,
+                                                     endpoint_evaluation, conditioning);
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), local, conditioning != nullptr);
+}
+
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const StepSizeType& time_step,
+                                          const UpperBoxType& bounding_box,
+                                          const StepSizeType& initial_time) {
+    const auto domain = symbolic_flow_domain(previous);
+    check_symbolic_initial_bound(domain, bounding_box);
+    const ValidatedIntegrationRequest request(field, domain, time_step, bounding_box, initial_time);
+    return compose_symbolic_flow_step(ordinary_local_step(integrator, request), previous);
+}
+
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const Suggestion<StepSizeType>& maximum_step,
+                                          const StepSizeType& initial_time) {
+    const ValidatedIntegrationRequest request(field, symbolic_flow_domain(previous), maximum_step, initial_time);
+    return compose_symbolic_flow_step(ordinary_local_step(integrator, request), previous);
+}
+
+SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
+                                          const ValidatedVectorMultivariateFunction& field,
+                                          const SymbolicTaylorState& previous,
+                                          const StepSizeType& initial_time,
+                                          const StepSizeType& time_step,
+                                          const ExactBoxType& constant_parameters,
+                                          const UpperBoxType& bounding_box) {
+    const auto domain = symbolic_flow_domain(previous);
+    check_symbolic_initial_bound(domain, bounding_box);
+    const ValidatedIntegrationRequest request(field, domain, initial_time, time_step, constant_parameters, bounding_box);
+    return compose_symbolic_flow_step(ordinary_local_step(integrator, request), previous);
+}
+
+SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedIntegrationRequest& request,
+                                                            SymbolicRemainderPolicy policy,
+                                                            bool first_order_inclusion) const {
+    if ((!first_order_inclusion && request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
+        request.has_affine_local_bound()) {
+        throw std::invalid_argument("Symbolic continuation requires a single-valued equation");
+    }
+
+    if (request._symbolic_initial_mapping) {
+        auto carried = *request._symbolic_initial_mapping;
+        if (carried.remainder_policy().max_generators != policy.max_generators) {
+            carried.reduce_remainder(policy.max_generators);
+        }
+        return carried;
+    }
+    const auto initial = request.has_initial_mapping() ? request.initial_mapping()
+                                                       : this->function_factory().create_projection(
+                                                             product(request.initial(), request.constant_parameter_domain()),
+                                                             range(0u, request.initial().dimension()));
+    return make_taylor_function_with_remainder(taylor_patch(initial), policy);
+}
+
+namespace {
+
+//! \brief Select a positive native tolerance proposal independently of proof.
+//! \details Reserve half of each positive controlled branch allowance,
+//! respecting the native baseline and the independent local limit.
+//! A zero target is still certified exactly by composition. The historical
+//! configurable ratio supplies a starting sweep cap, not an aggregate bound.
+LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
+                                             const IntegrationDetail::CoordinatedAccuracyCandidate& candidate) {
+    const auto settings = integrator.local_accuracy_settings();
+    if (!settings) {
+        throw std::invalid_argument("Coordinated local accuracy requires a retunable native solver");
+    }
+    const FloatDP zero(0u, dp), half(0.5_x, dp);
+    FloatDP goal = candidate.configuration.local->maximum_error;
+    for (const auto* targets: {&candidate.configuration.targets.reach, &candidate.configuration.targets.endpoint}) {
+        if (*targets) {
+            for (const auto& budget: **targets) {
+                const auto reserved = (FloatDPBounds(budget) * FloatDPBounds(half)).lower_raw();
+                if (reserved > zero && reserved < goal) {
+                    goal = reserved;
+                }
+            }
+        }
+    }
+    if (settings->step_maximum_error) {
+        const FloatDP baseline(*settings->step_maximum_error, dp);
+        if (!is_finite(baseline) || !(baseline > zero)) {
+            throw std::invalid_argument("Invalid native step accuracy baseline");
+        }
+        if (baseline < goal) {
+            goal = baseline;
+        }
+    }
+    const auto& history = candidate.history.local;
+    const auto relax_prior = [&](const FloatDP& value) {
+        if (candidate.configuration.local->recover && candidate.history.local_recovery_margin) {
+            return (FloatDPBounds(value) * FloatDPBounds(1.25_x, dp)).lower_raw();
+        }
+        return value;
+    };
+    if (history && history->step_maximum_error) {
+        const FloatDP prior = relax_prior(FloatDP(*history->step_maximum_error, dp));
+        if (prior > zero && prior < goal) {
+            goal = prior;
+        }
+    }
+    LocalAccuracyProposal proposal;
+    proposal.step_maximum_error = ExactDouble(goal.get_d());
+    const auto divisor = candidate.configuration.local->initial_sweep_divisor;
+    std::optional<FloatDP> sweep_goal;
+    if (divisor) {
+        sweep_goal = (FloatDPBounds(goal) / FloatDPBounds(*divisor, dp)).lower_raw();
+    }
+    const auto sweep_proposal = [&](const FloatDP& baseline, const std::optional<FloatDP>& prior) {
+        FloatDP next = baseline;
+        if (sweep_goal && *sweep_goal < next) {
+            next = *sweep_goal;
+        }
+        if (prior) {
+            const FloatDP recovered = relax_prior(*prior);
+            if (recovered < next) {
+                next = recovered;
+            }
+        }
+        return next;
+    };
+    if (const auto threshold = settings->sweeper.absolute_sweep_threshold()) {
+        proposal.absolute_sweep_threshold = sweep_proposal(
+            *threshold, history ? history->absolute_sweep_threshold : std::nullopt);
+    } else if (const auto budget = settings->sweeper.ordinary_sweep_budget()) {
+        proposal.ordinary_sweep_budget = sweep_proposal(
+            *budget, history ? history->ordinary_sweep_budget : std::nullopt);
+    }
+    return proposal;
+}
+
+//! \brief Inspect every actual native patch radius before any composition.
+void certify_local_accuracy(const ValidatedIntegrationStep& local, const FloatDP& limit,
+                            IntegrationDetail::CoordinatedLocalAccuracyEvidence& evidence) {
+    if (!local.has_reach_models() || !local.has_evolve_model()) {
+        throw std::invalid_argument("Coordinated local accuracy requires reach and endpoint Taylor patches");
+    }
+    const FloatDP zero(0u, dp);
+    const auto radii = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+        const auto& polynomial = taylor_patch(patch);
+        std::vector<FloatDP> values;
+        values.reserve(polynomial.result_size());
+        for (SizeType i = 0u; i != polynomial.result_size(); ++i) {
+            const FloatDP radius = polynomial.model(i).error().raw();
+            if (!is_finite(radius) || radius < zero) {
+                throw std::invalid_argument("Invalid native local scalar certificate");
+            }
+            values.push_back(radius);
+        }
+        return values;
+    };
+    for (const auto& reach: local.reach_models()) {
+        evidence.reaches.push_back(radii(reach));
+    }
+    evidence.endpoint = radii(local.evolve_model());
+    const auto check = [&](const std::vector<FloatDP>& values) {
+        for (std::size_t i = 0u; i != values.size(); ++i) {
+            if (values[i] > limit) {
+                throw IntegrationDetail::CompositionAccuracyExceeded(
+                    IntegrationDetail::CompositionAccuracyFailure::LocalError, i);
+            }
+        }
+    };
+    for (const auto& reach: evidence.reaches) {
+        check(reach);
+    }
+    check(evidence.endpoint);
+}
+
+//! \brief Establish headroom for a bounded, speculative next native proposal.
+//! \details Require every certified local and controlled branch radius to
+//! use at most three quarters of its own allowance. A rejected outer
+//! candidate suppresses immediate relaxation. The check is conservative,
+//! not a guarantee about the next flow or its duration.
+bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
+                           const FloatDP& limit) {
+    if (!attempt.local || !attempt.rejected_steps.empty()) {
+        return false;
+    }
+    const auto margin = [](const FloatDP& bound) {
+        return (FloatDPBounds(bound) * FloatDPBounds(0.75_x, dp)).lower_raw();
+    };
+    const FloatDP local_cap = margin(limit);
+    const auto local_fits = [&](const std::vector<FloatDP>& radii) {
+        for (const auto& radius: radii) {
+            if (radius > local_cap) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!local_fits(attempt.local->endpoint)) {
+        return false;
+    }
+    for (const auto& reach: attempt.local->reaches) {
+        if (!local_fits(reach)) {
+            return false;
+        }
+    }
+    const auto branch_fits = [&](const auto& record) {
+        const auto evidence = IntegrationDetail::composition_certificate(record);
+        if (!evidence.complete()) {
+            throw std::logic_error("Cannot recover from incomplete composition certificates");
+        }
+        for (std::size_t i = 0u; i != evidence.physical_targets.size(); ++i) {
+            if (evidence.physical_total_errors[i] > margin(evidence.physical_targets[i])) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto step_fits = [&](const auto& record) {
+        for (const auto& reach: record.reaches) {
+            if (!branch_fits(reach)) {
+                return false;
+            }
+        }
+        return !record.endpoint || branch_fits(*record.endpoint);
+    };
+    if (!step_fits(attempt.record)) {
+        return false;
+    }
+    if (attempt.affine_record && !step_fits(*attempt.affine_record)) {
+        return false;
+    }
+    return true;
+}
+
+//! \brief Retune only if a positive local radius could release allowance.
+//! \details A mandatory Horner tail with zero local error cannot benefit
+//! from tightening the native solver. Use the actual failing branch when
+//! composition was entered, otherwise the independently inspected patches.
+bool can_release_local_error(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
+                             const IntegrationDetail::CompositionAccuracyExceeded& failure) {
+    const auto output = failure.output();
+    if (!attempt.local) {
+        return false;
+    }
+    const FloatDP zero(0u, dp);
+    const auto positive = [&](const std::vector<FloatDP>& radii) {
+        return output < radii.size() && radii[output] > zero;
+    };
+    if (attempt.affine_record) {
+        const auto& affine = *attempt.affine_record;
+        const auto* branch = affine.endpoint ? &*affine.endpoint : affine.reaches.empty() ? nullptr
+                                                                                          : &affine.reaches.back();
+        if (branch != nullptr) {
+            if (failure.coordinates() == IntegrationDetail::CompositionAccuracyCoordinates::Physical) {
+                return positive(branch->mapped_local_errors);
+            }
+            // Native Horner allowance can depend on several local radii
+            // in a physical row. Never interpret its column as a row.
+            for (const auto& radius: branch->native_local_errors) {
+                if (radius > zero) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    if (attempt.record.endpoint) {
+        return positive(attempt.local->endpoint);
+    }
+    if (!attempt.record.reaches.empty()) {
+        return positive(attempt.local->reaches.at(attempt.record.reaches.size() - 1u));
+    }
+    if (positive(attempt.local->endpoint)) {
+        return true;
+    }
+    for (const auto& reach: attempt.local->reaches) {
+        if (positive(reach)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! \brief Strictly tighten a proposal with downward-rounded arithmetic.
+//! \details The native tolerance must stay positive; a sweep parameter
+//! may reach exact zero. No retry is requested if neither can change.
+std::optional<LocalAccuracyProposal> tighten_local_accuracy(const LocalAccuracyProposal& current) {
+    auto next = current;
+    const FloatDP zero(0u, dp), half(0.5_x, dp);
+    const auto halve = [&](const FloatDP& value) {
+        return (FloatDPBounds(value) * FloatDPBounds(half)).lower_raw();
+    };
+    bool changed = false;
+    if (current.step_maximum_error) {
+        const FloatDP value(*current.step_maximum_error, dp);
+        const FloatDP smaller = halve(value);
+        if (smaller > zero && smaller < value) {
+            next.step_maximum_error = ExactDouble(smaller.get_d());
+            changed = true;
+        }
+    }
+    const auto tighten_sweep = [&](std::optional<FloatDP>& parameter) {
+        if (parameter) {
+            const auto smaller = halve(*parameter);
+            if (smaller < *parameter) {
+                parameter = smaller;
+                changed = true;
+            }
+        }
+    };
+    tighten_sweep(next.absolute_sweep_threshold);
+    tighten_sweep(next.ordinary_sweep_budget);
+    return changed ? std::optional<LocalAccuracyProposal>(next) : std::nullopt;
+}
+
+} // namespace
+
+std::optional<LocalAccuracyProposal> IntegrationDetail::CoordinatedAccuracyCandidate::initial_proposal(
+    const IntegratorBase& integrator) const {
+    return configuration.local ? std::optional(initial_local_accuracy(integrator, *this)) : std::nullopt;
+}
+
+void IntegrationDetail::CoordinatedAccuracyCandidate::inspect_local(const ValidatedIntegrationStep& local) {
+    attempt.local_duration = local.time_step();
+    if (attempt.local) {
+        attempt.local->reaches.clear();
+        attempt.local->endpoint.clear();
+        certify_local_accuracy(local, configuration.local->maximum_error, *attempt.local);
+    }
+}
+
+bool IntegrationDetail::CoordinatedAccuracyCandidate::retry_accuracy(
+    const CompositionAccuracyExceeded& failure, StepSizeType& cap, const StepSizeType& minimum,
+    unsigned retry_limit, unsigned& retries, unsigned& local_retries,
+    std::optional<LocalAccuracyProposal>& proposal) {
+    const auto duration = attempt.local_duration.value();
+    bool retry = false;
+    if (proposal && local_retries < configuration.local->retry_limit &&
+        can_release_local_error(attempt, failure)) {
+        if (const auto tighter = tighten_local_accuracy(*proposal)) {
+            reject_step(duration, cap, failure, CoordinatedAccuracyRetry::LocalRetuning);
+            proposal = *tighter;
+            ++local_retries;
+            retry = true;
+        }
+    }
+    if (!retry && retries < retry_limit) {
+        const StepSizeType smaller(FloatDP(hlf(duration), FloatDP::ROUND_DOWNWARD, dp));
+        if (smaller > StepSizeType(0u) && smaller < duration && smaller < cap && smaller >= minimum) {
+            reject_step(duration, smaller, failure);
+            cap = smaller;
+            ++retries;
+            retry = true;
+        }
+    }
+    if (retry) {
+        if (auto* profile = ScopedSweepingStepProfile::current()) {
+            profile->composition(SweepingStage::Reach).symbolic_samples.clear();
+            profile->composition(SweepingStage::Endpoint).symbolic_samples.clear();
+        }
+    }
+    return retry;
+}
+
+ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
+    _attempt = CoordinatedAccuracyAttemptReport{};
+    _attempt.requested_duration = request.time_step();
+    if (integrator._directional_directions &&
+        integrator._directional_directions->column_size() != request.initial().dimension()) {
+        throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
+    }
+    const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
+    const bool affine = integrator._affine_configuration.has_value();
+    const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool first_order_inclusion = !equation &&
+                                       dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr;
+    const bool high_order_inclusion = !equation &&
+                                      dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr;
+    if (high_order_inclusion &&
+        (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated high-order inclusion requires a prescribed step with a bound and no native retuning");
+    }
+    if (request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
+        throw std::invalid_argument("Coordinated accuracy requires a supported physical backend without a caller-supplied local bound");
+    }
+    if (first_order_inclusion &&
+        (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated first-order inclusions require prescribed steps with a bound and no native retuning");
+    }
+    if (equation && request.has_external_conditioning() &&
+        (!request.step_size_is_maximum() || request.has_bounding_box())) {
+        throw std::invalid_argument("Coordinated correlated equations require an adaptive request without a supplied bound");
+    }
+    if (_configuration.targets.reach) {
+        validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.reach);
+    }
+    if (_configuration.targets.endpoint) {
+        validate_composition_accuracy_targets(request.initial().dimension(), *_configuration.targets.endpoint);
+    }
+    const auto dispatched = request.step_size_is_maximum()
+                              ? propose_maximum_duration(request.time_step())
+                              : request.time_step();
+    _attempt.dispatched_duration = dispatched;
+    const auto previous_history = _history;
+    auto candidate_history = *previous_history;
+    if (policy == nullptr && !_configuration.local && !has_composition_targets() && !high_order_inclusion) {
+        // Duration proposals need no composition certificate. High-order
+        // inclusions still use the common candidate to report intrinsic radii.
+        // Preserve the interval policy and execute exactly the standalone
+        // physical dispatch with the capped request, including directional
+        // evidence. Publish history only after successful certification.
+        auto numerical = request;
+        numerical._time_step = dispatched;
+        numerical.validate();
+        auto result = integrator._dispatch_step(numerical, nullptr);
+        const auto accepted = result.time_step();
+        _attempt.local_duration = accepted;
+        if (!(accepted > StepSizeType(0u)) || accepted > dispatched ||
+            (!request.step_size_is_maximum() && accepted != dispatched)) {
+            throw std::logic_error("Invalid duration of coordinated interval result");
+        }
+        candidate_history.clear_native_predictions();
+        if (request.step_size_is_maximum() && candidate_history.duration)
+            candidate_history.duration->accept(dispatched, accepted);
+        _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(candidate_history));
+        _attempt.accepted = true;
+        return result;
+    }
+    if (affine) {
+        // Only a carried compatible frame can be the continuation of the
+        // previous native chart. A freshly factored request starts clean.
+        const auto* frame = request._affine_continuation.get();
+        // Do not mix nullable-object guards with Ariadne numeric comparisons
+        // in one logical expression: overloaded logical operators need not
+        // short-circuit. Establish existence before inspecting a frame.
+        const bool compatible = [&]() -> bool {
+            // Elapsed clocks restart at zero. Until history carries a
+            // correlated clock identity, do not transfer affine proposals.
+            if (request.has_external_conditioning() ||
+                (!_configuration.predict_compatible_affine && !_configuration.predict_affine_scalar) || frame == nullptr ||
+                !candidate_history.affine_frame.has_value() ||
+                !candidate_history.affine_final_time.has_value()) {
+                return false;
+            }
+            if (*candidate_history.affine_final_time != request.initial_time()) {
+                return false;
+            }
+            if (frame->strategy != integrator.affine_preconditioning().value()) {
+                return false;
+            }
+            const auto* symbolic = frame->state.symbolic_mapping();
+            if (policy != nullptr) {
+                if (symbolic == nullptr)
+                    return false;
+                if (symbolic->physical_policy.max_generators != policy->max_generators)
+                    return false;
+            } else if (symbolic != nullptr) {
+                return false;
+            }
+            return candidate_history.affine_frame->compatible(AffinePredictionFrame::from(frame->strategy, frame->state));
+        }();
+        if (compatible) {
+            _attempt.reused_affine_scalar = _configuration.predict_affine_scalar &&
+                                            candidate_history.local.has_value() && candidate_history.local->step_maximum_error.has_value();
+            _attempt.reused_affine_prediction = _configuration.predict_compatible_affine &&
+                                                (!candidate_history.suggestions.reach.empty() || !candidate_history.suggestions.endpoint.empty() ||
+                                                 (candidate_history.local.has_value() && !candidate_history.scalar_only));
+        } else {
+            candidate_history.clear_native_predictions();
+        }
+    } else if (candidate_history.affine_frame) {
+        candidate_history.clear_native_predictions();
+    }
+    CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
+    auto result = integrator._dispatch_step(request, &candidate);
+
+    // Check duration semantics before publishing either kind of history.
+    const auto accepted = result.time_step();
+    if (!(accepted > StepSizeType(0u)) || accepted > dispatched ||
+        (!request.step_size_is_maximum() && accepted != dispatched)) {
+        throw std::logic_error("Invalid duration of coordinated accuracy result");
+    }
+    auto next = candidate_history;
+    bool publish_affine = false;
+    bool publish_scalar = false;
+    if (affine) {
+        next.clear_native_predictions();
+        const auto* frame = result.affine_continuation();
+        if (!request.has_external_conditioning() &&
+            (_configuration.predict_compatible_affine || _configuration.predict_affine_scalar) &&
+            _attempt.affine_input_frame && frame != nullptr) {
+            auto outgoing = AffinePredictionFrame::from(frame->strategy, frame->state);
+            const auto& input = *_attempt.affine_input_frame;
+            publish_affine = _configuration.predict_compatible_affine && input.compatible(outgoing);
+            publish_scalar = _configuration.predict_affine_scalar && input.same_context(outgoing) &&
+                             _attempt.local.has_value() && _attempt.local->proposal.step_maximum_error.has_value();
+            if (publish_affine || publish_scalar) {
+                next.affine_final_time = result.final_time();
+                next.affine_frame.emplace(std::move(outgoing));
+            }
+            if (publish_affine) {
+                if (_configuration.predict_thresholds && input.graded_trials && input.carried_threshold &&
+                    _attempt.affine_record) {
+                    next.suggestions = predict_coordinated_thresholds(*_attempt.affine_record, *input.carried_threshold);
+                }
+            }
+        }
+    } else if (_configuration.predict_thresholds) {
+        const auto properties = policy != nullptr
+                                  ? result.symbolic_continuation()->evolve_model().properties()
+                                  : taylor_patch(result.evolve_model()).properties();
+        const auto carried_threshold = properties.absolute_sweep_threshold();
+        if (properties.supports_graded_threshold_trials() && carried_threshold) {
+            next.suggestions = predict_coordinated_thresholds(_attempt.record, *carried_threshold);
+        } else {
+            next.suggestions = CoordinatedThresholdSuggestions{};
+        }
+    }
+    if ((!affine || publish_affine) && _configuration.local && _configuration.local->predict && _attempt.local) {
+        next.local = _attempt.local->proposal;
+        next.local_recovery_margin = _configuration.local->recover &&
+                                     local_recovery_margin(_attempt, _configuration.local->maximum_error);
+    } else if (publish_scalar) {
+        // Retain only the uniform tolerance. Recompute sweep settings
+        // from the next solver baseline and divisor; do not infer a
+        // recovery margin from the previous orientation.
+        next.local.emplace();
+        next.local->step_maximum_error = _attempt.local->proposal.step_maximum_error;
+        next.scalar_only = true;
+    }
+    if (request.step_size_is_maximum() && next.duration) {
+        next.duration->accept(dispatched, accepted);
+    }
+    // Directional evidence is derived once from the accepted physical
+    // step, irrespective of its native solver or accuracy retry path.
+    // It does not participate in the composition budgets or predictions.
+    if (integrator.directional_continuation_enabled()) {
+        if (policy != nullptr) {
+            const auto initial = integrator._symbolic_initial_state(request, *policy, !equation);
+            integrator._attach_directional_continuation(request, result, &initial);
+        } else {
+            integrator._attach_directional_continuation(request, result);
+        }
+    }
+    // Allocate the replacement snapshot before changing the current one.
+    // A failure in assembly, prediction or duration acceptance publishes
+    // neither proposals nor an accepted report.
+    const bool published_affine_prediction = publish_affine &&
+                                             (!next.suggestions.reach.empty() || !next.suggestions.endpoint.empty() || next.local.has_value());
+    _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(next));
+    _attempt.published_affine_prediction = published_affine_prediction;
+    _attempt.published_affine_scalar = publish_scalar;
+    _attempt.accepted = true;
+    return result;
+}
+
+struct IntegratorBase::PreparedReconditionedRequest {
+    std::optional<ValidatedIntegrationRequest> request;
+    ReconditionedIntegrationStep result;
+};
+
+IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditioned_request(
+    const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
+    const auto* policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+    const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool inclusion = !equation &&
+                           (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
+                            dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr);
+    if (request.has_affine_local_bound() || (!equation && !inclusion))
+        throw std::invalid_argument("Reconditioning requires a supported physical backend without a caller-supplied local bound");
+    if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box()))
+        throw std::invalid_argument("Inclusion reconditioning requires a prescribed step with a bound");
+
+    const auto prepare = [&](const auto& physical) -> PreparedReconditionedRequest {
+        constexpr bool symbolic = std::is_same_v<std::decay_t<decltype(physical)>, SymbolicTaylorState>;
+        const SizeType dimension = physical.argument_size();
+        if (!protected_axes.empty() && protected_axes.size() != dimension) {
+            throw std::invalid_argument("Invalid reconditioning protection mask");
+        }
+        auto protection = protected_axes.empty() ? std::vector<bool>(dimension, false) : protected_axes;
+        const SizeType parameters = request.constant_parameter_domain().dimension();
+        if (parameters != 0u) {
+            // Only the explicit legacy fixed-parameter representation
+            // needs the positional prefix. General carried charts do not.
+            const SizeType n = physical.result_size();
+            if (n > dimension || parameters > dimension - n) {
+                throw std::invalid_argument("Invalid fixed-parameter reconditioning prefix");
+            }
+            for (SizeType i = 0u; i != n + parameters; ++i) {
+                protection[i] = true;
+            }
+        }
+        // The request owns its correlated maps; include them in the very
+        // same plan as caller-supplied auxiliary maps. Protect dependencies
+        // of both the clock and constant parameters from independent abstraction.
+        auto maps = auxiliary;
+        const S* clock = nullptr;
+        const P* parameters_map = nullptr;
+        if (request.has_external_conditioning()) {
+            clock = dynamic_cast<const S*>(request.initial_clock().raw_pointer());
+            parameters_map = dynamic_cast<const P*>(request.parameter_mapping().raw_pointer());
+            if (clock == nullptr || parameters_map == nullptr ||
+                !(clock->domain() == physical.domain()) || !(parameters_map->domain() == physical.domain())) {
+                throw std::invalid_argument("Correlated reconditioning requires native DP maps on the carried domain");
+            }
+            const auto append = [&](const S& map) {
+                for (const auto& term: map.model().expansion()) {
+                    for (SizeType axis = 0u; axis != dimension; ++axis) {
+                        if (term.index()[axis] != 0u) {
+                            protection[axis] = true;
+                        }
+                    }
+                }
+                // Expose existing independent radii only when the common
+                // policy requests a plan; no new clock/parameter trigger.
+                maps.push_back({map, true});
+            };
+            append(*clock);
+            for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
+                append(parameters_map->get(i));
+            }
+        }
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(physical.properties()));
+        auto prepared = prepare_reconditioning(reconditioning, physical, factory,
+                                               this->affine_preconditioning(), protection, maps);
+        if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
+            return {
+                std::nullopt, ReconditionedIntegrationStep{std::move(prepared.decision), std::nullopt, {}}
+            };
+        }
+
+        auto numerical = request;
+        std::vector<ReconditioningPlan::ScalarPatch> transformed;
+        transformed.reserve(auxiliary.size());
+        const bool changed = prepared.decision.status == ReconditioningDecisionStatus::Ready;
+        if (changed) {
+            for (SizeType i = 0u; i != auxiliary.size(); ++i) {
+                transformed.push_back(prepared.decision.plan->apply(auxiliary[i].map,
+                                                                    prepared.decision.auxiliary_error_slots.at(i)));
+            }
+            if (clock != nullptr) {
+                const auto& plan = *prepared.decision.plan;
+                const auto& slots = prepared.decision.auxiliary_error_slots;
+                const SizeType offset = auxiliary.size();
+                std::vector<std::optional<SizeType>> parameter_slots;
+                for (SizeType i = 0u; i != parameters_map->result_size(); ++i) {
+                    parameter_slots.push_back(slots.at(offset + 1u + i));
+                }
+                numerical._external_conditioning.emplace(ValidatedIntegrationRequest::ExternalConditioning{
+                    ValidatedScalarMultivariateFunctionPatch(plan.apply(*clock, slots.at(offset))),
+                    ValidatedVectorMultivariateFunctionPatch(plan.apply(*parameters_map, parameter_slots))});
+            }
+            // Keep the field, physical bound, clock semantics, fixed-parameter
+            // metadata and requested duration; replace only the carried chart.
+            if constexpr (symbolic) {
+                numerical._initial = symbolic_flow_domain(*prepared.physical);
+                numerical._initial_mapping.reset();
+                numerical._set_symbolic_initial_mapping(*prepared.physical);
+            } else {
+                numerical._symbolic_initial_mapping.reset();
+                numerical._initial_mapping.emplace(*prepared.physical);
+                numerical._initial = cast_exact_box(UpperBoxType(prepared.physical->range()));
+            }
+            // The preceding reach slabs belong to the retired chart. Carry
+            // only their independent endpoint observable, transformed by the
+            // same plan as the physical state and conditioning maps. Its
+            // error stays uniform; do not allocate another uncertainty axis.
+            if (request._directional_continuations) {
+                List<DirectionalContinuation> carried;
+                for (const auto& certificate: *request._directional_continuations) {
+                    const auto* endpoint = dynamic_cast<const S*>(certificate.evolve_model.raw_pointer());
+                    if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
+                        carried.append(DirectionalContinuation{
+                            certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply(*endpoint)), certificate.dynamically_selected});
+                    }
+                }
+                numerical._directional_continuations = carried.empty()
+                                                         ? nullptr
+                                                         : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
+            }
+            numerical._affine_continuation = prepared.affine
+                                               ? std::make_shared<const AffineContinuation>(std::move(*prepared.affine))
+                                               : nullptr;
+            numerical.validate();
+        } else {
+            for (const auto& entry: auxiliary) {
+                transformed.push_back(entry.map);
+            }
+        }
+
+        ReconditionedIntegrationStep result{std::move(prepared.decision), std::nullopt, std::move(transformed)};
+        if (changed) {
+            if constexpr (symbolic)
+                result.initial_state.emplace(prepared.physical->materialize());
+            else
+                result.initial_state.emplace(*prepared.physical);
+        }
+        if (numerical.has_external_conditioning()) {
+            result.initial_clock = numerical.initial_clock();
+            result.parameters = numerical.parameter_mapping();
+        }
+        return {std::move(numerical), std::move(result)};
+    };
+    if (policy != nullptr)
+        return prepare(this->_symbolic_initial_state(request, *policy, inclusion));
+    if (request._symbolic_initial_mapping && !request.has_initial_mapping())
+        throw std::invalid_argument("Interval reconditioning requires a materialized initial map");
+    const auto mapping = request.has_initial_mapping()
+                           ? request.initial_mapping()
+                           : this->function_factory().create_projection(
+                                 product(request.initial(), request.constant_parameter_domain()),
+                                 range(0u, request.initial().dimension()));
+    return prepare(taylor_patch(mapping));
+}
+
+ReconditionedIntegrationStep IntegratorBase::step_reconditioned(
+    const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
+    auto prepared = this->_prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary);
+    if (prepared.request)
+        prepared.result.step.emplace(this->step(*prepared.request));
+    return std::move(prepared.result);
+}
+
+IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccuracyController::step_reconditioned(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
+    const AdaptiveReconditioningPolicy& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) {
+    _attempt = CoordinatedAccuracyAttemptReport{};
+    _attempt.requested_duration = request.time_step();
+    const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool inclusion = !equation &&
+                           (dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr ||
+                            dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr);
+    if (request.has_affine_local_bound() || (!equation && !inclusion)) {
+        throw std::invalid_argument("Coordinated reconditioning requires a supported physical backend without a caller-supplied local bound");
+    }
+    if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");
+    }
+    auto prepared = integrator._prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary);
+    if (!prepared.request)
+        return std::move(prepared.result);
+
+    // Only the controller owns the transactional proposal history.
+    auto trial = *this;
+    if (prepared.result.decision.status == ReconditioningDecisionStatus::Ready)
+        trial.reset_history();
+    try {
+        prepared.result.step.emplace(trial.step(integrator, *prepared.request));
+    } catch (...) {
+        _attempt = std::move(trial._attempt);
+        _attempt.accepted = false;
+        throw;
+    }
+    _attempt = std::move(trial._attempt);
+    _history = std::move(trial._history);
+    return std::move(prepared.result);
+}
+
+IntegratorBase::HighOrderInclusionLocalStep IntegratorBase::_high_order_inclusion_local_step(
+    const ValidatedIntegrationRequest& numerical, const ExactBoxType& domain,
+    IntegrationDetail::CoordinatedAccuracyCandidate* candidate) const {
+    const auto& solver = dynamic_cast<const SelectedParametricMultifunctionIntegrator&>(*this);
+    const auto* field = numerical.field_as<ValidatedBoxMultifunctionInterface>();
+    const auto* timed = numerical.field_as<ValidatedTimedBoxMultifunctionInterface>();
+    if (field == nullptr && timed == nullptr)
+        throw std::invalid_argument("High-order inclusion requires a box multifunction");
+    const auto& bound = numerical.bounding_box();
+    if (!definitely(subset(domain, cast_exact_box(bound))))
+        throw FlowBoundsException("High-order inclusion initial domain exceeds the supplied bound");
+    const auto h = numerical.time_step();
+    const auto start = numerical.initial_time();
+    const auto parameters = numerical.constant_parameter_domain();
+    auto [reach, endpoint] = timed != nullptr
+                               ? solver._local_approximations(*timed, domain, start, h, parameters, bound)
+                               : solver._local_approximations(*field, domain, start, h, bound);
+    if (candidate != nullptr)
+        candidate->attempt.local_duration = h;
+    return {taylor_patch(reach.surrogate_flow),
+            partial_evaluate(taylor_patch(endpoint.surrogate_flow),
+                             domain.dimension() + parameters.dimension(), X(start + h, dp)),
+            std::move(reach.input_approximation_errors), std::move(endpoint.input_approximation_errors)};
+}
+
+ValidatedIntegrationStep IntegratorBase::_symbolic_high_order_step(
+    const ValidatedIntegrationRequest& numerical, SymbolicRemainderPolicy policy,
+    IntegrationDetail::CoordinatedAccuracyCandidate* candidate,
+    const SymbolicTaylorState& previous, const ExactBoxType& domain,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    const PreconditionedState* frame,
+    ValidatedVectorMultivariateFunctionPatch* fresh_endpoint) const {
+    const auto h = numerical.time_step();
+    const auto start = numerical.initial_time();
+    const auto parameters = numerical.constant_parameter_domain();
+    const auto* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
+    const auto local = this->_high_order_inclusion_local_step(numerical, domain, candidate);
+    const SizeType n = previous.result_size();
+    const auto add_input_error = [&](const SymbolicTaylorState& state, const Vector<ErrorType>& errors,
+                                     std::vector<FloatDP>* evidence) {
+        if (errors.size() != n) {
+            throw std::invalid_argument("Invalid inclusion approximation error dimension");
+        }
+        const Vector<Raw> zero(n, Raw(0u, dp));
+        const Matrix<Raw> generators(n, 0u, Raw(0u, dp));
+        const Vector<Raw> radii(n, [&](SizeType i) { return errors[i].raw(); });
+        const SymbolicTaylorState::Remainder local_error(zero, generators, radii);
+        const auto extra = frame != nullptr
+                             ? local_error.linear_image(Matrix<X>(frame->linear_map()))
+                             : local_error;
+        auto result = SymbolicTaylorState(state.polynomial_part(),
+                                          state.symbolic_remainder().minkowski_sum(extra), policy);
+        // Reporting is optional; the same intrinsic error is always added.
+        if (evidence != nullptr) {
+            const auto box = extra.bounding_box();
+            std::vector<FloatDP> physical_radii;
+            physical_radii.reserve(n);
+            for (SizeType i = 0u; i != n; ++i) {
+                const X enclosure = cast_singleton(box[i]);
+                physical_radii.push_back(max(-enclosure.lower_raw(), enclosure.upper_raw()));
+            }
+            *evidence = std::move(physical_radii);
+        }
+        return result;
+    };
+    if (frame != nullptr && candidate != nullptr)
+        candidate->attempt.affine_record.emplace();
+    const auto compose_branch = [&](const P& outer, bool tube) {
+        const IntegrationDetail::ScopedSweepingStage sweeping(
+            tube ? IntegrationDetail::SweepingStage::Reach : IntegrationDetail::SweepingStage::Endpoint);
+        const SizeType time_index = n + parameters.dimension();
+        const SizeType prefix = time_index + (tube ? 1u : 0u);
+        if (outer.result_size() != n || outer.argument_size() < prefix) {
+            throw std::invalid_argument("Invalid high-order surrogate chart");
+        }
+        const BoxDomainType inputs(outer.domain()[range(prefix, outer.argument_size())]);
+        const auto operation = [&](const P& normalized, const SymbolicTaylorState& arguments) {
+            if (candidate == nullptr) {
+                if (frame != nullptr)
+                    return translate_symbolic_mapping(compose_linear_image(Matrix<X>(frame->linear_map()), normalized, arguments),
+                                                      frame->centre(), policy);
+                return compose(normalized, arguments);
+            }
+            const auto& targets = candidate->configuration.targets;
+            const auto& suggestions = candidate->history.suggestions;
+            if (frame != nullptr) {
+                return compose_coordinated_branch(normalized, arguments, tube, Matrix<X>(frame->linear_map()),
+                                                  frame->centre(), policy, targets, *candidate->attempt.affine_record, suggestions);
+            }
+            return compose_coordinated_branch(normalized, arguments, tube, targets, candidate->attempt.record, suggestions);
+        };
+        return compose_local_chart(outer, previous, parameters,
+                                   tube ? std::optional<SizeType>(time_index) : std::nullopt,
+                                   conditioning_patch, inputs, operation);
+    };
+    if (fresh_endpoint != nullptr) {
+        *fresh_endpoint = ValidatedVectorMultivariateFunctionPatch(local.endpoint);
+    }
+    auto reach_result = add_input_error(compose_branch(local.reach, true), local.reach_input_errors,
+                                        candidate != nullptr ? &candidate->attempt.reach_input_approximation_errors : nullptr);
+    auto endpoint_result = add_input_error(compose_branch(local.endpoint, false), local.endpoint_input_errors,
+                                           candidate != nullptr ? &candidate->attempt.endpoint_input_approximation_errors : nullptr);
+    // Assemble the actual certified physical maps, not a surrogate step.
+    // Time is already absolute in the local chart (elapsed for conditioning).
+    // The common materialization validates the maps and their hulls once.
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.push_back(std::move(reach_result));
+    return retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep>(
+        new SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint_result),
+                                   start, h, StepSizeType(0u), numerical.has_explicit_time() && conditioning == nullptr,
+                                   conditioning != nullptr ? ExactBoxType(0u) : parameters)));
+}
+
+ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrationRequest& request,
+                                                        SymbolicRemainderPolicy policy,
+                                                        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool first_order_inclusion = !equation && dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr;
+    const bool high_order_inclusion = !equation && dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr;
+    if ((first_order_inclusion || high_order_inclusion) &&
+        (request.step_size_is_maximum() || !request.has_bounding_box()))
+        throw std::invalid_argument("Symbolic inclusion requires a prescribed step with a bound");
+    const auto previous = this->_symbolic_initial_state(request, policy, first_order_inclusion || high_order_inclusion);
+
+    // Certify a fresh local flow on all of the carried perturbation segments.
+    // The local solver receives a numerical request with the dispatched
+    // duration cap, not the controller or any accepted history.
+    auto numerical = request;
+    if (coordinated != nullptr) {
+        numerical._time_step = coordinated->attempt.dispatched_duration.value();
+    }
+    numerical._initial = symbolic_flow_domain(previous);
+    if (request.has_bounding_box()) {
+        check_symbolic_initial_bound(numerical._initial, request.bounding_box());
+    }
+    numerical._initial_mapping.reset();
+    numerical._affine_continuation.reset();
+    numerical._directional_continuations.reset();
+    numerical._symbolic_initial_mapping.reset();
+    numerical.validate();
+
+    if (high_order_inclusion) {
+        auto result = this->_symbolic_high_order_step(numerical, policy, coordinated, previous, numerical.initial());
+        if (coordinated == nullptr && this->directional_continuation_enabled())
+            this->_attach_directional_continuation(request, result, &previous);
+        return result;
+    }
+    return this->_symbolic_numerical_step(request, std::move(numerical), previous, nullptr, coordinated);
+}
+
+ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
+    const ValidatedIntegrationRequest& request, ValidatedIntegrationRequest numerical,
+    const SymbolicTaylorState& previous,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    IntegrationDetail::CoordinatedNativeTrials trials(
+        *this, coordinated, numerical.step_size_is_maximum(), StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
+    for (;;) {
+        trials.record_proposal();
+        auto trial = trials.retuned_clone(*this);
+        const auto local = trial ? trial->_unconditioned_step(numerical) : this->_unconditioned_step(numerical);
+        if (coordinated != nullptr) {
+            coordinated->attempt.local_duration = local.time_step();
+            // The local chart may put time before or after the parameters,
+            // and may use absolute or elapsed time. Its step metadata must
+            // nevertheless describe the same request, including every retry.
+            IntegrationDetail::validate_local_step_metadata(
+                local, numerical.initial_time(), numerical.time_step(),
+                numerical.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
+                                                 : IntegrationDetail::LocalDurationContract::Exact,
+                numerical.has_explicit_time(), numerical.constant_parameter_domain(),
+                "Incompatible coordinated local step metadata");
+        }
+        // Both reach and endpoint are rebuilt from the same immutable
+        // previous state. Only typed accuracy exceptions permit this extra
+        // retry; ordinary local solver and domain failures keep their semantics.
+        std::shared_ptr<const SymbolicTaylorFlowStep> symbolic_flow;
+        try {
+            if (coordinated != nullptr) {
+                coordinated->inspect_local(local);
+            }
+            IntegrationDetail::AffineProfileTimer composition_timer(IntegrationDetail::AffineProfileStage::Composition);
+            symbolic_flow = std::make_shared<const SymbolicTaylorFlowStep>([&]() {
+                const bool inclusion = request.field_as<ValidatedVectorMultivariateFunction>() == nullptr;
+                if (coordinated != nullptr)
+                    return IntegrationDetail::CoordinatedSymbolicComposition::compose(
+                        local, previous, coordinated->configuration.targets, coordinated->attempt.record,
+                        coordinated->history.suggestions, conditioning, inclusion);
+                if (inclusion) {
+                    // The common composition accepts absent targets; retain
+                    // the first-order velocity abstraction without a controller.
+                    IntegrationDetail::CoordinatedAccuracyStepRecord unused;
+                    return IntegrationDetail::CoordinatedSymbolicComposition::compose(
+                        local, previous, {}, unused, {}, conditioning, true);
+                }
+                return compose_symbolic_flow_step(local, previous, conditioning);
+            }());
+        } catch (const IntegrationDetail::CompositionAccuracyExceeded& failure) {
+            if (!trials.retry(failure, numerical._time_step)) {
+                throw;
+            }
+            numerical.validate();
+            continue;
+        }
+        auto result = [&] {
+            IntegrationDetail::AffineProfileTimer assembly_timer(IntegrationDetail::AffineProfileStage::FlowAssembly);
+            const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
+            return retain_symbolic_continuation(std::move(symbolic_flow));
+        }();
+        if (coordinated == nullptr && this->directional_continuation_enabled()) {
+            this->_attach_directional_continuation(request, result, &previous);
+        }
+        return result;
+    }
 }
 
 } // namespace Ariadne

@@ -61,6 +61,21 @@ class TestRungeKuttaIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(initial[0u].get_d(), 0.0);
     }
 
+    //! \brief The timed step requires the field to depend on exactly the state plus clock.
+    Void test_timed_step_rejects_mismatched_function() {
+        auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        ApproximateVectorMultivariateFunction autonomous = EffectiveVectorMultivariateFunction({x});
+        FloatDPApproximationVector initial({FloatDPApproximation(1, dp)});
+        RungeKutta4Integrator integrator(0.5);
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error,
+                                      integrator.step(autonomous, initial, FloatDPApproximation(0, dp), FloatDPApproximation(0.5_x, dp)));
+        // Matching argument count but mismatched result count is also rejected.
+        const auto clock = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ApproximateVectorMultivariateFunction wrong_result = EffectiveVectorMultivariateFunction({clock, clock});
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error,
+                                      integrator.step(wrong_result, initial, FloatDPApproximation(0, dp), FloatDPApproximation(0.5_x, dp)));
+    }
+
     Void test_evolution_uses_each_instance_step() {
         auto one = EffectiveScalarMultivariateFunction::constant(1u, 1);
         ApproximateVectorMultivariateFunction f = EffectiveVectorMultivariateFunction({one});
@@ -87,6 +102,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_runge_kutta_integrator");
     ARIADNE_TESTING_ADD_TEST(TestRungeKuttaIntegrator, test_classical_fourth_order_step);
     ARIADNE_TESTING_ADD_TEST(TestRungeKuttaIntegrator, test_external_time_at_each_stage);
+    ARIADNE_TESTING_ADD_TEST(TestRungeKuttaIntegrator, test_timed_step_rejects_mismatched_function);
     ARIADNE_TESTING_ADD_TEST(TestRungeKuttaIntegrator, test_evolution_uses_each_instance_step);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

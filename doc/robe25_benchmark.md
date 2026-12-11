@@ -1475,3 +1475,116 @@ reconditioning may all matter). Continue the independent
 directional certificate experiment at the original 1e-10
 settings to isolate the algorithmic contribution. No solver
 defaults or downstream dependency changes.
+
+
+### Directional certificate results at T=1/8 and T=1
+
+User-reported runs of 37262b6, DP, tolerance 1e-10, cap 1/32,
+graded-only 3/5, output compression, interval continuation,
+history growth 4, diagnostics both enabled, one measured sample.
+The candidate selector returned exactly (1,1,1) as printed.
+Every accepted step had a successful independent directional
+certificate; no invariant was supplied to the algorithm.
+
+| T | Steps | Patches | Local (s) | Compose (s) | Combined (s) | Actual mass width | Sum local box widths | Sum local directional widths | Reduction |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| .125 | 86 | 190 | .517779083 | .012236705 | .530015788 | 3.5554011957e-9 | 3.4480563601e-9 | 1.1024366957e-11 | 312.77x |
+| 1 | 204 | 997 | 2.354900746 | .060795330 | 2.415696076 | 1.5456162905e-8 | 1.3772912682e-8 | 4.2675868336e-11 | 322.73x |
+
+Both verified yes, zero extra retries. Max state widths
+3.3153421397e-9 and 1.1855148419e-8 respectively. Diagnostic
+cost is excluded from the measured stages, so these timings
+do not establish the cost of a production directional solver.
+
+| T run | Step | Time | Projected derivative bound | Local box width | Local directional width | Sum box width | Sum directional width |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| both | 1 | 1.5258789062e-5 | 3.0528119217e-16 | 1.4124789382e-11 | 2.3744021279e-15 | 1.4124789382e-11 | 2.3744021279e-15 |
+| both | 2 | 3.0517578125e-5 | 3.2062741905e-16 | 1.4023930488e-11 | 2.2076495864e-14 | 2.8148719871e-11 | 2.4450897992e-14 |
+| both | 4 | 6.1035156250e-5 | 3.0426891817e-16 | 1.3405997195e-11 | 1.4496381884e-13 | 5.5337657072e-11 | 2.4091301694e-13 |
+| both | 8 | 1.2207031250e-4 | 3.1757712018e-16 | 1.0141572331e-11 | 2.4152884472e-14 | 1.0118588283e-10 | 3.1715268596e-13 |
+| both | 16 | 3.3569335938e-4 | 3.0558900728e-16 | 8.3557082459e-11 | 7.3007671098e-14 | 6.7887014270e-10 | 6.9916135848e-13 |
+| both | 32 | 8.2397460938e-4 | 4.9063878532e-16 | 2.9026346248e-11 | 3.2672681832e-15 | 2.1716807313e-9 | 2.1024474276e-12 |
+| both | 64 | 8.9111328125e-3 | 3.4365866568e-16 | 1.2948423013e-12 | 1.6516257421e-13 | 2.8569092155e-9 | 4.2611828159e-12 |
+| .125 | 86 | .125 | 4.9321311566e-16 | 7.9108459819e-13 | 2.6379543073e-13 | 3.4480563601e-9 | 1.1024366957e-11 |
+| 1 | 128 | .41125488281 | 4.4062037632e-16 | 2.5857527690e-11 | 3.2417940686e-13 | 5.6969243583e-9 | 2.3274048842e-11 |
+| 1 | 204 | 1 | 3.7188960540e-16 | 2.5500101259e-12 | 1.1619303720e-13 | 1.3772912682e-8 | 4.2675868336e-11 |
+
+The roughly 313x and 323x reductions concern the summed
+local injection indicators, not global mass width. The actual
+carried state still uses ordinary interval composition.
+At the first step, the ratio of box to directional width
+is 5948.78x. The projected derivative bound at reported
+checkpoints is near machine precision, whereas the polynomial
+drift is typically much larger. This suggests an additional
+opportunity to avoid drift of the numerical polynomial in the
+selected coordinate. Do not equate an approximate left-null
+row with an exact conserved quantity.
+
+Next investigate a fixed invertible chart with one row l,
+using a unit pivot of the normalized dyadic candidate and
+retaining the other coordinate rows. The inverse then uses
+only exact dyadic coefficients. Retain the directional
+coordinate in the carried representation, not a physical
+componentwise box of the inverse image. Besides projecting
+the certified polynomial with its directional radius, a
+separate sound coordinate update is the previous directional
+coordinate plus the independently validated integral of l*f
+on the accepted tube. This can avoid charging the polynomial
+drift to that coordinate. It is not a projection onto a
+presumed invariant. Compare alternative coordinate updates
+and account for their validated arithmetic errors, full-state
+enclosure, reach and endpoint, original-domain dependence,
+and composition/reduction overhead. No assumption of exact
+zero derivative and no global width prediction based on
+the sum of local radii. Prototype remains autonomous DP.
+CI for 37262b6 was still running when inspected; user runs
+confirm successful local benchmark execution, not the
+complete test suite. No further algorithm changes here.
+
+
+### Fixed-chart end-to-end continuation experiment
+
+Add --policy directional and --policy interval-directional
+(the latter compares the ordinary baseline and chart).
+Existing --policy all retains its interval and symbolic meaning.
+The selected chart is fixed across all steps; the native
+chart endpoint, not its inverse physical box, is carried.
+Compute mass as a linear functional of the chart through its
+inverse matrix, while reporting state component widths in
+physical coordinates. Use the same solver, adaptive controller,
+tolerance and original-domain map. The production chart's
+candidate selection, integral certificate, physical composition,
+chart conversion and every reach/endpoint update are included
+in the compose timing; inverse materialization for the local
+domain is included in local timing. Diagnostic prints and
+optional additional mass inspection remain outside timing.
+Use --directional-diagnostics 1 to report the integral and
+actual carried mass width; do not enable --mass-diagnostics
+for the performance comparison (its polynomial-only
+comparison deliberately materializes the chart). The certificate
+is evaluated even with diagnostics off when using the chart.
+
+Run instance 3, exponential-graded, policy interval-directional,
+horizon 1/8 and then 1, cap 1/32, graded-only 3/5, compression
+on, three trajectory samples, profile off, directional diagnostics
+1. Compare actual certified widths and time, not just local
+injection indicators. Inspect all statuses and step counts.
+No full-horizon ARCH integration or test execution by assistant.
+
+
+### Intra-step investigation closed
+
+The two experimental commits 962e6e8 and 5a26afb have been
+evaluated on ROBE25 and CVDP. The redundant-coordinate
+certificate improves 155 physical output maps during the
+short profiled trajectory but increases the final mass width
+from 3.5554011957e-9 to 4.1826498931e-9 (T=1/8) and from
+1.5456162905e-8 to 2.0167441495e-8 (T=1). See the design
+journal for complete timing, slab and CVDP data. Both
+experiments are retained in the branch history only. Restore
+the ordinary vector correction before evaluating fixed-chart
+continuation. The experimental chart is not an Evolution-ready
+FunctionPatch and its explicit observable is used only in the
+standalone benchmark. The first verification must include
+physical state widths, steps, timing and actual mass width,
+not only the sum of local directional injection indicators.

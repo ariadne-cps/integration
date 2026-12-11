@@ -34,13 +34,15 @@
 #include <type_traits>
 #include <utility>
 
-#include "ariadne-benchmarking.hpp"
-#include "integration/exponential_series_integrator.hpp"
-#include "integration/posterior_taylor_integrator.hpp"
+#include "../src/directional_flow_chart.hpp"
+#include "carried_affine_comparison.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
+#include "integration/exponential_series_integrator.hpp"
+#include "integration/posterior_taylor_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
-#include "../src/directional_flow_certificate.hpp"
+
+#include "ariadne-benchmarking.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -59,11 +61,10 @@ StepSizeType arch_step_cap() {
 StepSizeType parse_duration(const String& value) {
     const std::string input(value);
     const auto slash = input.find('/');
-    const unsigned numerator = Bench::parse_unsigned<unsigned>(String(input.substr(0,slash)));
-    const unsigned denominator = slash == std::string::npos ? 1u :
-        Bench::parse_unsigned<unsigned>(String(input.substr(slash+1u)));
+    const unsigned numerator = Bench::parse_unsigned<unsigned>(String(input.substr(0, slash)));
+    const unsigned denominator = slash == std::string::npos ? 1u : Bench::parse_unsigned<unsigned>(String(input.substr(slash + 1u)));
     if (numerator == 0u || denominator == 0u ||
-        (denominator & (denominator-1u)) != 0u) {
+        (denominator & (denominator - 1u)) != 0u) {
         throw std::invalid_argument("Duration must be a positive integer or a fraction with power-of-two denominator");
     }
     StepSizeType result(numerator);
@@ -81,6 +82,7 @@ struct Options {
     StepSizeType maximum_step = arch_step_cap();
     unsigned maximum_steps = 1000000u;
     unsigned samples = 1u;
+    unsigned time_budget_seconds = 0u;
     unsigned generator_budget = 32u;
     unsigned graded_order = 3u;
     unsigned picard_order = 8u;
@@ -99,56 +101,90 @@ struct Options {
 //! \brief Original ROBE25 field in physical coordinates, without conservation projection.
 //! \details ARCH suite/nln/ROBE25.hpp at 34297f3ef876a5f0434364df90180cbc0b47b475.
 ValidatedVectorMultivariateFunction robertson(unsigned instance) {
-    const auto x = EffectiveScalarMultivariateFunction::coordinate(3u,0u);
-    const auto y = EffectiveScalarMultivariateFunction::coordinate(3u,1u);
-    const auto z = EffectiveScalarMultivariateFunction::coordinate(3u,2u);
+    const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
+    const auto y = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+    const auto z = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
     const int beta = instance == 1u ? 100 : 1000;
     const int gamma = instance == 1u ? 1000 : (instance == 2u ? 100000 : 10000000);
-    const auto decay = 2*x/5;
-    const auto transfer = beta*y*z;
-    const auto reaction = gamma*sqr(y);
+    const auto decay = 2 * x / 5;
+    const auto transfer = beta * y * z;
+    const auto reaction = gamma * sqr(y);
     const EffectiveVectorMultivariateFunction field = {
-        -decay+transfer, decay-transfer-reaction, reaction};
+        -decay + transfer, decay - transfer - reaction, reaction};
     return field;
 }
 
 //! \brief Printable names of the internal profiling categories.
 const char* profile_stage_name(ExponentialProfileStage stage) {
     switch (stage) {
-        case ExponentialProfileStage::AttemptAccepted: return "attempt accepted";
-        case ExponentialProfileStage::AttemptRejected: return "attempt rejected";
-        case ExponentialProfileStage::Linearization: return "linearization";
-        case ExponentialProfileStage::ConstantForcing: return "constant forcing";
-        case ExponentialProfileStage::GradedForcing: return "graded forcing";
-        case ExponentialProfileStage::InterpolatedForcing: return "interpolated forcing";
-        case ExponentialProfileStage::BaselineReference: return "baseline reference";
-        case ExponentialProfileStage::RefinedReference: return "refined reference";
-        case ExponentialProfileStage::BaselineCertified: return "baseline certification successful";
-        case ExponentialProfileStage::BaselineUncertified: return "baseline certification unsuccessful";
-        case ExponentialProfileStage::RefinedCertified: return "refined certification successful";
-        case ExponentialProfileStage::RefinedUncertified: return "refined certification unsuccessful";
-        case ExponentialProfileStage::MatrixPhi: return "matrix phi functions";
-        case ExponentialProfileStage::SlabAccepted: return "polynomial slab accepted";
-        case ExponentialProfileStage::SlabRejected: return "polynomial slab rejected";
-        case ExponentialProfileStage::ResidualJacobian: return "residual Jacobian and domain";
-        case ExponentialProfileStage::Defect: return "polynomial defect";
-        case ExponentialProfileStage::Semigroup: return "semigroup convolution";
-        case ExponentialProfileStage::Correction: return "correction and patch assembly";
-        case ExponentialProfileStage::OutputCompression: return "certified output compression";
-        case ExponentialProfileStage::ReferenceTemporalAssembly: return "reference temporal assembly";
-        case ExponentialProfileStage::ReferenceSection: return "reference direct section";
-        case ExponentialProfileStage::ReferenceRecurrence: return "reference coefficient recurrence";
-        case ExponentialProfileStage::ReferenceRecurrenceWeights: return "reference recurrence weights";
-        case ExponentialProfileStage::ReferenceRecurrenceProduct: return "reference recurrence fused product";
-        case ExponentialProfileStage::ComparisonSlabCertified: return "comparison slab certified";
-        case ExponentialProfileStage::ComparisonSlabUncertified: return "comparison slab uncertified";
-        case ExponentialProfileStage::DefectPreparation: return "defect point polynomial preparation";
-        case ExponentialProfileStage::DefectFieldComposition: return "defect field composition";
-        case ExponentialProfileStage::DefectLinearProduct: return "defect linear matrix product";
-        case ExponentialProfileStage::DefectForcing: return "defect forcing patch";
-        case ExponentialProfileStage::DefectRange: return "defect subtraction and range";
-        case ExponentialProfileStage::Count: break;
-        default: break;
+        case ExponentialProfileStage::AttemptAccepted:
+            return "attempt accepted";
+        case ExponentialProfileStage::AttemptRejected:
+            return "attempt rejected";
+        case ExponentialProfileStage::Linearization:
+            return "linearization";
+        case ExponentialProfileStage::ConstantForcing:
+            return "constant forcing";
+        case ExponentialProfileStage::GradedForcing:
+            return "graded forcing";
+        case ExponentialProfileStage::InterpolatedForcing:
+            return "interpolated forcing";
+        case ExponentialProfileStage::BaselineReference:
+            return "baseline reference";
+        case ExponentialProfileStage::RefinedReference:
+            return "refined reference";
+        case ExponentialProfileStage::BaselineCertified:
+            return "baseline certification successful";
+        case ExponentialProfileStage::BaselineUncertified:
+            return "baseline certification unsuccessful";
+        case ExponentialProfileStage::RefinedCertified:
+            return "refined certification successful";
+        case ExponentialProfileStage::RefinedUncertified:
+            return "refined certification unsuccessful";
+        case ExponentialProfileStage::MatrixPhi:
+            return "matrix phi functions";
+        case ExponentialProfileStage::SlabAccepted:
+            return "polynomial slab accepted";
+        case ExponentialProfileStage::SlabRejected:
+            return "polynomial slab rejected";
+        case ExponentialProfileStage::ResidualJacobian:
+            return "residual Jacobian and domain";
+        case ExponentialProfileStage::Defect:
+            return "polynomial defect";
+        case ExponentialProfileStage::Semigroup:
+            return "semigroup convolution";
+        case ExponentialProfileStage::Correction:
+            return "correction and patch assembly";
+        case ExponentialProfileStage::OutputCompression:
+            return "certified output compression";
+        case ExponentialProfileStage::ReferenceTemporalAssembly:
+            return "reference temporal assembly";
+        case ExponentialProfileStage::ReferenceSection:
+            return "reference direct section";
+        case ExponentialProfileStage::ReferenceRecurrence:
+            return "reference coefficient recurrence";
+        case ExponentialProfileStage::ReferenceRecurrenceWeights:
+            return "reference recurrence weights";
+        case ExponentialProfileStage::ReferenceRecurrenceProduct:
+            return "reference recurrence fused product";
+        case ExponentialProfileStage::ComparisonSlabCertified:
+            return "comparison slab certified";
+        case ExponentialProfileStage::ComparisonSlabUncertified:
+            return "comparison slab uncertified";
+        case ExponentialProfileStage::DefectPreparation:
+            return "defect point polynomial preparation";
+        case ExponentialProfileStage::DefectFieldComposition:
+            return "defect field composition";
+        case ExponentialProfileStage::DefectLinearProduct:
+            return "defect linear matrix product";
+        case ExponentialProfileStage::DefectForcing:
+            return "defect forcing patch";
+        case ExponentialProfileStage::DefectRange:
+            return "defect subtraction and range";
+        case ExponentialProfileStage::Count:
+            break;
+        default:
+            break;
     }
     throw std::logic_error("Unknown exponential profiling stage");
 }
@@ -207,10 +243,33 @@ std::string numerical_status(Operation operation) {
     }
 }
 
+//! \brief Experimental carried map in a fixed chart, selected on the first step.
+//! \details Before the first successful certificate the map is physical.
+//! Once encoded, never replace the carried map by its physical box.
+struct DirectionalState {
+    P coordinates;
+    std::optional<IntegrationDetail::DirectionalFlowChart> chart;
+
+    explicit DirectionalState(P initial) : coordinates(std::move(initial)), chart() {}
+    auto domain() const { return coordinates.domain(); }
+    SizeType result_size() const { return coordinates.result_size(); }
+    P physical() const { return chart.has_value() ? chart->physical(coordinates) : coordinates; }
+    auto operator()(const Vector<X>& arguments) const { return physical()(arguments); }
+
+    //! \brief Observe a physical linear functional before materialization.
+    X observable(const Matrix<X>& row, const Vector<X>& arguments) const {
+        const auto projected = chart.has_value() ? chart->observable(row, coordinates)
+                                                 : IntegrationDetail::coefficient_matrix_product(row, coordinates);
+        return projected(arguments)[0u];
+    }
+};
+
 template<class State>
 ExactBoxType carried_domain(const State& state) {
-    if constexpr (std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State, P>) {
         return cast_exact_box(UpperBoxType(state.range()));
+    } else if constexpr (std::is_same_v<State, DirectionalState>) {
+        return cast_exact_box(UpperBoxType(state.physical().range()));
     } else {
         return symbolic_flow_domain(state);
     }
@@ -219,9 +278,9 @@ ExactBoxType carried_domain(const State& state) {
 //! \brief Propagate full tube and independent endpoint with the chosen policy.
 template<class State>
 void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
-    if constexpr (std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State, P>) {
         const auto result = compose_validated_flow_step(local,
-            ValidatedVectorMultivariateFunctionPatch(state));
+                                                        ValidatedVectorMultivariateFunctionPatch(state));
         Bench::keep_alive(result.reach_models());
         state = native_patch(result.evolve_model());
     } else {
@@ -235,13 +294,17 @@ void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
 //! \details A nondegenerate argument domain avoids singular normalizations.
 //! Every argument maps to (1,0,0), so this is not an uncertain initial box.
 P initial_state() {
-    const ExactBoxType arguments{{-1,1},{-1,1},{-1,1}};
-    return P::constant(arguments,Vector<X>({X(1u,dp),X(0u,dp),X(0u,dp)}),
-        GradedSweeper<FloatDP>(dp,6u));
+    const ExactBoxType arguments{
+        {-1, 1},
+        {-1, 1},
+        {-1, 1}
+    };
+    return P::constant(arguments, Vector<X>({X(1u, dp), X(0u, dp), X(0u, dp)}),
+                       GradedSweeper<FloatDP>(dp, 6u));
 }
 
 Vector<X> probe() {
-    return Vector<X>(3u,X(0u,dp));
+    return Vector<X>(3u, X(0u, dp));
 }
 
 //! \brief Give singleton physical axes a small enclosing interval for local scaling.
@@ -250,12 +313,12 @@ Vector<X> probe() {
 template<class State>
 ExactBoxType local_domain(const State& state) {
     auto domain = carried_domain(state);
-    const FloatDP padding(0.0000000000009094947017729282379150390625_x,dp);
+    const FloatDP padding(0.0000000000009094947017729282379150390625_x, dp);
     for (SizeType i = 0u; i != domain.dimension(); ++i) {
         const X bounds = cast_singleton(domain[i]);
         if (bounds.lower_raw() == bounds.upper_raw()) {
-            const X expanded = bounds + X(-padding,padding);
-            domain[i] = IntervalDomainType(expanded.lower_raw(),expanded.upper_raw());
+            const X expanded = bounds + X(-padding, padding);
+            domain[i] = IntervalDomainType(expanded.lower_raw(), expanded.upper_raw());
         }
     }
     return domain;
@@ -265,14 +328,17 @@ ExactBoxType local_domain(const State& state) {
 //! \details The invariant is used only for checking/reporting; no solver receives it.
 template<class State>
 X mass_enclosure(const State& state) {
-    if constexpr (std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State, P>) {
         const auto values = state(probe());
-        return values[0u]+values[1u]+values[2u];
+        return values[0u] + values[1u] + values[2u];
+    } else if constexpr (std::is_same_v<State, DirectionalState>) {
+        return state.observable(Matrix<X>(1u, 3u, X(1u, dp)), probe());
     } else {
         const auto values = state.polynomial_part()(probe());
         const auto radius = state.symbolic_remainder().support(
-            Vector<FloatDP>(3u,FloatDP(1u,dp))).raw();
-        return values[0u]+values[1u]+values[2u]+X(-radius,radius);
+                                                          Vector<FloatDP>(3u, FloatDP(1u, dp)))
+                                .raw();
+        return values[0u] + values[1u] + values[2u] + X(-radius, radius);
     }
 }
 
@@ -289,7 +355,7 @@ FloatDP local_mass_injection_width(const P& endpoint) {
     for (SizeType i = 0u; i != endpoint.result_size(); ++i) {
         radius += X(endpoint.model(i).error().raw());
     }
-    return (X(2u, dp)*radius).upper_raw();
+    return (X(2u, dp) * radius).upper_raw();
 }
 
 //! \brief Directional observations for a single diagnostic step.
@@ -313,7 +379,15 @@ MassDiagnostics inspect_mass_propagation(const P& endpoint, const State& previou
     const auto change = polynomial - identity;
     const auto drift_model = change.model(0u) + change.model(1u) + change.model(2u);
     const X drift = cast_singleton(drift_model.range());
-    const auto propagated = compose(polynomial, previous);
+    // For the chart, this diagnostic intentionally materializes a physical
+    // copy: the result is not the chart update and is never carried.
+    const auto propagated = [&]() {
+        if constexpr (std::is_same_v<State, DirectionalState>) {
+            return compose(polynomial, previous.physical());
+        } else {
+            return compose(polynomial, previous);
+        }
+    }();
     return {mass_width(mass_enclosure(previous)), abs(drift).upper_raw(),
             mass_width(mass_enclosure(propagated))};
 }
@@ -330,12 +404,12 @@ void verify_state(const State& state, const ExactBoxType& original) {
         }
     }
     const auto mass = mass_enclosure(state);
-    const FloatDP unit_mass(1u,dp);
+    const FloatDP unit_mass(1u, dp);
     if (!is_finite(mass.lower_raw()) || !is_finite(mass.upper_raw()) ||
         mass.lower_raw() > unit_mass || mass.upper_raw() < unit_mass) {
         throw std::runtime_error("ROBE25 certified endpoint misses the exact mass invariant");
     }
-    if constexpr (!std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State, SymbolicTaylorState>) {
         if (state.symbolic_remainder().number_of_generators() >
             state.remainder_policy().max_generators) {
             throw std::runtime_error("ROBE25 symbolic generator budget exceeded");
@@ -352,7 +426,7 @@ bool local_accurate(const ValidatedIntegrationStep& local, const ExactBoxType& d
         not(local.evolve_model().domain() == domain)) {
         throw std::runtime_error("ROBE25 solver violated the adaptive local-step contract");
     }
-    const FloatDP limit(cast_exact(StepMaximumError(tolerance_value).value()),dp);
+    const FloatDP limit(cast_exact(StepMaximumError(tolerance_value).value()), dp);
     const auto error = native_patch(local.evolve_model()).error().raw();
     if (!is_finite(error)) {
         throw FlowTimeStepException("Nonfinite local endpoint error");
@@ -383,17 +457,16 @@ struct Result {
 //! Mass checks and progress output are outside these stage timers.
 template<class State>
 Result run_trajectory(const IntegratorInterface& solver,
-        const ValidatedVectorMultivariateFunction& field, const Options& options,
-        State& current, const std::string& diagnostic) {
+                      const ValidatedVectorMultivariateFunction& field, const Options& options,
+                      State& current, const std::string& diagnostic) {
     Result result;
-    AdaptiveStepProposal step_history(options.maximum_step,options.growth_interval);
+    AdaptiveStepProposal step_history(options.maximum_step, options.growth_interval);
     const auto original = current.domain();
     const StepSizeType retry_limit(DEFAULT_MINIMUM_STEP_SIZE.value());
     std::optional<Matrix<X>> direction;
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
-        const StepSizeType remaining = options.horizon-result.elapsed;
-        StepSizeType proposal = options.step_strategy == "history" ? step_history.propose(remaining) :
-            (remaining < options.maximum_step ? remaining : options.maximum_step);
+        const StepSizeType remaining = options.horizon - result.elapsed;
+        StepSizeType proposal = options.step_strategy == "history" ? step_history.propose(remaining) : (remaining < options.maximum_step ? remaining : options.maximum_step);
         StepSizeType dispatched = proposal;
         std::optional<ValidatedIntegrationStep> local;
         std::string local_status;
@@ -403,16 +476,16 @@ Result run_trajectory(const IntegratorInterface& solver,
                 // The exact accumulated Dyadic time can require more than
                 // 53 significand bits. Round only the proposed upper cap
                 // down to a DP-representable duration, never the clock.
-                proposal = StepSizeType(FloatDP(proposal,FloatDP::ROUND_DOWNWARD,dp));
+                proposal = StepSizeType(FloatDP(proposal, FloatDP::ROUND_DOWNWARD, dp));
                 if (!(proposal > StepSizeType(0u))) {
                     throw FlowTimeStepException("Remaining ROBE25 duration cannot be represented as a positive DP step");
                 }
                 dispatched = proposal;
-                for (unsigned retry = 0u; ; ++retry) {
+                for (unsigned retry = 0u;; ++retry) {
                     auto candidate = [&]() {
                         try {
                             return solver.step(ValidatedIntegrationRequest(
-                                field,domain,suggest(proposal),result.elapsed));
+                                field, domain, suggest(proposal), result.elapsed));
                         } catch (const IncompleteFlowException&) {
                             throw;
                         } catch (const FlowBoundsException&) {
@@ -426,7 +499,7 @@ Result run_trajectory(const IntegratorInterface& solver,
                             throw;
                         }
                     }();
-                    if (local_accurate(candidate,domain,result.elapsed,proposal)) {
+                    if (local_accurate(candidate, domain, result.elapsed, proposal)) {
                         local.emplace(std::move(candidate));
                         Bench::keep_alive(local.value());
                         break;
@@ -442,15 +515,15 @@ Result run_trajectory(const IntegratorInterface& solver,
             });
         });
         if (local_status != "ok") {
-            result.status = "local-"+local_status;
+            result.status = "local-" + local_status;
             break;
         }
         const auto duration = local.value().time_step();
         const SizeType next_step = result.steps + 1u;
         const bool diagnostic_checkpoint = options.mass_diagnostics >= 2u ||
-            (options.mass_diagnostics == 1u &&
-             ((next_step & (next_step-1u)) == 0u ||
-              result.elapsed + duration == options.horizon));
+                                           (options.mass_diagnostics == 1u &&
+                                            ((next_step & (next_step - 1u)) == 0u ||
+                                             result.elapsed + duration == options.horizon));
         FloatDP local_injection(0u, dp);
         std::optional<MassDiagnostics> mass_diagnostic;
         if (options.mass_diagnostics != 0u) {
@@ -461,19 +534,21 @@ Result run_trajectory(const IntegratorInterface& solver,
             }
         }
         const bool direction_checkpoint = options.directional_diagnostics >= 2u ||
-            (options.directional_diagnostics == 1u &&
-             ((next_step & (next_step-1u)) == 0u ||
-              result.elapsed + duration == options.horizon));
+                                          (options.directional_diagnostics == 1u &&
+                                           ((next_step & (next_step - 1u)) == 0u ||
+                                            result.elapsed + duration == options.horizon));
         std::optional<IntegrationDetail::DirectionalFlowCertificate> directional_certificate;
-        if (options.directional_diagnostics != 0u) {
+        if (options.directional_diagnostics != 0u && !std::is_same_v<State, DirectionalState>) {
             if (result.steps == 0u) {
                 const auto linear = exponential_linear_part(field,
-                    cast_exact_box(local.value().reach()));
+                                                            cast_exact_box(local.value().reach()));
                 direction = IntegrationDetail::choose_near_null_direction(linear);
                 std::cerr << diagnostic << " directional-candidate=";
                 if (direction.has_value()) {
                     for (SizeType j = 0u; j != direction->column_size(); ++j) {
-                        if (j != 0u) { std::cerr << ','; }
+                        if (j != 0u) {
+                            std::cerr << ',';
+                        }
                         std::cerr << scientific((*direction)[0u][j].lower_raw().get_d());
                     }
                 } else {
@@ -489,16 +564,51 @@ Result run_trajectory(const IntegratorInterface& solver,
         std::string compose_status;
         result.compose_ns += Bench::measure_ns([&] {
             compose_status = numerical_status([&] {
-                trajectory_compose(current,local.value());
+                if constexpr (std::is_same_v<State, DirectionalState>) {
+                    // Selection, projection, integral certification, chart
+                    // initialization and every reach/endpoint update are
+                    // part of the measured composition cost.
+                    if (!current.chart.has_value()) {
+                        const auto linear = exponential_linear_part(field,
+                                                                    cast_exact_box(local.value().reach()));
+                        direction = IntegrationDetail::choose_near_null_direction(linear);
+                        if (!direction.has_value()) {
+                            throw FlowTimeStepException("No directional chart candidate");
+                        }
+                    }
+                    const auto& row = current.chart.has_value()
+                                        ? current.chart->direction()
+                                        : direction.value();
+                    directional_certificate = IntegrationDetail::certify_directional_flow_error(
+                        field, local.value(), row);
+                    if (!directional_certificate.has_value()) {
+                        throw FlowTimeStepException("Directional chart certificate unavailable");
+                    }
+                    // Construct the next map off to the side. Commit the
+                    // chart and endpoint only once the whole step succeeds.
+                    const auto chart = current.chart.has_value()
+                                         ? current.chart.value()
+                                         : IntegrationDetail::DirectionalFlowChart(row);
+                    const auto previous = current.chart.has_value()
+                                            ? current.coordinates
+                                            : chart.encode(current.coordinates);
+                    const auto composed = IntegrationDetail::compose_directional_chart_step(
+                        chart, previous, local.value(), directional_certificate.value());
+                    Bench::keep_alive(composed.reaches);
+                    current.coordinates = composed.endpoint;
+                    current.chart = chart;
+                } else {
+                    trajectory_compose(current, local.value());
+                }
                 Bench::keep_alive(current);
             });
         });
         if (compose_status != "ok") {
-            result.status = "compose-"+compose_status;
+            result.status = "compose-" + compose_status;
             break;
         }
         if (options.step_strategy == "history") {
-            step_history.accept(dispatched,duration);
+            step_history.accept(dispatched, duration);
         }
         result.elapsed += duration;
         ++result.steps;
@@ -513,15 +623,28 @@ Result run_trajectory(const IntegratorInterface& solver,
         if (duration > result.maximum_step) {
             result.maximum_step = duration;
         }
-        verify_state(current,original);
+        verify_state(current, original);
+        if constexpr (std::is_same_v<State, DirectionalState>) {
+            if (result.steps == 1u && options.directional_diagnostics != 0u) {
+                std::cerr << diagnostic << " directional-candidate=";
+                const auto& row = current.chart->direction();
+                for (SizeType j = 0u; j != row.column_size(); ++j) {
+                    if (j != 0u) {
+                        std::cerr << ',';
+                    }
+                    std::cerr << scientific(row[0u][j].lower_raw().get_d());
+                }
+                std::cerr << std::endl;
+            }
+        }
         if (directional_certificate.has_value()) {
             const auto& certificate = directional_certificate.value();
-            const auto box_width = (X(2u, dp)*X(certificate.endpoint_box_radius)).upper_raw();
-            const auto certified_width = (X(2u, dp)*X(certificate.endpoint_radius)).upper_raw();
+            const auto box_width = (X(2u, dp) * X(certificate.endpoint_box_radius)).upper_raw();
+            const auto certified_width = (X(2u, dp) * X(certificate.endpoint_radius)).upper_raw();
             result.cumulative_directional_box_width =
-                (X(result.cumulative_directional_box_width)+X(box_width)).upper_raw();
+                (X(result.cumulative_directional_box_width) + X(box_width)).upper_raw();
             result.cumulative_directional_certified_width =
-                (X(result.cumulative_directional_certified_width)+X(certified_width)).upper_raw();
+                (X(result.cumulative_directional_certified_width) + X(certified_width)).upper_raw();
             ++result.directional_certified_steps;
             if (direction_checkpoint) {
                 std::cerr << diagnostic << " directional-diagnostic"
@@ -536,6 +659,9 @@ Result run_trajectory(const IntegratorInterface& solver,
                           << " cumulative_directional_width="
                           << scientific(result.cumulative_directional_certified_width.get_d())
                           << " certified_steps=" << result.directional_certified_steps
+                          << " endpoint_increment_bound="
+                          << scientific(abs(certificate.endpoint_increment).upper_raw().get_d())
+                          << " actual_width=" << scientific(mass_width(mass_enclosure(current)).get_d())
                           << std::endl;
             }
         } else if (direction_checkpoint) {
@@ -563,14 +689,14 @@ Result run_trajectory(const IntegratorInterface& solver,
                       << std::endl;
         }
         if (options.progress >= 2u ||
-            (options.progress == 1u && ((result.steps & (result.steps-1u)) == 0u ||
-                result.elapsed == options.horizon))) {
+            (options.progress == 1u && ((result.steps & (result.steps - 1u)) == 0u ||
+                                        result.elapsed == options.horizon))) {
             std::cerr << diagnostic << " steps=" << result.steps
                       << " T=" << result.elapsed.get_d()
                       << " h=" << duration.get_d()
                       << " proposed=" << dispatched.get_d()
-                      << " local_s=" << result.local_ns/1e9
-                      << " compose_s=" << result.compose_ns/1e9 << std::endl;
+                      << " local_s=" << result.local_ns / 1e9
+                      << " compose_s=" << result.compose_ns / 1e9 << std::endl;
         }
     }
     if (result.status == "ok" && result.elapsed != options.horizon) {
@@ -581,30 +707,25 @@ Result run_trajectory(const IntegratorInterface& solver,
 
 template<class State>
 void measure(const IntegratorInterface& solver,
-        const ValidatedVectorMultivariateFunction& field, unsigned instance,
-        const std::string& method, const std::string& policy, const State& initial,
-        const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
-    const std::string label = "ROBE25-"+std::to_string(instance)+"/"+method+"/"+policy;
+             const ValidatedVectorMultivariateFunction& field, unsigned instance,
+             const std::string& method, const std::string& policy, const State& initial,
+             const Options& options, const Bench::Runner& runner,
+             Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
+    const std::string label = "ROBE25-" + std::to_string(instance) + "/" + method + "/" + policy;
     State current(initial);
     Result measured;
     std::optional<Result> expected;
     Bench::Samples local_samples, compose_samples, combined_samples;
     ExponentialIntegrationProfile profile_collection;
     unsigned round_index = 0u;
-    (void)runner.run(label,options.samples,
-        [&] {
+    (void)runner.run(label, options.samples, [&] {
             current = initial;
             profile_collection = ExponentialIntegrationProfile{};
             if (options.progress != 0u) {
                 std::cerr << label << " round " << round_index+1u << " started" << std::endl;
-            }
-        },
-        [&] {
+            } }, [&] {
             const ScopedExponentialIntegrationProfile profile_scope(options.profile_enabled ? &profile_collection : nullptr);
-            measured = run_trajectory(solver,field,options,current,label);
-        },
-        [&] {
+            measured = run_trajectory(solver,field,options,current,label); }, [&] {
             if (expected.has_value()) {
                 const auto& prior = expected.value();
                 if (prior.status != measured.status || prior.steps != measured.steps ||
@@ -636,50 +757,54 @@ void measure(const IntegratorInterface& solver,
                           << " T=" << measured.elapsed.get_d()
                           << " status=" << measured.status << std::endl;
             }
-            ++round_index;
-        });
+            ++round_index; });
     const auto elapsed_label = scientific(measured.elapsed.get_d());
-    for (const auto& entry: {std::make_pair(std::string("local"),&local_samples),
-                             std::make_pair(std::string("compose"),&compose_samples),
-                             std::make_pair(std::string("combined"),&combined_samples)}) {
-        timings.add_row({std::to_string(instance),method,policy,measured.status,
-            elapsed_label,entry.first},Bench::summarize(*entry.second));
+    for (const auto& entry: {std::make_pair(std::string("local"), &local_samples),
+                             std::make_pair(std::string("compose"), &compose_samples),
+                             std::make_pair(std::string("combined"), &combined_samples)}) {
+        timings.add_row({std::to_string(instance), method, policy, measured.status,
+                         elapsed_label, entry.first},
+                        Bench::summarize(*entry.second));
     }
     const auto mass = mass_enclosure(current);
-    const FloatDP mass_width = sub(up,mass.upper_raw(),mass.lower_raw());
-    const FloatDP mass_limit = (X(1u,dp)/X(100000u,dp)).lower_raw();
+    const FloatDP mass_width = sub(up, mass.upper_raw(), mass.lower_raw());
+    const FloatDP mass_limit = (X(1u, dp) / X(100000u, dp)).lower_raw();
     const bool verified = measured.status == "ok" && definitely(mass_width < mass_limit);
     const auto values = current(probe());
     std::string generators = "-";
-    if constexpr (!std::is_same_v<State,P>) {
+    if constexpr (std::is_same_v<State, SymbolicTaylorState>) {
         generators = std::to_string(current.symbolic_remainder().number_of_generators());
     }
-    const auto mean_step = measured.steps == 0u ? 0.0 :
-        measured.elapsed.get_d()/static_cast<double>(measured.steps);
-    quality.add_row({std::to_string(instance),method,policy,measured.status,
-        elapsed_label,std::to_string(measured.steps),std::to_string(measured.patches),
-        std::to_string(measured.extra_retries),scientific(measured.minimum_step.get_d()),
-        scientific(mean_step),scientific(measured.maximum_step.get_d()),generators,
-        scientific(values[0u].lower_raw().get_d()),scientific(values[0u].upper_raw().get_d()),
-        scientific(values[1u].lower_raw().get_d()),scientific(values[1u].upper_raw().get_d()),
-        scientific(values[2u].lower_raw().get_d()),scientific(values[2u].upper_raw().get_d()),
-        scientific(max_width(values).get_d()),scientific(mass.lower_raw().get_d()),
-        scientific(mass.upper_raw().get_d()),scientific(mass_width.get_d()),verified?"yes":"no"});
+    const auto mean_step = measured.steps == 0u ? 0.0 : measured.elapsed.get_d() / static_cast<double>(measured.steps);
+    quality.add_row({std::to_string(instance), method, policy, measured.status,
+                     elapsed_label, std::to_string(measured.steps), std::to_string(measured.patches),
+                     std::to_string(measured.extra_retries), scientific(measured.minimum_step.get_d()),
+                     scientific(mean_step), scientific(measured.maximum_step.get_d()), generators,
+                     scientific(values[0u].lower_raw().get_d()), scientific(values[0u].upper_raw().get_d()),
+                     scientific(values[1u].lower_raw().get_d()), scientific(values[1u].upper_raw().get_d()),
+                     scientific(values[2u].lower_raw().get_d()), scientific(values[2u].upper_raw().get_d()),
+                     scientific(max_width(values).get_d()), scientific(mass.lower_raw().get_d()),
+                     scientific(mass.upper_raw().get_d()), scientific(mass_width.get_d()), verified ? "yes" : "no"});
 }
 
 void compare(const IntegratorInterface& solver,
-        const ValidatedVectorMultivariateFunction& field, unsigned instance,
-        const std::string& method, const Options& options, const Bench::Runner& runner,
-        Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
+             const ValidatedVectorMultivariateFunction& field, unsigned instance,
+             const std::string& method, const Options& options, const Bench::Runner& runner,
+             Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
     const auto initial = initial_state();
-    if (options.policy != "symbolic") {
-        measure(solver,field,instance,method,"interval",initial,options,runner,timings,quality,profile_report);
+    if (options.policy == "interval" || options.policy == "all" ||
+        options.policy == "interval-directional") {
+        measure(solver, field, instance, method, "interval", initial, options, runner, timings, quality, profile_report);
     }
-    if (options.policy != "interval") {
+    if (options.policy == "symbolic" || options.policy == "all") {
         const auto symbolic = make_taylor_function_with_remainder(initial,
-            SymbolicRemainderPolicy(options.generator_budget));
-        measure(solver,field,instance,method,"symbolic/"+std::to_string(options.generator_budget),
-            symbolic,options,runner,timings,quality,profile_report);
+                                                                  SymbolicRemainderPolicy(options.generator_budget));
+        measure(solver, field, instance, method, "symbolic/" + std::to_string(options.generator_budget),
+                symbolic, options, runner, timings, quality, profile_report);
+    }
+    if (options.policy == "directional" || options.policy == "interval-directional") {
+        measure(solver, field, instance, method, "directional", DirectionalState(initial),
+                options, runner, timings, quality, profile_report);
     }
 }
 
@@ -689,212 +814,272 @@ int main(int argc, const char* argv[]) {
     try {
         Bench::CommandLine command_line;
         Options options;
-        command_line.add(CommandLineContribution("robe25",{
-            make_valued_argument_parser("","instance","ROBE25 instance 1,2,3 or all",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = value == "all" ? 0u : Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 3u || (selected == 0u && value != "all")) {
-                        throw std::invalid_argument("ROBE25 instance must be 1,2,3 or all");
-                    }
-                    return [&options,selected] { options.instance = selected; };
-                }),
-            make_valued_argument_parser("","integrator","graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp or all",
-                [&options](const String& value) -> VoidFunction {
-                    const std::string selected(value);
-                    if (selected != "all" && selected != "graded-series" &&
-                        selected != "graded-picard" && selected != "posterior-taylor" &&
-                        selected != "exponential-graded" && selected != "exponential-interp") {
-                        throw std::invalid_argument("Unknown ROBE25 integrator");
-                    }
-                    return [&options,selected] { options.integrator = selected; };
-                }),
-            make_valued_argument_parser("","policy","interval, symbolic or all",
-                [&options](const String& value) -> VoidFunction {
-                    const std::string selected(value);
-                    if (selected != "all" && selected != "interval" && selected != "symbolic") {
-                        throw std::invalid_argument("Unknown ROBE25 remainder policy");
-                    }
-                    return [&options,selected] { options.policy = selected; };
-                }),
-            make_valued_argument_parser("","horizon","Positive integer or dyadic fraction (default 40)",
-                [&options](const String& value) -> VoidFunction {
-                    const auto selected = parse_duration(value);
-                    return [&options,selected] { options.horizon = selected; };
-                }),
-            make_valued_argument_parser("","max-step","Positive integer or dyadic fraction (default ARCH cap ~0.004)",
-                [&options](const String& value) -> VoidFunction {
-                    const auto selected = parse_duration(value);
-                    return [&options,selected] { options.maximum_step = selected; };
-                }),
-            make_valued_argument_parser("","max-steps","Safety limit on successful steps (default 1000000)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected == 0u) { throw std::invalid_argument("Positive step limit required"); }
-                    return [&options,selected] { options.maximum_steps = selected; };
-                }),
-            make_valued_argument_parser("","trajectory-samples","Measured trajectories per case (default 1)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected == 0u) { throw std::invalid_argument("Positive sample count required"); }
-                    return [&options,selected] { options.samples = selected; };
-                }),
-            make_valued_argument_parser("","generator-budget","Symbolic generator cap >=3 (default 32)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected < 3u) { throw std::invalid_argument("Generator budget must be at least 3"); }
-                    return [&options,selected] { options.generator_budget = selected; };
-                }),
-            make_valued_argument_parser("","picard-order","Graded Taylor Picard total degree (default 8)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected == 0u || selected > 128u) { throw std::invalid_argument("Picard order must be 1..128"); }
-                    return [&options,selected] { options.picard_order = selected; };
-                }),
-            make_valued_argument_parser("","graded-order","Graded residual degree 0..8 (default 3)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 8u) { throw std::invalid_argument("Graded residual degree must be in 0..8"); }
-                    return [&options,selected] { options.graded_order = selected; };
-                }),
-            make_valued_argument_parser("","graded-candidates","both (default) or graded-only",
-                [&options](const String& value) -> VoidFunction {
-                    const std::string selected(value);
-                    if (selected != "both" && selected != "graded-only") {
-                        throw std::invalid_argument("Graded candidates must be both or graded-only");
-                    }
-                    return [&options,selected] { options.graded_candidates = selected; };
-                }),
-            make_valued_argument_parser("","compress-output","Exponential certified output compression 0=off, 1=on",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 1u) { throw std::invalid_argument("Output compression must be 0 or 1"); }
-                    return [&options,selected] { options.compress_output = selected == 1u; };
-                }),
-            make_valued_argument_parser("","defect-order","Defect total degree 0..128 (0: automatic, default 14 for this benchmark)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 128u) { throw std::invalid_argument("Defect degree must be in 0..128"); }
-                    return [&options,selected] { options.defect_order = selected; };
-                }),
-            make_valued_argument_parser("","interp-order","Interpolated residual degree 0..8 (default 2)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 8u) { throw std::invalid_argument("Interpolated residual degree must be in 0..8"); }
-                    return [&options,selected] { options.interpolation_order = selected; };
-                }),
-            make_valued_argument_parser("","step-strategy","history (default) or maximum",
-                [&options](const String& value) -> VoidFunction {
-                    const std::string selected(value);
-                    if (selected != "history" && selected != "maximum") {
-                        throw std::invalid_argument("Step strategy must be history or maximum");
-                    }
-                    return [&options,selected] { options.step_strategy = selected; };
-                }),
-            make_valued_argument_parser("","growth-interval","Consecutive full proposals before doubling (default 4)",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected == 0u) { throw std::invalid_argument("Positive growth interval required"); }
-                    return [&options,selected] { options.growth_interval = selected; };
-                }),
-            make_valued_argument_parser("","profile","Exponential internal profiling 0=off, 1=on",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 1u) { throw std::invalid_argument("Profile must be 0 or 1"); }
-                    return [&options,selected] { options.profile_enabled = selected == 1u; };
-                }),
-            make_valued_argument_parser("","directional-diagnostics","Directional certificate diagnostics 0=off, 1=checkpoints, 2=every step",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 2u) { throw std::invalid_argument("Directional diagnostics must be 0,1,2"); }
-                    return [&options,selected] { options.directional_diagnostics = selected; };
-                }),
-            make_valued_argument_parser("","mass-diagnostics","Mass error diagnostics 0=off, 1=checkpoints, 2=every step",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 2u) { throw std::invalid_argument("Mass diagnostics must be 0,1,2"); }
-                    return [&options,selected] { options.mass_diagnostics = selected; };
-                }),
-            make_valued_argument_parser("","progress","Benchmark progress 0=off, 1=checkpoints, 2=every step",
-                [&options](const String& value) -> VoidFunction {
-                    const unsigned selected = Bench::parse_unsigned<unsigned>(value);
-                    if (selected > 2u) { throw std::invalid_argument("Progress must be 0,1,2"); }
-                    return [&options,selected] { options.progress = selected; };
-                })
-        }));
-        if (!command_line.acquire(argc,argv)) { return 0; }
+        command_line.add(CommandLineContribution("robe25", {make_valued_argument_parser("", "instance", "ROBE25 instance 1,2,3 or all",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = value == "all" ? 0u : Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 3u || (selected == 0u && value != "all")) {
+                                                                                                throw std::invalid_argument("ROBE25 instance must be 1,2,3 or all");
+                                                                                            }
+                                                                                            return [&options, selected] { options.instance = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "integrator", "continuation-comparison, continuation-reference-comparison, graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
+                                                                                                selected != "all" && selected != "affine-comparison" &&
+                                                                                                selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
+                                                                                                selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" &&
+                                                                                                selected != "graded-picard" && selected != "posterior-taylor" &&
+                                                                                                selected != "exponential-graded" && selected != "exponential-interp") {
+                                                                                                throw std::invalid_argument("Unknown ROBE25 integrator");
+                                                                                            }
+                                                                                            return [&options, selected] { options.integrator = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "policy", "interval, symbolic, all, directional or interval-directional",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "all" && selected != "interval" && selected != "symbolic" &&
+                                                                                                selected != "directional" && selected != "interval-directional") {
+                                                                                                throw std::invalid_argument("Unknown ROBE25 remainder policy");
+                                                                                            }
+                                                                                            return [&options, selected] { options.policy = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "horizon", "Positive integer or dyadic fraction (default 40)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const auto selected = parse_duration(value);
+                                                                                            return [&options, selected] { options.horizon = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "max-step", "Positive integer or dyadic fraction (default ARCH cap ~0.004)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const auto selected = parse_duration(value);
+                                                                                            return [&options, selected] { options.maximum_step = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "max-steps", "Safety limit on successful steps (default 1000000)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected == 0u) {
+                                                                                                throw std::invalid_argument("Positive step limit required");
+                                                                                            }
+                                                                                            return [&options, selected] { options.maximum_steps = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "time-budget", "Combined numerical seconds per trajectory; 0=unlimited (checked between steps)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            return [&options, selected] { options.time_budget_seconds = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "trajectory-samples", "Measured trajectories per case (default 1)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected == 0u) {
+                                                                                                throw std::invalid_argument("Positive sample count required");
+                                                                                            }
+                                                                                            return [&options, selected] { options.samples = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "generator-budget", "Symbolic generator cap >=3 (default 32)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected < 3u) {
+                                                                                                throw std::invalid_argument("Generator budget must be at least 3");
+                                                                                            }
+                                                                                            return [&options, selected] { options.generator_budget = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "picard-order", "Graded Taylor Picard total degree (default 8)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected == 0u || selected > 128u) {
+                                                                                                throw std::invalid_argument("Picard order must be 1..128");
+                                                                                            }
+                                                                                            return [&options, selected] { options.picard_order = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "graded-order", "Graded residual degree 0..8 (default 3)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 8u) {
+                                                                                                throw std::invalid_argument("Graded residual degree must be in 0..8");
+                                                                                            }
+                                                                                            return [&options, selected] { options.graded_order = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "graded-candidates", "both (default) or graded-only",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "both" && selected != "graded-only") {
+                                                                                                throw std::invalid_argument("Graded candidates must be both or graded-only");
+                                                                                            }
+                                                                                            return [&options, selected] { options.graded_candidates = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "compress-output", "Exponential certified output compression 0=off, 1=on",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 1u) {
+                                                                                                throw std::invalid_argument("Output compression must be 0 or 1");
+                                                                                            }
+                                                                                            return [&options, selected] { options.compress_output = selected == 1u; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "defect-order", "Defect total degree 0..128 (0: automatic, default 14 for this benchmark)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 128u) {
+                                                                                                throw std::invalid_argument("Defect degree must be in 0..128");
+                                                                                            }
+                                                                                            return [&options, selected] { options.defect_order = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "interp-order", "Interpolated residual degree 0..8 (default 2)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 8u) {
+                                                                                                throw std::invalid_argument("Interpolated residual degree must be in 0..8");
+                                                                                            }
+                                                                                            return [&options, selected] { options.interpolation_order = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "step-strategy", "history (default) or maximum",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const std::string selected(value);
+                                                                                            if (selected != "history" && selected != "maximum") {
+                                                                                                throw std::invalid_argument("Step strategy must be history or maximum");
+                                                                                            }
+                                                                                            return [&options, selected] { options.step_strategy = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "growth-interval", "Consecutive full proposals before doubling (default 4)",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected == 0u) {
+                                                                                                throw std::invalid_argument("Positive growth interval required");
+                                                                                            }
+                                                                                            return [&options, selected] { options.growth_interval = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "profile", "Exponential or carried affine internal profiling 0=off, 1=on",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 1u) {
+                                                                                                throw std::invalid_argument("Profile must be 0 or 1");
+                                                                                            }
+                                                                                            return [&options, selected] { options.profile_enabled = selected == 1u; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "directional-diagnostics", "Directional certificate diagnostics 0=off, 1=checkpoints, 2=every step",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 2u) {
+                                                                                                throw std::invalid_argument("Directional diagnostics must be 0,1,2");
+                                                                                            }
+                                                                                            return [&options, selected] { options.directional_diagnostics = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "mass-diagnostics", "Mass error diagnostics 0=off, 1=checkpoints, 2=every step",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 2u) {
+                                                                                                throw std::invalid_argument("Mass diagnostics must be 0,1,2");
+                                                                                            }
+                                                                                            return [&options, selected] { options.mass_diagnostics = selected; };
+                                                                                        }),
+                                                            make_valued_argument_parser("", "progress", "Benchmark progress 0=off, 1=checkpoints, 2=every step",
+                                                                                        [&options](const String& value) -> VoidFunction {
+                                                                                            const unsigned selected = Bench::parse_unsigned<unsigned>(value);
+                                                                                            if (selected > 2u) {
+                                                                                                throw std::invalid_argument("Progress must be 0,1,2");
+                                                                                            }
+                                                                                            return [&options, selected] { options.progress = selected; };
+                                                                                        })}));
+        if (!command_line.acquire(argc, argv)) {
+            return 0;
+        }
+        const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
+        if (matrix || options.integrator == "affine-comparison" ||
+            options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
+            options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
+            options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
+            options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15") {
+            if (options.policy != (matrix ? "all" : "interval") || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {
+                throw std::invalid_argument("Continuation matrix requires --policy all; affine comparison requires --policy interval; disable separate diagnostics");
+            }
+            const Bench::Runner affine_runner(command_line, 2u);
+            Bench::Report affine_timings("Common continuation comparison: combined step cost", command_line.summary_fields());
+            affine_timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
+            affine_timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
+            affine_timings.set_parameter_header("DP | Graded orders 5/5; Exponential 6/8 residual 3 | tolerance=" +
+                                                AffineBenchmark::number(tolerance_value) + " | horizon=" + AffineBenchmark::number(options.horizon.get_d()) +
+                                                " | max step=" + AffineBenchmark::number(options.maximum_step.get_d()) +
+                                                " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval));
+            auto affine_quality = AffineBenchmark::quality_table();
+            for (unsigned instance: {1u, 2u, 3u}) {
+                if (options.instance != 0u && options.instance != instance) {
+                    continue;
+                }
+                AffineBenchmark::compare("ROBE25-" + std::to_string(instance), robertson(instance),
+                                         initial_state(), options, affine_runner, tolerance_value, true, affine_timings, affine_quality);
+            }
+            affine_timings.print();
+            LOGGING_PRINTLN(affine_quality.str())
+            return 0;
+        }
         const GradedTaylorSeriesIntegrator series{StepMaximumError(tolerance_value)};
         const IntegratorInterface& adapter = series;
         const GradedTaylorPicardIntegrator picard{StepMaximumError(tolerance_value),
-            Order(static_cast<DegreeType>(options.picard_order))};
+                                                  Order(static_cast<DegreeType>(options.picard_order))};
         const IntegratorInterface& picard_adapter = picard;
         const PosteriorTaylorIntegrator posterior{StepMaximumError(tolerance_value)};
         const ExponentialSeriesIntegrator graded{StepMaximumError(tolerance_value),
-            SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,
-            TemporalOrder(static_cast<DegreeType>(options.graded_order)),0u,
-            ExponentialResidualConstruction::GRADED,
-            options.graded_candidates == "graded-only" ? ExponentialGradedCandidatePolicy::GRADED_ONLY :
-                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order, options.compress_output};
+                                                 SpacialOrder(6u), TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE,
+                                                 TemporalOrder(static_cast<DegreeType>(options.graded_order)), 0u,
+                                                 ExponentialResidualConstruction::GRADED,
+                                                 options.graded_candidates == "graded-only" ? ExponentialGradedCandidatePolicy::GRADED_ONLY : ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order, options.compress_output};
         const ExponentialSeriesIntegrator interpolated{StepMaximumError(tolerance_value),
-            SpacialOrder(6u),TemporalOrder(8u),4096u,DEFAULT_MINIMUM_STEP_SIZE,
-            TemporalOrder(static_cast<DegreeType>(options.interpolation_order)),2u,
-            ExponentialResidualConstruction::INTERPOLATION,
-            ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order, options.compress_output};
-        const Bench::Runner runner(command_line,2u);
+                                                       SpacialOrder(6u), TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE,
+                                                       TemporalOrder(static_cast<DegreeType>(options.interpolation_order)), 2u,
+                                                       ExponentialResidualConstruction::INTERPOLATION,
+                                                       ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, options.defect_order, options.compress_output};
+        const Bench::Runner runner(command_line, 2u);
         auto style = Bench::TableOptions::ruled();
-        style.group_columns = {0u,1u};
-        Bench::Report timings("ROBE25 adaptive integration: cumulative measured stages",command_line.summary_fields());
-        timings.set_dimension_columns({{"Instance"},{"Method"},{"Policy"},{"Status"},{"Reached T"},{"Stage"}});
+        style.group_columns = {0u, 1u};
+        Bench::Report timings("ROBE25 adaptive integration: cumulative measured stages", command_line.summary_fields());
+        timings.set_dimension_columns({{"Instance"}, {"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Stage"}});
         timings.set_table_options(style);
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
-        timings.set_parameter_header("DP | tolerance=1e-10 | horizon="+scientific(options.horizon.get_d())+
-            " | max step="+scientific(options.maximum_step.get_d())+
-            " | symbolic budget="+std::to_string(options.generator_budget)+
-            " | samples="+std::to_string(options.samples)+
-            " | profile="+std::string(options.profile_enabled ? "on" : "off")+
-            " | mass diagnostics="+std::to_string(options.mass_diagnostics)+
-            " | directional diagnostics="+std::to_string(options.directional_diagnostics)+
-            " | step strategy="+options.step_strategy+
-            " | growth interval="+std::to_string(options.growth_interval)+
-            " | picard order="+std::to_string(options.picard_order)+
-            " | posterior orders=6/6"+
-            " | graded candidates="+options.graded_candidates+
-            " | compress output="+std::string(options.compress_output ? "on" : "off")+
-            " | defect order="+(options.defect_order == 0u ? std::string("14 (auto)") :
-                std::to_string(options.defect_order)));
-        Bench::Table quality({{"Instance"},{"Method"},{"Policy"},{"Status"},{"Reached T"},{"Steps"},
-            {"Patches"},{"Extra retries"},{"Min h"},{"Mean h"},{"Max h"},{"Generators"},
-            {"x lower"},{"x upper"},{"y lower"},{"y upper"},{"z lower"},{"z upper"},
-            {"Max width"},{"Mass lower"},{"Mass upper"},{"Mass width"},{"Verified"}},style);
-        Bench::Table profile_report({{"Instance"},{"Method"},{"Policy"},{"Round"},{"Inclusive stage"},
-            {"Calls"},{"Seconds"}},style);
-        for (unsigned instance: {1u,2u,3u}) {
-            if (options.instance != 0u && options.instance != instance) { continue; }
+        timings.set_parameter_header("DP | tolerance=1e-10 | horizon=" + scientific(options.horizon.get_d()) +
+                                     " | max step=" + scientific(options.maximum_step.get_d()) +
+                                     " | symbolic budget=" + std::to_string(options.generator_budget) +
+                                     " | samples=" + std::to_string(options.samples) +
+                                     " | profile=" + std::string(options.profile_enabled ? "on" : "off") +
+                                     " | mass diagnostics=" + std::to_string(options.mass_diagnostics) +
+                                     " | directional diagnostics=" + std::to_string(options.directional_diagnostics) +
+                                     " | step strategy=" + options.step_strategy +
+                                     " | growth interval=" + std::to_string(options.growth_interval) +
+                                     " | picard order=" + std::to_string(options.picard_order) +
+                                     " | posterior orders=6/6" +
+                                     " | graded candidates=" + options.graded_candidates +
+                                     " | compress output=" + std::string(options.compress_output ? "on" : "off") +
+                                     " | defect order=" + (options.defect_order == 0u ? std::string("14 (auto)") : std::to_string(options.defect_order)));
+        Bench::Table quality({{"Instance"}, {"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Extra retries"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Generators"}, {"x lower"}, {"x upper"}, {"y lower"}, {"y upper"}, {"z lower"}, {"z upper"}, {"Max width"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}}, style);
+        Bench::Table profile_report({{"Instance"}, {"Method"}, {"Policy"}, {"Round"}, {"Inclusive stage"}, {"Calls"}, {"Seconds"}}, style);
+        for (unsigned instance: {1u, 2u, 3u}) {
+            if (options.instance != 0u && options.instance != instance) {
+                continue;
+            }
             const auto field = robertson(instance);
             if (options.integrator == "all" || options.integrator == "graded-series") {
-                compare(adapter,field,instance,"graded-series",options,runner,timings,quality,profile_report);
+                compare(adapter, field, instance, "graded-series", options, runner, timings, quality, profile_report);
             }
             if (options.integrator == "all" || options.integrator == "graded-picard") {
-                compare(picard_adapter,field,instance,"graded-picard-"+std::to_string(options.picard_order),
-                    options,runner,timings,quality,profile_report);
+                compare(picard_adapter, field, instance, "graded-picard-" + std::to_string(options.picard_order),
+                        options, runner, timings, quality, profile_report);
             }
             if (options.integrator == "all" || options.integrator == "posterior-taylor") {
-                compare(posterior,field,instance,"posterior-taylor-6-6",options,runner,timings,quality,
-                    profile_report);
+                compare(posterior, field, instance, "posterior-taylor-6-6", options, runner, timings, quality,
+                        profile_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-graded") {
-                compare(graded,field,instance,"exponential-graded-"+std::to_string(options.graded_order),
-                    options,runner,timings,quality,profile_report);
+                compare(graded, field, instance, "exponential-graded-" + std::to_string(options.graded_order),
+                        options, runner, timings, quality, profile_report);
             }
             if (options.integrator == "all" || options.integrator == "exponential-interp") {
-                compare(interpolated,field,instance,"exponential-interp-"+std::to_string(options.interpolation_order),
-                    options,runner,timings,quality,profile_report);
+                compare(interpolated, field, instance, "exponential-interp-" + std::to_string(options.interpolation_order),
+                        options, runner, timings, quality, profile_report);
             }
         }
         timings.print();
         LOGGING_PRINTLN("ROBE25 endpoint quality: Verified requires reaching requested T and mass width < 1e-5")
         LOGGING_PRINTLN(quality.str())
         if (options.profile_enabled && (options.integrator == "all" ||
-            options.integrator == "exponential-graded" || options.integrator == "exponential-interp")) {
+                                        options.integrator == "exponential-graded" || options.integrator == "exponential-interp")) {
             LOGGING_PRINTLN("Exponential internal profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(profile_report.str())
         }

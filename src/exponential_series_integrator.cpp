@@ -26,22 +26,23 @@
  *  @brief A posteriori exponential series solver and residual refinement.
  */
 
+#include "integration/exponential_series_integrator.hpp"
+
 #include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "algebra/matrix_semigroup.hpp"
+#include "exponential_coefficient_matrix.hpp"
+#include "exponential_output_compression.hpp"
 #include "function/taylor_function.hpp"
+#include "graded_flow_candidate.hpp"
 #include "integration/exponential_bounder.hpp"
-#include "integration/exponential_series_integrator.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/posterior_correction.hpp"
 #include "state_jacobian_bound.hpp"
 #include "vector_posterior_correction.hpp"
-#include "graded_flow_candidate.hpp"
-#include "exponential_output_compression.hpp"
-#include "exponential_coefficient_matrix.hpp"
 
 namespace Ariadne {
 namespace {
@@ -50,11 +51,11 @@ using X = FloatDPBounds;
 using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
 using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
 
-using IntegrationDetail::finite_interval;
-using IntegrationDetail::CorrectionVector;
-using IntegrationDetail::ComparisonSlabRadii;
 using IntegrationDetail::certify_comparison_slab;
+using IntegrationDetail::ComparisonSlabRadii;
+using IntegrationDetail::CorrectionVector;
 using IntegrationDetail::ExponentialProfileTimer;
+using IntegrationDetail::finite_interval;
 
 //! \brief Require the native representation produced by the reference kernel.
 const P& native_reference(const ValidatedVectorMultivariateFunctionPatch& patch) {
@@ -116,7 +117,7 @@ P point_polynomial(P candidate) {
 P state_identity(const ExactBoxType& domain, SizeType dimension,
                  const Sweeper<FloatDP>& sweeper) {
     return domain.dimension() == dimension ? P::identity(domain, sweeper)
-        : P::projection(domain, range(0u, dimension), sweeper);
+                                           : P::projection(domain, range(0u, dimension), sweeper);
 }
 
 //! \brief Numerical metadata for the timed or autonomous equation.
@@ -134,8 +135,7 @@ ExactBoxType field_box(const ExactBoxType& state, const EquationCoordinates& coo
     if (!coordinates.timed) {
         return state;
     }
-    return product(state, to_time_bounds(coordinates.initial_time + left,
-                                        coordinates.initial_time + right), coordinates.parameters);
+    return product(state, IntegrationDetail::outward_time_domain(coordinates.initial_time + left, coordinates.initial_time + right), coordinates.parameters);
 }
 
 //! \brief Compose the physical field with a state patch and absolute clock.
@@ -293,7 +293,7 @@ ValidatedVectorMultivariateFunctionPatch corrected(
 ValidatedIntegrationStep compress_certified_output(
     const ValidatedIntegrationStep& original, const FloatDP& limit) {
     ExponentialProfileTimer timing(ExponentialProfileStage::OutputCompression);
-    const FloatDP threshold = (X(limit)/X(1024u, dp)).lower_raw();
+    const FloatDP threshold = (X(limit) / X(1024u, dp)).lower_raw();
     if (!(threshold > FloatDP(0u, dp))) {
         return original;
     }
@@ -325,8 +325,8 @@ ValidatedIntegrationStep compress_certified_output(
     }
     const auto endpoint = compress(original.evolve_model());
     return ValidatedIntegrationStep(original.time_step(), tube.value(), UpperBoxType(endpoint.range()),
-        {}, std::move(reaches), endpoint, original.initial_time(), original.reach_time_index(),
-        original.has_explicit_time(), original.constant_parameter_domain(), original.reach_time_offset());
+                                    {}, std::move(reaches), endpoint, original.initial_time(), original.reach_time_index(),
+                                    original.has_explicit_time(), original.constant_parameter_domain(), original.reach_time_offset());
 }
 
 //! \brief Propagate nonnegative convolution bounds with outward arithmetic.
@@ -334,10 +334,10 @@ ValidatedIntegrationStep compress_certified_output(
 //! integrand bound w, W(t) <= M*W(a)+K*w throughout the slab;
 //! M can be replaced by the endpoint semigroup bound at its right edge.
 PosteriorCorrectionBounds advance_correction(const PosteriorCorrectionBounds& previous,
-                                    const FloatDP& factor, const FloatDP& integral,
-                                    const FloatDP& defect, const FloatDP& lipschitz) {
-    const X next_defect = X(factor)*X(previous.defect) + X(integral)*X(defect);
-    const X next_contraction = X(factor)*X(previous.contraction) + X(integral)*X(lipschitz);
+                                             const FloatDP& factor, const FloatDP& integral,
+                                             const FloatDP& defect, const FloatDP& lipschitz) {
+    const X next_defect = X(factor) * X(previous.defect) + X(integral) * X(defect);
+    const X next_contraction = X(factor) * X(previous.contraction) + X(integral) * X(lipschitz);
     if (!finite_interval(next_defect) || !finite_interval(next_contraction)) {
         throw FlowTimeStepException("Nonfinite exponential correction convolution");
     }
@@ -505,7 +505,7 @@ std::optional<CertifiedCandidate> certify_reference(
                     }
                 }
             }
-            return X(polynomial_defect) + X(jacobian->infinity_norm)*X(native.error().raw());
+            return X(polynomial_defect) + X(jacobian->infinity_norm) * X(native.error().raw());
         }();
         const X length(right - left, dp);
         if (!finite_interval(length) || length.lower_raw() <= zero) {
@@ -522,11 +522,11 @@ std::optional<CertifiedCandidate> certify_reference(
             } else {
                 try {
                     const auto tube = advance_correction(previous, uniform.raw(), integral.raw(),
-                        local_defect.upper_raw(), jacobian->infinity_norm);
+                                                         local_defect.upper_raw(), jacobian->infinity_norm);
                     const auto end = advance_correction(previous, endpoint.raw(), integral.raw(),
-                        local_defect.upper_raw(), jacobian->infinity_norm);
+                                                        local_defect.upper_raw(), jacobian->infinity_norm);
                     const auto local = advance_correction({zero, zero}, uniform.raw(), integral.raw(),
-                        local_defect.upper_raw(), jacobian->infinity_norm);
+                                                          local_defect.upper_raw(), jacobian->infinity_norm);
                     bounds.push_back({tube, end});
                     transfers.push_back({uniform.raw(), endpoint.raw(), local});
                     previous = end;
@@ -538,7 +538,7 @@ std::optional<CertifiedCandidate> certify_reference(
         if (comparison_available) {
             ExponentialProfileTimer comparison_timing(ExponentialProfileStage::ComparisonSlabUncertified);
             const auto radii = certify_comparison_slab(jacobian->comparison, incoming,
-                component_defect, length, trial_radius);
+                                                       component_defect, length, trial_radius);
             if (radii.has_value()) {
                 incoming = radii->endpoint;
                 comparison_radii.push_back(radii.value());
@@ -557,11 +557,13 @@ std::optional<CertifiedCandidate> certify_reference(
     }
     ExponentialProfileTimer correction_timing(ExponentialProfileStage::Correction);
     const auto certified_radius = scalar_available
-        ? certify_contractive_correction(bounds, trial_radius) : std::nullopt;
+                                    ? certify_contractive_correction(bounds, trial_radius)
+                                    : std::nullopt;
     // A single slab already has the sharp local contraction observation.
     // On multiple slabs, certify each incoming endpoint independently.
     const auto sequential = scalar_available && bounds.size() > 1u
-        ? certify_sequential_correction(transfers, trial_radius) : std::nullopt;
+                              ? certify_sequential_correction(transfers, trial_radius)
+                              : std::nullopt;
     if (!certified_radius.has_value() && !sequential.has_value() && !comparison_available) {
         return std::nullopt;
     }
@@ -614,7 +616,7 @@ std::optional<CertifiedCandidate> certify_reference(
         ++index;
     }
     const auto endpoint = corrected(reference.evolve_model(),
-                                    local_radii(index-1u, true), limit);
+                                    local_radii(index - 1u, true), limit);
     const auto endpoint_error = native_reference(endpoint).error().raw();
     if (endpoint_error > maximum_error) {
         maximum_error = endpoint_error;
@@ -716,7 +718,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     const auto linear = [&]() {
         ExponentialProfileTimer timing(ExponentialProfileStage::Linearization);
         return exponential_linear_part(field,
-            field_box(initial, coordinates, StepSizeType(0u), StepSizeType(0u)));
+                                       field_box(initial, coordinates, StepSizeType(0u), StepSizeType(0u)));
     }();
     const ExactBoxType argument_domain = np == 0u ? initial : product(initial, constant_parameters);
     const FloatDP limit(cast_exact(_tolerance.value()), dp);
@@ -759,11 +761,14 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     // cutoff on the temporal reference itself. All swept terms enter its error.
     const auto evaluation_degree = static_cast<DegreeType>(
         _defect_order == 0u ? static_cast<unsigned>(_spatial_degree.value()) +
-            static_cast<unsigned>(_slab_degree.value()) : _defect_order);
+                                  static_cast<unsigned>(_slab_degree.value())
+                            : _defect_order);
     std::optional<CertifiedCandidate> best;
     std::vector<P> forcing;
     const unsigned first_iteration = graded && forcing_degree != 0u &&
-        _graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY ? 1u : 0u;
+                                             _graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY
+                                       ? 1u
+                                       : 0u;
     for (unsigned iteration = first_iteration; iteration <= iterations; ++iteration) {
         try {
             if (iteration == 0u) {
@@ -785,7 +790,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
                                                 limit, evaluation_degree, coordinates);
                 if (result.has_value()) {
                     timing.classify(iteration == 0u ? ExponentialProfileStage::BaselineCertified
-                                                   : ExponentialProfileStage::RefinedCertified);
+                                                    : ExponentialProfileStage::RefinedCertified);
                 }
                 return result;
             }();
@@ -825,21 +830,28 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     return std::move(best.value().result);
 }
 
-ValidatedIntegrationStep ExponentialSeriesIntegrator::step(const ValidatedIntegrationRequest& request) const {
+ValidatedIntegrationStep ExponentialSeriesIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (field == nullptr) {
         throw std::invalid_argument("Exponential series requires a single-valued equation step");
     }
     const ExactBoxType current = request.has_initial_mapping()
-        ? cast_exact_box(UpperBoxType(request.initial_mapping().range())) : request.initial();
+                                   ? cast_exact_box(UpperBoxType(request.initial_mapping().range()))
+                                   : request.initial();
     if (request.has_bounding_box()) {
         if (not definitely(subset(current, cast_exact_box(request.bounding_box())))) {
             throw std::invalid_argument("Exponential initial domain exceeds the supplied state bound");
         }
     }
     StepSizeType duration = request.time_step();
+    if (request.step_size_is_maximum() && request.has_explicit_time()) {
+        duration = StepSizeType(FloatDP(duration, FloatDP::ROUND_DOWNWARD, dp));
+        if (!(duration > StepSizeType(0u))) {
+            throw FlowTimeStepException("The timed step has no positive representable duration");
+        }
+    }
     const StepSizeType retry_limit(_minimum_step.value());
-    for (unsigned retry = 0u; ; ++retry) {
+    for (unsigned retry = 0u;; ++retry) {
         try {
             auto result = _step(*field, current, duration, request.initial_time(),
                                 request.constant_parameter_domain(), request.has_explicit_time());

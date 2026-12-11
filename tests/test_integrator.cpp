@@ -363,6 +363,68 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
 
+    //! \brief Retune native accuracy without mutating any baseline solver.
+    Void test_local_accuracy_trials() {
+        const FloatDP zero(0u, dp), threshold(0.125_x, dp), smaller(0.0625_x, dp);
+        const auto original_tolerance = cast_exact(0.125);
+        const auto trial_tolerance = cast_exact(0.0625);
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, threshold);
+        TaylorPicardIntegrator picard(StepMaximumError(0.125), graded, lipschitz_tolerance = 0.5_x,
+                                      minimum_temporal_order = 0, maximum_temporal_order = 16);
+        GradedTaylorPicardIntegrator graded_picard(StepMaximumError(0.125), Order(4u), StepSweepThreshold(0.125));
+        TaylorSeriesIntegrator series(StepMaximumError(0.125), graded, lipschitz_tolerance = 0.5_x, Order(4u));
+        TaylorSeriesBounderIntegrator bounder(StepMaximumError(0.125), graded, lipschitz_tolerance = 0.5_x, Order(4u));
+        GradedTaylorSeriesIntegrator graded_series(StepMaximumError(0.125), graded);
+        const std::vector<const IntegratorBase*> solvers{&picard, &graded_picard, &series, &bounder, &graded_series};
+        const ExactBoxType domain{
+            {-1, 1}
+        };
+        for (const IntegratorBase* solver: solvers) {
+            const auto baseline = solver->local_accuracy_settings().value();
+            const auto trial = solver->with_local_accuracy(LocalAccuracyProposal{trial_tolerance, smaller, std::nullopt});
+            const auto settings = trial->local_accuracy_settings().value();
+            ARIADNE_TESTING_PROVE(settings.step_maximum_error.value() == trial_tolerance);
+            ARIADNE_TESTING_PROVE(settings.sweeper.absolute_sweep_threshold().value() == smaller);
+            ARIADNE_TESTING_PROVE(settings.sweeper.hard_degree_cap().value() == DegreeType{4u});
+            ARIADNE_TESTING_PROVE(solver->local_accuracy_settings()->step_maximum_error.value() == original_tolerance);
+            ARIADNE_TESTING_PROVE(solver->local_accuracy_settings()->sweeper.absolute_sweep_threshold().value() == threshold);
+            ARIADNE_TESTING_PROVE(baseline.sweeper.hard_degree_cap().value() == DegreeType{4u});
+            const auto patch = trial->function_factory().create_projection(domain, range(0u, 1u));
+            const auto& polynomial = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP&>(patch.reference());
+            ARIADNE_TESTING_PROVE(polynomial.properties().absolute_sweep_threshold().value() == smaller);
+            ARIADNE_TESTING_EXPECT_EXCEPTION(solver->with_local_accuracy(LocalAccuracyProposal{std::nullopt, std::nullopt, zero}));
+            ARIADNE_TESTING_EXPECT_EXCEPTION(solver->with_local_accuracy(LocalAccuracyProposal{std::nullopt, smaller, zero}));
+            ARIADNE_TESTING_EXPECT_EXCEPTION(solver->with_local_accuracy(LocalAccuracyProposal{cast_exact(0.0), std::nullopt, std::nullopt}));
+        }
+
+        // An unset series tolerance can be enabled in a trial; an ordinary
+        // error-budget policy can be retuned without changing its degree cap.
+        const Sweeper<FloatDP> budgeted = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::ErrorBudget, threshold);
+        TaylorSeriesIntegrator uncontrolled(budgeted, lipschitz_tolerance = 0.5_x, Order(4u));
+        ARIADNE_TESTING_PROVE(!uncontrolled.local_accuracy_settings()->step_maximum_error.has_value());
+        const auto budget_trial = uncontrolled.with_local_accuracy(LocalAccuracyProposal{trial_tolerance, std::nullopt, zero});
+        ARIADNE_TESTING_PROVE(budget_trial->local_accuracy_settings()->sweeper.ordinary_sweep_budget().value() == zero);
+        ARIADNE_TESTING_PROVE(budget_trial->local_accuracy_settings()->step_maximum_error.value() == trial_tolerance);
+        ARIADNE_TESTING_PROVE(uncontrolled.local_accuracy_settings()->sweeper.ordinary_sweep_budget().value() == threshold);
+        ARIADNE_TESTING_PROVE(!uncontrolled.has_step_maximum_error());
+
+        // The bounder subclass must use the same tolerance as its base,
+        // including after the historical setter is called.
+        bounder.set_step_maximum_error(0.0625);
+        ARIADNE_TESTING_PROVE(bounder.step_maximum_error() == trial_tolerance);
+        ARIADNE_TESTING_PROVE(bounder.local_accuracy_settings()->step_maximum_error.value() == trial_tolerance);
+        const auto bounder_trial = bounder.with_local_accuracy(LocalAccuracyProposal{original_tolerance, std::nullopt, std::nullopt});
+        ARIADNE_TESTING_PROVE(dynamic_cast<const TaylorSeriesBounderIntegrator&>(*bounder_trial).step_maximum_error() == original_tolerance);
+
+        // Explicit factory replacement cannot be silently undone by a trial.
+        picard.set_function_factory(series.function_factory());
+        ARIADNE_TESTING_PROVE(!picard.local_accuracy_settings().has_value());
+        ARIADNE_TESTING_EXPECT_EXCEPTION(picard.with_local_accuracy(LocalAccuracyProposal{trial_tolerance, std::nullopt, std::nullopt}));
+        AffineIntegrator affine(1, 6);
+        ARIADNE_TESTING_PROVE(!affine.local_accuracy_settings().has_value());
+        ARIADNE_TESTING_EXPECT_EXCEPTION(affine.with_local_accuracy(LocalAccuracyProposal{trial_tolerance, std::nullopt, std::nullopt}));
+    }
+
     Void test_taylor_series_step_maximum_error() {
         auto x = ValidatedScalarMultivariateFunction::coordinates(2);
         ValidatedVectorMultivariateFunction f({x[1] + pow(x[0], 3u) - pow(x[0], 5u) + pow(x[0], 3u) * pow(x[1], 4u),
@@ -452,6 +514,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_quadratic_flow);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_linear);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_spiral);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_local_accuracy_trials);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_taylor_series_step_maximum_error);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_bounder_time_dependent_flow);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);

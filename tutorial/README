@@ -9,3 +9,9 @@ contract, two consecutive steps for an equation and a structured differential in
 retrieval of reach sections and endpoint maps, and explicit rejection of unsupported
 field capabilities. Python wrappers keep borrowed fields and backends alive; C++
 examples use named objects for those dependencies.
+
+Both tutorials demonstrate carried QR with fixed-order Gronwall, prescribed
+timed continuation with fixed parameters, and correlated initial-state,
+external-clock and parameter maps constructed through the solver's
+function-patch factory. Advance the clock by the certified duration and
+reuse the parameter map. The original uncertainty coordinates are retained.

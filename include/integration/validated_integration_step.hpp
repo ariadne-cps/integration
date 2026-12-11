@@ -36,8 +36,24 @@
 #include "function/function_patch.hpp"
 #include "geometry/box.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/preconditioning.hpp"
 
 namespace Ariadne {
+
+class SymbolicTaylorFlowStep;
+
+//! \brief Certified scalar maps for one physical linear observable.
+//! \details Each map encloses the same trajectory and uses the same arguments
+//! as the corresponding physical map. Reach patches follow the physical
+//! partition. The endpoint is independently certified and used for continuation.
+//! For inclusions the certificate bounds the observable of admitted trajectories
+//! over the fresh input coordinates of each corresponding physical map.
+struct DirectionalContinuation {
+    Matrix<FloatDPBounds> direction;
+    List<ValidatedScalarMultivariateFunctionPatch> reach_models;
+    ValidatedScalarMultivariateFunctionPatch evolve_model;
+    bool dynamically_selected = false; //!< Also selected by the dynamic heuristic.
+};
 
 /** @brief Common, validated enclosures of a single integration step.
  *
@@ -65,8 +81,22 @@ class ValidatedIntegrationStep {
     bool _has_explicit_time;
     ExactBoxType _constant_parameter_domain;
     std::any _representation;
+    std::shared_ptr<const AffineContinuation> _affine_continuation;
+    std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
+    std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
+    //! \brief Checked access to an existing structured reach slab.
+    const ValidatedVectorMultivariateFunctionPatch& checked_reach_model(SizeType slab) const;
+
+    friend class IntegratorBase;
+    friend class ValidatedIntegrationRequest;
+    friend ValidatedIntegrationStep retain_symbolic_continuation(
+        std::shared_ptr<const SymbolicTaylorFlowStep>);
 
   public:
+    //! \brief Construct a validated step from its physical bounds and maps.
+    //! \pre Multiple reach slabs are supplied in nondecreasing order of their
+    //! start times. Their intervals together cover the whole step.
+    //! \throws std::invalid_argument if the slab order or coverage is invalid.
     ValidatedIntegrationStep(const StepSizeType& time_step,
                              const UpperBoxType& reach,
                              const UpperBoxType& evolve,
@@ -100,8 +130,10 @@ class ValidatedIntegrationStep {
     const UpperBoxType& evolve() const;
 
     /** @brief Structured reach-tube certificates, if the algorithm provides any.
-     *  The list may contain several patches with different parameter domains.
-     *  An empty list means the algorithm certified only box enclosures.
+     *  Multiple slabs are in chronological order by the lower bound of
+     *  their time interval at reach_time_index(). Equal starts, overlaps
+     *  and different parameter domains are allowed. The intervals cover
+     *  the whole step. An empty list means only box enclosures are available.
      */
     const List<ValidatedVectorMultivariateFunctionPatch>& reach_models() const;
     bool has_reach_models() const;
@@ -127,12 +159,217 @@ class ValidatedIntegrationStep {
     List<ValidatedVectorMultivariateFunctionPatch>
         reach_sections(const StepSizeType& absolute_time) const;
 
+    /** @brief Return the parameter domain of one reach slab, excluding time.
+     *  @param slab Zero-based index in reach_models().
+     *  @return Exact box retaining every non-time coordinate in its original
+     *  order. This domain may differ between slabs and from the endpoint.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is not a valid reach model index.
+     *  @note This query removes only the numerical time coordinate from
+     *  the domain description; it does not evaluate a time section or
+     *  transform the reach model.
+     */
+    ExactBoxType reach_parameter_domain(SizeType slab) const;
+
+    /** @brief Return the additional parameter domain of one reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param carried_domain Complete carried initial parameter domain after
+     *  any reconditioning, excluding the numerical time coordinate.
+     *  @return Exact suffix of reach_parameter_domain(slab) after the
+     *  supplied domain, in original order; empty if no axes are added.
+     *  @pre The caller establishes the provenance of the carried chart.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If carried_domain is not an exact prefix
+     *  of the slab's non-time domain, including if it is too large.
+     *  @note No endpoint domain or box fallback is used.
+     */
+    ExactBoxType reach_added_parameter_domain(SizeType slab, const ExactBoxType& carried_domain) const;
+
+    /** @brief Return a scalar map on one slab's non-time parameter domain.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Auxiliary map on the complete carried initial domain
+     *  after any reconditioning, describing the same trajectory coordinates.
+     *  @return The map extended over the independent suffix of that slab,
+     *  retaining its original dependencies and validated uncertainty.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the slab's non-time domain.
+     *  @note No numerical time argument is added. The result is not a
+     *  physical clock along the tube, and the original map is not modified.
+     *  The caller establishes provenance. No integration is performed.
+     */
+    ValidatedScalarMultivariateFunctionPatch lift_map_to_reach_parameter_domain(
+        SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const;
+
+    /** @brief Return a vector map on one slab's non-time parameter domain.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Fixed parameter or auxiliary maps on the complete carried
+     *  initial domain, after any reconditioning.
+     *  @return Original component maps extended over the slab-specific
+     *  independent suffix, retaining dependencies and validated uncertainty.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the slab's non-time domain.
+     *  @note No time axis, flow composition, resampling or mutation.
+     *  The caller establishes provenance of the auxiliary maps.
+     */
+    ValidatedVectorMultivariateFunctionPatch lift_map_to_reach_parameter_domain(
+        SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const;
+
+    /** @brief Return a scalar auxiliary map on the full native domain of one reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Map on the complete carried initial domain after reconditioning.
+     *  @return Validated map on reach_models()[slab].domain(), independent of
+     *  time and added input axes, retaining the supplied carried dependencies.
+     *  @pre The caller establishes the provenance of the carried map.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of reach_parameter_domain(slab).
+     *  @note Unlike lift_map_to_reach_parameter_domain(), the returned map
+     *  includes the native time argument in its original position.
+     *  Validated projection composition may introduce arithmetic remainder.
+     *  No input map or reach model is modified; no integration is performed.
+     */
+    ValidatedScalarMultivariateFunctionPatch lift_map_to_reach_domain(
+        SizeType slab, const ValidatedScalarMultivariateFunctionPatch& map) const;
+
+    /** @brief Return vector auxiliary maps on the full native domain of a reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param map Fixed parameter or auxiliary maps on the complete carried
+     *  initial domain after reconditioning.
+     *  @return Component maps on reach_models()[slab].domain(), independent
+     *  of time and added input axes, retaining validated carried dependencies.
+     *  @pre The caller establishes the provenance of the carried maps.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of reach_parameter_domain(slab).
+     *  @note The original time position is retained. Validated projection
+     *  composition may introduce arithmetic remainder. No resampling,
+     *  mutation, time evolution or new integration.
+     */
+    ValidatedVectorMultivariateFunctionPatch lift_map_to_reach_domain(
+        SizeType slab, const ValidatedVectorMultivariateFunctionPatch& map) const;
+
+    /** @brief Return elapsed time since the start of this step as a reach map.
+     *  @param slab Zero-based index in reach_models().
+     *  @return Validated scalar map on the full native slab domain, enclosing
+     *  q[reach_time_index()] + reach_time_offset() - initial_time().
+     *  Its values represent elapsed time within the entire certified step,
+     *  not just the selected slab.
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @note Does not reparameterize the state model, move its time argument,
+     *  evaluate a section or advance time. Numerical initial_time() need
+     *  not represent the absolute physical clock of a conditioned trajectory.
+     */
+    ValidatedScalarMultivariateFunctionPatch reach_elapsed_time_map(SizeType slab) const;
+
+    /** @brief Return the physical clock map along one certified reach slab.
+     *  @param slab Zero-based index in reach_models().
+     *  @param initial_clock Absolute physical clock at the beginning of this
+     *  step, on its complete carried initial domain after reconditioning.
+     *  @return Validated scalar map on the full native slab domain enclosing
+     *  the lifted initial clock plus reach_elapsed_time_map(slab).
+     *  @throws std::logic_error If no structured reach models exist.
+     *  @throws std::out_of_range If slab is invalid.
+     *  @throws std::invalid_argument If the clock domain is not an exact prefix
+     *  of the slab's non-time parameter domain.
+     *  @note No integration, counter update or mutation. Repeated calls
+     *  with the same inputs do not accumulate time. Use the start clock,
+     *  not the endpoint clock of this step.
+     */
+    ValidatedScalarMultivariateFunctionPatch reach_clock_map(
+        SizeType slab, const ValidatedScalarMultivariateFunctionPatch& initial_clock) const;
+
     /** @brief Endpoint mapping suitable for structured continuation.
      *  An integrator computing only box enclosures does not fabricate a map.
      *  Callers may use has_evolve_model() to choose a sound box-based path.
      */
     bool has_evolve_model() const;
     const ValidatedVectorMultivariateFunctionPatch& evolve_model() const;
+
+    /** @brief Return the endpoint parameter-domain suffix after the carried initial domain.
+     *  @param carried_domain Complete parameter domain at the beginning of this
+     *  certified step, after any reconditioning.
+     *  @return Exact box of additional endpoint coordinates, in their original
+     *  order; a zero-dimensional box if the domains coincide.
+     *  @pre The caller establishes the provenance of the carried domain.
+     *  Matching interval domains alone does not establish a shared trajectory.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the supplied domain is not an exact prefix
+     *  of the endpoint domain, including if it has too many coordinates.
+     *  @note Does not change a chart, introduce uncertainty, inspect the reach
+     *  domain or restart from a box.
+     */
+    ExactBoxType endpoint_added_parameter_domain(const ExactBoxType& carried_domain) const;
+
+    /** @brief Return a scalar map on the certified endpoint parameter domain.
+     *  @param map Auxiliary map on the complete carried initial domain after
+     *  any reconditioning, describing the same trajectory coordinates.
+     *  @return The map extended over the independent endpoint suffix, retaining
+     *  its original dependencies and validated uncertainty. If the domains
+     *  coincide, return the map unchanged.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the endpoint domain.
+     *  @note Non-mutating domain extension only: no state-flow composition,
+     *  time evolution or new integration. The caller establishes provenance.
+     */
+    ValidatedScalarMultivariateFunctionPatch lift_map_to_endpoint_domain(
+        const ValidatedScalarMultivariateFunctionPatch& map) const;
+
+    /** @brief Return a vector map on the certified endpoint parameter domain.
+     *  @param map Fixed model parameter or auxiliary maps on the complete
+     *  carried initial domain, after any reconditioning.
+     *  @return Component maps extended over independent endpoint coordinates,
+     *  retaining original dependencies and validated uncertainty without
+     *  resampling. If the domains coincide, return the map unchanged.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the map domain is not an exact prefix
+     *  of the endpoint domain.
+     *  @note Non-mutating domain extension, not state-flow composition or time
+     *  evolution. The caller establishes provenance.
+     */
+    ValidatedVectorMultivariateFunctionPatch lift_map_to_endpoint_domain(
+        const ValidatedVectorMultivariateFunctionPatch& map) const;
+
+    /** @brief Return the physical clock map associated with this certified endpoint.
+     *  @param initial_clock Absolute physical clock at the beginning of this
+     *  step, on its complete carried initial domain after any reconditioning.
+     *  @return Validated scalar map enclosing initial_clock(s) + time_step(),
+     *  independent of the additional endpoint arguments.
+     *  @throws std::logic_error If no structured endpoint exists.
+     *  @throws std::invalid_argument If the clock domain is not an exact prefix
+     *  of the endpoint domain.
+     *  @note Uses the certified duration, not the requested duration or
+     *  numerical initial_time()/final_time(). A conditioned numerical step
+     *  can have elapsed origin zero and a nonzero physical clock.
+     *  This is a pure query: no time counter, state, solver or controller is
+     *  updated and no integration is performed. Repeated calls with the same
+     *  initial clock do not accumulate time. Do not supply an already advanced
+     *  endpoint clock as the initial clock of this same step.
+     */
+    ValidatedScalarMultivariateFunctionPatch endpoint_clock_map(
+        const ValidatedScalarMultivariateFunctionPatch& initial_clock) const;
+
+    //! \brief Whether the configured common step produced a carried affine frame.
+    bool has_affine_continuation() const { return static_cast<bool>(_affine_continuation); }
+    //! \brief Read-only continuation data, or nullptr for ordinary results.
+    const AffineContinuation* affine_continuation() const { return _affine_continuation.get(); }
+
+    //! \brief All successfully certified physical observables, in selection order.
+    const List<DirectionalContinuation>& directional_continuations() const {
+        static const List<DirectionalContinuation> empty;
+        return _directional_continuations ? *_directional_continuations : empty;
+    }
+
+    //! \brief The native symbolic tube and endpoint, or nullptr for ordinary results.
+    const SymbolicTaylorFlowStep* symbolic_continuation() const { return _symbolic_continuation.get(); }
 
     bool has_representation() const;
 

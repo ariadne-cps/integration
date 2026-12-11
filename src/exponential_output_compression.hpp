@@ -11,6 +11,7 @@
 #define ARIADNE_EXPONENTIAL_OUTPUT_COMPRESSION_HPP
 
 #include <utility>
+
 #include "function/taylor_model.hpp"
 
 namespace Ariadne::IntegrationDetail {
@@ -20,8 +21,8 @@ namespace Ariadne::IntegrationDetail {
 //! original remainder. If that charge exceeds the budget, leave the model
 //! untouched. The threshold is strictly positive; zero disables compression.
 inline bool compress_exponential_output_model(ValidatedTaylorModelDP& model,
-                                               const FloatDP& threshold,
-                                               const FloatDP& limit) {
+                                              const FloatDP& threshold,
+                                              const FloatDP& limit) {
     if (!(threshold > FloatDP(0u, dp))) {
         return false;
     }

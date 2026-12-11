@@ -50,11 +50,15 @@ struct SelectedInclusionStep {
     List<ValidatedVectorMultivariateFunctionPatch> reach_models;
     ValidatedVectorMultivariateFunctionPatch evolve_model;
 
-    /** @brief Discard patch structure to obtain the common validated box result.
-     *  All reach patches are included in the hull, not selected by volume.
-     *  The step duration is captured by the integrator, not relabelled by the caller.
-     */
-    ValidatedMultiflowStep bounding_step() const;
+    //! \brief Interval projections of this structured numerical certificate.
+    struct Bounds {
+        StepSizeType time_step;
+        UpperBoxType reach;
+        UpperBoxType evolve;
+    };
+
+    //! \brief Hull every reach patch and independently project the endpoint.
+    Bounds bounding_step() const;
 };
 
 /** @brief Run exactly one configured reach method and one evolve method.
@@ -142,22 +146,31 @@ class ValidatedInputFieldBoxAdapterDP : public ValidatedBoxMultifunctionInterfac
  *  A solver must reject fields that do not provide this capability rather than
  *  inventing unsupported correlations.
  *
- *  The optional structured step retains parameter correlations for downstream
- *  evolution and reconditioning. flow_step() exposes the common box result.
+ *  Structured results retain parameter correlations for downstream
+ *  evolution and reconditioning through the common integration contract.
  */
-class SelectedParametricMultifunctionIntegrator : public IntegratorBase,
-                                                  public MultifunctionIntegratorInterface {
+class SelectedParametricMultifunctionIntegrator : public IntegratorBase {
     InclusionIntegratorFactory _factory;
     InputApproximation _reach_approximation;
     InputApproximation _evolve_approximation;
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+    friend class IntegratorBase;
+    //! \brief Independent local surrogate sources, before composition or input error addition.
+    std::pair<InclusionLocalApproximation, InclusionLocalApproximation> _local_approximations(
+        const ValidatedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+        const TimeStepType& initial_time, const StepSizeType& time_step,
+        const UpperBoxType& state_bound) const;
+    //! \brief Timed local sources on [state, fixed parameters, solver time, inputs].
+    std::pair<InclusionLocalApproximation, InclusionLocalApproximation> _local_approximations(
+        const ValidatedTimedBoxMultifunctionInterface& field, const ExactBoxType& initial,
+        const TimeStepType& initial_time, const StepSizeType& time_step,
+        const ExactBoxType& parameters, const UpperBoxType& state_bound) const;
 
   public:
     SelectedParametricMultifunctionIntegrator(const SingleFlowIntegratorBase& integrator,
                                               const InputApproximation& reach_approximation,
                                               const InputApproximation& evolve_approximation);
 
-    //! \brief Common integration preserving all certified reach and endpoint maps.
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
     SelectedParametricMultifunctionIntegrator* clone() const override;
     OutputStream& _write(OutputStream& os) const override;
 
@@ -203,12 +216,6 @@ class SelectedParametricMultifunctionIntegrator : public IntegratorBase,
         const ExactBoxType& parameters,
         const UpperBoxType& state_bound,
         const ValidatedVectorMultivariateFunctionPatch* previous = nullptr) const;
-
-    /** @brief Compute certified boxes through the common integrator contract. */
-    ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,
-                                     const ExactBoxType& initial,
-                                     const StepSizeType& time_step,
-                                     const UpperBoxType& state_bound) const override;
 };
 
 } // namespace Ariadne

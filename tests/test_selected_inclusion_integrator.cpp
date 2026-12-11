@@ -32,6 +32,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -112,6 +113,15 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_EQUAL(boxes.time_step, h);
         ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.reach)));
         ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.evolve)));
+        // A structured step without reach models cannot produce interval bounds.
+        const SelectedInclusionStep no_reach{h, {}, step.evolve_model};
+        ARIADNE_TESTING_EXPECT_THROWS(FlowBoundsException, no_reach.bounding_step());
+        // Multiple reach patches are hulled together.
+        const SelectedInclusionStep multi{
+            h, {step.reach_models[0u], step.reach_models[0u]},
+             step.evolve_model
+        };
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(multi.bounding_step().reach)));
     }
 
     Void test_same_method_and_nonrigorous_endpoint_strategy() {
@@ -402,17 +412,17 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         }),
                                                 cast_exact_box(range))));
 
-        FirstOrderMultifunctionIntegrator low_order;
-        const MultifunctionIntegratorInterface& common = low_order;
-        auto box_step = common.flow_step(field_view, ExactBoxType({
-                                                         {0.0_x, 0.125_x}
+        TaylorMultifunctionIntegrator low_order;
+        const IntegratorInterface& common = low_order;
+        auto box_step = common.step(ValidatedIntegrationRequest(field_view, ExactBoxType({
+                                                                                {0.0_x, 0.125_x}
         }),
-                                         StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}}));
-        ARIADNE_TESTING_EXPECT_EQUAL(box_step.time_step, StepSizeType(0.03125_x));
-        ARIADNE_TESTING_PROVE(definitely(inside(box_step.reach, ExactBoxType({
-                                                                    {-1.0_x, 1.0_x}
+                                                                StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}})));
+        ARIADNE_TESTING_EXPECT_EQUAL(box_step.time_step(), StepSizeType(0.03125_x));
+        ARIADNE_TESTING_PROVE(definitely(inside(box_step.reach(), ExactBoxType({
+                                                                      {-1.0_x, 1.0_x}
         }))));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.evolve)));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.evolve())));
 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       field_view.evaluate(UpperBoxType({
@@ -451,20 +461,20 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
             {-1.0_x, 1.0_x}
         });
         StepSizeType h(0.03125_x);
-        const MultifunctionIntegratorInterface& common = high_order;
-        const auto box_step = common.flow_step(structural, initial, h, bound);
-        ARIADNE_TESTING_EXPECT_EQUAL(box_step.time_step, h);
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.reach)));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.evolve)));
+        const IntegratorInterface& common = high_order;
+        const auto box_step = common.step(ValidatedIntegrationRequest(structural, initial, h, bound));
+        ARIADNE_TESTING_EXPECT_EQUAL(box_step.time_step(), h);
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.reach())));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.evolve())));
         const auto patch_step = high_order.structured_step(structural, initial, h, bound);
         ARIADNE_TESTING_EXPECT_EQUAL(patch_step.reach_models.size(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(patch_step.evolve_model.argument_size(), 3u);
         ARIADNE_TESTING_PROVE(same(cast_exact_box(patch_step.bounding_step().reach),
-                                   cast_exact_box(box_step.reach)));
+                                   cast_exact_box(box_step.reach())));
 
         const auto expected = FloatDPBounds(0.0625_x, dp) * exp(FloatDPBounds(h, dp));
         UpperIntervalType nominal(expected.lower(), expected.upper());
-        ARIADNE_TESTING_PROVE(refines(nominal, box_step.evolve[0u]));
+        ARIADNE_TESTING_PROVE(refines(nominal, box_step.evolve()[0u]));
 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       high_order.structured_step(structural, initial, h, UpperBoxType({
@@ -488,7 +498,7 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         using Model = ValidatedVectorIntervalTaylorFunctionModel<FloatDP>;
         Scalar uncertain = Scalar::constant(domain, Interval<FloatDPUpperBound>(-1, 1, dp), sweeper);
         ValidatedIntervalTaylorBoxMultifunctionDP unstructured(Model({uncertain}));
-        const MultifunctionIntegratorInterface& common = high_order;
+        const IntegratorInterface& common = high_order;
         const auto representation = unstructured.inclusion_integrator_field();
         ARIADNE_TESTING_EXPECT_EQUAL(representation.field.result_size(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(representation.field.argument_size(),
@@ -497,12 +507,12 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
 
         // The same high-order integrator now accepts the interval Taylor
         // model through the capability interface rather than concrete RTTI.
-        auto step = common.flow_step(unstructured, ExactBoxType({
-                                                       {0.0_x, 0.125_x}
+        auto step = common.step(ValidatedIntegrationRequest(unstructured, ExactBoxType({
+                                                                              {0.0_x, 0.125_x}
         }),
-                                     StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}}));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.reach)));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.evolve)));
+                                                            StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}})));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.reach())));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.evolve())));
     }
 
     Void test_interval_taylor_conversion_of_state_dependent_input() {
@@ -560,24 +570,24 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         SelectedParametricMultifunctionIntegrator integrator(base,
                                                              InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.reach_index(), ZeroApproximation().index());
-        const auto step = integrator.flow_step(vector_field, ExactBoxType({
-                                                                 {1.0_x, 1.0_x}
+        const auto step = integrator.step(ValidatedIntegrationRequest(vector_field, ExactBoxType({
+                                                                                        {1.0_x, 1.0_x}
         }),
-                                               StepSizeType(0.03125_x), UpperBoxType({{0.5_x, 1.5_x}}));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.reach)));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.evolve)));
+                                                                      StepSizeType(0.03125_x), UpperBoxType({{0.5_x, 1.5_x}})));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.reach())));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(step.evolve())));
         ARIADNE_TESTING_PROVE(definitely(subset(ExactBoxType({
                                                     {1.0_x, 1.0_x}
         }),
-                                                cast_exact_box(step.reach))));
+                                                cast_exact_box(step.reach()))));
         // x(t) = exp(integral_0^t u(s) ds), |u(s)| <= 1:
         // all endpoints in [exp(-h), exp(h)] must be enclosed, not just x(0).
         const FloatDPBounds h_bounds(StepSizeType(0.03125_x), dp);
         const FloatDPBounds minimum = exp(-h_bounds);
         const FloatDPBounds maximum = exp(h_bounds);
         const UpperIntervalType exact_endpoint_hull(minimum.lower(), maximum.upper());
-        ARIADNE_TESTING_PROVE(refines(exact_endpoint_hull, step.evolve[0u]));
-        ARIADNE_TESTING_PROVE(refines(exact_endpoint_hull, step.reach[0u]));
+        ARIADNE_TESTING_PROVE(refines(exact_endpoint_hull, step.evolve()[0u]));
+        ARIADNE_TESTING_PROVE(refines(exact_endpoint_hull, step.reach()[0u]));
     }
 
     Void test_interval_taylor_conversion_preserves_switching_endpoints() {
@@ -604,13 +614,13 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         SelectedParametricMultifunctionIntegrator integrator(base,
                                                              InputApproximation(ZeroApproximation()), InputApproximation(AffineApproximation()));
         const StepSizeType h(0.03125_x);
-        const auto step = integrator.flow_step(field,
-                                               ExactBoxType({
-                                                   {0.0_x, 0.0_x},
-                                                   {0.0_x, 0.0_x}
+        const auto step = integrator.step(ValidatedIntegrationRequest(field,
+                                                                      ExactBoxType({
+                                                                          {0.0_x, 0.0_x},
+                                                                          {0.0_x, 0.0_x}
         }),
-                                               h,
-                                               UpperBoxType({{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}}));
+                                                                      h,
+                                                                      UpperBoxType({{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}})));
 
         const ExactBoxType positive_constant_input({
             {      0.03125_x,       0.03125_x},
@@ -625,10 +635,10 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
             {0.000244140625_x, 0.000244140625_x}
         });
 
-        ARIADNE_TESTING_PROVE(definitely(subset(positive_constant_input, cast_exact_box(step.evolve))));
-        ARIADNE_TESTING_PROVE(definitely(subset(negative_constant_input, cast_exact_box(step.evolve))));
-        ARIADNE_TESTING_PROVE(definitely(subset(switching_input, cast_exact_box(step.evolve))));
-        ARIADNE_TESTING_PROVE(definitely(subset(switching_input, cast_exact_box(step.reach))));
+        ARIADNE_TESTING_PROVE(definitely(subset(positive_constant_input, cast_exact_box(step.evolve()))));
+        ARIADNE_TESTING_PROVE(definitely(subset(negative_constant_input, cast_exact_box(step.evolve()))));
+        ARIADNE_TESTING_PROVE(definitely(subset(switching_input, cast_exact_box(step.evolve()))));
+        ARIADNE_TESTING_PROVE(definitely(subset(switching_input, cast_exact_box(step.reach()))));
     }
 
     Void test_multidimensional_interval_taylor_conversion() {
@@ -784,20 +794,20 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
             {-1.0_x, 1.0_x}
         });
         const StepSizeType h(0.03125_x);
-        FirstOrderMultifunctionIntegrator first_order;
-        const MultifunctionIntegratorInterface& low = first_order;
-        const auto boxes = low.flow_step(field_view, initial, h, bound);
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.reach)));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.evolve)));
+        TaylorMultifunctionIntegrator first_order;
+        const IntegratorInterface& low = first_order;
+        const auto boxes = low.step(ValidatedIntegrationRequest(field_view, initial, h, bound));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.reach())));
+        ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.evolve())));
 
         TaylorSeriesIntegrator base(ThresholdSweeper<FloatDP>(dp, 1e-10),
                                     lipschitz_tolerance = 0.5_x, order = 8);
         SelectedParametricMultifunctionIntegrator high_order(
             base, InputApproximation(ZeroApproximation()),
             InputApproximation(ConstantApproximation()));
-        const MultifunctionIntegratorInterface& high = high_order;
+        const IntegratorInterface& high = high_order;
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                                      high.flow_step(field_view, initial, h, bound));
+                                      high.step(ValidatedIntegrationRequest(field_view, initial, h, bound)));
     }
 
     Void test_invalid_time_step() {

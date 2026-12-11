@@ -49,6 +49,7 @@ struct FlowCompositionProfile {
 class ScopedFlowCompositionProfile {
     inline static thread_local FlowCompositionProfile* _active = nullptr;
     FlowCompositionProfile* _previous;
+
   public:
     explicit ScopedFlowCompositionProfile(FlowCompositionProfile* collection) noexcept
         : _previous(_active) { _active = collection; }

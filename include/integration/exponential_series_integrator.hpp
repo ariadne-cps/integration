@@ -28,9 +28,9 @@
 #ifndef ARIADNE_EXPONENTIAL_SERIES_INTEGRATOR_HPP
 #define ARIADNE_EXPONENTIAL_SERIES_INTEGRATOR_HPP
 
-#include "integration/exponential_polynomial_step.hpp"
 #include "integration/exponential_bounder.hpp"
-#include "integration/validated_step_integrator.hpp"
+#include "integration/exponential_polynomial_step.hpp"
+#include "integration/validated_integration_request.hpp"
 
 namespace Ariadne {
 
@@ -43,7 +43,7 @@ enum class ExponentialResidualConstruction {
 //! \brief Selection of independently constructed graded residual candidates.
 enum class ExponentialGradedCandidatePolicy {
     BASELINE_AND_GRADED, //!< Try both, retaining the best certified result.
-    GRADED_ONLY         //!< Skip the baseline for positive graded order.
+    GRADED_ONLY          //!< Skip the baseline for positive graded order.
 };
 
 //! \brief Exponential series solver with an independently certified residual.
@@ -126,7 +126,7 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
         const ExactBoxType& constant_parameters) const;
 
     //! \brief Common step contract; adaptive autonomous requests retry smaller dyadic steps.
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
+    using IntegratorBase::step;
 
     //! \brief Copy the configured solver for polymorphic ownership.
     ExponentialSeriesIntegrator* clone() const override;
@@ -134,6 +134,7 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
     OutputStream& _write(OutputStream& os) const override;
 
   private:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
     //! \brief Shared single-valued solver with explicit-time metadata.
     ValidatedIntegrationStep _step(
         const ValidatedVectorMultivariateFunction& field,

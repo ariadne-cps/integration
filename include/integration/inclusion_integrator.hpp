@@ -417,6 +417,17 @@ class ApproximationErrorProcessorFactory {
     }
 };
 
+//! \brief Local single-stage approximation before merging its two error sources.
+//! \details The Taylor flow encloses the surrogate equation, not the original
+//! inclusion by itself. The componentwise approximation errors certify the
+//! original admissible inputs relative to that surrogate. No carried map has
+//! been composed yet. A non-rigorous reach method may certify only the endpoint.
+struct InclusionLocalApproximation {
+    ValidatedVectorMultivariateFunctionPatch surrogate_flow;
+    Vector<ErrorType> input_approximation_errors;
+    bool reach_rigorous;
+};
+
 /** @brief Interface for differential-inclusion evolution. */
 class InclusionIntegratorInterface {
   public:
@@ -433,6 +444,11 @@ class InclusionIntegratorInterface {
     virtual bool is_reach_rigorous() const = 0;
     /** @brief Compute the requested flow, enclosure, or integration step. */
     virtual List<ValidatedVectorMultivariateFunctionPatch> reach(const BoxDomainType& D, const ValidatedVectorMultivariateFunctionPatch& evolve_function, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const = 0;
+    //! \brief Local surrogate with separate numerical and input errors.
+    //! \details Multiple numerical stages may be composed by the backend;
+    //! the final section is certified, and the whole tube only if reach_rigorous.
+    virtual InclusionLocalApproximation local_approximation(
+        const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const = 0;
     /** @brief Perform the integration operation. */
     virtual ValidatedVectorMultivariateFunctionPatch evolve(const ValidatedVectorMultivariateFunctionPatch& reach_function, const TimeStepType& t) const = 0;
     friend std::ostream& operator<<(std::ostream& os, const InclusionIntegratorInterface& approximator);
@@ -459,6 +475,8 @@ class InclusionIntegratorImpl : public InclusionIntegratorInterface {
 
     /** @brief Compute the requested flow, enclosure, or integration step. */
     virtual List<ValidatedVectorMultivariateFunctionPatch> reach(const BoxDomainType& D, const ValidatedVectorMultivariateFunctionPatch& evolve_function, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const override;
+    InclusionLocalApproximation local_approximation(
+        const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const override;
     /** @brief Perform the integration operation. */
     virtual ValidatedVectorMultivariateFunctionPatch evolve(const ValidatedVectorMultivariateFunctionPatch& reach_function, const TimeStepType& t) const override;
 
@@ -509,6 +527,9 @@ class InclusionIntegrator : public Handle<const InclusionIntegratorInterface> {
     InclusionIntegrator* clone() const;
 
     List<ValidatedVectorMultivariateFunctionPatch> reach(const BoxDomainType& D, const ValidatedVectorMultivariateFunctionPatch& evolve_function, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const;
+    //! \brief Obtain the separated local certificate, independent of the number of stages.
+    InclusionLocalApproximation local_approximation(
+        const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const;
     ValidatedVectorMultivariateFunctionPatch evolve(const ValidatedVectorMultivariateFunctionPatch& reach_function, const TimeStepType& t) const;
 };
 

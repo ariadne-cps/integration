@@ -46,6 +46,7 @@
 #include "geometry/declarations.hpp"
 #include "integration/bounder.hpp"
 #include "integration/integrator_base.hpp"
+#include "integration/preconditioning.hpp"
 #include "logging/logging.hpp"
 #include "numeric/declarations.hpp"
 #include "numeric/dyadic.hpp"
@@ -146,10 +147,11 @@ class SingleFlowIntegratorBase
   protected:
     //! \brief Construct with a sweeper for the function factory
     SingleFlowIntegratorBase(Sweeper<FloatDP> sweeper);
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+    bool _supports_affine_flow_section_endpoint() const override { return true; }
 
   public:
     SingleFlowIntegratorBase* clone() const override = 0;
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
@@ -177,7 +179,6 @@ class SingleFlowIntegratorBase
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
                   const UpperBoxType& bounding_box) const = 0;
-
 };
 
 /** @brief Type representing bounded integrator base in integration algorithms. */
@@ -185,6 +186,7 @@ class BoundedIntegratorBase : public SingleFlowIntegratorBase {
   protected:
     /** @brief Construct the integration object. */
     BoundedIntegratorBase(Sweeper<FloatDP> sweeper, LipschitzTolerance lipschitz_tolerance);
+    const BounderInterface& _default_affine_bounder() const override { return this->bounder(); }
 
   public:
     //! \brief The class that computes bounds.
@@ -235,6 +237,11 @@ class TaylorPicardIntegrator
     DegreeType _minimum_temporal_order;
     DegreeType _maximum_temporal_order;
 
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
+
   public:
     //! \brief Default constructor.
     TaylorPicardIntegrator(StepMaximumError err);
@@ -254,22 +261,22 @@ class TaylorPicardIntegrator
     ExactDouble step_maximum_error() const;
     Void set_step_maximum_error(ApproximateDouble e);
 
-    virtual TaylorPicardIntegrator* clone() const;
+    TaylorPicardIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using SingleFlowIntegratorBase::flow_step;
 
@@ -286,12 +293,16 @@ class TaylorPicardIntegrator
 class GradedTaylorPicardIntegrator
     : public SingleFlowIntegratorBase {
     ExactDouble _step_maximum_error;
-    GradedThresholdSweeper<FloatDP> _sweeper;
+    Sweeper<FloatDP> _sweeper;
     ExactDouble _error_refinement_minimum_improvement_percentage;
     Nat _maximum_error_refinement_iterations;
     DegreeType _order;
-    ApproximateDouble _sweep_threshold;
     Bool _diagnostics;
+
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
 
   public:
     //! \brief Construct with degree truncation only.
@@ -313,22 +324,22 @@ class GradedTaylorPicardIntegrator
     Nat maximum_error_refinement_iterations() const;
     Void set_diagnostics(Bool diagnostics);
 
-    virtual GradedTaylorPicardIntegrator* clone() const;
+    GradedTaylorPicardIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using SingleFlowIntegratorBase::flow_step;
 
@@ -349,6 +360,11 @@ class TaylorSeriesIntegrator
     Bool _has_step_maximum_error;
     Sweeper<FloatDP> _sweeper;
     DegreeType _order;
+
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
 
   public:
     //! \brief Constructor with a maximum permissible single-step error.
@@ -372,22 +388,22 @@ class TaylorSeriesIntegrator
     /** @brief Configure or reset the integration state. */
     Void set_sweeper(const Sweeper<FloatDP>& sweeper);
 
-    virtual TaylorSeriesIntegrator* clone() const;
+    TaylorSeriesIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using BoundedIntegratorBase::flow_step;
 
@@ -416,10 +432,33 @@ class TaylorSeriesBounderIntegrator
                   const Suggestion<StepSizeType>& suggested_time_step) const;
 
     using TaylorSeriesIntegrator::flow_step;
-
-  private:
-    ExactDouble _step_maximum_error;
 };
+
+//! \brief Numerical error certification for graded Taylor series.
+//! \details Both Gronwall modes require fixed orders and an autonomous equation.
+//! The fallback mode tries SERIES at the same duration if the Gronwall
+//! certificate is unavailable or does not meet the local error tolerance.
+enum class GradedTaylorSeriesCorrection { SERIES,
+                                          GRONWALL,
+                                          GRONWALL_WITH_SERIES_FALLBACK };
+
+//! \brief Construction of the polynomial proposed to the Gronwall certificate.
+//! \details TAYLOR_PATCH materializes the field on the certified flow bound
+//! only to generate candidate coefficients. The original field is always
+//! used for the residual and Jacobian proof. PHYSICAL_AFFINE_PATCH
+//! materializes the physical field before transforming its outputs; it
+//! requires the autonomous original-Procedure affine hybrid path.
+enum class GradedTaylorSeriesCandidate { DIRECT,
+                                         TAYLOR_PATCH,
+                                         PHYSICAL_AFFINE_PATCH };
+
+//! \brief Evaluation of an affine SERIES recurrence.
+//! \details ORIGINAL_PROCEDURE retains the actual original field and
+//! transforms the graded differential coefficients, not a surrogate patch.
+//! Supported for fixed orders. Timed and fixed-parameter equations require
+//! direct SERIES with native bounding and endpoint evaluation.
+enum class GradedTaylorSeriesAffineEvaluation { TRANSFORMED_FUNCTION,
+                                                ORIGINAL_PROCEDURE };
 
 //! \brief An integrator which computes the Taylor series of the flow function with remainder term.
 class GradedTaylorSeriesIntegrator
@@ -430,6 +469,15 @@ class GradedTaylorSeriesIntegrator
     DegreeType _minimum_temporal_order;
     DegreeType _maximum_spacial_order;
     DegreeType _maximum_temporal_order;
+    GradedTaylorSeriesCorrection _correction = GradedTaylorSeriesCorrection::SERIES;
+    DegreeType _gronwall_residual_evaluation_degree = 0u;
+    GradedTaylorSeriesCandidate _candidate_construction = GradedTaylorSeriesCandidate::DIRECT;
+    GradedTaylorSeriesAffineEvaluation _affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION;
+
+  protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
 
   public:
     //! \brief Constructor.
@@ -452,10 +500,10 @@ class GradedTaylorSeriesIntegrator
     //! \brief The order of the method in space.
     DegreeType minimum_spacial_order() const;
     Void set_minimum_spacial_order(DegreeType n);
-    //! \brief The order of the method in space.
+    //! \brief The minimum order of the method in time.
     DegreeType minimum_temporal_order() const;
     Void set_minimum_temporal_order(DegreeType m);
-    //! \brief The maximum order of the method in time.
+    //! \brief The maximum order of the method in space.
     DegreeType maximum_spacial_order() const;
     Void set_maximum_spacial_order(DegreeType n);
     //! \brief The maximum order of the method in time.
@@ -465,170 +513,75 @@ class GradedTaylorSeriesIntegrator
     const Sweeper<FloatDP>& sweeper() const;
     /** @brief Configure or reset the integration state. */
     Void set_sweeper(const Sweeper<FloatDP>& sweeper);
-    //! \brief  Set the sweep threshold of the Taylor model.
+    //! \brief The local numerical step error budget.
     ExactDouble step_maximum_error() const;
     Void set_step_maximum_error(ApproximateDouble e);
 
-    virtual GradedTaylorSeriesIntegrator* clone() const;
+    //! \brief Select the numerical certificate independently of preconditioning.
+    GradedTaylorSeriesCorrection correction() const { return _correction; }
+    //! \brief Select the numerical certificate; unsupported requests are rejected.
+    Void set_correction(GradedTaylorSeriesCorrection value) { _correction = value; }
+
+    //! \brief Set the graded sweeper degree for Gronwall residual evaluation only.
+    //! \details Zero retains the ordinary integrator sweeper. A positive
+    //! degree uses a separate GradedSweeper on the retained point polynomial.
+    //! Candidate generation, initial defect, Jacobian and SERIES are unchanged.
+    DegreeType gronwall_residual_evaluation_degree() const { return _gronwall_residual_evaluation_degree; }
+    Void set_gronwall_residual_evaluation_degree(DegreeType value) { _gronwall_residual_evaluation_degree = value; }
+
+    //! \brief Select candidate construction, independently of affine geometry.
+    //! \details DIRECT is the default. TAYLOR_PATCH requires a Gronwall mode.
+    GradedTaylorSeriesCandidate candidate_construction() const { return _candidate_construction; }
+    //! \brief Configure the candidate construction; invalid combinations fail at integration.
+    Void set_candidate_construction(GradedTaylorSeriesCandidate value) { _candidate_construction = value; }
+
+    //! \brief Configure the evaluation of fixed-order affine SERIES recurrences, including fallback.
+    GradedTaylorSeriesAffineEvaluation affine_evaluation() const { return _affine_evaluation; }
+    Void set_affine_evaluation(GradedTaylorSeriesAffineEvaluation value) { _affine_evaluation = value; }
+
+    GradedTaylorSeriesIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
                   const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     virtual FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
                   const ExactBoxType& state_domain,
                   const Interval<StepSizeType>& time_domain,
                   const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
+                  const UpperBoxType& bounding_box) const override;
 
     using BoundedIntegratorBase::flow_step;
-};
 
-//! \brief A factorisation of a parameterised state as x(s)=c+A*y(s).
-//!
-//! The normalised mapping y(s) retains the Taylor-model dependence on the
-//! original enclosure parameters.  Keeping this object separate from the local
-//! flow is the first step towards propagating Flow*-style local initial sets
-//! without storing mutable state in the integrator itself.
-class PreconditionedTaylorSeriesState {
-  private:
-    Vector<FloatDP> _centre;
-    Matrix<FloatDP> _linear_map;
-    ExactBoxType _local_domain;
-    ValidatedVectorMultivariateFunctionPatch _normalised_mapping;
-    // The original physical parameterisation is retained separately from the
-    // affine local representation: a stationary coordinate must not acquire
-    // rounding drift from repeated changes of preconditioning coordinates.
-    std::shared_ptr<const ValidatedVectorMultivariateFunctionPatch> _physical_mapping;
+    //! \brief Evaluate the original-Procedure SERIES kernel on certified affine bounds.
+    //! \internal Numerical bridge; the caller owns bounding, retries and composition.
+    ValidatedIntegrationStep original_affine_series_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedState& previous,
+        const StepSizeType& duration, const UpperBoxType& local_bound,
+        const UpperBoxType& physical_bound, const StepSizeType& initial_time,
+        bool explicit_time, const ExactBoxType& parameters) const;
 
-  public:
-    PreconditionedTaylorSeriesState(
-        Vector<FloatDP> centre,
-        Matrix<FloatDP> linear_map,
-        ExactBoxType local_domain,
-        ValidatedVectorMultivariateFunctionPatch normalised_mapping);
-
-    PreconditionedTaylorSeriesState(
-        Vector<FloatDP> centre,
-        Matrix<FloatDP> linear_map,
-        ExactBoxType local_domain,
-        ValidatedVectorMultivariateFunctionPatch normalised_mapping,
-        ValidatedVectorMultivariateFunctionPatch physical_mapping);
-
-    Bool has_physical_mapping() const;
-    const ValidatedVectorMultivariateFunctionPatch& physical_mapping() const;
-    const Vector<FloatDP>& centre() const;
-    const Matrix<FloatDP>& linear_map() const;
-    const ExactBoxType& local_domain() const;
-    const ValidatedVectorMultivariateFunctionPatch& normalised_mapping() const;
-    const ExactBoxType parameter_domain() const;
-};
-
-//! \brief Result of one preconditioned graded Taylor-series step.
-class PreconditionedTaylorSeriesStep {
-  private:
-    StepSizeType _time_step;
-    ValidatedVectorMultivariateFunctionPatch _flowpipe_mapping;
-    ValidatedVectorMultivariateFunctionPatch _evolved_mapping;
-    PreconditionedTaylorSeriesState _final_state;
-
-  public:
-    PreconditionedTaylorSeriesStep(
-        StepSizeType time_step,
-        ValidatedVectorMultivariateFunctionPatch flowpipe_mapping,
-        ValidatedVectorMultivariateFunctionPatch evolved_mapping,
-        PreconditionedTaylorSeriesState final_state);
-
-    const StepSizeType& time_step() const;
-    const ValidatedVectorMultivariateFunctionPatch& flowpipe_mapping() const;
-    const ValidatedVectorMultivariateFunctionPatch& evolved_mapping() const;
-    const PreconditionedTaylorSeriesState& final_state() const;
-};
-
-/** @brief Type representing taylor series preconditioning in integration algorithms. */
-enum class TaylorSeriesPreconditioning { IDENTITY,
-                                         QR };
-
-//! \brief A graded Taylor-series integrator with explicit preconditioning support.
-class PreconditionedGradedTaylorSeriesIntegrator
-    : public GradedTaylorSeriesIntegrator {
-  private:
-    TaylorSeriesPreconditioning _preconditioning = TaylorSeriesPreconditioning::QR;
-    Bool _diagnostics = false;
-    Bool _carried_expansion_diagnostics = false;
-
-  public:
-    //! \brief Construct with QR-compatible fixed default orders.
-    PreconditionedGradedTaylorSeriesIntegrator(StepMaximumError err);
-
-    using GradedTaylorSeriesIntegrator::flow_step;
-    using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
-
-    TaylorSeriesPreconditioning preconditioning() const;
-    Void set_preconditioning(TaylorSeriesPreconditioning value);
-    Bool diagnostics() const;
-    Void set_diagnostics(Bool value);
-    Bool carried_expansion_diagnostics() const;
-    Void set_carried_expansion_diagnostics(Bool value);
-
-    /** @brief Perform the integration operation. */
-    virtual PreconditionedGradedTaylorSeriesIntegrator* clone() const override;
-    /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const override;
-
-    //! \brief Factor a parameterised state as x(s)=c+A*y(s), retaining the
-    //! complete Taylor-model dependence in y(s).
-    PreconditionedTaylorSeriesState
-        /** @brief Perform the integration operation. */
-        precondition(const ValidatedVectorMultivariateFunctionPatch& state) const;
-
-    //! \brief Propagate a preconditioned local initial set for one validated
-    //! time step, retaining its parameter dependence.
-    PreconditionedTaylorSeriesStep
-        preconditioned_step(const ValidatedVectorMultivariateFunction& vector_field,
-                            const PreconditionedTaylorSeriesState& state,
-                            const Suggestion<StepSizeType>& suggested_time_step) const;
-
-    //! \brief Propagate x'=f(x,t,p) or x'=f(x,p) with correlated external
-    //! initial time and trajectory-constant parameter maps on the SAME
-    //! original parameter domain as state. Only state coordinates are
-    //! preconditioned; the maps are never rotated or resampled. Returned
-    //! flowpipe arguments are [original parameters, elapsed time]. Reuse
-    //! the same parameter map and advance initial_time by time_step() when
-    //! continuing with final_state().
-    PreconditionedTaylorSeriesStep
-        preconditioned_step(const ValidatedVectorMultivariateFunction& vector_field,
-                            const PreconditionedTaylorSeriesState& state,
-                            const ValidatedScalarMultivariateFunctionPatch& initial_time,
-                            const ValidatedVectorMultivariateFunctionPatch& constant_parameters,
-                            const Suggestion<StepSizeType>& suggested_time_step) const;
-
-    //! \brief Compute a graded Taylor flow after diagonal affine
-    //! preconditioning of the state domain to the unit box.
-    //!
-    //! The returned model is expressed again on the original physical state
-    //! domain, so it remains compatible with IntegratorInterface and existing
-    //! evolvers.
-    virtual FlowStepModelType
-        flow_step(const ValidatedVectorMultivariateFunction& vector_field,
-                  const ExactBoxType& state_domain,
-                  const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const override;
-
-    //! \brief Precondition state coordinates for f(x,t,p) or f(x,p),
-    //! retaining the native physical model domain [x, absolute time, p].
-    //! Error acceptance is measured in physical state coordinates.
-    virtual FlowStepModelType
-        flow_step(const ValidatedVectorMultivariateFunction& vector_field,
-                  const ExactBoxType& state_domain,
-                  const Interval<StepSizeType>& time_domain,
-                  const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const override;
+  protected:
+    Void _validate_affine_request(const ValidatedIntegrationRequest& request) const override;
+    PreconditionedFlowStep _affine_autonomous_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const PreconditionedState& previous,
+        const Suggestion<StepSizeType>& maximum_step,
+        AffinePreconditioningStrategy strategy, const ExactDouble& physical_error,
+        const StepSizeType& initial_time, const MinimumStepSize& minimum_step) const override;
+    ValidatedIntegrationStep _affine_bounded_local_step(
+        const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunction& transformed,
+        const PreconditionedState& previous,
+        const StepSizeType& duration, const UpperBoxType& local_bound,
+        const UpperBoxType& physical_bound, const ExactDouble& physical_error,
+        const StepSizeType& initial_time) const override;
 };
 
 //! \brief An integrator computes a approximation to the flow which is affine in space.

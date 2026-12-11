@@ -29,6 +29,7 @@
 #define ARIADNE_ADAPTIVE_STEP_PROPOSAL_HPP
 
 #include <stdexcept>
+
 #include "integration/integrator_interface.hpp"
 #include "numeric/dyadic.hpp"
 

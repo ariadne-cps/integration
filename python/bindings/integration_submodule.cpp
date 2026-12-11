@@ -27,18 +27,17 @@
  */
 
 #include "function/function.hpp"
+#include "function/function_patch.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/integrator_interface.hpp"
-#include "integration/validated_step_integrator.hpp"
 #include "integration/runge_kutta_integrator.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "pybind11.hpp"
 
 #include "function-utilities.hpp"
 
 using namespace Ariadne;
-
-
 
 Void export_integrators(pybind11::module& module) {
     pybind11::class_<FlowStepModelType, pybind11::bases<ValidatedVectorMultivariateFunctionPatch>> flow_step_model_class(module, "FlowStepModelType");
@@ -55,11 +54,53 @@ Void export_integrators(pybind11::module& module) {
     flow_model_class.def("__getitem__", &__getitem__<FlowModelType, SizeType>);
     flow_model_class.def("__str__", &__cstr__<FlowModelType>);
 
+    pybind11::enum_<ReconditioningStrategy>(module, "ReconditioningStrategy")
+        .value("KUHN", ReconditioningStrategy::KUHN);
     pybind11::class_<IntegratorInterface> integrator_interface_class(module, "IntegratorInterface");
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);
+    integrator_interface_class.def("reconditioning_strategy", &IntegratorInterface::reconditioning_strategy);
+    integrator_interface_class.def("function_factory", &IntegratorInterface::function_factory, pybind11::return_value_policy::copy);
 
-    pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase");
+    pybind11::class_<BounderInterface>(module, "BounderInterface");
+    pybind11::class_<EulerBounder, BounderInterface>(module, "EulerBounder")
+        .def(pybind11::init([](const ExactDouble& lipschitz, const ExactDouble& minimum_step) {
+                 return EulerBounder(LipschitzTolerance(lipschitz), MinimumStepSize(minimum_step));
+             }),
+             pybind11::arg("lipschitz") = DEFAULT_LIPSCHITZ_TOLERANCE.value(),
+             pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value());
+
+    pybind11::enum_<AffinePreconditioningStrategy>(module, "AffinePreconditioningStrategy")
+        .value("TRANSLATE", AffinePreconditioningStrategy::TRANSLATE)
+        .value("QR", AffinePreconditioningStrategy::QR);
+    module.attr("AffinePreconditioning") = module.attr("AffinePreconditioningStrategy");
+    pybind11::enum_<AffineBoundingCoordinates>(module, "AffineBoundingCoordinates")
+        .value("NATIVE", AffineBoundingCoordinates::NATIVE)
+        .value("PHYSICAL", AffineBoundingCoordinates::PHYSICAL);
+    pybind11::enum_<AffineEndpointEvaluation>(module, "AffineEndpointEvaluation")
+        .value("NATIVE_ENDPOINT", AffineEndpointEvaluation::NATIVE_ENDPOINT)
+        .value("PHYSICAL_FLOW_SECTION", AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+    pybind11::class_<IntegratorBase, IntegratorInterface>(module, "IntegratorBase")
+        .def("set_remainder_policy", &IntegratorBase::set_remainder_policy, pybind11::arg("policy"))
+        .def("remainder_policy", &IntegratorBase::remainder_policy)
+        .def("set_reconditioning_strategy", &IntegratorBase::set_reconditioning_strategy, pybind11::arg("strategy"))
+        .def("set_dynamic_directional_continuation", &IntegratorBase::set_dynamic_directional_continuation, pybind11::arg("enabled"))
+        .def("directional_continuation_enabled", &IntegratorBase::directional_continuation_enabled)
+        .def("dynamic_directional_continuation_enabled", &IntegratorBase::dynamic_directional_continuation_enabled)
+        .def("set_directional_directions", &IntegratorBase::set_directional_directions, pybind11::arg("directions"))
+        .def("clear_directional_directions", &IntegratorBase::clear_directional_directions)
+        .def("set_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioningStrategy strategy, double maximum_error, const ExactDouble& minimum_step) { integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step)); }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
+        .def("clear_affine_preconditioning", &IntegratorBase::clear_affine_preconditioning)
+        .def("affine_preconditioning", &IntegratorBase::affine_preconditioning)
+        .def("affine_physical_maximum_error", &IntegratorBase::affine_physical_maximum_error)
+        .def("affine_minimum_step", &IntegratorBase::affine_minimum_step)
+        .def("set_affine_bounder", &IntegratorBase::set_affine_bounder)
+        .def("clear_affine_bounder", &IntegratorBase::clear_affine_bounder)
+        .def("affine_bounder", &IntegratorBase::affine_bounder, pybind11::return_value_policy::reference_internal)
+        .def("set_affine_bounding_coordinates", &IntegratorBase::set_affine_bounding_coordinates)
+        .def("affine_bounding_coordinates", &IntegratorBase::affine_bounding_coordinates)
+        .def("set_affine_endpoint_evaluation", &IntegratorBase::set_affine_endpoint_evaluation)
+        .def("affine_endpoint_evaluation", &IntegratorBase::affine_endpoint_evaluation);
     pybind11::class_<SingleFlowIntegratorBase, IntegratorBase> single_flow_class(module, "SingleFlowIntegratorBase");
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&) const) & SingleFlowIntegratorBase::flow_step);
     single_flow_class.def("flow_step", (FlowStepModelType (SingleFlowIntegratorBase::*)(const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&) const) & SingleFlowIntegratorBase::flow_step);
@@ -91,7 +132,30 @@ Void export_integrators(pybind11::module& module) {
     taylor_series_integrator_class.def("set_order", &TaylorSeriesIntegrator::set_order);
     taylor_series_integrator_class.def("set_step_maximum_error", &TaylorSeriesIntegrator::set_step_maximum_error);
 
+    pybind11::enum_<GradedTaylorSeriesCorrection>(module, "GradedTaylorSeriesCorrection")
+        .value("SERIES", GradedTaylorSeriesCorrection::SERIES)
+        .value("GRONWALL", GradedTaylorSeriesCorrection::GRONWALL)
+        .value("GRONWALL_WITH_SERIES_FALLBACK", GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+    pybind11::enum_<GradedTaylorSeriesCandidate>(module, "GradedTaylorSeriesCandidate")
+        .value("DIRECT", GradedTaylorSeriesCandidate::DIRECT)
+        .value("TAYLOR_PATCH", GradedTaylorSeriesCandidate::TAYLOR_PATCH)
+        .value("PHYSICAL_AFFINE_PATCH", GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
+    pybind11::enum_<GradedTaylorSeriesAffineEvaluation>(module, "GradedTaylorSeriesAffineEvaluation")
+        .value("TRANSFORMED_FUNCTION", GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)
+        .value("ORIGINAL_PROCEDURE", GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
     pybind11::class_<GradedTaylorSeriesIntegrator, SingleFlowIntegratorBase> graded_taylor_series_integrator_class(module, "GradedTaylorSeriesIntegrator");
+    graded_taylor_series_integrator_class.def("correction", &GradedTaylorSeriesIntegrator::correction);
+    graded_taylor_series_integrator_class.def("set_correction", &GradedTaylorSeriesIntegrator::set_correction);
+    graded_taylor_series_integrator_class.def("candidate_construction", &GradedTaylorSeriesIntegrator::candidate_construction);
+    graded_taylor_series_integrator_class.def("set_candidate_construction", &GradedTaylorSeriesIntegrator::set_candidate_construction);
+    graded_taylor_series_integrator_class.def("gronwall_residual_evaluation_degree", &GradedTaylorSeriesIntegrator::gronwall_residual_evaluation_degree);
+    graded_taylor_series_integrator_class.def("set_gronwall_residual_evaluation_degree", &GradedTaylorSeriesIntegrator::set_gronwall_residual_evaluation_degree);
+    graded_taylor_series_integrator_class.def("affine_evaluation", &GradedTaylorSeriesIntegrator::affine_evaluation);
+    graded_taylor_series_integrator_class.def("set_affine_evaluation", &GradedTaylorSeriesIntegrator::set_affine_evaluation);
+    graded_taylor_series_integrator_class.def("minimum_spacial_order", &GradedTaylorSeriesIntegrator::minimum_spacial_order);
+    graded_taylor_series_integrator_class.def("minimum_temporal_order", &GradedTaylorSeriesIntegrator::minimum_temporal_order);
+    graded_taylor_series_integrator_class.def("set_minimum_spacial_order", &GradedTaylorSeriesIntegrator::set_minimum_spacial_order);
+    graded_taylor_series_integrator_class.def("set_minimum_temporal_order", &GradedTaylorSeriesIntegrator::set_minimum_temporal_order);
     graded_taylor_series_integrator_class.def(pybind11::init<ApproximateDouble>());
     graded_taylor_series_integrator_class.def("maximum_spacial_order", &GradedTaylorSeriesIntegrator::maximum_spacial_order);
     graded_taylor_series_integrator_class.def("maximum_temporal_order", &GradedTaylorSeriesIntegrator::maximum_temporal_order);

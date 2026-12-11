@@ -32,6 +32,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "algebra/matrix.hpp"
 #include "algebra/vector.hpp"
 #include "function/function.hpp"
 #include "function/symbolic_function.hpp"
@@ -126,28 +127,6 @@ class ValidatedIntervalTaylorBoxMultifunctionDP : public ValidatedBoxMultifuncti
     InclusionIntegratorFieldData inclusion_integrator_field() const override;
 };
 
-/** @brief Rigorous reach-tube and endpoint box enclosures for a single step.
- *  Both components are certified by the integrator on successful return.
- *  The reach box contains all intermediate states, including the endpoints.
- */
-struct ValidatedMultiflowStep {
-    StepSizeType time_step;
-    UpperBoxType reach;
-    UpperBoxType evolve;
-};
-
-/** @brief Contract for validated integration of autonomous differential inclusions.
- *  This specialized capability exposes the native box-only certificate.
- */
-class MultifunctionIntegratorInterface {
-  public:
-    virtual ~MultifunctionIntegratorInterface() = default;
-    virtual ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,
-                                             const ExactBoxType& initial,
-                                             const StepSizeType& time_step,
-                                             const UpperBoxType& state_bound) const = 0;
-};
-
 /** @brief Certified box extension for a time-dependent set-valued field.
  *
  *  The numerical field has state x, absolute time t and trajectory-constant
@@ -170,6 +149,61 @@ class ValidatedTimedBoxMultifunctionInterface {
     virtual UpperBoxType evaluate(const UpperBoxType& states,
                                   const UpperIntervalType& time,
                                   const UpperBoxType& parameters) const = 0;
+};
+
+//! \brief Affine local-coordinate box extension of an autonomous inclusion.
+//! \details y'=A^{-1}F(c+A*y). The supplied local domain must map
+//! entirely inside the original physical field domain. The field is
+//! borrowed and must outlive the adapter. Structured field data, when
+//! available, is transformed with exact rational coefficients; input
+//! coordinates and domains are unchanged. If unavailable, the provider
+//! accessor throws rather than inventing a structured representation.
+class PreconditionedBoxMultifunction : public ValidatedBoxMultifunctionInterface,
+                                       public InclusionIntegratorFieldProvider {
+    const ValidatedBoxMultifunctionInterface& _field;
+    Vector<FloatDP> _centre;
+    Matrix<FloatDP> _linear_map;
+    BoxDomainType _local_domain;
+
+  public:
+    PreconditionedBoxMultifunction(const ValidatedBoxMultifunctionInterface& field,
+                                   const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+                                   const BoxDomainType& local_domain);
+    PreconditionedBoxMultifunction(const ValidatedBoxMultifunctionInterface&&,
+                                   const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
+    SizeType argument_size() const override;
+    SizeType result_size() const override;
+    BoxDomainType domain() const override;
+    UpperBoxType evaluate(const UpperBoxType& box) const override;
+    InclusionIntegratorFieldData inclusion_integrator_field() const override;
+};
+
+//! \brief Affine local-coordinate box extension of a timed inclusion.
+//! \details Only state coordinates are transformed. Absolute time,
+//! trajectory-constant parameters and freely varying inputs retain
+//! their original roles. The same lifetime and capability contract as
+//! PreconditionedBoxMultifunction applies.
+class PreconditionedTimedBoxMultifunction : public ValidatedTimedBoxMultifunctionInterface,
+                                            public TimedInclusionIntegratorFieldProvider {
+    const ValidatedTimedBoxMultifunctionInterface& _field;
+    Vector<FloatDP> _centre;
+    Matrix<FloatDP> _linear_map;
+    BoxDomainType _local_domain;
+
+  public:
+    PreconditionedTimedBoxMultifunction(const ValidatedTimedBoxMultifunctionInterface& field,
+                                        const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map,
+                                        const BoxDomainType& local_domain);
+    PreconditionedTimedBoxMultifunction(const ValidatedTimedBoxMultifunctionInterface&&,
+                                        const Vector<FloatDP>&, const Matrix<FloatDP>&, const BoxDomainType&) = delete;
+    SizeType argument_size() const override;
+    SizeType result_size() const override;
+    BoxDomainType domain() const override;
+    IntervalDomainType time_domain() const override;
+    BoxDomainType parameter_domain() const override;
+    UpperBoxType evaluate(const UpperBoxType& states, const UpperIntervalType& time,
+                          const UpperBoxType& parameters) const override;
+    InclusionIntegratorFieldData timed_inclusion_integrator_field() const override;
 };
 
 /** @brief Validated numerical adapter for f(x,t,p,u), with time-varying u.
@@ -208,58 +242,24 @@ class ValidatedTimedInputFieldBoxAdapterDP : public ValidatedTimedBoxMultifuncti
                           const UpperBoxType& parameters) const override;
 };
 
-/** @brief Optional numerical solver capability for nonautonomous inclusions.
- *
- *  Integrators that only accept autonomous fields do not expose this method.
- *  The interface keeps each algorithm's applicability explicit.
- */
-class TimedMultifunctionIntegratorInterface {
-  public:
-    virtual ~TimedMultifunctionIntegratorInterface() = default;
-    virtual ValidatedMultiflowStep flow_step(
-        const ValidatedTimedBoxMultifunctionInterface& field,
-        const ExactBoxType& initial,
-        const StepSizeType& initial_time,
-        const StepSizeType& time_step,
-        const ExactBoxType& parameters,
-        const UpperBoxType& state_bound) const = 0;
-};
-
 /** @brief First-order validated enclosure for x'(t) in F(x(t)).
  *
  *  Given B with X0 + [0,h] F(B) strictly inside B, continuity/continuation
  *  ensures every solution starting in X0 stays in B through time h.
- *  The method returns X0 + [0,h] F(B) for reach and X0 + h F(B) for evolve.
- *  The selection of uncertain coefficients is allowed to vary with time.
+ *  The native step returns Taylor maps x(s)+elapsed*v and x(s)+h*v,
+ *  with v in the certified box of mean velocities. This is a first-order
+ *  temporal enclosure, not a frozen input trajectory. Retain the original
+ *  parameterisation and append fresh velocity coordinates as needed.
  *  No enclosure is returned when the strict continuation test fails.
  */
-class FirstOrderMultifunctionIntegrator : public IntegratorBase,
-                                          public MultifunctionIntegratorInterface,
-                                          public TimedMultifunctionIntegratorInterface {
+class TaylorMultifunctionIntegrator : public IntegratorBase {
+  private:
+    //! \brief Native validated Taylor reach and independent endpoint maps.
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+
   public:
-    //! \brief Common validated box-only integration.
-    ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const override;
-    FirstOrderMultifunctionIntegrator* clone() const override;
+    TaylorMultifunctionIntegrator* clone() const override;
     OutputStream& _write(OutputStream& os) const override;
-
-    virtual ValidatedMultiflowStep flow_step(const ValidatedBoxMultifunctionInterface& field,
-                                             const ExactBoxType& initial,
-                                             const StepSizeType& time_step,
-                                             const UpperBoxType& state_bound) const override;
-
-    /** @brief Validate an entire absolute-time step of x'(t) in F(x,t,p).
-     *
-     *  Evaluating over [t0,t0+h] and the entire fixed-parameter domain
-     *  deliberately yields an outer enclosure. The strict tube-in-bound
-     *  check gives a continuation certificate; it does not freeze u(t).
-     */
-    ValidatedMultiflowStep flow_step(
-        const ValidatedTimedBoxMultifunctionInterface& field,
-        const ExactBoxType& initial,
-        const StepSizeType& initial_time,
-        const StepSizeType& time_step,
-        const ExactBoxType& parameters,
-        const UpperBoxType& state_bound) const override;
 };
 
 } // namespace Ariadne

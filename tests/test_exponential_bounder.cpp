@@ -47,14 +47,20 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const EffectiveVectorMultivariateFunction f = {
-            -512.5_x*x+511.5_x*y, 511.5_x*x-512.5_x*y};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+            -512.5_x * x + 511.5_x * y, 511.5_x * x - 512.5_x * y};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType requested(1u);
         const ExponentialBounder bounder;
         const auto computed = bounder.compute(f, domain, suggest(requested));
         ARIADNE_TESTING_EXPECT_EQUAL(computed.first, requested);
         ARIADNE_TESTING_PROVE(refines(UpperBoxType(domain), computed.second));
-        ARIADNE_TESTING_PROVE(refines(computed.second, UpperBoxType({{-0.25_x, 0.25_x}, {-0.25_x, 0.25_x}})));
+        ARIADNE_TESTING_PROVE(refines(computed.second, UpperBoxType({
+                                                           {-0.25_x, 0.25_x},
+                                                           {-0.25_x, 0.25_x}
+        })));
         const auto linear = exponential_linear_part(f, domain);
         ARIADNE_TESTING_PROVE(linear[0u][0u].lower_raw() == FloatDP(-512.5_x, dp));
         ARIADNE_TESTING_PROVE(linear[0u][1u].upper_raw() == FloatDP(511.5_x, dp));
@@ -67,20 +73,24 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
     //! 128*x0*exp(-128*t)/(128-x0*(1-exp(-128*t))).
     void test_nonlinear_stiff() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
-        const EffectiveVectorMultivariateFunction f = {-128*x+sqr(x)};
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const EffectiveVectorMultivariateFunction f = {-128 * x + sqr(x)};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType requested(1u);
         const auto computed = ExponentialBounder().compute(f, domain, suggest(requested));
         ARIADNE_TESTING_EXPECT_EQUAL(computed.first, requested);
         ARIADNE_TESTING_PROVE(refines(UpperBoxType(domain), computed.second));
-        ARIADNE_TESTING_PROVE(refines(computed.second, UpperBoxType({{-0.25_x, 0.25_x}})));
+        ARIADNE_TESTING_PROVE(refines(computed.second, UpperBoxType({
+                                                           {-0.25_x, 0.25_x}
+        })));
         const X bound = cast_singleton(computed.second[0u]);
         const X one(1u, dp);
         const X stiffness(128u, dp);
         for (const X& initial: {X(-0.125_x, dp), X(0.125_x, dp)}) {
             for (const X& elapsed: {X(0u, dp), X(0.0078125_x, dp), X(0.125_x, dp), one}) {
-                const X decay = exp(-stiffness*elapsed);
-                const X reference = stiffness*initial*decay/(stiffness-initial*(one-decay));
+                const X decay = exp(-stiffness * elapsed);
+                const X reference = stiffness * initial * decay / (stiffness - initial * (one - decay));
                 ARIADNE_TESTING_PROVE(bound.lower_raw() <= reference.upper_raw());
                 ARIADNE_TESTING_PROVE(bound.upper_raw() >= reference.lower_raw());
             }
@@ -93,9 +103,13 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
         const auto t = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto a = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
-        const EffectiveVectorMultivariateFunction f = {-128*x+t+a};
-        const ExactBoxType domain{{0, 0}};
-        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const EffectiveVectorMultivariateFunction f = {-128 * x + t + a};
+        const ExactBoxType domain{
+            {0, 0}
+        };
+        const ExactBoxType parameters{
+            {0.25_x, 0.5_x}
+        };
         const StepSizeType initial_time(0.5_x);
         const StepSizeType requested(1u);
         const BounderHandle bounder{ExponentialBounder()};
@@ -107,18 +121,16 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(bound.upper_raw() < FloatDP(0.03125_x, dp));
         const X stiffness(128u, dp);
         const X elapsed(1u, dp);
-        const X decay = exp(-stiffness*elapsed);
+        const X decay = exp(-stiffness * elapsed);
         for (const X& parameter: {X(0.25_x, dp), X(0.5_x, dp)}) {
-            const X reference = (X(initial_time, dp)+parameter+elapsed)/stiffness
-                                - X(1u, dp)/sqr(stiffness)
-                                - decay*((X(initial_time, dp)+parameter)/stiffness-X(1u, dp)/sqr(stiffness));
+            const X reference = (X(initial_time, dp) + parameter + elapsed) / stiffness - X(1u, dp) / sqr(stiffness) - decay * ((X(initial_time, dp) + parameter) / stiffness - X(1u, dp) / sqr(stiffness));
             ARIADNE_TESTING_PROVE(bound.lower_raw() <= reference.upper_raw());
             ARIADNE_TESTING_PROVE(bound.upper_raw() >= reference.lower_raw());
         }
         const auto p = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
-        const EffectiveVectorMultivariateFunction with_parameter = {-128*u+p};
-        const EffectiveVectorMultivariateFunction with_time = {-128*u+p};
+        const EffectiveVectorMultivariateFunction with_parameter = {-128 * u + p};
+        const EffectiveVectorMultivariateFunction with_time = {-128 * u + p};
         ARIADNE_TESTING_EXPECT_EQUAL(bounder.compute(with_parameter, domain, parameters, suggest(requested)).first, requested);
         ARIADNE_TESTING_EXPECT_EQUAL(bounder.compute(with_time, domain, initial_time, suggest(requested)).first, requested);
     }
@@ -127,7 +139,9 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
     void test_retry_and_invalid() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction f = {sqr(x)};
-        const ExactBoxType domain{{1, 1.125_x}};
+        const ExactBoxType domain{
+            {1, 1.125_x}
+        };
         const StepSizeType requested(2u);
         const ExponentialBounder bounder;
         const auto computed = bounder.compute(f, domain, suggest(requested));

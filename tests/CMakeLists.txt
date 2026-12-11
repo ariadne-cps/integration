@@ -11,12 +11,14 @@ set(UNIT_TESTS
     test_validated_integration_step
     test_validated_step_integrator
     test_symbolic_flow_step
+    test_coordinated_integration_controller
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction
     test_posterior_taylor_integrator
     test_preconditioned_integrator
     test_integrator_configuration
+    test_flow_composition_profile
     test_affine_integrator
     test_integrator_adaptive
     test_polynomial_procedure
