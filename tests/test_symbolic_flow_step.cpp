@@ -113,6 +113,33 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_model().argument_size(), 3u);
     }
 
+    //! \brief Coordinated controller step rejects mismatched directions and local bounds.
+    void test_coordinated_step_entry_contracts() {
+        using namespace IntegrationDetail;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {x};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        const StepSizeType h(0.125_x);
+        const CoordinatedAccuracyConfiguration config{};
+        CoordinatedAccuracyController controller(config);
+        // Explicit directional rows must match the physical state dimension.
+        TaylorSeriesIntegrator wrong_direction(step_maximum_error = 1e-6, order = 8);
+        wrong_direction.set_directional_directions(Matrix<X>(1u, 2u, X(1u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      controller.step(wrong_direction,
+                                                      ValidatedIntegrationRequest(field, initial, suggest(h))));
+        // A caller-supplied affine local bound is rejected.
+        TaylorSeriesIntegrator plain(step_maximum_error = 1e-6, order = 8);
+        auto bounded = ValidatedIntegrationRequest(field, initial, h, bound);
+        bounded.set_affine_local_bound(bound);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, controller.step(plain, bounded));
+    }
+
     //! \brief Directional reach-slab integration rejects bad parameters and non-finite derivatives.
     void test_directional_slab_rejection() {
         using IntegrationDetail::integrate_directional_reach_slabs;
@@ -3346,6 +3373,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_continuation_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_slab_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_step_entry_contracts);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
