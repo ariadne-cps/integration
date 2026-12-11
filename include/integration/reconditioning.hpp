@@ -316,7 +316,7 @@ class AdaptiveReconditioningPolicy {
         FloatDP result(0u, dp);
         for (SizeType i = 0u; i != state.result_size(); ++i) {
             const auto component_error = state.model(i).error().raw();
-            if (!is_finite(component_error) || component_error < FloatDP(0u, dp)) {
+            if (!is_finite(component_error)) {
                 throw std::invalid_argument("Invalid physical state reconditioning error");
             }
             result = max(result, component_error);
@@ -348,7 +348,7 @@ class AdaptiveReconditioningPolicy {
         const FloatDP zero(0u, dp);
         for (const auto& entry: auxiliary) {
             const auto radius = entry.map.model().error().raw();
-            if (!(entry.map.domain() == domain) || !is_finite(radius) || radius < zero) {
+            if (!(entry.map.domain() == domain) || !is_finite(radius)) {
                 throw std::invalid_argument("Invalid auxiliary reconditioning map");
             }
             if (entry.maximum_error) {
@@ -371,13 +371,10 @@ class AdaptiveReconditioningPolicy {
         for (SizeType i = 0u; i != auxiliary.size(); ++i) {
             const auto reduced = abstraction.apply(auxiliary[i].map);
             const auto radius = reduced.model().error().raw();
-            if (!is_finite(radius) || radius < FloatDP(0u, dp)) {
+            if (!is_finite(radius)) {
                 throw std::invalid_argument("Invalid abstracted auxiliary reconditioning error");
             }
             if (auxiliary[i].expose_error && radius > FloatDP(0u, dp)) {
-                if (count == std::numeric_limits<SizeType>::max()) {
-                    throw std::invalid_argument("Reconditioning slot count overflow");
-                }
                 slots[i] = count++;
             }
         }

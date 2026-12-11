@@ -222,9 +222,6 @@ inline std::optional<std::vector<PosteriorSlabCorrectionRadii>> certify_sequenti
         }
         const auto tube = localize_posterior_correction(observation.tube, radius.value());
         const auto endpoint = localize_posterior_correction(observation.endpoint, radius.value());
-        if (!tube.has_value() || !endpoint.has_value()) {
-            return std::nullopt;
-        }
         radii.push_back({tube.value(), endpoint.value()});
         incoming = endpoint.value();
     }

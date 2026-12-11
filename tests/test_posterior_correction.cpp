@@ -116,9 +116,17 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!posterior_correction_image(overflowing, huge).has_value());
         ARIADNE_TESTING_PROVE(!posterior_correction_image(valid, FloatDP::inf(dp)).has_value());
         // An invalid trial radius rejects the global certificate.
-        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{valid, valid}}, negative).has_value());
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({
+                                                                  {valid, valid}
+        },
+                                                              negative)
+                                   .has_value());
         // A valid endpoint with an overflowing tube still rejects the certificate.
-        ARIADNE_TESTING_PROVE(!certify_contractive_correction({{overflowing, valid}}, one).has_value());
+        ARIADNE_TESTING_PROVE(!certify_contractive_correction({
+                                                                  {overflowing, valid}
+        },
+                                                              one)
+                                   .has_value());
         // Localization propagates an overflowing image as nullopt.
         ARIADNE_TESTING_PROVE(!localize_posterior_correction(overflowing, one).has_value());
         // A localized image not smaller than the global radius returns the radius.
@@ -131,7 +139,9 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         const PosteriorSlabTransferBounds transfer{one, one, valid};
         ARIADNE_TESTING_PROVE(!certify_sequential_correction({transfer}, negative).has_value());
         // An invalid local bound rejects before any image is computed.
-        const PosteriorSlabTransferBounds bad_local{one, one, {negative, zero}};
+        const PosteriorSlabTransferBounds bad_local{
+            one, one, {negative, zero}
+        };
         ARIADNE_TESTING_PROVE(!certify_sequential_correction({bad_local}, one).has_value());
         // A negative semigroup factor makes the propagated defect invalid.
         const PosteriorSlabTransferBounds bad_factor{negative, one, valid};
