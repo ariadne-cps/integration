@@ -1881,3 +1881,14 @@ prefix or the dependencies of external conditioning. Add one regression
 for a two-state one-axis chart, directional rows and two consecutive
 steps, for equations and both inclusion methods, NONE and QR. CI pending.
 No format, coverage campaign or Evolution changes.
+
+
+### 2026-12-11 — I3 regression compilation correction
+
+The new general-chart regression used a nonexistent three-argument
+TaylorSeriesIntegrator constructor. Use the existing four-argument
+constructor with explicit tolerance, sweeper, Lipschitz tolerance and
+order. Bind the endpoint domain locally before its prefix assertion.
+The regression scenarios and expectations are unchanged. The remaining
+invoke diagnostics may be cascading from the invalid solver declaration;
+functional CI must confirm. No production change, new test or format.

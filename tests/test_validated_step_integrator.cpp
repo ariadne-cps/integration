@@ -870,7 +870,7 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
             EffectiveVectorMultivariateFunction{u, -u},
             BoxDomainType{{-0.125_x, 0.125_x}}, BoxDomainType{{-2, 2}, {-2, 2}});
         const ValidatedIntegrationStep seed(h, UpperBoxType(map.range()), UpperBoxType(map.range()), {}, {}, map);
-        TaylorSeriesIntegrator equation_solver(sweeper, step_maximum_error = 1e-6, order = 8);
+        TaylorSeriesIntegrator equation_solver(step_maximum_error = 1e-6, sweeper, lipschitz_tolerance = 0.5_x, order = 8);
         TaylorMultifunctionIntegrator first_order;
         SelectedParametricMultifunctionIntegrator high_order(
             equation_solver, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
@@ -891,7 +891,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                     ? solver->step(ValidatedIntegrationRequest(equation, first, suggest(h)))
                     : solver->step(ValidatedIntegrationRequest(inclusion, first, h, bound));
                 for (const auto* step: {&first, &second}) {
-                    ARIADNE_TESTING_EXPECT_EQUAL(step->evolve_model().domain()[range(0u, 1u)], domain);
+                    const auto carried_domain = step->evolve_model().domain();
+                    ARIADNE_TESTING_EXPECT_EQUAL(carried_domain[range(0u, 1u)], domain);
                     const auto& rows = step->directional_continuations();
                     ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
                     ARIADNE_TESTING_EXPECT_EQUAL(rows.front().evolve_model.domain(), step->evolve_model().domain());
