@@ -881,6 +881,25 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         over_budget.allocation.horner_targets = {eighth};
         over_budget.certified_scalar_errors = {cap};
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(over_budget, cap));
+        // A Horner error above its own allowance is rejected even when the
+        // physical row totals are certified.
+        auto horner_over = exact;
+        horner_over.allocation.total_targets = {cap};
+        horner_over.certified_scalar_errors = {cap};
+        horner_over.allocation.horner_targets = {eighth};
+        horner_over.composition.attempts = {std::vector<E>(1u, E(cap))};
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(horner_over, cap));
+        // A non-finite Horner error is rejected.
+        auto horner_nonfinite = exact;
+        horner_nonfinite.allocation.horner_targets = {half};
+        horner_nonfinite.composition.attempts = {std::vector<E>(1u, E(FloatDP::inf(dp)))};
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(horner_nonfinite, cap));
+        // A denormal allowance rounds the scaled goal to zero, clamping the
+        // growth factor to one half.
+        const FloatDP denorm(ExactDouble(std::numeric_limits<double>::denorm_min()), dp);
+        const auto denormal = evidence(denorm, denorm, {quarter});
+        ARIADNE_TESTING_PROVE(predict_composition_thresholds(denormal, cap).at(0u) > zero);
+        ARIADNE_TESTING_PROVE(predict_composition_thresholds(denormal, cap).at(0u) <= eighth);
         // Reach slabs with different output counts cannot be merged.
         auto wide = exact;
         wide.allocation.total_targets = {half, half};

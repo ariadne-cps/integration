@@ -288,6 +288,11 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         const ExactDouble dbl_max(std::numeric_limits<double>::max());
         const EffectiveVectorMultivariateFunction huge({x * dbl_max + y * dbl_max});
         ARIADNE_TESTING_PROVE(!IntegrationDetail::residual_lipschitz(huge, arguments, zero_linear).has_value());
+        // A Jacobian entry that is itself non-finite over the box is rejected.
+        const auto one = EffectiveScalarMultivariateFunction::constant(2u, 1u);
+        const auto half = EffectiveScalarMultivariateFunction::constant(2u, 0.5_x);
+        const EffectiveVectorMultivariateFunction singular({one / (x - half)});
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::residual_lipschitz(singular, arguments, zero_linear).has_value());
     }
 
     //! \brief Malformed comparison-slab inputs are rejected with nullopt.
