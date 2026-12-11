@@ -171,7 +171,8 @@ class HeterogeneousInclusionIntegrator : public TaylorMultifunctionIntegrator {
         const auto& factory = this->function_factory();
         auto arguments = factory.create_projection(domain, range(0u, second.argument_size()));
         arguments.set(velocity, (arguments.get(velocity) +
-                               factory.create_coordinate(domain, velocity + 1u)) * FloatDPBounds(0.5_x, dp));
+                                 factory.create_coordinate(domain, velocity + 1u)) *
+                                    FloatDPBounds(0.5_x, dp));
         const ValidatedVectorMultivariateFunctionPatch alternative(compose(second, arguments));
         const auto tube = hull(hull(full.reach(), UpperBoxType(first.range())), UpperBoxType(alternative.range()));
         return ValidatedIntegrationStep(h, tube, full.evolve(), {}, {first, alternative},
@@ -815,9 +816,16 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         using X = FloatDPBounds;
         const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const ValidatedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction{u}, BoxDomainType{{-1, 1}}, BoxDomainType{{-4, 4}});
-        const ExactBoxType initial{{0.0_x, 0.125_x}};
-        const UpperBoxType bound{{-2, 2}};
+            EffectiveVectorMultivariateFunction{
+                u
+        },
+            BoxDomainType{{-1, 1}}, BoxDomainType{{-4, 4}});
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         const StepSizeType h(0.125_x), start(2u);
         HeterogeneousInclusionIntegrator solver;
         solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
@@ -856,18 +864,25 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
     Void test_general_carried_chart() {
         using X = FloatDPBounds;
         using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, 1e-10);
         const auto a = P::identity(domain, sweeper).get(0u);
         const P initial({a, -a});
         const ValidatedVectorMultivariateFunctionPatch map(initial);
-        const UpperBoxType bound{{-2, 2}, {-2, 2}};
+        const UpperBoxType bound{
+            {-2, 2},
+            {-2, 2}
+        };
         const StepSizeType h(0.03125_x);
         const auto one = EffectiveScalarMultivariateFunction::constant(2u, 1);
         const EffectiveVectorMultivariateFunction equation{one, -one};
         const auto u = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const ValidatedInputFieldBoxAdapterDP inclusion(
-            EffectiveVectorMultivariateFunction{u, -u},
+            EffectiveVectorMultivariateFunction{
+                u, -u
+        },
             BoxDomainType{{-0.125_x, 0.125_x}}, BoxDomainType{{-2, 2}, {-2, 2}});
         const ValidatedIntegrationStep seed(h, UpperBoxType(map.range()), UpperBoxType(map.range()), {}, {}, map);
         TaylorSeriesIntegrator equation_solver(step_maximum_error = 1e-6, sweeper, lipschitz_tolerance = 0.5_x, order = 8);
@@ -885,11 +900,11 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                 solver->set_directional_directions(Matrix<X>(1u, 2u, X(1u, dp)));
                 const bool deterministic = solver == &equation_solver;
                 const auto first = deterministic
-                    ? solver->step(ValidatedIntegrationRequest(equation, map, suggest(h)))
-                    : solver->step(ValidatedIntegrationRequest(inclusion, seed, h, bound));
+                                     ? solver->step(ValidatedIntegrationRequest(equation, map, suggest(h)))
+                                     : solver->step(ValidatedIntegrationRequest(inclusion, seed, h, bound));
                 const auto second = deterministic
-                    ? solver->step(ValidatedIntegrationRequest(equation, first, suggest(h)))
-                    : solver->step(ValidatedIntegrationRequest(inclusion, first, h, bound));
+                                      ? solver->step(ValidatedIntegrationRequest(equation, first, suggest(h)))
+                                      : solver->step(ValidatedIntegrationRequest(inclusion, first, h, bound));
                 for (const auto* step: {&first, &second}) {
                     const auto carried_domain = step->evolve_model().domain();
                     ARIADNE_TESTING_EXPECT_EQUAL(carried_domain[range(0u, 1u)], domain);

@@ -29,12 +29,16 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 
     //! \brief Force one temporal retry with a known native scalar radius.
     void test_interval_duration_controller() {
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType maximum(0.125_x), cap(0.03125_x);
         const EffectiveVectorMultivariateFunction field{
             EffectiveScalarMultivariateFunction::constant(1u, 1)};
         const CoordinatedAccuracyConfiguration settings{
-            {}, 0u, false, CoordinatedDurationConfiguration{cap, 2u}};
+            {},
+            0u, false, CoordinatedDurationConfiguration{cap, 2u}
+        };
         const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
         for (const bool affine: {false, true}) {
             TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, order = 8);
@@ -86,7 +90,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                                                   Interval<StepSizeType>(StepSizeType(0u), duration), request.initial_time());
             }
         };
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
         const StepSizeType h(0.125_x);
         const FloatDP limit(0.0234375_x, dp);
         auto initial = P::identity(domain, TrivialSweeper<FloatDP>(dp));
@@ -95,8 +101,10 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const EffectiveVectorMultivariateFunction field{
             EffectiveScalarMultivariateFunction::constant(1u, 1)};
         const CoordinatedAccuracyConfiguration settings{
-            {}, 1u, false, CoordinatedDurationConfiguration{h, 2u},
-            CoordinatedLocalAccuracyConfiguration{limit, 0u, true, std::nullopt, false}};
+            {},
+            1u, false, CoordinatedDurationConfiguration{h, 2u},
+            CoordinatedLocalAccuracyConfiguration{limit, 0u, true, std::nullopt, false}
+        };
         for (const bool affine: {false, true}) {
             RadiusSolver solver;
             solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
@@ -276,7 +284,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     //! \brief The same carried inclusion kernels work without a controller.
     void test_standalone_reconditioning() {
         using P = ReconditioningPlan::VectorPatch;
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> sweeper = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0x1p-30_x, dp));
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(sweeper));
@@ -336,7 +346,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 
     void test_standalone_symbolic_directional_inclusion() {
         using P = ReconditioningPlan::VectorPatch;
-        const BoxDomainType domain{{-0.125_x, 0.125_x}};
+        const BoxDomainType domain{
+            {-0.125_x, 0.125_x}
+        };
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0x1p-30_x, dp));
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(graded));
@@ -349,12 +361,16 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const auto p = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto u = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const ValidatedTimedInputFieldBoxAdapterDP field(
-            EffectiveVectorMultivariateFunction({t + p + u}),
+            EffectiveVectorMultivariateFunction({
+                t + p + u
+        }),
             BoxDomainType{{-4, 4}}, IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
         const StepSizeType h(0.03125_x);
-        const UpperBoxType bound{{-2, 2}};
+        const UpperBoxType bound{
+            {-2, 2}
+        };
         TaylorMultifunctionIntegrator first_order;
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
         SelectedParametricMultifunctionIntegrator high_order(

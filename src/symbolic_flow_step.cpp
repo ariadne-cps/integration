@@ -1203,7 +1203,9 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
         auto prepared = prepare_reconditioning(reconditioning, physical, factory,
                                                this->affine_preconditioning(), protection, maps);
         if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
-            return {std::nullopt, ReconditionedIntegrationStep{std::move(prepared.decision), std::nullopt, {}}};
+            return {
+                std::nullopt, ReconditionedIntegrationStep{std::move(prepared.decision), std::nullopt, {}}
+            };
         }
 
         auto numerical = request;

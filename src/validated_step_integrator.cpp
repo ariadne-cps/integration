@@ -2060,7 +2060,7 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
         reaches.append(reach);
     }
     const auto arguments = inclusion_flow_arguments(initial, local.evolve_model().domain(), domain,
-                                                     std::nullopt, &conditioning);
+                                                    std::nullopt, &conditioning);
     const ValidatedVectorMultivariateFunctionPatch endpoint(compose(local.evolve_model(), arguments));
     ValidatedIntegrationStep result(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
                                     std::move(reaches), endpoint, StepSizeType(0u), initial.argument_size(),
@@ -2146,8 +2146,8 @@ ValidatedIntegrationStep IntegratorBase::_interval_equation_step(
         if (!request.has_initial_mapping())
             return local;
         return conditioning != nullptr
-                   ? compose_conditioned_flow(local, request.initial_mapping(), *conditioning)
-                   : compose_validated_flow_step(local, request.initial_mapping());
+                 ? compose_conditioned_flow(local, request.initial_mapping(), *conditioning)
+                 : compose_validated_flow_step(local, request.initial_mapping());
     }
 }
 
@@ -2175,9 +2175,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     const auto parameters = request.constant_parameter_domain();
     const auto symbolic_initial = symbolic_policy != nullptr
                                     ? std::optional(this->_symbolic_initial_state(
-                                          request, *symbolic_policy, field == nullptr &&
-                                              (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
-                                               dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr)))
+                                          request, *symbolic_policy, field == nullptr && (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr || dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr)))
                                     : std::nullopt;
     const auto mapping = [&]() -> ValidatedVectorMultivariateFunctionPatch {
         if (symbolic_initial) {
@@ -2288,9 +2286,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 // The numerical request is prepared once per chart and borrows
                 // its transformed field until this synchronous dispatch returns.
                 const auto finish_symbolic_inclusion = [&](const auto& physical_field,
-                                                              const ValidatedIntegrationRequest& numerical,
-                                                              const ValidatedVectorMultivariateFunctionPatch* conditioning,
-                                                              const char* metadata_error) -> PreconditionedFlowStep {
+                                                           const ValidatedIntegrationRequest& numerical,
+                                                           const ValidatedVectorMultivariateFunctionPatch* conditioning,
+                                                           const char* metadata_error) -> PreconditionedFlowStep {
                     if (selected != nullptr) {
                         const auto* symbolic = state.symbolic_mapping();
                         if (symbolic == nullptr) {
@@ -2300,7 +2298,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                         const auto domain = symbolic_flow_domain(previous);
                         ValidatedVectorMultivariateFunctionPatch fresh_endpoint;
                         auto physical = local->_symbolic_high_order_step(numerical, *symbolic_policy,
-                                                                            coordinated, previous, domain, conditioning, &state, &fresh_endpoint);
+                                                                         coordinated, previous, domain, conditioning, &state, &fresh_endpoint);
                         // The fresh surrogate determines only the orientation, not
                         // the physical enclosure or the accepted continuation.
                         const auto transition = factor_conditioned_endpoint(
@@ -2330,7 +2328,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                             std::cref(static_cast<const ValidatedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), duration, bound, request.initial_time());
                         return finish_symbolic_inclusion(*autonomous, numerical, nullptr,
-                                                            "Inconsistent coordinated autonomous inclusion metadata");
+                                                         "Inconsistent coordinated autonomous inclusion metadata");
                     }
                     return preconditioned_flow_step(*local, *autonomous, state, duration, bound,
                                                     strategy, request.initial_time());
@@ -2348,7 +2346,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                 std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                                 state.local_domain(), StepSizeType(0u), duration, conditioning_domain, bound);
                             return finish_symbolic_inclusion(clocked, numerical, &conditioning,
-                                                                "Inconsistent coordinated correlated inclusion metadata");
+                                                             "Inconsistent coordinated correlated inclusion metadata");
                         }
                         return preconditioned_flow_step(*local, *timed, state, request.initial_clock(),
                                                         request.parameter_mapping(), duration, bound, strategy);
@@ -2361,7 +2359,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                             std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(transformed)),
                             state.local_domain(), request.initial_time(), duration, parameters, bound);
                         return finish_symbolic_inclusion(*timed, numerical, nullptr,
-                                                            "Inconsistent coordinated timed inclusion metadata");
+                                                         "Inconsistent coordinated timed inclusion metadata");
                     }
                     return preconditioned_flow_step(*local, *timed, state, request.initial_time(),
                                                     duration, parameters, bound, strategy);
@@ -2511,10 +2509,12 @@ ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_uncondition
                 throw std::invalid_argument("General inclusion chart with fixed parameters requires external conditioning");
             const auto physical = cast_exact_box(UpperBoxType(previous.range()));
             const auto local = timed != nullptr
-                ? validated_integration_step(this->timed_structured_step(*timed, physical, request.initial_time(),
-                      request.time_step(), parameters, request.bounding_box()), request.initial_time(), true, parameters, n)
-                : validated_integration_step(this->structured_step(*field, physical, request.initial_time(),
-                      request.time_step(), request.bounding_box()), request.initial_time(), false, parameters);
+                                 ? validated_integration_step(this->timed_structured_step(*timed, physical, request.initial_time(),
+                                                                                          request.time_step(), parameters, request.bounding_box()),
+                                                              request.initial_time(), true, parameters, n)
+                                 : validated_integration_step(this->structured_step(*field, physical, request.initial_time(),
+                                                                                    request.time_step(), request.bounding_box()),
+                                                              request.initial_time(), false, parameters);
             List<ValidatedVectorMultivariateFunctionPatch> reaches;
             std::optional<UpperBoxType> tube;
             for (const auto& model: local.reach_models()) {
@@ -2528,8 +2528,8 @@ ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_uncondition
             const ValidatedVectorMultivariateFunctionPatch endpoint(compose(
                 model, inclusion_flow_arguments(previous, model.domain(), parameters, std::nullopt)));
             return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
-                std::move(reaches), endpoint, local.initial_time(), previous.argument_size(),
-                local.has_explicit_time(), parameters, local.reach_time_offset());
+                                            std::move(reaches), endpoint, local.initial_time(), previous.argument_size(),
+                                            local.has_explicit_time(), parameters, local.reach_time_offset());
         }
     }
     if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
@@ -2537,9 +2537,7 @@ ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_uncondition
                                  ? &request.initial_mapping()
                                  : nullptr;
         const auto native = this->timed_structured_step(
-            *timed, previous != nullptr
-                        ? ExactBoxType(previous->domain()[range(0u, previous->result_size())])
-                        : request.initial(), request.initial_time(), request.time_step(),
+            *timed, previous != nullptr ? ExactBoxType(previous->domain()[range(0u, previous->result_size())]) : request.initial(), request.initial_time(), request.time_step(),
             request.constant_parameter_domain(), request.bounding_box(), previous);
         const SizeType time_index =
             request.initial().dimension() + request.constant_parameter_domain().dimension();
