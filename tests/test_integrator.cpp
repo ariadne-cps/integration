@@ -363,6 +363,23 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
 
+    //! \brief Diagnostics enable the graded step breakdown logging path.
+    Void test_graded_diagnostics() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f = {x};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        GradedTaylorPicardIntegrator solver(StepMaximumError(0.25), Order(4u), StepSweepThreshold(0.125));
+        solver.set_diagnostics(true);
+        const auto flow = solver.flow_step(f, initial, StepSizeType(0.0625_x), bound);
+        ARIADNE_TESTING_PROVE(flow.result_size() == 1u);
+        ARIADNE_TESTING_PROVE(solver.flow_step(f, initial, StepSizeType(0.0625_x), bound).result_size() == 1u);
+    }
+
     //! \brief Retune native accuracy without mutating any baseline solver.
     Void test_local_accuracy_trials() {
         const FloatDP zero(0u, dp), threshold(0.125_x, dp), smaller(0.0625_x, dp);
@@ -514,6 +531,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_quadratic_flow);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_linear);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_spiral);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_diagnostics);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_local_accuracy_trials);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_taylor_series_step_maximum_error);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_bounder_time_dependent_flow);
