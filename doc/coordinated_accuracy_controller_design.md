@@ -1849,3 +1849,16 @@ regression using a first-order certified inclusion, overlapping slabs,
 and a second slab reparameterized with the average of two independent
 velocity coordinates, across two successive steps. No change to native
 integration, coverage campaign or Evolution. CI pending.
+
+
+### 2026-12-11 — I2 sanitizer correction
+
+The 796b2a7 change passed a null common-domain pointer intentionally for
+heterogeneous inclusion slabs. A combined pointer/domain predicate used
+Ariadne's overloaded logical operator, so the null pointer was still
+dereferenced. UBSan reported this in both the new heterogeneous inclusion
+regression and the existing standalone conditioned inclusion regression.
+Separate the pointer guard from the validated domain comparison. The
+optional common-domain check remains unchanged for equations, and both
+regressions retain their original scenarios and assertions. No new test,
+numerical change, apply-format or Evolution update. CI pending.

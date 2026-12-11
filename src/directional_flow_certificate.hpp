@@ -316,9 +316,12 @@ std::optional<DirectionalFlowIncrements> integrate_directional_reach_slabs(
             return std::nullopt;
         }
         const auto domain = native->domain();
-        if (common_parameters != nullptr &&
-            !(directional_parameter_domain(domain, time_index) == *common_parameters)) {
-            return std::nullopt;
+        // Ariadne domain comparisons can return validated logical values.
+        // Do not rely on short-circuit evaluation of an overloaded &&.
+        if (common_parameters != nullptr) {
+            if (!(directional_parameter_domain(domain, time_index) == *common_parameters)) {
+                return std::nullopt;
+            }
         }
         const StepSizeType left(domain[time_index].lower_bound());
         const StepSizeType right(domain[time_index].upper_bound());
