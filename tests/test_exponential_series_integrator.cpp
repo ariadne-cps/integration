@@ -255,6 +255,26 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     }
 
     //! \brief Malformed chart directions and coordinate updates are rejected.
+    //! \brief Pivot swap and elimination overflow in the near-null selector.
+    void test_near_null_direction_edge_cases() {
+        using IntegrationDetail::choose_near_null_direction;
+        // A larger pivot in a lower row is swapped in.
+        Matrix<X> swapped(2u, 2u, X(0u, dp));
+        swapped[0u][0u] = X(0.25_x, dp);
+        swapped[0u][1u] = X(0.5_x, dp);
+        swapped[1u][0u] = X(1u, dp);
+        swapped[1u][1u] = X(2u, dp);
+        ARIADNE_TESTING_PROVE(choose_near_null_direction(swapped).has_value());
+        // Elimination overflow is reported as nullopt.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        Matrix<X> overflow(2u, 2u, X(0u, dp));
+        overflow[0u][0u] = X(1u, dp);
+        overflow[0u][1u] = X(FloatDP(dbl_max, dp));
+        overflow[1u][0u] = X(1u, dp);
+        overflow[1u][1u] = X(FloatDP(-dbl_max, dp));
+        ARIADNE_TESTING_PROVE(!choose_near_null_direction(overflow).has_value());
+    }
+
     void test_directional_chart_rejection() {
         using IntegrationDetail::choose_chart_direction;
         using IntegrationDetail::directional_chart_update;
@@ -1559,6 +1579,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_general_field);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_near_null_direction_edge_cases);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_product);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_reference_matrix_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_sweep);

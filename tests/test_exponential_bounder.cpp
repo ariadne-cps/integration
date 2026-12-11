@@ -155,6 +155,39 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EXCEPTION(bounder.compute(f, ExactBoxType(0u), suggest(requested)));
         ARIADNE_TESTING_EXPECT_EXCEPTION(ExponentialBounder(LipschitzTolerance(1.0_x)));
     }
+
+    //! \brief Non-finite linearizations and initial times are rejected.
+    void test_nonfinite_rejections() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const EffectiveVectorMultivariateFunction huge({x * dbl_max + y * dbl_max, x * dbl_max + y * dbl_max});
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
+        const ExponentialBounder bounder;
+        // The logarithmic norm of a maximal Jacobian overflows.
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                                      bounder.compute(huge, domain, suggest(StepSizeType(0.125_x))));
+        // A singular Jacobian at the domain centre is nonfinite.
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const auto one = EffectiveScalarMultivariateFunction::constant(1u, 1u);
+        const auto half = EffectiveScalarMultivariateFunction::constant(1u, 0.5_x);
+        const EffectiveVectorMultivariateFunction singular({one / (u - half)});
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                                      bounder.compute(singular, ExactBoxType{
+                                                                    {0.25_x, 0.75_x}
+        },
+                                                      suggest(StepSizeType(0.125_x))));
+        // A nonfinite initial time invalidates the linearization domain.
+        const EffectiveVectorMultivariateFunction f = {u};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      bounder.compute(f, ExactBoxType{
+                                                             {-1, 1}
+        },
+                                                      StepSizeType(FloatDP::inf(dp)), suggest(StepSizeType(0.125_x))));
+    }
 };
 
 } // namespace
@@ -165,5 +198,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonlinear_stiff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_retry_and_invalid);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_rejections);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
