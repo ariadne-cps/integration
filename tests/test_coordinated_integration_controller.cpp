@@ -273,7 +273,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameters->domain(), changed);
                 ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_state->domain(), changed);
                 const auto expected_source = accepted.decision.plan->apply_symbolic(
-                    first.symbolic_continuation()->evolve_model()).materialize();
+                                                                       first.symbolic_continuation()->evolve_model())
+                                                 .materialize();
                 ARIADNE_TESTING_EXPECT_EQUAL(accepted.initial_state->result_size(), expected_source.result_size());
                 // Source queries must see the actual exposed symbolic
                 // directions, not an independently abstracted scalar error.
