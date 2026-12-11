@@ -37,6 +37,7 @@
 #include "../src/directional_flow_certificate.hpp"
 #include "function/symbolic_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
+#include "integration/flow_composition_profile.hpp"
 // Compile the shared step contract through the public module entry point.
 #include "logging/test_runner.hpp"
 
@@ -247,6 +248,28 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                                                       {-1, 1}
         }),
                                                                   origin));
+    }
+
+    //! \brief An installed profile measures the timed composition stages of a continuation.
+    Void test_composition_profile_measurement() {
+        const ValidatedVectorMultivariateFunction field = {ValidatedScalarMultivariateFunction::constant(1u, 1)};
+        const ExactBoxType initial({
+            {0.0_x, 0.125_x}
+        });
+        const StepSizeType maximum(0.125_x), origin(2u);
+        ControlledStepIntegrator native(StepSizeType(0.5_x));
+        const IntegratorInterface& adapter = native;
+        const auto first = adapter.step(ValidatedIntegrationRequest(field, initial, suggest(maximum), origin));
+        ARIADNE_TESTING_REQUIRE(first.has_evolve_model() && first.has_reach_models());
+        FlowCompositionProfile profile;
+        {
+            const ScopedFlowCompositionProfile scope(&profile);
+            const auto second = compose_validated_flow_step(first, first.evolve_model());
+            ARIADNE_TESTING_PROVE(second.time_step() == first.time_step());
+        }
+        ARIADNE_TESTING_PROVE(profile.reach.calls > 0u);
+        ARIADNE_TESTING_PROVE(profile.endpoint.calls > 0u);
+        ARIADNE_TESTING_PROVE(!profile.shapes.empty());
     }
 
     Void test_maximum_duration_and_correlated_continuation() {
@@ -2706,6 +2729,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_step_proposal);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_request_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_composition_profile_measurement);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_directional_rows);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
