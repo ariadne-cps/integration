@@ -273,6 +273,13 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         interval_entry[1u][1u] = X(1u, dp);
         interval_entry[0u][1u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
         ARIADNE_TESTING_PROVE(!choose_chart_direction(interval_entry).has_value());
+        // choose_near_null_direction rejects non-square, non-singleton, and degenerate matrices.
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::choose_near_null_direction(Matrix<X>(1u, 2u, X(1u, dp))).has_value());
+        Matrix<X> bad_weight(2u, 2u, X(1u, dp));
+        bad_weight[0u][1u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::choose_near_null_direction(bad_weight).has_value());
+        const Matrix<X> zero_matrix(2u, 2u, X(0u, dp));
+        ARIADNE_TESTING_PROVE(IntegrationDetail::choose_near_null_direction(zero_matrix).has_value());
         // A chart direction must be a single row.
         const Matrix<X> two_rows(2u, 2u, X(1u, dp));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{two_rows});
