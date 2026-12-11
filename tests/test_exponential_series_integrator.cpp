@@ -1307,6 +1307,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
             incompressible, FloatDP(0.5_x, dp), FloatDP(1u, dp)));
         ARIADNE_TESTING_EXPECT_EQUAL(incompressible.number_of_terms(), 1u);
+        // Sweeping maximal terms charges a nonfinite remainder, so compression is refused.
+        M huge(2u, trivial);
+        huge._append(MultiIndex{0u, 0u}, FloatDP::max(dp));
+        huge._append(MultiIndex{0u, 1u}, FloatDP::max(dp));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+            huge, FloatDP::max(dp), FloatDP::max(dp)));
         const bool accepted = IntegrationDetail::compress_exponential_output_model(
             model, threshold, FloatDP(0.0625_x, dp));
         ARIADNE_TESTING_PROVE(accepted);
