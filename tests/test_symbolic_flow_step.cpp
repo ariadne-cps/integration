@@ -1008,6 +1008,19 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const CoordinatedAccuracyController controller(CoordinatedAccuracyConfiguration{});
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       controller.propose_maximum_duration(StepSizeType(0u)));
+        // Frames with different carried thresholds are not the same context.
+        const Matrix<FloatDP> id(1u, 1u, FloatDP(1u, dp));
+        const ExactBoxType dom{
+            {-1, 1}
+        };
+        const AffinePredictionFrame base{AffinePreconditioningStrategy::TRANSLATE, id, dom, 0u,
+                                         FloatDP(0.5_x, dp), false, false};
+        const AffinePredictionFrame other_threshold{AffinePreconditioningStrategy::TRANSLATE, id, dom, 0u,
+                                                    FloatDP(0.25_x, dp), false, false};
+        const AffinePredictionFrame same{AffinePreconditioningStrategy::TRANSLATE, id, dom, 0u,
+                                         FloatDP(0.5_x, dp), false, false};
+        ARIADNE_TESTING_PROVE(base.same_context(same));
+        ARIADNE_TESTING_PROVE(!base.same_context(other_threshold));
     }
 
     void test_coordinated_threshold_prediction() {
