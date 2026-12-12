@@ -55,6 +55,28 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         {-0.125_x, 0.125_x}
  }); }
 
+    //! \brief An initial mapping whose image exceeds the certified state bound is rejected.
+    Void test_initial_mapping_bound_rejection() {
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-6, order = 8);
+        InclusionIntegratorFactory factory(base);
+        const auto f = field();
+        const auto U = inputs();
+        SelectedInclusionIntegrator selected(factory, f, U,
+                                             InputApproximation(ZeroApproximation()),
+                                             InputApproximation(ZeroApproximation()));
+        const BoxDomainType state_domain({
+            {-1, 1}
+        });
+        const auto mapping = ValidatedVectorMultivariateFunctionPatch(
+            P::identity(state_domain, TrivialSweeper<FloatDP>(dp)));
+        const UpperBoxType tight{
+            {-0.5_x, 0.5_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      selected.step(state_domain, mapping, tight, StepSizeType(0u), StepSizeType(0.125_x)));
+    }
+
     Void test_valid_and_invalid_strategy_pairs() {
         TaylorSeriesIntegrator base(step_maximum_error = 1e-6, order = 8);
         InclusionIntegratorFactory factory(base);
@@ -890,6 +912,7 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_selected_inclusion_integrator");
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_valid_and_invalid_strategy_pairs);
+    ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_initial_mapping_bound_rejection);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_distinct_approximations_and_endpoint);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_same_method_and_nonrigorous_endpoint_strategy);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_every_endpoint_strategy_encloses_full_input_range);

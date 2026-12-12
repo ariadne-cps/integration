@@ -264,13 +264,17 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const BoxDomainType state_chart{
             {-1, 1}
         };
-        const P state_only = P::projection(state_chart, range(0u, 1u), TrivialSweeper<FloatDP>(dp));
+        // The mapping carries state and parameter axes, but its parameter
+        // domain differs from the request's trajectory-constant parameters.
+        const auto chart = product(state_chart, BoxDomainType({
+                                                    {0, 1}
+        }));
+        const P carried = P::projection(chart, range(0u, 1u), TrivialSweeper<FloatDP>(dp));
         const ExactBoxType parameters{
-            {0, 1}
+            {2, 3}
         };
-        // The mapping lacks the fixed-parameter axes required by the request.
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                                      ValidatedIntegrationRequest(field, ValidatedVectorMultivariateFunctionPatch(state_only),
+                                      ValidatedIntegrationRequest(field, ValidatedVectorMultivariateFunctionPatch(carried),
                                                                   StepSizeType(0u), suggest(StepSizeType(0.125_x)), parameters));
         // A mapping with no physical state is rejected.
         const P empty = P::projection(state_chart, range(0u, 0u), TrivialSweeper<FloatDP>(dp));
@@ -955,8 +959,8 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_slabs(gap, StepSizeType(0u), StepSizeType(3u)).has_value());
         // Overlapping slabs with disjoint derivative bounds cannot be intersected.
         const std::vector<DirectionalDerivativeSlab> disjoint{
-            {StepSizeType(0u), StepSizeType(2u), X(-1u, dp)},
-            {StepSizeType(1u), StepSizeType(3u),  X(1u, dp)}
+            {StepSizeType(0u), StepSizeType(2u), X(FloatDP(-1, dp))},
+            {StepSizeType(1u), StepSizeType(3u),         X(1u,  dp)}
         };
         ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_slabs(disjoint, StepSizeType(0u), StepSizeType(3u)).has_value());
         // A nonfinite derivative overflows the consecutive integration.
