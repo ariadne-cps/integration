@@ -170,6 +170,10 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, box_only.reach_sections(StepSizeType(0u)));
         // A section time outside the step is rejected.
         ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range, native.reach_sections(native.final_time() + h));
+        // NaN is unordered and cannot belong to any certified reach interval.
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::out_of_range, native.reach_sections(StepSizeType::nan()),
+            "No certified reach patch contains the requested time");
     }
 
     Void test_piecewise_reach_sections_cover_every_time() {
