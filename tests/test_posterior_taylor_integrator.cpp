@@ -265,6 +265,19 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
                                                                               UpperBoxType({
                                                                                   {-1, 1}
         }))));
+        // An over-tight tolerance is rejected.
+        const PosteriorTaylorIntegrator strict(StepMaximumError(1e-300));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, strict.step(field, initial, h));
+        // A retry that would go below the minimum step is rejected.
+        const auto sx = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction stiff = {sqr(sx)};
+        const PosteriorTaylorIntegrator limited(StepMaximumError(1e-5), SpacialOrder(6u), TemporalOrder(6u),
+                                                MinimumStepSize(0.5_x));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      limited.step(ValidatedIntegrationRequest(stiff, ExactBoxType({
+                                                                                          {1, 1.125_x}
+        }),
+                                                                               suggest(StepSizeType(2u)))));
     }
 };
 
