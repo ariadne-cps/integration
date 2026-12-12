@@ -201,6 +201,10 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
                                       affine_exponential_step(linear, offset, domain, StepSizeType(0.5_x),
                                                               StepMaximumError(1e-300)));
+        // A time slab with no representable interior split is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      affine_exponential_step(linear, offset, domain, StepSizeType(0.5_x),
+                                                              StepMaximumError(1e-300), TemporalOrder(1u), 1u));
     }
 };
 
