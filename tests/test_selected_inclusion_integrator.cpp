@@ -875,6 +875,13 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
                                                                               UpperBoxType({
                                                                                   {0.5_x, 1.0_x}
         }))));
+        // A state dimension mismatched with the field is rejected.
+        const ExactBoxType wide_initial{
+            {0.0_x, 0.125_x},
+            {0.0_x, 0.125_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      high_order.structured_step(adapter, wide_initial, StepSizeType(0.03125_x), bound));
     }
 };
 
