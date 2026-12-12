@@ -256,6 +256,22 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         const auto timed = solver.step(timed_field, initial, StepSizeType(0u), h, ExactBoxType(0u));
         ARIADNE_TESTING_PROVE(timed.time_step() == h);
         ARIADNE_TESTING_PROVE(timed.has_explicit_time());
+
+        // The direct step overload validates state, result and argument dimensions independently.
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, solver.step(field, ExactBoxType(0u), h), "field does not match state, time and parameters");
+        const ExactBoxType two_states{
+            {0, 1},
+            {0, 1}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, solver.step(timed_field, two_states, h), "field does not match state, time and parameters");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, solver.step(timed_field, initial, h), "field does not match state, time and parameters");
+        const ExactBoxType unbounded(1u, IntervalDomainType(FloatDP(0u, dp), FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, solver.step(field, unbounded, h), "Nonfinite Taylor posterior argument domain");
+
         // An initial domain outside the supplied bound is rejected.
         const UpperBoxType tight{
             {0.5_x, 0.75_x}
