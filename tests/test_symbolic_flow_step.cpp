@@ -171,6 +171,41 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!integrate_directional_reach_slabs(step, nullptr, nonfinite).has_value());
     }
 
+    //! \brief A local step whose fixed parameters the carried state does not carry is rejected.
+    void test_symbolic_parameter_mismatch() {
+        const auto carried = initial_state();
+        const Sweeper<FloatDP> sweeper = carried.properties();
+        const StepSizeType h(0.125_x);
+        const BoxDomainType state_domain{
+            {-0.125_x, 0.125_x},
+            {-0.125_x, 0.125_x}
+        };
+        const ExactBoxType parameters{
+            {0, 1}
+        };
+        // Local chart: [state, parameter, time].
+        const BoxDomainType local_domain{state_domain[0u], state_domain[1u], BoxDomainType(parameters)[0u],
+                                         IntervalDomainType(StepSizeType(0u), h)};
+        const P coordinates = P::identity(local_domain, sweeper);
+        const P patch({coordinates[0u], coordinates[1u]});
+        const BoxDomainType endpoint_domain{state_domain[0u], state_domain[1u], BoxDomainType(parameters)[0u]};
+        const P endpoint_coordinates = P::projection(endpoint_domain, range(0u, 2u), sweeper);
+        const P endpoint_patch({endpoint_coordinates[0u], endpoint_coordinates[1u]});
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(patch));
+        const ValidatedIntegrationStep local(h, UpperBoxType(patch.range()), UpperBoxType(endpoint_patch.range()), {},
+                                             std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint_patch),
+                                             StepSizeType(0u), 3u, false, parameters, StepSizeType(0u));
+        // The carried state has no parameter axis.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, compose_symbolic_flow_step(local, carried));
+        // A carried state whose parameter axis differs from the local parameters is rejected.
+        const BoxDomainType carried_domain{state_domain[0u], state_domain[1u],
+                                           IntervalDomainType(2, 3)};
+        const P carried_coordinates = P::projection(carried_domain, range(0u, 2u), sweeper);
+        const SymbolicTaylorState extended(carried_coordinates, carried.symbolic_remainder(), carried.remainder_policy());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, compose_symbolic_flow_step(local, extended));
+    }
+
     //! \brief Malformed local steps are rejected by symbolic composition.
     void test_continuation_contract_violations() {
         const auto carried = initial_state();
@@ -3444,6 +3479,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_symbolic_flow_step");
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_argument_padding);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_continuation_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_symbolic_parameter_mismatch);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_directional_slab_rejection);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_step_entry_contracts);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
