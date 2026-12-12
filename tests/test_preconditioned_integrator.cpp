@@ -26,9 +26,11 @@
  *  @brief Test preconditioned integrator behavior.
  */
 
+#include <array>
 #include <cmath>
 #include <memory>
 #include <sstream>
+#include <string_view>
 
 #include "../src/affine_step_profile.hpp"
 #include "function/taylor_function.hpp"
@@ -393,6 +395,32 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         for (const auto depth: profile.active_depth) {
             ARIADNE_TESTING_EXPECT_EQUAL(depth, 0u);
         }
+    }
+
+    //! \brief Affine benchmarks report stable timing and outcome labels.
+    Void test_affine_profile_labels() {
+        using namespace IntegrationDetail;
+        constexpr std::array<std::string_view, AffineStepProfile::stage_count> stages{
+            "bounds", "field-preparation", "local-attempt", "procedure-preparation",
+            "series-recurrence", "centre-proposal", "gronwall-certificate", "flow-assembly",
+            "reconstruction", "composition", "transition", "proposal-preparation"};
+        for (std::size_t i = 0u; i != stages.size(); ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_stage_name(static_cast<AffineProfileStage>(i))), stages[i]);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_stage_name(AffineProfileStage::Count)), "unknown");
+        ARIADNE_TESTING_EXPECT_EQUAL(
+            std::string_view(affine_profile_stage_name(static_cast<AffineProfileStage>(stages.size() + 1u))), "unknown");
+
+        constexpr std::array<std::string_view, AffineStepProfile::event_count> events{
+            "gronwall-uncertified", "gronwall-local-rejected", "gronwall-local-accepted", "physical-reach-rejected",
+            "physical-endpoint-rejected", "timed-bound-call", "timed-bound-reduced", "timed-clock-rounded",
+            "timed-native-step-rejected", "timed-attempt-halved"};
+        for (std::size_t i = 0u; i != events.size(); ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_event_name(static_cast<AffineProfileEvent>(i))), events[i]);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_event_name(AffineProfileEvent::Count)), "unknown");
+        ARIADNE_TESTING_EXPECT_EQUAL(
+            std::string_view(affine_profile_event_name(static_cast<AffineProfileEvent>(events.size() + 1u))), "unknown");
     }
 
     //! \brief Preserve an explicit carried sweeper independently of the local solver.
@@ -1804,6 +1832,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_carried_sweeper);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_nested_affine_profile);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_profile_labels);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_original_affine_procedure);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_flow);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_generic_preconditioned_timed_flow);
