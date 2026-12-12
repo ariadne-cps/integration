@@ -1603,6 +1603,30 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(ScopedExponentialIntegrationProfile::current() == nullptr);
     }
 
+    //! \brief A timed adaptive step whose duration underflows, and a flow exceeding its bound, are rejected.
+    void test_timed_underflow_and_bound_rejection() {
+        const EffectiveVectorMultivariateFunction timed_field{
+            EffectiveScalarMultivariateFunction::coordinate(2u, 0u)};
+        const ExactBoxType initial{
+            {0.0_x, 1.0_x}
+        };
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      solver.step(ValidatedIntegrationRequest(timed_field, initial, StepSizeType(0u),
+                                                                              suggest(StepSizeType(1, 1200u)),
+                                                                              ExactBoxType(0u))));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f = {x};
+        const UpperBoxType narrow{
+            {-0.0625_x, 0.125_x}
+        };
+        const ExactBoxType small{
+            {0.0_x, 0.125_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      solver.step(ValidatedIntegrationRequest(f, small, StepSizeType(0.125_x), narrow)));
+    }
+
     //! \brief Reject a step past blowup and reduce a maximum-step request.
     void test_adaptive_and_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -1661,6 +1685,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_candidate_policy);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_underflow_and_bound_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_defect_order);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonfinite_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_request_contract_violations);
