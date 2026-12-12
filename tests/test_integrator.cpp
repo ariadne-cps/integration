@@ -400,6 +400,33 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
                                       solver.flow_step(timed, initial, StepSizeType(0.0625_x), bound));
     }
 
+    //! \brief Non-DIRECT proposal kernels reject an unbounded flow bound.
+    Void test_graded_proposal_unbounded_bound() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f = {x};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType unbounded{
+            UpperIntervalType(-FloatDP::inf(dp), FloatDP::inf(dp))};
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, FloatDP(0.125_x, dp));
+        GradedTaylorSeriesIntegrator solver(StepMaximumError(0.25), graded);
+        solver.set_minimum_spacial_order(DegreeType(4u));
+        solver.set_maximum_spacial_order(DegreeType(4u));
+        solver.set_minimum_temporal_order(DegreeType(4u));
+        solver.set_maximum_temporal_order(DegreeType(4u));
+        solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+        solver.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.flow_step(f, initial, StepSizeType(0.0625_x), unbounded));
+        // The physical affine patch kernel is not a Gronwall proposal field.
+        const UpperBoxType bounded{
+            {-1.0_x, 1.0_x}
+        };
+        solver.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.flow_step(f, initial, StepSizeType(0.0625_x), bounded));
+    }
+
     //! \brief The physical affine patch proposal kernel and unbounded bounds are rejected.
     Void test_graded_affine_proposal_contracts() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -628,6 +655,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_contract);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_integrator_write_variants);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_affine_proposal_contracts);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_proposal_unbounded_bound);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_candidate_rejection);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_zero_duration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_local_accuracy_trials);
