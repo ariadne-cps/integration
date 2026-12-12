@@ -400,6 +400,24 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
                                       solver.flow_step(timed, initial, StepSizeType(0.0625_x), bound));
     }
 
+    //! \brief The physical affine patch proposal kernel and unbounded bounds are rejected.
+    Void test_graded_affine_proposal_contracts() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f = {x};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, FloatDP(0.125_x, dp));
+        GradedTaylorSeriesIntegrator patch_solver(StepMaximumError(0.25), graded);
+        patch_solver.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
+        patch_solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-5));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      patch_solver.flow_step(f, initial, StepSizeType(0.0625_x), bound));
+    }
+
     //! \brief All correction/candidate/evaluation variants print their names.
     Void test_graded_integrator_write_variants() {
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold, FloatDP(0.125_x, dp));
@@ -568,6 +586,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_diagnostics);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_contract);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_integrator_write_variants);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_affine_proposal_contracts);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_local_accuracy_trials);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_taylor_series_step_maximum_error);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_bounder_time_dependent_flow);
