@@ -251,6 +251,20 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         const ExactDouble dbl_max(std::numeric_limits<double>::max());
         const EffectiveVectorMultivariateFunction huge({x * dbl_max});
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, solver.step(huge, initial, h));
+        // A multifunction field is rejected.
+        BoxDomainType mf_domain({
+            {-1, 1}
+        });
+        ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        using Scalar = ValidatedIntervalTaylorFunctionModel<FloatDP>;
+        using VectorModel = ValidatedVectorIntervalTaylorFunctionModel<FloatDP>;
+        const VectorModel model({Scalar::coordinate(mf_domain, 0u, sweeper)});
+        const ValidatedIntervalTaylorBoxMultifunctionDP multifunction(model);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.step(ValidatedIntegrationRequest(std::cref(multifunction), initial, h,
+                                                                              UpperBoxType({
+                                                                                  {-1, 1}
+        }))));
     }
 };
 
