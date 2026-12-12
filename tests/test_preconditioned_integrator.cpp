@@ -63,6 +63,41 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Invalid affine setter values and physical bounding on timed fields are rejected.
+    Void test_affine_setter_contracts() {
+        TaylorPicardIntegrator integrator(step_maximum_error = 1e-8);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      integrator.set_affine_bounding_coordinates(static_cast<AffineBoundingCoordinates>(99)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      integrator.set_affine_endpoint_evaluation(static_cast<AffineEndpointEvaluation>(99)));
+        // Physical affine bounding requires an autonomous equation.
+        integrator.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+        integrator.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-6));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const EffectiveVectorMultivariateFunction timed = {x};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      integrator.step(ValidatedIntegrationRequest(timed, initial, StepSizeType(0u),
+                                                                                  StepSizeType(0.125_x), ExactBoxType(0u), bound)));
+        // A non-positive explicit affine cap is rejected.
+        TaylorPicardIntegrator plain(step_maximum_error = 1e-8);
+        const ExactBoxType domain1{
+            {0.0_x, 1.0_x}
+        };
+        const auto x1 = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction f1 = {x1};
+        auto state1 = precondition_state(plain.function_factory().create_identity(domain1),
+                                         plain.function_factory(), AffinePreconditioningStrategy::QR);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      preconditioned_flow_step(plain, f1, state1, suggest(StepSizeType(0u)),
+                                                               AffinePreconditioningStrategy::QR, ExactDouble(1e-6)));
+    }
+
     //! \brief Physical reconditioning is independent of the affine orientation.
     Void test_reconditioned_affine_restart() {
         using Scalar = ReconditioningPlan::ScalarPatch;
@@ -1728,6 +1763,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_carried_sweeper);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_nested_affine_profile);
