@@ -1371,6 +1371,28 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
     }
 
+    //! \brief A low slab degree forces a multi-slab reference partition of one step.
+    void test_multislab_reference_partition() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {sqr(x)};
+        const ExactBoxType domain{
+            {0.0_x, 0.125_x}
+        };
+        const StepSizeType h(0.5_x);
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-4), SpacialOrder(8u), TemporalOrder(2u),
+                                                 64u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 1u,
+                                                 ExponentialResidualConstruction::INTERPOLATION);
+        const auto result = solver.step(ValidatedIntegrationRequest(field, domain, suggest(h)));
+        ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
+        ARIADNE_TESTING_PROVE(result.time_step() <= h);
+        ARIADNE_TESTING_PROVE(result.reach_models().size() > 1u);
+        const X x0(0.125_x, dp);
+        const X exact = x0 / (X(1u, dp) - x0 * X(result.time_step(), dp));
+        const X actual = evaluate_scalar(result.evolve_model(), x0);
+        ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact.lower_raw());
+        ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact.upper_raw());
+    }
+
     //! \brief Defect order is independent of the reference construction.
     void test_defect_order() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -1727,6 +1749,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_underflow_and_bound_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_defect_order);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_multislab_reference_partition);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonfinite_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_request_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_budget);
