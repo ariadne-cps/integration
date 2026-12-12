@@ -292,6 +292,17 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_PROVE(reset_summary.accepted);
             fork = controller;
             ARIADNE_TESTING_PROVE(fork.propose_maximum_duration(h) == hlf(h));
+
+            // Self-copy through a const reference preserves the retry history and certificate.
+            const auto& alias = fork;
+            auto& assigned = (fork = alias);
+            ARIADNE_TESTING_PROVE(&assigned == &fork);
+            ARIADNE_TESTING_EXPECT_EQUAL(fork.propose_maximum_duration(h), hlf(h));
+            const auto self_assigned = fork.last_attempt_summary();
+            ARIADNE_TESTING_PROVE(self_assigned.accepted);
+            ARIADNE_TESTING_REQUIRE(self_assigned.endpoint.has_value());
+            ARIADNE_TESTING_PROVE(self_assigned.endpoint->complete);
+
             // No temporal retry is permitted for a prescribed step.
             bool failed = false;
             try {
