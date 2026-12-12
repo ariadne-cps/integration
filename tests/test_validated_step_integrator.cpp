@@ -115,6 +115,24 @@ class ControlledTimedStepIntegrator : public TaylorPicardIntegrator {
     }
 };
 
+// A box-only solver: directional continuation attaches nothing without structured maps.
+class BoxOnlyIntegrator final : public IntegratorBase {
+  public:
+    BoxOnlyIntegrator() : IntegratorBase() {}
+    BoxOnlyIntegrator* clone() const override { return new BoxOnlyIntegrator(*this); }
+
+  private:
+    OutputStream& _write(OutputStream& os) const override { return os; }
+
+  protected:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
+        const SizeType n = request.initial().dimension();
+        return ValidatedIntegrationStep(request.time_step(),
+                                        UpperBoxType(n, [](SizeType) { return UpperIntervalType(0, 1); }),
+                                        UpperBoxType(n, [](SizeType) { return UpperIntervalType(0, 1); }));
+    }
+};
+
 // Return alternative time slabs of one certified flow through the normal step entry point.
 class OverlappingFlowIntegrator : public TaylorPicardIntegrator {
   public:
@@ -977,6 +995,19 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Steps without structured maps and degenerate directions yield no observable increments.
+    //! \brief Directional continuation attaches nothing to a box-only result.
+    Void test_directional_continuation_box_only() {
+        const EffectiveVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::constant(1u, 1u)};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        BoxOnlyIntegrator solver;
+        solver.set_dynamic_directional_continuation(true);
+        const auto result = solver.step(ValidatedIntegrationRequest(field, initial, suggest(StepSizeType(0.125_x))));
+        ARIADNE_TESTING_PROVE(!result.has_evolve_model());
+        ARIADNE_TESTING_PROVE(result.directional_continuations().empty());
+    }
+
     Void test_directional_observable_rejections() {
         using X = FloatDPBounds;
         using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
@@ -2935,6 +2966,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_increments);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_slab_rejections);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_observable_rejections);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_continuation_box_only);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_heterogeneous_inclusion_slabs);
