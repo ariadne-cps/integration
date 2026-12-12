@@ -1171,7 +1171,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         partial.certified_scalar_errors[0u] = cap;
         ARIADNE_TESTING_EXPECT_EXCEPTION(predict_composition_thresholds(partial, cap));
         CoordinatedAccuracyStepRecord accepted;
-        accepted.reaches = {ordinary, loose, restrictive};
+        // A later slab using the ordinary start must retain the tighter positive proposal.
+        accepted.reaches = {ordinary, loose, restrictive, ordinary};
         accepted.endpoint = fallback;
         const auto next = predict_coordinated_thresholds(accepted, cap);
         ARIADNE_TESTING_PROVE(next.reach.at(0u) == proposal);
@@ -1238,8 +1239,10 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(affine_evidence.physical_targets.size(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(affine_evidence.native_horner_targets.size(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(affine_evidence.native_local_errors.size(), 1u);
+        auto affine_ordinary = affine;
+        affine_ordinary.composition.local = ordinary.composition;
         CoordinatedAffineAccuracyStepRecord affine_step;
-        affine_step.reaches = {affine};
+        affine_step.reaches = {affine, affine_ordinary};
         affine_step.endpoint = affine;
         const auto affine_next = predict_coordinated_thresholds(affine_step, cap);
         ARIADNE_TESTING_EXPECT_EQUAL(affine_next.reach.size(), 1u);
