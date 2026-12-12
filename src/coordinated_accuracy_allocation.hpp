@@ -84,6 +84,14 @@ struct CompositionAccuracyRecord {
     bool accepted = false;
 };
 
+//! \brief Translate the active composition exception only for an indexed Horner failure.
+[[noreturn]] inline void rethrow_composition_failure(const std::optional<std::size_t>& failed_output) {
+    if (failed_output) {
+        throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, *failed_output);
+    }
+    throw;
+}
+
 //! \brief Compose an ordinary physical patch under independent total scalar budgets.
 //! \details Local radii are not charged twice. Function performs its existing
 //! Horner retries and affine transport. An accepted Horner radius plus the
@@ -100,11 +108,7 @@ State compose_with_allocated_accuracy(
             return compose_with_budget(outer, inner, record.allocation.horner_targets,
                                        record.composition, suggestions);
         } catch (const std::runtime_error&) {
-            if (record.composition.failed_output) {
-                throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError,
-                                                  *record.composition.failed_output);
-            }
-            throw;
+            rethrow_composition_failure(record.composition.failed_output);
         }
     }();
     record.certified_scalar_errors.reserve(total_targets.size());
@@ -197,6 +201,23 @@ void allocate_affine_composition_accuracy(
     }
 }
 
+//! \brief Validate the physical evidence independently of the numerical candidate type.
+inline void accept_allocated_affine_certificate(const std::vector<FloatDP>& targets,
+                                                AffineCompositionAccuracyRecord& record) {
+    if (!record.composition.physical_certified ||
+        record.composition.physical_total_error.size() != targets.size()) {
+        throw std::logic_error("Incomplete affine physical accuracy certificate");
+    }
+    for (SizeType i = 0u; i != targets.size(); ++i) {
+        const auto total = record.composition.physical_total_error[i];
+        if (!is_finite(total) || total > targets[i]) {
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::PhysicalError, i,
+                                              CompositionAccuracyCoordinates::Physical);
+        }
+    }
+    record.accepted = true;
+}
+
 //! \brief Compose an affine candidate and check the actual physical fresh total.
 //! \details The actual mapped combined scalar charge and validated output
 //! arithmetic are supplied by Function. The inherited transported remainder
@@ -211,25 +232,10 @@ auto certify_allocated_affine_composition(
         try {
             return compose_candidate(record.native_horner_targets, record.composition);
         } catch (const std::runtime_error&) {
-            if (record.composition.local.failed_output) {
-                throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError,
-                                                  *record.composition.local.failed_output);
-            }
-            throw;
+            rethrow_composition_failure(record.composition.local.failed_output);
         }
     }();
-    if (!record.composition.physical_certified ||
-        record.composition.physical_total_error.size() != targets.size()) {
-        throw std::logic_error("Incomplete affine physical accuracy certificate");
-    }
-    for (SizeType i = 0u; i != targets.size(); ++i) {
-        const auto total = record.composition.physical_total_error[i];
-        if (!is_finite(total) || total > targets[i]) {
-            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::PhysicalError, i,
-                                              CompositionAccuracyCoordinates::Physical);
-        }
-    }
-    record.accepted = true;
+    accept_allocated_affine_certificate(targets, record);
     return result;
 }
 
