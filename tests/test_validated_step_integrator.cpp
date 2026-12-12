@@ -392,6 +392,36 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(fallback.directional_continuations().empty());
     }
 
+    //! \brief Equation and inclusion solvers reject mismatched field kinds.
+    Void test_step_field_kind_contracts() {
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        BoxDomainType mf_domain({
+            {-1, 1}
+        });
+        ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        using Scalar = ValidatedIntervalTaylorFunctionModel<FloatDP>;
+        using VectorModel = ValidatedVectorIntervalTaylorFunctionModel<FloatDP>;
+        const VectorModel model({Scalar::coordinate(mf_domain, 0u, sweeper)});
+        const ValidatedIntervalTaylorBoxMultifunctionDP multifunction(model);
+        // An equation solver rejects a multifunction field.
+        TaylorSeriesIntegrator equation_solver(step_maximum_error = 1e-6, order = 8);
+        const IntegratorInterface& eq = equation_solver;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      eq.step(ValidatedIntegrationRequest(std::cref(multifunction), initial,
+                                                                          StepSizeType(0.125_x), bound)));
+        // An inclusion solver rejects a single-valued equation field.
+        TaylorMultifunctionIntegrator inclusion_solver;
+        const IntegratorInterface& inc = inclusion_solver;
+        const EffectiveVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::constant(1u, 1u)};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      inc.step(ValidatedIntegrationRequest(field, initial, StepSizeType(0.125_x), bound)));
+    }
+
     //! \brief Malformed explicit directional rows are rejected.
     Void test_directional_row_contract_violations() {
         using X = FloatDPBounds;
@@ -2756,6 +2786,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_directional_rows);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_row_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_step_field_kind_contracts);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_qr_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_timed_equation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_timed_attempt_profile);
