@@ -642,6 +642,38 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                                           }));
     }
 
+    //! \brief Distinguish failures of rounded centres, directed bounds and accumulated remainders.
+    void test_coefficient_matrix_overflow() {
+        using IntegrationDetail::coefficient_matrix_product;
+        const ExactBoxType domain{
+            {-1, 1}
+        };
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const FloatDP zero(0u, dp), largest = FloatDP::max(dp);
+        const auto twice = P::constant(domain, Vector<X>{X(2u, dp)}, exact);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::overflow_error, coefficient_matrix_product(Matrix<X>(1u, 1u, X(largest)), twice),
+            "matrix coefficient");
+
+        // The lower endpoint gives a finite centre and the upper endpoint overflows.
+        const Matrix<X> positive(1u, 1u, X(zero, largest));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::overflow_error, coefficient_matrix_product(positive, twice), "matrix coefficient bound");
+
+        // Nearest rounds -max - 2^969 to -max, but the directed magnitude is infinite.
+        Matrix<X> negative(1u, 2u, X(-largest));
+        negative[0u][1u] = X(-0x1p969_x, dp);
+        const auto units = P::constant(domain, Vector<X>{X(1u, dp), X(1u, dp)}, exact);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::overflow_error, coefficient_matrix_product(negative, units), "matrix coefficient bound");
+
+        auto uncertain = P::identity(domain, exact);
+        uncertain.model(0u).set_error(P::ErrorType(largest));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::overflow_error, coefficient_matrix_product(Matrix<X>(1u, 1u, X(2u, dp)), uncertain),
+            "matrix remainder");
+    }
+
     //! \brief Direct normalized basis transform with exact cancellation and input errors.
     void test_normalized_temporal_polynomial() {
         using M = ValidatedTaylorModelDP;
@@ -1742,6 +1774,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_graded_interval_tail);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_block_action);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_rejection);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_coefficient_matrix_overflow);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_polynomial);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_roundoff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_normalized_temporal_nonfinite_rejection);
