@@ -984,6 +984,34 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                           unit, good, {FloatDP(1u, dp)}, skip_record, skip_certificate));
     }
 
+    //! \brief Ordinary allocated composition rejects domain mismatch and over-budget certificates.
+    void test_allocated_composition_contract_violations() {
+        using namespace IntegrationDetail;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType d1{
+            {-1, 1}
+        };
+        const BoxDomainType d2{
+            {-2, 2}
+        };
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 4u, GradedSweepMode::Threshold,
+                                                                     FloatDP(0.0625_x, dp));
+        auto outer = P::identity(d1, graded);
+        outer.model(0u).set_error(P::ErrorType(FloatDP(1u, dp)));
+        // A domain mismatch in the inner map is rethrown.
+        const auto inner_wrong = P::identity(d2, sweeper);
+        CompositionAccuracyRecord rec;
+        ARIADNE_TESTING_EXPECT_EXCEPTION(
+            compose_with_allocated_accuracy(outer, inner_wrong, {FloatDP(1u, dp)}, rec));
+        // A certified error above the total budget is rejected.
+        auto inner = P::constant(d1, Vector<X>(1u, X(0u, dp)), graded);
+        inner.model(0u).set_error(P::ErrorType(FloatDP(1u, dp)));
+        CompositionAccuracyRecord rec2;
+        ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+                                      compose_with_allocated_accuracy(outer, inner,
+                                                                      {FloatDP(0.0625_x, dp)}, rec2));
+    }
+
     //! \brief Invalid coordinated controller configurations are rejected up front.
     void test_coordinated_controller_configuration_contract() {
         using namespace IntegrationDetail;
@@ -3427,6 +3455,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocation_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_controller_configuration_contract);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocated_composition_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_piecewise_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_symbolic_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_affine_composition);
