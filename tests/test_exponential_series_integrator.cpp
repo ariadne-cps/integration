@@ -581,6 +581,15 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                                           [&](SizeType j) -> const M& {
                                               return j == 0u ? graded_patch.model(0u) : patch.model(0u);
                                           }));
+        // A component whose graded sweep degree differs from the first is rejected.
+        const Sweeper<FloatDP> graded_other = GradedSweeper<FloatDP>(dp, 2u);
+        const auto graded_patch_other = P::identity(domain, graded_other);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::coefficient_matrix_product(
+                                          weights, domain, 2u,
+                                          [&](SizeType j) -> const M& {
+                                              return j == 0u ? graded_patch.model(0u) : graded_patch_other.model(0u);
+                                          }));
         const ExactBoxType domain2{
             {-1, 1},
             {-1, 1}
