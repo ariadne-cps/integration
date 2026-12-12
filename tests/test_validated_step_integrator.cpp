@@ -257,6 +257,28 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                                                                maximum, ExactBoxType(0u), bound)));
     }
 
+    //! \brief Continuation mappings must carry the trajectory-constant parameter axes, and a physical state.
+    Void test_request_continuation_parameter_domain() {
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const EffectiveVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::coordinate(3u, 0u)};
+        const BoxDomainType state_chart{
+            {-1, 1}
+        };
+        const P state_only = P::projection(state_chart, range(0u, 1u), TrivialSweeper<FloatDP>(dp));
+        const ExactBoxType parameters{
+            {0, 1}
+        };
+        // The mapping lacks the fixed-parameter axes required by the request.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationRequest(field, ValidatedVectorMultivariateFunctionPatch(state_only),
+                                                                  StepSizeType(0u), suggest(StepSizeType(0.125_x)), parameters));
+        // A mapping with no physical state is rejected.
+        const P empty = P::projection(state_chart, range(0u, 0u), TrivialSweeper<FloatDP>(dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      ValidatedIntegrationRequest(field, ValidatedVectorMultivariateFunctionPatch(empty),
+                                                                  suggest(StepSizeType(0.125_x))));
+    }
+
     //! \brief Ordinary flow composition rejects a box-only local step.
     Void test_flow_composition_contract_violations() {
         const ValidatedVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::constant(1u, 1u)};
@@ -2808,6 +2830,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_adaptive_step_proposal);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_request_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_request_continuation_parameter_domain);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_composition_profile_measurement);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_flow_composition_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
