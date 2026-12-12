@@ -379,6 +379,16 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(uncertain->endpoint[0u] == uncertain->tube[0u]);
             ARIADNE_TESTING_PROVE(uncertain->endpoint[1u] == uncertain->tube[1u]);
         }
+        // At equilibrium near the largest finite number, the tube formula
+        // is exact even if the two outward-rounded endpoint terms overflow.
+        const FloatDP equilibrium(0x1.ffffffffffffep1023_x, dp);
+        const Matrix<X> damping(1u, 1u, X(-1, dp));
+        const auto equilibrated = IntegrationDetail::certify_comparison_slab(
+            damping, {equilibrium}, {equilibrium}, X(1u, dp), FloatDP::max(dp));
+        ARIADNE_TESTING_REQUIRE(equilibrated.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(equilibrated->tube[0u], equilibrium);
+        ARIADNE_TESTING_EXPECT_EQUAL(equilibrated->endpoint[0u], equilibrium);
+
         ARIADNE_TESTING_PROVE(!IntegrationDetail::certify_comparison_slab(
                                    comparison, {initial, zero}, {zero, zero}, X(1u, dp), initial)
                                    .has_value());
