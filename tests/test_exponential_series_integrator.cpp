@@ -588,6 +588,13 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       IntegrationDetail::coefficient_matrix_product(
                                           Matrix<X>(1u, 2u, X(1u, dp)), patch));
+        const P no_components(0u, domain, sweeper);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, IntegrationDetail::coefficient_matrix_product(Matrix<X>(1u, 0u, X(0u, dp)), no_components),
+            "Incompatible exponential reference matrix product");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, IntegrationDetail::coefficient_matrix_product(Matrix<X>(0u, 1u, X(0u, dp)), patch),
+            "Incompatible exponential reference matrix product");
         // Unsupported sweep policy on the reference component.
         const Sweeper<FloatDP> thresholded = ThresholdSweeper<FloatDP>(dp, FloatDP(0.5_x, dp));
         const auto odd = P::identity(domain, thresholded);
@@ -598,6 +605,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
                                       IntegrationDetail::coefficient_matrix_product(
                                           Matrix<X>(1u, 1u, X(FloatDP::inf(dp))), patch));
+        const Matrix<X> unbounded_above(1u, 1u, X(FloatDP(0u, dp), FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::overflow_error, IntegrationDetail::coefficient_matrix_product(unbounded_above, patch), "reference matrix entry");
+        const Matrix<X> reversed(1u, 1u, X(FloatDP(1u, dp), FloatDP(0u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::overflow_error, IntegrationDetail::coefficient_matrix_product(reversed, patch), "reference matrix entry");
         // Non-finite input remainder.
         auto bad_error = P::identity(domain, sweeper);
         bad_error.model(0u).set_error(M::ErrorType(FloatDP::inf(dp)));
@@ -612,23 +625,18 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                                           Matrix<X>(1u, 1u, X(1u, dp)), bad_term));
         // Inconsistent component sweep policies and argument dimensions.
         const Sweeper<FloatDP> graded = GradedSweeper<FloatDP>(dp, 1u);
-        const auto graded_patch = P::identity(domain, graded);
         const Matrix<X> weights(1u, 2u, X(1u, dp));
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                                      IntegrationDetail::coefficient_matrix_product(
-                                          weights, domain, 2u,
-                                          [&](SizeType j) -> const M& {
-                                              return j == 0u ? graded_patch.model(0u) : patch.model(0u);
-                                          }));
-        // A component whose graded sweep degree differs from the first is rejected.
-        const Sweeper<FloatDP> graded_other = GradedSweeper<FloatDP>(dp, 2u);
-        const auto graded_patch_other = P::identity(domain, graded_other);
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                                      IntegrationDetail::coefficient_matrix_product(
-                                          weights, domain, 2u,
-                                          [&](SizeType j) -> const M& {
-                                              return j == 0u ? graded_patch.model(0u) : graded_patch_other.model(0u);
-                                          }));
+        P mixed({patch[0u], patch[0u]});
+        mixed.model(1u).set_sweeper(graded);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, IntegrationDetail::coefficient_matrix_product(weights, mixed), "Inconsistent exponential coefficient matrix sweep policies");
+        mixed.model(0u).set_sweeper(graded);
+        mixed.model(1u).set_sweeper(sweeper);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, IntegrationDetail::coefficient_matrix_product(weights, mixed), "Inconsistent exponential coefficient matrix sweep policies");
+        mixed.model(1u).set_sweeper(GradedSweeper<FloatDP>(dp, 2u));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, IntegrationDetail::coefficient_matrix_product(weights, mixed), "Inconsistent exponential coefficient matrix sweep policies");
         const ExactBoxType domain2{
             {-1, 1},
             {-1, 1}
