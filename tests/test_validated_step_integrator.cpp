@@ -472,6 +472,11 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         };
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       adapter2.step(ValidatedIntegrationRequest(field, first, maximum, narrow_bound)));
+        // The symbolic remainder policy also rejects a multifunction field.
+        equation_solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      eq.step(ValidatedIntegrationRequest(std::cref(multifunction), initial,
+                                                                          StepSizeType(0.125_x), bound)));
     }
 
     //! \brief Malformed explicit directional rows are rejected.

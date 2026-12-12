@@ -175,6 +175,14 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         };
         ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
                                       bounder.compute(singular, point_domain, suggest(StepSizeType(0.125_x))));
+        // A finite but contraction-heavy step exceeds a tiny contraction limit.
+        const EffectiveVectorMultivariateFunction sqr_field = {sqr(x)};
+        const ExactBoxType sqr_domain{
+            {1, 1.125_x}
+        };
+        const ExponentialBounder tight(LipschitzTolerance(0.0009765625_x), MinimumStepSize(1.0_x));
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                                      tight.compute(sqr_field, sqr_domain, suggest(StepSizeType(2u))));
     }
 
     //! \brief Non-finite linearizations and initial times are rejected.
