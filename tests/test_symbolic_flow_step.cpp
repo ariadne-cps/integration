@@ -80,6 +80,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                                                          Matrix<FloatDP>(2u, 1u, generator_radius),
                                                                          Vector<FloatDP>(2u, residual_radius)),
                                           SymbolicRemainderPolicy(1u));
+        // The carried remainder needs a polynomial output for each state coordinate.
+        const P truncated({polynomial[0u]});
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::runtime_error, IntegrationDetail::pad_symbolic_flow_arguments(truncated, carried), "count >= n");
+
         const IntervalDomainType time(0u, 0.125_x);
         auto extended = embed(carried.polynomial_part(), time);
         using Scalar = ValidatedScalarMultivariateTaylorFunctionModelDP;
