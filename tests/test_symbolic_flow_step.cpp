@@ -24,6 +24,8 @@
 /** @file test_symbolic_flow_step.cpp
  *  @brief Check ordinary Taylor integration with persistent symbolic errors.
  */
+#include <string_view>
+
 #include "../src/coordinated_accuracy_allocation.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/coordinated_symbolic_composition.hpp"
@@ -2760,6 +2762,19 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(ScopedSweepingStepProfile::current() == nullptr);
     }
 
+    //! \brief Sweeping stage names identify the disjoint benchmark counters.
+    void test_sweeping_profile_stage_names() {
+        using IntegrationDetail::sweeping_stage_name;
+        using IntegrationDetail::SweepingStage;
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(sweeping_stage_name(SweepingStage::Other)), "other");
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(sweeping_stage_name(SweepingStage::LocalFlow)), "local-flow");
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(sweeping_stage_name(SweepingStage::Reach)), "reach");
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(sweeping_stage_name(SweepingStage::Endpoint)), "endpoint");
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(sweeping_stage_name(SweepingStage::IntervalComposition)), "interval-composition");
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(sweeping_stage_name(SweepingStage::Assembly)), "assembly");
+        ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(sweeping_stage_name(SweepingStage::Count)), "unknown");
+    }
+
     //! \brief A degenerate source interval is lifted as-is, without the [-1,1] chart change.
     void test_structural_flow_coordinate_degenerate_interval() {
         using IntegrationDetail::structural_flow_coordinate;
@@ -3565,6 +3580,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_rounded_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_timed_exponential_solver);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_sweeping_profile_null_scope);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_sweeping_profile_stage_names);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_flow_coordinate_degenerate_interval);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
