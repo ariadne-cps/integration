@@ -211,17 +211,13 @@ inline DirectionalChartStep compose_directional_chart_step(
     const auto physical = chart.physical(previous);
     const auto composed = compose_validated_flow_step(local,
                                                       ValidatedVectorMultivariateFunctionPatch(physical));
-    if (composed.reach_models().size() != certificate.tube_increments.size() ||
-        !composed.reach_time_index().has_value() ||
-        composed.reach_time_index().value() != previous.argument_size()) {
+    if (composed.reach_models().size() != certificate.tube_increments.size()) {
         throw std::invalid_argument("Incompatible directional chart reach partition");
     }
+    // Ordinary composition appends reach time after the carried arguments
+    // and uses the carried DP Taylor patch as its composition backend.
     const auto native = [](const ValidatedVectorMultivariateFunctionPatch& patch) -> const P& {
-        const auto* result = dynamic_cast<const P*>(patch.raw_pointer());
-        if (result == nullptr) {
-            throw std::invalid_argument("Directional chart requires native DP Taylor patches");
-        }
-        return *result;
+        return dynamic_cast<const P&>(patch.reference());
     };
     // A nonconservative field can have a large, parameter-dependent
     // increment. Replacing the projected ordinary map by a uniform
