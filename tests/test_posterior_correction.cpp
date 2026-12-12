@@ -307,13 +307,18 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         // Non-square comparison matrix.
         const Matrix<X> rectangular(2u, 3u, X(zero));
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(rectangular, {zero, zero}, {zero, zero}, X(one), one).has_value());
+        const Matrix<X> empty(0u, 0u, X(zero));
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(empty, {}, {}, X(one), one).has_value());
         // Wrong-size incoming vector and invalid trial radius.
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero}, {zero, zero}, X(one), one).has_value());
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero, zero}, {zero, zero}, X(one), FloatDP(-1, dp)).has_value());
-        // Zero or negative slab length.
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero, zero}, {zero}, X(one), one).has_value());
+        // The slab length must be finite and positive.
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero, zero}, {zero, zero}, X(zero), one).has_value());
-        // Negative incoming error.
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero, zero}, {zero, zero}, X(one, FloatDP::inf(dp)), one).has_value());
+        // Incoming error and forcing are independently required to be nonnegative.
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {FloatDP(-1, dp), zero}, {zero, zero}, X(one), one).has_value());
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(comparison, {zero, zero}, {zero, FloatDP(-1, dp)}, X(one), one).has_value());
         // Non-singleton comparison entry.
         Matrix<X> wide = comparison;
         wide[0u][0u] = X(FloatDP(-1, dp), FloatDP(-0.5_x, dp));
@@ -334,6 +339,13 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         const FloatDP tiny = FloatDP(ExactDouble(1.0 / std::numeric_limits<double>::max()), dp);
         Matrix<X> small(1u, 1u, X(tiny));
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(small, {FloatDP(0.125_x, dp)}, {zero}, X(FloatDP(dbl_max, dp)), one).has_value());
+        // The integral and forcing are finite separately, but their product
+        // over a length-two slab cannot fit in a strict finite trial box.
+        const Matrix<X> stationary(1u, 1u, X(zero));
+        const FloatDP large_forcing(0x1p1023_x, dp);
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(stationary, {zero}, {large_forcing},
+                                                       X(2u, dp), FloatDP::max(dp))
+                                   .has_value());
     }
 
     //! \brief Uniform bounds must cover interior times, not just endpoints.
