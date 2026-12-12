@@ -710,13 +710,14 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         huge_error.set_error(M::ErrorType(FloatDP::inf(dp)));
         ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
                                       IntegrationDetail::assemble_normalized_temporal_polynomial({&huge_error}));
-        // Maximal finite coefficients overflow the directed roundoff bound.
-        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        // The constant coefficient is max + 2^969. It rounds to max at
+        // nearest and to infinity upward, overflowing only the roundoff bound.
         M c0(1u, sweeper), c1(1u, sweeper);
-        c0._append(MultiIndex{0}, FloatDP(dbl_max, dp));
-        c1._append(MultiIndex{0}, FloatDP(dbl_max, dp));
-        ARIADNE_TESTING_EXPECT_THROWS(std::overflow_error,
-                                      IntegrationDetail::assemble_normalized_temporal_polynomial({&c0, &c1}));
+        c0._append(MultiIndex{0}, FloatDP::max(dp));
+        c1._append(MultiIndex{0}, FloatDP(0x1p970_x, dp));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::overflow_error, IntegrationDetail::assemble_normalized_temporal_polynomial({&c0, &c1}),
+            "Nonfinite exponential temporal rounding-error bound");
     }
 
     //! \brief Check the entire degree-64 transform against exact dyadic Pascal weights.
