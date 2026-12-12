@@ -257,6 +257,22 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
                                                                                maximum, ExactBoxType(0u), bound)));
     }
 
+    //! \brief Ordinary flow composition rejects a box-only local step.
+    Void test_flow_composition_contract_violations() {
+        const ValidatedVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::constant(1u, 1u)};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const StepSizeType h(0.125_x);
+        ControlledStepIntegrator native(StepSizeType(0.5_x));
+        const IntegratorInterface& adapter = native;
+        const auto first = adapter.step(ValidatedIntegrationRequest(field, initial, suggest(h)));
+        ARIADNE_TESTING_REQUIRE(first.has_evolve_model());
+        const ValidatedIntegrationStep box_only(h, UpperBoxType(initial), UpperBoxType(initial));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      compose_validated_flow_step(box_only, first.evolve_model()));
+    }
+
     //! \brief An installed profile measures the timed composition stages of a continuation.
     Void test_composition_profile_measurement() {
         const ValidatedVectorMultivariateFunction field = {ValidatedScalarMultivariateFunction::constant(1u, 1)};
@@ -2793,6 +2809,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_maximum_duration_and_correlated_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_request_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_composition_profile_measurement);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_flow_composition_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_interval_continuation);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_directional_rows);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_row_contract_violations);
