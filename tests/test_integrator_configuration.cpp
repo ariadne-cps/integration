@@ -656,6 +656,13 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         for (const auto* solver: solvers) {
             const auto original = solver->local_accuracy_settings();
             ARIADNE_TESTING_REQUIRE(original.has_value());
+            const auto check_original_tolerance = [&](const std::optional<ExactDouble>& tolerance) {
+                ARIADNE_TESTING_EXPECT_EQUAL(tolerance.has_value(), original->step_maximum_error.has_value());
+                if (original->step_maximum_error.has_value()) {
+                    ARIADNE_TESTING_REQUIRE(tolerance.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(tolerance.value(), original->step_maximum_error.value());
+                }
+            };
 
             const auto tolerance_only = solver->with_local_accuracy({new_tolerance, std::nullopt, std::nullopt});
             const auto tolerance_settings = tolerance_only->local_accuracy_settings();
@@ -666,11 +673,11 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
             const auto threshold_only = solver->with_local_accuracy({std::nullopt, new_threshold, std::nullopt});
             const auto threshold_settings = threshold_only->local_accuracy_settings();
             ARIADNE_TESTING_REQUIRE(threshold_settings.has_value());
-            ARIADNE_TESTING_PROVE(threshold_settings->step_maximum_error == original->step_maximum_error);
+            check_original_tolerance(threshold_settings->step_maximum_error);
             ARIADNE_TESTING_EXPECT_EQUAL(threshold_settings->sweeper.absolute_sweep_threshold().value(), new_threshold);
 
             const auto current = solver->local_accuracy_settings().value();
-            ARIADNE_TESTING_PROVE(current.step_maximum_error == original->step_maximum_error);
+            check_original_tolerance(current.step_maximum_error);
             ARIADNE_TESTING_EXPECT_EQUAL(current.sweeper.absolute_sweep_threshold().value(), original_threshold);
         }
     }
