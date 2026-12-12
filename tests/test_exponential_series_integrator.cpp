@@ -648,6 +648,13 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                                           [&](SizeType j) -> const M& {
                                               return j == 0u ? patch.model(0u) : wide.model(0u);
                                           }));
+        // The patch overload must also detect a replacement model with a
+        // different arity from the enclosing patch domain.
+        auto wrong_arity = patch;
+        wrong_arity.model(0u) = wide.model(0u);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, IntegrationDetail::coefficient_matrix_product(Matrix<X>(1u, 1u, X(1u, dp)), wrong_arity),
+            "Incompatible exponential coefficient matrix argument dimension");
     }
 
     //! \brief Distinguish failures of rounded centres, directed bounds and accumulated remainders.
