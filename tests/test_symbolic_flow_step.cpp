@@ -1140,6 +1140,30 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(predict_composition_thresholds(exact, cap).at(0u) == quarter);
         const auto fallback = evidence(eighth, eighth, {cap, quarter, zero});
         ARIADNE_TESTING_PROVE(predict_composition_thresholds(fallback, cap).at(0u) == eighth);
+        // A degree-only history has no positive threshold to halve.
+        const auto degree_only = evidence(half, zero, {zero});
+        ARIADNE_TESTING_EXPECT_EQUAL(predict_composition_thresholds(degree_only, cap).at(0u), zero);
+        // Growth back to the carried cap selects the ordinary start sentinel.
+        const auto reaches_cap = evidence(half, zero, {half});
+        ARIADNE_TESTING_EXPECT_EQUAL(predict_composition_thresholds(reaches_cap, cap).at(0u), zero);
+
+        // Validate the two independent histories, including alignment within a row.
+        auto missing_attempts = exact.composition;
+        missing_attempts.attempts.clear();
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::logic_error, predict_horner_thresholds({half}, missing_attempts, cap),
+            "incomplete composition accuracy evidence");
+        auto missing_thresholds = exact.composition;
+        missing_thresholds.thresholds.clear();
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::logic_error, predict_horner_thresholds({half}, missing_thresholds, cap),
+            "incomplete composition accuracy evidence");
+        auto unmatched_attempt = exact.composition;
+        unmatched_attempt.attempts[0u].push_back(E(zero));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::logic_error, predict_horner_thresholds({half}, unmatched_attempt, cap),
+            "Incomplete scalar threshold history");
+
         auto partial = exact;
         partial.accepted = false;
         ARIADNE_TESTING_EXPECT_EXCEPTION(predict_composition_thresholds(partial, cap));
