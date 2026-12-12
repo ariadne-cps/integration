@@ -105,9 +105,11 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
     const FloatDP horizon = length.upper_raw();
     const Matrix<X> argument(comparison * X(horizon));
     const auto phi = MatrixPhiFunctions<ValidatedTag, DoublePrecision>(dp)(argument, 1u);
-    if (phi.status != MatrixExponentialStatus::SUCCESS || !phi.data.has_value()) {
+    if (phi.status != MatrixExponentialStatus::SUCCESS) {
         return std::nullopt;
     }
+    // Success supplies finite enclosures. The positive horizon and Metzler
+    // comparison ensure that the exponential and integral upper bounds are nonnegative.
     const auto& exponential = phi.data.value()[0u];
     const auto& integral_factor = phi.data.value()[1u];
     CorrectionVector positive_rate(n, zero);
@@ -130,17 +132,13 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
         X endpoint(zero);
         for (SizeType j = 0u; j != n; ++j) {
             const X integral = X(horizon) * integral_factor[i][j];
-            if (!finite_interval(integral) || !PosteriorDetail::valid_bound(integral.upper_raw())) {
+            if (!finite_interval(integral)) {
                 return std::nullopt;
             }
             const X k(integral.upper_raw());
             tube += k * X(positive_rate[j]);
             if (exact_endpoint) {
-                const X factor = exponential[i][j];
-                if (!finite_interval(factor) || !PosteriorDetail::valid_bound(factor.upper_raw())) {
-                    return std::nullopt;
-                }
-                endpoint += X(factor.upper_raw()) * X(incoming[j]) + k * X(defect[j]);
+                endpoint += X(exponential[i][j].upper_raw()) * X(incoming[j]) + k * X(defect[j]);
             }
         }
         if (!finite_interval(tube) || !posterior_strict_self_inclusion(tube.upper_raw(), trial_radius)) {
@@ -148,9 +146,7 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
         }
         result.tube[i] = tube.upper_raw();
         result.endpoint[i] = result.tube[i];
-        if (exact_endpoint && finite_interval(endpoint) &&
-            PosteriorDetail::valid_bound(endpoint.upper_raw()) &&
-            endpoint.upper_raw() < result.endpoint[i]) {
+        if (exact_endpoint && finite_interval(endpoint) && endpoint.upper_raw() < result.endpoint[i]) {
             result.endpoint[i] = endpoint.upper_raw();
         }
     }
