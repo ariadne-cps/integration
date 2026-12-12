@@ -28,6 +28,7 @@
 
 #include "function/taylor_function.hpp"
 #include "integration/affine_exponential_step.hpp"
+#include "integration/exponential_polynomial_step.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -166,6 +167,49 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Malformed affine exponential steps are rejected.
+    //! \brief Non-DP-representable durations and malformed polynomial references are rejected.
+    void test_representability_and_polynomial_contracts() {
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        using X = FloatDPBounds;
+        const X zero(0u, dp);
+        const Matrix<X> linear(1u, 1u, X(1u, dp));
+        const Vector<X> offset(1u, X(1u, dp));
+        const ExactBoxType domain{
+            {-0.125_x, 0.125_x}
+        };
+        // Polynomial exponential reference contracts.
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const BoxDomainType chart{
+            {-0.125_x, 0.125_x}
+        };
+        const std::vector<P> forcing{P::constant(chart, Vector<X>(1u, X(1u, dp)), sweeper)};
+        // A reference domain inconsistent with the state and parameter dimensions is rejected.
+        const BoxDomainType wide_chart{
+            {-0.125_x, 0.125_x},
+            {      -1,       1}
+        };
+        const std::vector<P> wide_forcing{P::constant(wide_chart, Vector<X>(1u, X(1u, dp)), sweeper)};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      exponential_polynomial_step(linear, wide_forcing, StepSizeType(0.125_x)));
+        // A fixed parameter domain that does not match the reference tail is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      exponential_polynomial_step(linear, wide_forcing, StepSizeType(0.125_x),
+                                                                  StepMaximumError(1e-8), TemporalOrder(8u), 4096u,
+                                                                  StepSizeType(0u), ExactBoxType({
+                                                                                        {2, 3}
+        })));
+        // The reference matrix must be a point matrix.
+        const Matrix<X> interval_linear(1u, 1u, X(0.5_x, 1.0_x, dp));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      exponential_polynomial_step(interval_linear, forcing, StepSizeType(0.125_x)));
+        // A nonfinite logarithmic norm is rejected.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const Matrix<X> huge(1u, 1u, X(FloatDP(dbl_max, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      exponential_polynomial_step(huge, forcing, StepSizeType(0.125_x)));
+        (void)zero;
+    }
+
     void test_contract_violations() {
         const FloatDPBounds zero(0u, dp);
         const Matrix<FloatDPBounds> linear(1u, 1u, FloatDPBounds(1u, dp));
@@ -216,5 +260,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_stiff_diagonal);
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_rotated_modes);
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_representability_and_polynomial_contracts);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
