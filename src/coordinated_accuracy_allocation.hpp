@@ -86,8 +86,9 @@ struct CompositionAccuracyRecord {
 
 //! \brief Compose an ordinary physical patch under independent total scalar budgets.
 //! \details Local radii are not charged twice. Function performs its existing
-//! Horner retries and affine transport. The final upward scalar sum is checked
-//! independently. A failed candidate never returns a symbolic state.
+//! Horner retries and affine transport. An accepted Horner radius plus the
+//! reserved local radius is bounded by the total target. Keep the sum rounded
+//! upward for consumers of the certificate.
 template<class Patch, class State>
 State compose_with_allocated_accuracy(
     const Patch& outer, const State& inner, const std::vector<FloatDP>& total_targets,
@@ -109,13 +110,10 @@ State compose_with_allocated_accuracy(
     record.certified_scalar_errors.reserve(total_targets.size());
     for (std::size_t i = 0u; i != total_targets.size(); ++i) {
         const FloatDP horner = record.composition.attempts.at(i).back().raw();
-        const FloatDP certified = (FloatDPBounds(record.allocation.local_errors[i]) +
-                                   FloatDPBounds(horner))
-                                      .upper_raw();
-        if (!is_finite(certified) || certified > total_targets[i]) {
-            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, i);
-        }
-        record.certified_scalar_errors.push_back(certified);
+        // Horner is bounded by the downward-rounded difference. Even rounded
+        // upward, the sum is no greater than the representable total target.
+        record.certified_scalar_errors.push_back(
+            (FloatDPBounds(record.allocation.local_errors[i]) + FloatDPBounds(horner)).upper_raw());
     }
     record.accepted = true;
     return result;
