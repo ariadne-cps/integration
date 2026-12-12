@@ -204,6 +204,16 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         const auto shifted_local = validated_integration_step(
             shifted_flow, Interval<StepSizeType>(StepSizeType(0u), h));
         ARIADNE_TESTING_EXPECT_THROWS(DomainException, compose_symbolic_flow_step(shifted_local, carried));
+        // Affine symbolic composition requires a native symbolic state.
+        Matrix<FloatDP> identity(2u, 2u, FloatDP(0u, dp));
+        identity[0u][0u] = FloatDP(1u, dp);
+        identity[1u][1u] = FloatDP(1u, dp);
+        const PreconditionedState plain_frame(Vector<FloatDP>(2u, FloatDP(0u, dp)), identity,
+                                              ExactBoxType(state_domain),
+                                              ValidatedVectorMultivariateFunctionPatch(patch));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      compose_affine_symbolic_flow_step(native, plain_frame,
+                                                                        AffineEndpointEvaluation::NATIVE_ENDPOINT));
     }
 
     //! \brief Exact flow maps retain shared error and original parameters across steps.
