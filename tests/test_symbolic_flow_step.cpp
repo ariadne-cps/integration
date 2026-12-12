@@ -1072,6 +1072,11 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                       CoordinatedAccuracyController(
                                           CoordinatedAccuracyConfiguration{
                                               {}, 0u, false, std::nullopt, no_predict, false, true}));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument,
+            CoordinatedAccuracyController(CoordinatedAccuracyConfiguration{
+                {}, 0u, false, std::nullopt, std::nullopt, false, true}),
+            "Affine scalar prediction requires local accuracy prediction");
         // Duration proposals require a positive remaining duration.
         const CoordinatedAccuracyController controller(CoordinatedAccuracyConfiguration{});
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
@@ -1089,6 +1094,19 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                          FloatDP(0.5_x, dp), false, false};
         ARIADNE_TESTING_PROVE(base.same_context(same));
         ARIADNE_TESTING_PROVE(!base.same_context(other_threshold));
+        auto no_threshold = base;
+        no_threshold.carried_threshold.reset();
+        ARIADNE_TESTING_PROVE(no_threshold.same_context(no_threshold));
+        ARIADNE_TESTING_PROVE(!base.same_context(no_threshold));
+
+        // A higher-precision Taylor patch is not a native double-precision frame.
+        const auto higher_precision = ValidatedVectorMultivariateTaylorFunctionModelMP::identity(
+            dom, TrivialSweeper<FloatMP>(MultiplePrecision(128u)));
+        const PreconditionedState unsupported(Vector<FloatDP>(1u, FloatDP(0u, dp)), id, dom,
+                                              ValidatedVectorMultivariateFunctionPatch(higher_precision));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, AffinePredictionFrame::from(AffinePreconditioningStrategy::TRANSLATE, unsupported),
+            "Affine prediction requires a native Taylor frame");
     }
 
     void test_coordinated_threshold_prediction() {
