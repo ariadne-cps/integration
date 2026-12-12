@@ -416,6 +416,11 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         auto bounded = request;
         bounded.set_affine_local_bound(bound);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step_reconditioned(bounded, enabled));
+        // A symbolic initial map without the symbolic remainder policy is rejected.
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto state = SymbolicTaylorState::identity(initial, sweeper, SymbolicRemainderPolicy(16u));
+        const auto symbolic_request = ValidatedIntegrationRequest(field, state, StepSizeType(0.03125_x), bound);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step_reconditioned(symbolic_request, enabled));
     }
 
     void test_standalone_symbolic_directional_inclusion() {
