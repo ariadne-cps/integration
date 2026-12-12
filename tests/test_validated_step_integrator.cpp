@@ -932,6 +932,86 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(increments->tube[3u].upper_raw() == FloatDP(1.375_x, dp));
     }
 
+    //! \brief Malformed slab partitions and directions yield no directional certificate.
+    Void test_directional_slab_rejections() {
+        using X = FloatDPBounds;
+        using IntegrationDetail::DirectionalDerivativeSlab;
+        // Consecutive slabs integrate exactly.
+        const std::vector<DirectionalDerivativeSlab> good{
+            {StepSizeType(0u), StepSizeType(1u), X(1u, dp)},
+            {StepSizeType(1u), StepSizeType(2u), X(2u, dp)}
+        };
+        ARIADNE_TESTING_PROVE(IntegrationDetail::integrate_directional_slabs(good, StepSizeType(0u), StepSizeType(2u)).has_value());
+        // A slab exceeding the finish time is rejected.
+        const std::vector<DirectionalDerivativeSlab> beyond{
+            {StepSizeType(0u), StepSizeType(3u), X(1u, dp)}
+        };
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_slabs(beyond, StepSizeType(0u), StepSizeType(2u)).has_value());
+        // A gap between slabs leaves no active certificate.
+        const std::vector<DirectionalDerivativeSlab> gap{
+            {StepSizeType(0u), StepSizeType(1u), X(1u, dp)},
+            {StepSizeType(2u), StepSizeType(3u), X(1u, dp)}
+        };
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_slabs(gap, StepSizeType(0u), StepSizeType(3u)).has_value());
+        // Overlapping slabs with disjoint derivative bounds cannot be intersected.
+        const std::vector<DirectionalDerivativeSlab> disjoint{
+            {StepSizeType(0u), StepSizeType(2u), X(-1u, dp)},
+            {StepSizeType(1u), StepSizeType(3u),  X(1u, dp)}
+        };
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_slabs(disjoint, StepSizeType(0u), StepSizeType(3u)).has_value());
+        // A nonfinite derivative overflows the consecutive integration.
+        const ExactDouble dbl_max(std::numeric_limits<double>::max());
+        const std::vector<DirectionalDerivativeSlab> huge{
+            {StepSizeType(0u), StepSizeType(2u), X(FloatDP(dbl_max, dp))}
+        };
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_slabs(huge, StepSizeType(0u), StepSizeType(2u)).has_value());
+    }
+
+    //! \brief Steps without structured maps and degenerate directions yield no observable increments.
+    Void test_directional_observable_rejections() {
+        using X = FloatDPBounds;
+        using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const EffectiveVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::coordinate(2u, 0u)};
+        // A box-only step has no structured maps.
+        const ValidatedIntegrationStep box_only(StepSizeType(1u), UpperBoxType({
+                                                                      {-1, 1}
+        }),
+                                                UpperBoxType({{-1, 1}}));
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_observable(
+                                   field, box_only, Matrix<X>(1u, 1u, X(1u, dp)))
+                                   .has_value());
+        // Build a structured step with a native endpoint and one reach slab.
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const StepSizeType duration(1u), start(2u);
+        const auto chart = product(initial, IntervalDomainType(0u, 1u));
+        const auto coordinates = P::identity(chart, TrivialSweeper<FloatDP>(dp));
+        const auto elapsed = coordinates.get(1u);
+        const P full({coordinates.get(0u) + (X(start, dp) + X(0.5_x, dp) * elapsed) * elapsed});
+        const P& endpoint = full;
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        auto domain = chart;
+        domain[1u] = IntervalDomainType(0u, 1u);
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(restriction(full, domain)));
+        const ValidatedIntegrationStep step(
+            duration, UpperBoxType(full.range()), UpperBoxType(endpoint.range()), {},
+            std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint),
+            start, 1u, true, ExactBoxType(0u), start);
+        // A zero direction is degenerate.
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_observable(
+                                   field, step, Matrix<X>(1u, 1u, X(0u, dp)))
+                                   .has_value());
+        // A non-point direction is rejected.
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_observable(
+                                   field, step, Matrix<X>(1u, 1u, X(0.5_x, 1.0_x, dp)))
+                                   .has_value());
+        // A direction with the wrong width is rejected.
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_observable(
+                                   field, step, Matrix<X>(1u, 2u, X(1u, dp)))
+                                   .has_value());
+    }
+
     Void test_directional_overlapping_slabs_in_common_step() {
         using X = FloatDPBounds;
         const EffectiveVectorMultivariateFunction field = {
@@ -2844,6 +2924,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_time_offset);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_correlated_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_increments);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_slab_rejections);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_observable_rejections);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_multiple_reach_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_heterogeneous_inclusion_slabs);
