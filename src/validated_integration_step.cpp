@@ -106,19 +106,20 @@ ValidatedIntegrationStep::ValidatedIntegrationStep(const StepSizeType& time_step
         }
     };
     if (!_reach_models.empty()) {
+        // The initializer supplies the state dimension when no index is given.
+        const SizeType time = _reach_time_index.value();
         const IntervalDomainType model_step_time(
             _initial_time - _reach_time_offset,
             _initial_time + _time_step - _reach_time_offset);
         auto previous_start = model_step_time.lower_bound();
         auto covered_until = previous_start;
         for (const auto& model: _reach_models) {
-            if (model.result_size() != reach.dimension() ||
-                !_reach_time_index || *_reach_time_index >= model.argument_size()) {
+            if (model.result_size() != reach.dimension() || time >= model.argument_size()) {
                 throw std::invalid_argument("Validated reach model has incompatible state or time coordinates");
             }
             validate_parameters(model, _reach_time_index);
             const auto domain = model.domain();
-            const auto& interval = domain[*_reach_time_index];
+            const auto& interval = domain[time];
             if (!definitely(subset(interval, model_step_time))) {
                 throw std::invalid_argument("Validated reach patch lies outside the step's time interval");
             }
