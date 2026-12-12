@@ -133,16 +133,16 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
         const auto native = validated_integration_step(
             flow, Interval<StepSizeType>(StepSizeType(0u), h));
         const ValidatedVectorMultivariateFunctionPatch full = flow;
+        const UpperBoxType wide({
+            {-1, 1},
+            {-1, 1}
+        });
 
         // A reach model whose result size differs from the reach box is rejected.
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                                      ValidatedIntegrationStep(h, UpperBoxType({
-                                                                      {-1, 1},
-                                                                      {-1, 1}
-        }),
-                                                               native.evolve(),
-                                                               {}, native.reach_models(), native.evolve_model(),
-                                                               StepSizeType(0u), 1u));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument,
+            ValidatedIntegrationStep(h, wide, wide, {}, native.reach_models(), std::nullopt, StepSizeType(0u), 1u),
+            "incompatible state or time coordinates");
         // A time index beyond the model arguments is rejected.
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       ValidatedIntegrationStep(h, native.reach(), native.evolve(),
@@ -161,10 +161,6 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                                                                {}, gappy, native.evolve_model(),
                                                                StepSizeType(0u), 1u));
         // An endpoint model with the wrong state dimension is rejected.
-        const UpperBoxType wide({
-            {-1, 1},
-            {-1, 1}
-        });
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       ValidatedIntegrationStep(h, wide, wide,
                                                                {}, {}, native.evolve_model(),
@@ -591,6 +587,13 @@ class TestValidatedIntegrationStep : public Ariadne::Testing::ContextFixture {
                 {0.00390625_x, 0.1328125_x}
         }),
             cast_exact_box(native.evolve()))));
+
+        // Even with enough total coordinates, time cannot occupy a state slot.
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument,
+            ValidatedIntegrationStep(h, native.reach(), native.evolve(), {}, native.reach_models(),
+                                     std::nullopt, t0, 0u, true, parameters),
+            "too few state or fixed-parameter coordinates");
 
         const ExactBoxType changed({
             {0.125_x, 0.5_x}
