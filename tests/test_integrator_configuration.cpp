@@ -390,6 +390,25 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(cast_singleton(difference.range()).upper_raw(), zero);
         ARIADNE_TESTING_PROVE(policy.decide(exposed).status == ReconditioningDecisionStatus::NotRequired);
 
+        // A zero generator uses no slot, while a generator with a leading
+        // zero row still gets a shared slot for its nonzero second output.
+        Matrix<FloatDP> generators(2u, 2u, zero);
+        generators[1u][1u] = radius;
+        const State sparse(polynomial,
+                           State::Remainder(Vector<FloatDP>(2u, zero), generators, Vector<FloatDP>(2u, zero)),
+                           SymbolicRemainderPolicy(2u));
+        const auto sparse_decision = policy.decide(sparse);
+        ARIADNE_TESTING_REQUIRE(sparse_decision.status == ReconditioningDecisionStatus::Ready && sparse_decision.plan);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse_decision.plan->error_axes(), 1u);
+        const auto sparse_exposed = sparse_decision.plan->apply_symbolic(sparse);
+        ARIADNE_TESTING_REQUIRE(sparse_exposed.argument_size() == 4u);
+        const X baseline(0.875_x, dp);
+        for (const X& direction: {X(-1, dp), X(1u, dp)}) {
+            const auto value = sparse_exposed(Vector<X>{X(0.5_x, dp), X(0u, dp), X(0.375_x, dp), direction});
+            ARIADNE_TESTING_PROVE(refines(baseline, value[0u]) && refines(value[0u], baseline));
+            ARIADNE_TESTING_PROVE(refines(baseline + direction * X(radius), value[1u]));
+        }
+
         // A shared discarded monomial becomes one direction, not two
         // independent errors, even when the intermediate exceeds the cap.
         const ReconditioningPlan plan(domain, {1u}, 2u, {false, false, true});
