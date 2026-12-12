@@ -985,11 +985,20 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                           unit, inf_patch, {FloatDP(1u, dp)}, inf_record));
         // A non-finite accuracy matrix entry is rejected.
         auto good = P::identity(domain, sweeper);
+        const FloatDP one(1u, dp), zero(0u, dp);
+        const Matrix<X> no_rows(0u, 1u, X(zero));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, allocate_affine_composition_accuracy(no_rows, good, {}, record),
+            "Invalid affine accuracy output dimensions");
         const Matrix<X> bad_entry(1u, 1u, X(FloatDP::inf(dp)));
         AffineCompositionAccuracyRecord bad_record;
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       allocate_affine_composition_accuracy(
                                           bad_entry, good, {FloatDP(1u, dp)}, bad_record));
+        const Matrix<X> unbounded_above(1u, 1u, X(zero, FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, allocate_affine_composition_accuracy(unbounded_above, good, {one}, bad_record),
+            "Invalid affine accuracy matrix entry");
         // An overflowing accuracy row norm is rejected.
         const ExactBoxType domain2{
             {-1, 1},
@@ -1024,6 +1033,33 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
                                       certify_allocated_affine_composition(
                                           unit, good, {FloatDP(1u, dp)}, skip_record, skip_certificate));
+
+        // A claimed physical certificate still needs one finite in-budget total per row.
+        const auto report_totals = [&](const std::vector<FloatDP>& totals) {
+            return certify_allocated_affine_composition(unit, good, {one}, record,
+                                                        [&](const auto&, auto& report) {
+                                                            report.physical_certified = true;
+                                                            report.physical_total_error = totals;
+                                                            return 7;
+                                                        });
+        };
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::logic_error, report_totals({}), "Incomplete affine physical accuracy certificate");
+        for (const auto& invalid_total: {FloatDP(2u, dp), FloatDP::inf(dp)}) {
+            ARIADNE_TESTING_EXPECT_THROWS_PAYLOAD(
+                CompositionAccuracyExceeded, report_totals({invalid_total}),
+                [](const CompositionAccuracyExceeded& failure) {
+                    return failure.reason() == CompositionAccuracyFailure::PhysicalError &&
+                           failure.coordinates() == CompositionAccuracyCoordinates::Physical && failure.output() == 0u;
+                },
+                true);
+            ARIADNE_TESTING_PROVE(!record.accepted);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(report_totals({one}), 7);
+        ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+        record.composition.physical_total_error.clear();
+        ARIADNE_TESTING_PROVE(!composition_certificate(record).complete());
+        record.composition.physical_certified = false;
+        ARIADNE_TESTING_PROVE(!composition_certificate(record).accepted);
     }
 
     //! \brief Ordinary allocated composition rejects domain mismatch and over-budget certificates.
