@@ -63,6 +63,42 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief The original affine Procedure SERIES kernel rejects bad charts and durations.
+    Void test_original_affine_series_contracts() {
+        GradedTaylorSeriesIntegrator solver(step_maximum_error = 1e-8);
+        solver.set_minimum_spacial_order(DegreeType(8u));
+        solver.set_maximum_spacial_order(DegreeType(8u));
+        solver.set_minimum_temporal_order(DegreeType(8u));
+        solver.set_maximum_temporal_order(DegreeType(8u));
+        TaylorPicardIntegrator plain(step_maximum_error = 1e-8);
+        const ExactBoxType domain1{
+            {0.0_x, 1.0_x}
+        };
+        auto state = precondition_state(plain.function_factory().create_identity(domain1),
+                                        plain.function_factory(), AffinePreconditioningStrategy::QR);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction f1 = {x};
+        const auto y2 = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto z2 = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction f2 = {y2, z2};
+        const UpperBoxType local_bound{
+            {-1.0_x, 1.0_x}
+        };
+        const UpperBoxType physical_bound{
+            {-2.0_x, 2.0_x}
+        };
+        // A field whose dimension mismatches the chart is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      solver.original_affine_series_step(f2, state, StepSizeType(0.0625_x),
+                                                                         local_bound, physical_bound, StepSizeType(0u),
+                                                                         false, ExactBoxType(0u)));
+        // A non-positive duration is rejected.
+        ARIADNE_TESTING_EXPECT_THROWS(FlowBoundsException,
+                                      solver.original_affine_series_step(f1, state, StepSizeType(0u),
+                                                                         local_bound, physical_bound, StepSizeType(0u),
+                                                                         false, ExactBoxType(0u)));
+    }
+
     //! \brief Invalid affine setter values and physical bounding on timed fields are rejected.
     Void test_affine_setter_contracts() {
         TaylorPicardIntegrator integrator(step_maximum_error = 1e-8);
@@ -1764,6 +1800,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_carried_sweeper);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_nested_affine_profile);
