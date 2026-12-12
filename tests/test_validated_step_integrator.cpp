@@ -420,6 +420,16 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const EffectiveVectorMultivariateFunction field = {EffectiveScalarMultivariateFunction::constant(1u, 1u)};
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       inc.step(ValidatedIntegrationRequest(field, initial, StepSizeType(0.125_x), bound)));
+        // A continuation endpoint outside the supplied bound is rejected.
+        const StepSizeType maximum(0.125_x);
+        ControlledStepIntegrator native2(StepSizeType(0.5_x));
+        const IntegratorInterface& adapter2 = native2;
+        const auto first = adapter2.step(ValidatedIntegrationRequest(field, initial, suggest(maximum)));
+        const UpperBoxType narrow_bound{
+            {-0.0625_x, 0.125_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      adapter2.step(ValidatedIntegrationRequest(field, first, maximum, narrow_bound)));
     }
 
     //! \brief Malformed explicit directional rows are rejected.
