@@ -205,6 +205,33 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EXCEPTION(solver.step(field, initial, StepSizeType(0u)));
     }
 
+    //! \brief A timed adaptive step whose duration underflows to zero is rejected.
+    void test_timed_duration_underflow() {
+        const EffectiveVectorMultivariateFunction timed_field{
+            EffectiveScalarMultivariateFunction::coordinate(2u, 0u)};
+        const ExactBoxType initial{
+            {0.0_x, 1.0_x}
+        };
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-3));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                                      solver.step(ValidatedIntegrationRequest(timed_field, initial, StepSizeType(0u),
+                                                                              suggest(StepSizeType(1, 1200u)),
+                                                                              ExactBoxType(0u))));
+    }
+
+    //! \brief An extreme initial state overflows the correction certificate.
+    void test_extreme_state_overflow() {
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, ([&] {
+                                          const auto sx = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+                                          const EffectiveVectorMultivariateFunction blowup = {sqr(sx)};
+                                          const ExactBoxType huge_initial{
+                                              {1e150_x, 1e150_x}
+                                          };
+                                          const PosteriorTaylorIntegrator solver(StepMaximumError(1e-3));
+                                          return solver.step(blowup, huge_initial, StepSizeType(2u));
+                                      }()));
+    }
+
     //! \brief Malformed solver configuration and requests are rejected.
     void test_contract_violations() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -289,6 +316,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_timed_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_rejection_and_retry);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_timed_duration_underflow);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_extreme_state_overflow);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_contract_violations);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
