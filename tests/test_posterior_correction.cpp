@@ -330,6 +330,10 @@ class TestPosteriorCorrection : public Ariadne::Testing::ContextFixture {
         overflow[1u][1u] = X(-1, dp);
         const FloatDP big(ExactDouble(0.75 * std::numeric_limits<double>::max()), dp);
         ARIADNE_TESTING_PROVE(!certify_comparison_slab(overflow, {zero, big}, {FloatDP(dbl_max, dp), zero}, X(one), FloatDP(dbl_max, dp)).has_value());
+        // A successful phi whose integral factor overflows the horizon is inconclusive.
+        const FloatDP tiny = FloatDP(ExactDouble(1.0 / std::numeric_limits<double>::max()), dp);
+        Matrix<X> small(1u, 1u, X(tiny));
+        ARIADNE_TESTING_PROVE(!certify_comparison_slab(small, {FloatDP(0.125_x, dp)}, {zero}, X(FloatDP(dbl_max, dp)), one).has_value());
     }
 
     //! \brief Uniform bounds must cover interior times, not just endpoints.
