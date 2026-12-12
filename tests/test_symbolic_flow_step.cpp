@@ -214,6 +214,15 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       compose_affine_symbolic_flow_step(native, plain_frame,
                                                                         AffineEndpointEvaluation::NATIVE_ENDPOINT));
+        // A conditioning patch with a mismatched parameter domain is rejected.
+        const BoxDomainType wide_domain{
+            {-2, 2},
+            {-2, 2}
+        };
+        const P wide_patch = P::identity(wide_domain, sweeper);
+        const ValidatedVectorMultivariateFunctionPatch conditioning(wide_patch);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      compose_symbolic_flow_step(native, carried, &conditioning));
     }
 
     //! \brief Exact flow maps retain shared error and original parameters across steps.
