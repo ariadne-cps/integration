@@ -72,6 +72,24 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_PROVE(accepted.reaches.empty());
             ARIADNE_TESTING_PROVE(!accepted.endpoint.has_value());
         }
+
+        // An endpoint-only target still requests a composition certificate.
+        const FloatDP target(0x1p-10_x, dp);
+        auto endpoint_only = settings;
+        endpoint_only.targets.endpoint = std::vector<FloatDP>{target};
+        CoordinatedIntegrationController controller(endpoint_only);
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, FloatDP(0x1p-30_x, dp));
+        const TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, graded, lipschitz_tolerance = 0.5_x, order = 8);
+        const auto patch = ValidatedVectorMultivariateTaylorFunctionModelDP::identity(domain, graded);
+        const ValidatedVectorMultivariateFunctionPatch mapping(patch);
+        const auto step = controller.step(solver, ValidatedIntegrationRequest(field, mapping, suggest(maximum)));
+        const auto summary = controller.last_attempt_summary();
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), cap);
+        ARIADNE_TESTING_PROVE(summary.accepted && summary.reaches.empty());
+        ARIADNE_TESTING_REQUIRE(summary.endpoint && summary.endpoint->complete);
+        ARIADNE_TESTING_REQUIRE(summary.endpoint->certified_physical_errors.size() == 1u);
+        ARIADNE_TESTING_PROVE(summary.endpoint->certified_physical_errors[0u] <= target);
     }
 
     void test_interval_local_accuracy_controller() {
