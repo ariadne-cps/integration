@@ -156,6 +156,27 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EXCEPTION(ExponentialBounder(LipschitzTolerance(1.0_x)));
     }
 
+    //! \brief Adversarial fields fail distinct stages of the a priori certificate.
+    void test_certificate_failure_stages() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ExponentialBounder bounder;
+        // A wildly nonlinear field fails the contraction certificate.
+        const EffectiveVectorMultivariateFunction stiff = {1e6_x * sqr(x)};
+        const ExactBoxType stiff_domain{
+            {1, 1.125_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                                      bounder.compute(stiff, stiff_domain, suggest(StepSizeType(2u))));
+        // A field that is nonfinite at the domain centre fails the forcing bound.
+        const auto one = EffectiveScalarMultivariateFunction::constant(1u, 1u);
+        const EffectiveVectorMultivariateFunction singular({one / (x - 0.5_x)});
+        const ExactBoxType point_domain{
+            {0.5_x, 0.5_x}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                                      bounder.compute(singular, point_domain, suggest(StepSizeType(0.125_x))));
+    }
+
     //! \brief Non-finite linearizations and initial times are rejected.
     void test_nonfinite_rejections() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
@@ -198,6 +219,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonlinear_stiff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_retry_and_invalid);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_certificate_failure_stages);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_rejections);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
