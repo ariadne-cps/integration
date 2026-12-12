@@ -135,6 +135,36 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
     //! \details Retain original point arguments, full tube and independent
     //! endpoint. A nonconservative constant field must advance the
     //! directional coordinate rather than erroneously pinning it.
+    //! \brief A certificate whose tube partition disagrees with the composed step is rejected.
+    void test_directional_chart_partition_rejection() {
+        const ExactBoxType domain{
+            {-1, 1},
+            {-1, 1}
+        };
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const StepSizeType duration(0.125_x);
+        const auto local_endpoint = P::identity(domain, sweeper);
+        const auto local_reach = embed(local_endpoint, IntervalDomainType(StepSizeType(0u), duration));
+        List<ValidatedVectorMultivariateFunctionPatch> reaches;
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(local_reach));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const Matrix<X> row(1u, 2u, X(1u, dp));
+        const IntegrationDetail::DirectionalFlowChart chart(row);
+        const P initial = P::constant(domain, Vector<X>(2u, X(0u, dp)), sweeper);
+        const EffectiveVectorMultivariateFunction field = {1 + 0 * x, 0 * x};
+        const ValidatedIntegrationStep local(duration, UpperBoxType(local_reach.range()),
+                                             UpperBoxType(local_endpoint.range()), {}, reaches,
+                                             ValidatedVectorMultivariateFunctionPatch(local_endpoint),
+                                             StepSizeType(0u), 2u, false, ExactBoxType(0u), StepSizeType(0u));
+        const auto cert = IntegrationDetail::certify_directional_flow_error(field, local, row);
+        ARIADNE_TESTING_REQUIRE(cert.has_value());
+        auto broken = *cert;
+        broken.tube_increments.clear();
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      IntegrationDetail::compose_directional_chart_step(
+                                          chart, chart.encode(initial), local, broken));
+    }
+
     void test_directional_chart_continuation() {
         const ExactBoxType domain{
             {-1, 1},
@@ -1665,6 +1695,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_candidate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_flow_certificate);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_partition_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_general_field);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_directional_chart_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_near_null_direction_edge_cases);
