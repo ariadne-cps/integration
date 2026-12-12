@@ -396,6 +396,32 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    //! \brief Coordinated reconditioning rejects a caller-supplied affine local bound.
+    void test_coordinated_reconditioning_affine_bound_rejection() {
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, order = 8);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction field = {x};
+        const ExactBoxType initial{
+            {0.0_x, 0.125_x}
+        };
+        const UpperBoxType bound{
+            {-1.0_x, 1.0_x}
+        };
+        const StepSizeType h(0.03125_x);
+        const CoordinatedAccuracyConfiguration settings{
+            {},
+            0u,
+            false,
+            CoordinatedDurationConfiguration{StepSizeType(0.015625_x), 2u}
+        };
+        CoordinatedIntegrationController controller(settings);
+        const AdaptiveReconditioningPolicy enabled({FloatDP(0.001953125_x, dp)});
+        auto bounded = ValidatedIntegrationRequest(field, initial, h, bound);
+        bounded.set_affine_local_bound(bound);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                                      controller.step_reconditioned(solver, bounded, enabled));
+    }
+
     //! \brief Malformed reconditioning requests are rejected up front.
     void test_reconditioning_contract_violations() {
         TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, order = 8);
@@ -933,6 +959,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_symbolic_directional_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_reconditioning_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_coordinated_reconditioning_affine_bound_rejection);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_reconditioning);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_conditioned_inclusion_reconditioning);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
