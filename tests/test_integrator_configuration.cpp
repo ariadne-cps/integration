@@ -625,6 +625,40 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         check_constant_flow(with_order);
     }
 
+    //! \brief Retuning one accuracy setting retains the other setting in the clone.
+    Void test_partial_local_accuracy_proposals() {
+        const FloatDP original_threshold(0x1p-20_x, dp), new_threshold(0x1p-24_x, dp);
+        const ExactDouble new_tolerance(0x1p-25_x);
+        const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, original_threshold);
+        const TaylorPicardIntegrator picard(step_maximum_error = 1e-6, sweeper, lipschitz_tolerance = 0.5_x,
+                                            minimum_temporal_order = 2, maximum_temporal_order = 8);
+        const GradedTaylorPicardIntegrator graded_picard(step_maximum_error = 1e-6, order = 6,
+                                                         step_sweep_threshold = 0x1p-20_x);
+        const TaylorSeriesIntegrator series(sweeper, lipschitz_tolerance = 0.5_x, order = 6);
+        const GradedTaylorSeriesIntegrator graded_series(step_maximum_error = 1e-6, sweeper);
+        const IntegratorBase* solvers[] = {&picard, &graded_picard, &series, &graded_series};
+        for (const auto* solver: solvers) {
+            const auto original = solver->local_accuracy_settings();
+            ARIADNE_TESTING_REQUIRE(original.has_value());
+
+            const auto tolerance_only = solver->with_local_accuracy({new_tolerance, std::nullopt, std::nullopt});
+            const auto tolerance_settings = tolerance_only->local_accuracy_settings();
+            ARIADNE_TESTING_REQUIRE(tolerance_settings && tolerance_settings->step_maximum_error);
+            ARIADNE_TESTING_EXPECT_EQUAL(*tolerance_settings->step_maximum_error, new_tolerance);
+            ARIADNE_TESTING_PROVE(tolerance_settings->sweeper.raw_const_pointer() == original->sweeper.raw_const_pointer());
+
+            const auto threshold_only = solver->with_local_accuracy({std::nullopt, new_threshold, std::nullopt});
+            const auto threshold_settings = threshold_only->local_accuracy_settings();
+            ARIADNE_TESTING_REQUIRE(threshold_settings.has_value());
+            ARIADNE_TESTING_PROVE(threshold_settings->step_maximum_error == original->step_maximum_error);
+            ARIADNE_TESTING_EXPECT_EQUAL(threshold_settings->sweeper.absolute_sweep_threshold().value(), new_threshold);
+
+            const auto current = solver->local_accuracy_settings().value();
+            ARIADNE_TESTING_PROVE(current.step_maximum_error == original->step_maximum_error);
+            ARIADNE_TESTING_EXPECT_EQUAL(current.sweeper.absolute_sweep_threshold().value(), original_threshold);
+        }
+    }
+
     Void test_common_bounder_and_factory_interfaces() {
         TaylorSeriesIntegrator integrator(step_maximum_error = 1e-6, order = 6);
         EulerBounder bounder;
@@ -762,6 +796,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_graded_picard_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_series_configuration);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_graded_series_constructors_and_configuration);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_partial_local_accuracy_proposals);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_common_bounder_and_factory_interfaces);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_partial_flow_payload_and_flow_tube_printing);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorConfiguration, test_flow_dimension_contracts);
