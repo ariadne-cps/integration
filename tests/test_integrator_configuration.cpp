@@ -238,6 +238,8 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
                                       ReconditioningPlan(domain, {0u}, std::numeric_limits<SizeType>::max()));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(parameter, 2u));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(state, {0u, 0u}));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, plan.apply(state, {2u, 0u}), "output error slots must be distinct and valid");
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(state, {0u}));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, plan.apply(new_state));
         // A scalar patch on the transformed domain is not in the source domain.
@@ -543,6 +545,20 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         const AdaptiveReconditioningPolicy disabled({FloatDP(1u, dp), std::nullopt, false});
         const auto inactive = disabled.decide(state, protection, auxiliary);
         ARIADNE_TESTING_PROVE(inactive.status == ReconditioningDecisionStatus::Disabled && inactive.auxiliary_pressure && !inactive.plan);
+
+        // Discarding the only unprotected axis adds a finite coefficient to
+        // the inherited error and can overflow the newly exposed slot.
+        const FloatDP huge(0x1p1023_x, dp);
+        Scalar::ModelType huge_model(domain.dimension(), exact);
+        huge_model._append(MultiIndex{0u, 1u, 0u}, huge);
+        huge_model.set_error(Scalar::ErrorType(huge));
+        const Scalar overflowing(domain, huge_model);
+        const AdaptiveReconditioningPolicy tight({FloatDP(1u, dp), 3u});
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, tight.decide(state, protection, {
+                                                                       {overflowing, true, limit}
+        }),
+            "Invalid abstracted auxiliary reconditioning error");
     }
 
     Void test_picard_configuration() {
