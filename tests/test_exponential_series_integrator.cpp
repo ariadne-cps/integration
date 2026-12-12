@@ -184,6 +184,9 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         const Matrix<X> row(1u, 2u, X(1u, dp));
         const IntegrationDetail::DirectionalFlowChart chart(row);
         const Vector<X> probe(2u, X(0u, dp));
+        // The inverse of [x+y,y] recovers x by subtracting the second coordinate.
+        const auto uncharted = chart.inverse() * Vector<X>{X(0.375_x, dp), X(0.125_x, dp)};
+        ARIADNE_TESTING_PROVE(uncharted[0u] == X(0.25_x, dp) && uncharted[1u] == X(0.125_x, dp));
         const P initial = P::constant(domain, probe, sweeper);
         for (const bool conservative: {true, false}) {
             const EffectiveVectorMultivariateFunction field = {1 + 0 * x,
@@ -201,7 +204,8 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                     return;
                 }
                 const auto composed = IntegrationDetail::compose_directional_chart_step(
-                    chart, current, local, cert.value());
+                    chart, current, local, cert.value(), true);
+                ARIADNE_TESTING_PROVE(composed.endpoint_integral_used);
                 ARIADNE_TESTING_EXPECT_EQUAL(composed.reaches.size(), std::size_t(1u));
                 ARIADNE_TESTING_PROVE(composed.endpoint.domain() == domain);
                 const auto q = chart.observable(row, composed.endpoint)(probe)[0u];
@@ -313,6 +317,8 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         // A 1x1 matrix has no two-coordinate direction and n < 2.
         const Matrix<X> tiny(1u, 1u, X(1u, dp));
         ARIADNE_TESTING_PROVE(!choose_chart_direction(tiny).has_value());
+        const Matrix<X> rectangular(2u, 1u, X(1u, dp));
+        ARIADNE_TESTING_PROVE(!choose_chart_direction(rectangular).has_value());
         // An exactly null column short-circuits to the near-null direction.
         Matrix<X> null_column(2u, 2u, X(0u, dp));
         null_column[0u][0u] = X(1u, dp);
@@ -333,6 +339,9 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         // A chart direction must be a single row.
         const Matrix<X> two_rows(2u, 2u, X(1u, dp));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, DirectionalFlowChart{two_rows});
+        const Matrix<X> empty_row(1u, 0u, X(0u, dp));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, DirectionalFlowChart{empty_row}, "Directional chart requires a nonempty row");
         // Weights must be finite singletons.
         Matrix<X> row(1u, 2u, X(1u, dp));
         row[0u][0u] = X(FloatDP(0.5_x, dp), FloatDP(1.5_x, dp));
