@@ -206,14 +206,12 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
     }
     const FloatDP limit(cast_exact(_tolerance.value()), dp);
     const FloatDP trial_radius = (X(limit) * X(3u, dp) / X(4u, dp)).lower_raw();
-    const X h(duration, dp);
-    const IntervalDomainType time_domain(StepSizeType(0u), duration);
+    const X h(duration, dp), half(hlf(duration), dp);
     // The native scaled derivative divides by the interval radius.
-    // Require exact representability of both the local horizon and h/2.
-    const FloatDP half(hlf(duration), dp);
-    if (!finite_interval(h) || !is_finite(half) || !(half > FloatDP(0u, dp)) ||
-        Dyadic(time_domain.upper_bound()) != duration ||
-        Dyadic(half) != hlf(duration) || !(trial_radius > FloatDP(0u, dp))) {
+    // Test representability with outward bounds before any exact conversion.
+    if (!finite_interval(h) || h.lower_raw() != h.upper_raw() ||
+        !(half.lower_raw() > FloatDP(0u, dp)) || half.lower_raw() != half.upper_raw() ||
+        !(trial_radius > FloatDP(0u, dp))) {
         throw FlowTimeStepException("Taylor posterior step or radius is not representable");
     }
     const ExactBoxType argument_domain = np == 0u ? initial : product(initial, parameters);

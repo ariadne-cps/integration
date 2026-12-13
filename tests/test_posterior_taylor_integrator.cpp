@@ -219,6 +219,22 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
                                                                               ExactBoxType(0u))));
     }
 
+    //! \brief Fixed steps require exact DP representations of both h and h/2.
+    void test_unrepresentable_fixed_duration() {
+        const EffectiveVectorMultivariateFunction field{EffectiveScalarMultivariateFunction::constant(1u, 0u)};
+        const ExactBoxType initial{
+            {0, 0}
+        };
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-3));
+        const StepSizeType inexact = StepSizeType(1u) + StepSizeType(1, 54u);
+        const StepSizeType inexact_half(3, 1074u);
+        const StepSizeType vanishing_half(1, 1074u);
+        for (const auto& duration: {inexact, inexact_half, vanishing_half}) {
+            ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+                FlowTimeStepException, solver.step(field, initial, duration), "Taylor posterior step or radius is not representable");
+        }
+    }
+
     //! \brief An extreme initial state overflows the correction certificate.
     void test_extreme_state_overflow() {
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, ([&] {
@@ -333,6 +349,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_symbolic_continuation);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_rejection_and_retry);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_timed_duration_underflow);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_unrepresentable_fixed_duration);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_extreme_state_overflow);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_contract_violations);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
