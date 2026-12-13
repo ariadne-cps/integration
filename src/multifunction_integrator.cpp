@@ -357,9 +357,9 @@ void certify_first_order_inclusion(
 }
 
 UpperBoxType first_order_velocities(const ValidatedBoxMultifunctionInterface& field,
-                                    const ExactBoxType& initial, const StepSizeType& h, const UpperBoxType& bound) {
-    if (!(h > StepSizeType(0u)) || field.argument_size() != field.result_size() ||
-        initial.dimension() != field.argument_size() || bound.dimension() != initial.dimension()) {
+                                    const ExactBoxType& initial, const UpperBoxType& bound) {
+    if (field.argument_size() != field.result_size() ||
+        initial.dimension() != field.argument_size()) {
         throw std::invalid_argument("Invalid first-order inclusion dimensions or duration");
     }
     if (!definitely(subset(bound, field.domain()))) {
@@ -371,8 +371,8 @@ UpperBoxType first_order_velocities(const ValidatedBoxMultifunctionInterface& fi
 UpperBoxType first_order_velocities(const ValidatedTimedBoxMultifunctionInterface& field,
                                     const ExactBoxType& initial, const StepSizeType& start, const StepSizeType& h,
                                     const ExactBoxType& parameters, const UpperBoxType& bound) {
-    if (!(h > StepSizeType(0u)) || field.argument_size() != field.result_size() ||
-        initial.dimension() != field.argument_size() || bound.dimension() != initial.dimension() ||
+    if (field.argument_size() != field.result_size() ||
+        initial.dimension() != field.argument_size() ||
         parameters.dimension() != field.parameter_domain().dimension()) {
         throw std::invalid_argument("Invalid timed first-order inclusion dimensions or duration");
     }
@@ -444,7 +444,10 @@ ValidatedIntegrationStep first_order_inclusion_maps(
 
 ValidatedIntegrationStep TaylorMultifunctionIntegrator::_unconditioned_step(
     const ValidatedIntegrationRequest& request) const {
-    if (request.step_size_is_maximum() || !request.has_bounding_box()) {
+    // Request validation enforces a positive duration and matching state,
+    // initial mapping and bound dimensions. Only prescribed requests carry
+    // a bounding box.
+    if (request.step_size_is_maximum()) {
         throw std::invalid_argument("Taylor inclusion requires a prescribed step and state bound");
     }
     const auto& factory = function_factory();
@@ -463,7 +466,7 @@ ValidatedIntegrationStep TaylorMultifunctionIntegrator::_unconditioned_step(
         if (parameters.dimension() != 0u || request.has_explicit_time()) {
             throw std::invalid_argument("Autonomous inclusion cannot consume timed conditioning");
         }
-        velocities = first_order_velocities(*field, current, request.time_step(), bound);
+        velocities = first_order_velocities(*field, current, bound);
     } else {
         throw std::invalid_argument("Taylor integration requires a validated multifunction");
     }

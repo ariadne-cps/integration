@@ -1685,6 +1685,20 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(cast_exact_box(step.reach()), initial);
     }
 
+    Void test_zero_result_field_data() {
+        const BoxDomainType domain{
+            {-1, 1}
+        };
+        const ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        const ValidatedIntervalTaylorBoxMultifunctionDP field(VectorModel(0u, domain, sweeper));
+        const auto data = field.inclusion_integrator_field();
+        ARIADNE_TESTING_EXPECT_EQUAL(data.inputs, BoxDomainType({
+                                                      {0, 0}
+        }));
+        ARIADNE_TESTING_EXPECT_EQUAL(data.field.argument_size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(data.field.result_size(), 0u);
+    }
+
     Void test_invalid_multifunction_provider_data() {
         class InvalidProvider final : public ValidatedBoxMultifunctionInterface,
                                       public InclusionIntegratorFieldProvider {
@@ -1733,6 +1747,22 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
  }); }
             UpperBoxType evaluate(const UpperBoxType&) const override { return UpperBoxType(0u); }
         };
+        class WrongTimedResultDimension final : public ValidatedTimedBoxMultifunctionInterface {
+          public:
+            SizeType argument_size() const override { return 1u; }
+            SizeType result_size() const override { return 2u; }
+            BoxDomainType domain() const override { return BoxDomainType({
+                {-1, 1}
+ }); }
+            IntervalDomainType time_domain() const override { return IntervalDomainType(0, 1); }
+            BoxDomainType parameter_domain() const override { return BoxDomainType(0u); }
+            UpperBoxType evaluate(const UpperBoxType&, const UpperIntervalType&, const UpperBoxType&) const override {
+                return UpperBoxType({
+                    {0, 0},
+                    {0, 0}
+                });
+            }
+        };
         const ExactBoxType initial{
             {0, 0}
         };
@@ -1751,9 +1781,13 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const StepSizeType start(0u), duration(0.25_x);
         const TaylorMultifunctionIntegrator integrator;
         const WrongVelocityDimension wrong_velocity;
+        const WrongTimedResultDimension wrong_timed_results;
         ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
                                               integrator.step(ValidatedIntegrationRequest(wrong_velocity, initial, duration, bound)),
                                               "Invalid first-order inclusion velocity enclosure");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(wrong_timed_results, initial, start, duration, no_parameters, bound)),
+                                              "Invalid timed first-order inclusion dimensions or duration");
 
         const EffectiveVectorMultivariateFunction timed_zero({EffectiveScalarMultivariateFunction::constant(2u, 0u)});
         const EffectiveVectorMultivariateFunction parameterized_zero({EffectiveScalarMultivariateFunction::constant(3u, 0u)});
@@ -1765,6 +1799,23 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
 
         const ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
         const ValidatedIntervalTaylorBoxMultifunctionDP autonomous(VectorModel({Scalar::zero(domain, sweeper)}));
+        const ExactBoxType wide_initial{
+            {0, 0},
+            {0, 0}
+        };
+        const UpperBoxType wide_bound{
+            {-1, 1},
+            {-1, 1}
+        };
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(autonomous, wide_initial, duration, wide_bound)),
+                                              "Invalid first-order inclusion dimensions or duration");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(timed, wide_initial, start, duration, no_parameters, wide_bound)),
+                                              "Invalid timed first-order inclusion dimensions or duration");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(parameterized, initial, start, duration, no_parameters, bound)),
+                                              "Invalid timed first-order inclusion dimensions or duration");
         const auto timed_step = integrator.step(ValidatedIntegrationRequest(timed, initial, start, duration, no_parameters, bound));
         const auto parameterized_step = integrator.step(ValidatedIntegrationRequest(parameterized, initial, start, duration, parameter_domain, bound));
         ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
@@ -1846,6 +1897,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_adapter_and_preconditioner_contracts);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_incompatible_affine_geometry);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_stationary_singleton_velocity);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_zero_result_field_data);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_invalid_multifunction_provider_data);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_first_order_multifunction_step_contracts);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_non_provider_multifunctions);
