@@ -1723,6 +1723,58 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                                               "Incompatible structured inclusion field data");
     }
 
+    Void test_first_order_multifunction_step_contracts() {
+        class WrongVelocityDimension final : public ValidatedBoxMultifunctionInterface {
+          public:
+            SizeType argument_size() const override { return 1u; }
+            SizeType result_size() const override { return 1u; }
+            BoxDomainType domain() const override { return BoxDomainType({
+                {-1, 1}
+ }); }
+            UpperBoxType evaluate(const UpperBoxType&) const override { return UpperBoxType(0u); }
+        };
+        const ExactBoxType initial{
+            {0, 0}
+        };
+        const BoxDomainType domain{
+            {-1, 1}
+        };
+        const UpperBoxType bound(domain);
+        const UpperBoxType outside_bound{
+            {-2, 2}
+        };
+        const BoxDomainType no_parameters(0u);
+        const BoxDomainType parameter_domain{
+            {0, 1}
+        };
+        const IntervalDomainType time_domain(0, 1);
+        const StepSizeType start(0u), duration(0.25_x);
+        const TaylorMultifunctionIntegrator integrator;
+        const WrongVelocityDimension wrong_velocity;
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(wrong_velocity, initial, duration, bound)),
+                                              "Invalid first-order inclusion velocity enclosure");
+
+        const EffectiveVectorMultivariateFunction timed_zero({EffectiveScalarMultivariateFunction::constant(2u, 0u)});
+        const EffectiveVectorMultivariateFunction parameterized_zero({EffectiveScalarMultivariateFunction::constant(3u, 0u)});
+        const ValidatedTimedInputFieldBoxAdapterDP timed(timed_zero, domain, time_domain, no_parameters, no_parameters);
+        const ValidatedTimedInputFieldBoxAdapterDP parameterized(parameterized_zero, domain, time_domain, parameter_domain, no_parameters);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(timed, initial, start, duration, no_parameters, outside_bound)),
+                                              "Timed multifunction step is outside its numerical field domain");
+
+        const ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        const ValidatedIntervalTaylorBoxMultifunctionDP autonomous(VectorModel({Scalar::zero(domain, sweeper)}));
+        const auto timed_step = integrator.step(ValidatedIntegrationRequest(timed, initial, start, duration, no_parameters, bound));
+        const auto parameterized_step = integrator.step(ValidatedIntegrationRequest(parameterized, initial, start, duration, parameter_domain, bound));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(autonomous, timed_step, duration, bound)),
+                                              "Autonomous inclusion cannot consume timed conditioning");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                                              integrator.step(ValidatedIntegrationRequest(autonomous, parameterized_step, duration, bound)),
+                                              "Autonomous inclusion cannot consume timed conditioning");
+    }
+
     //! \brief Non-provider multifunctions cannot supply structured inclusion data.
     Void test_non_provider_multifunctions() {
         class PlainBoxMultifunction final : public ValidatedBoxMultifunctionInterface {
@@ -1795,6 +1847,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_incompatible_affine_geometry);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_stationary_singleton_velocity);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_invalid_multifunction_provider_data);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_first_order_multifunction_step_contracts);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_non_provider_multifunctions);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_interior_valid_step);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_boundary_domain_check);
