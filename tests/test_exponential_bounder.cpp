@@ -266,6 +266,39 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException, unit_trial.compute(quadratic, wide, suggest(StepSizeType(1u))));
     }
 
+    //! \brief The centre Jacobian and the Jacobian on the trial tube are checked separately.
+    void test_nonfinite_jacobian_bounds() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ExactBoxType zero{
+            {0, 0}
+        };
+        const ExactDouble large_slope(0x1p1023);
+        const EffectiveVectorMultivariateFunction overflowing_derivative{x * large_slope + x * large_slope};
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            BoundingNotFoundException, exponential_linear_part(overflowing_derivative, zero), "Nonfinite exponential linearization");
+
+        // Every point Jacobian entry is finite, but its four-entry row norm overflows.
+        auto row = EffectiveScalarMultivariateFunction::constant(4u, 0u);
+        for (SizeType i = 0u; i != 4u; ++i) {
+            row = row + EffectiveScalarMultivariateFunction::coordinate(4u, i) * ExactDouble(0x1p1022);
+        }
+        const EffectiveVectorMultivariateFunction large_norm{row, row, row, row};
+        const ExactBoxType origin(4u, IntervalDomainType(0, 0));
+        const ExponentialBounder bounder;
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            BoundingNotFoundException, bounder.compute(large_norm, origin, suggest(StepSizeType(0.125_x))),
+            "Nonfinite exponential logarithmic norm");
+
+        // The centre and initial box are regular. The proposed tube contains the pole.
+        const EffectiveVectorMultivariateFunction singular{x / (0.375_x - x)};
+        const ExactBoxType initial{
+            {-0.25_x, 0.25_x}
+        };
+        const ExponentialBounder one_trial(LipschitzTolerance(0.5_x), MinimumStepSize(0.03125_x));
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                                      one_trial.compute(singular, initial, suggest(StepSizeType(0.03125_x))));
+    }
+
     //! \brief Adversarial fields fail distinct stages of the a priori certificate.
     void test_certificate_failure_stages() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -341,6 +374,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_large_finite_state_midpoint);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_unbounded_step_suggestion);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_trial_calculations);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_jacobian_bounds);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_certificate_failure_stages);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_rejections);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
