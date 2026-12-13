@@ -266,6 +266,20 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
             FlowTimeStepException, linear_solver.step(steep, zero, StepSizeType(0x1p1022_x)),
             "Nonfinite Taylor posterior correction bounds");
+
+        // The linear drift stays finite at the endpoint. Enlarging the tube by the trial radius overflows.
+        const EffectiveVectorMultivariateFunction drift{EffectiveScalarMultivariateFunction::constant(1u, 1.75_x)};
+        const PosteriorTaylorIntegrator wide_radius(StepMaximumError(0x1p1022), SpacialOrder(1u), TemporalOrder(1u));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, wide_radius.step(drift, zero, StepSizeType(0x1p1023_x)),
+            "Nonfinite Taylor posterior trial domain");
+
+        // The uncertain drift has a finite rate enclosure, but integrating it gives an infinite candidate error.
+        const FloatDP large_radius(0x1p1022_x, dp);
+        const ValidatedVectorMultivariateFunction uncertain{
+            ValidatedScalarMultivariateFunction::constant(1u, X(-large_radius, large_radius))};
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, linear_solver.step(uncertain, zero, StepSizeType(4u)), "Nonfinite Taylor candidate coefficients");
     }
 
     //! \brief Retrying stops at the iteration cap even while the minimum step is smaller.
