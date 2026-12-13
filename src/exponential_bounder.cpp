@@ -92,17 +92,21 @@ std::optional<FloatDP> infinity_radius(const Vector<BoundsScalar>& values) {
     return result;
 }
 
-//! \brief Bound the infinity radius of a box relative to a point box.
-std::optional<FloatDP> radius_about(const BoxDomainType& domain, const BoxDomainType& centre) {
+//! \brief Bound the infinity radius of a finite box about its centre.
+//! \details Used with rounded midpoints and outward-rounded balls. For a midpoint,
+//! each endpoint lies within the maximum finite distance: on the opposite-sign side
+//! near that limit, the difference between the endpoint magnitude and the limit is
+//! exactly representable. For a finite ball of radius r about c >= 0, c+r <= max.
+//! When c is at least the largest spacing, c-r >= 2*c-max leaves room for outward
+//! rounding. For smaller positive c, r is at most the predecessor of max, so the
+//! lower endpoint is at least the negated predecessor. The case c < 0 is symmetric.
+FloatDP radius_about(const BoxDomainType& domain, const BoxDomainType& centre) {
     const Vector<BoundsScalar> delta(cast_singleton(domain) - cast_singleton(centre));
-    return infinity_radius(delta);
+    return sup_norm(delta).raw();
 }
 
-//! \brief Enclose a closed infinity-norm ball using outward-rounded endpoints.
+//! \brief Enclose a closed infinity-norm ball of finite nonnegative radius.
 std::optional<BoxDomainType> enclosing_ball(const BoxDomainType& centre, const FloatDP& ball_radius) {
-    if (!is_finite(ball_radius) || ball_radius < FloatDP(0u, dp)) {
-        return std::nullopt;
-    }
     const BoundsScalar deviation(-ball_radius, ball_radius);
     BoxDomainType result(centre.dimension());
     for (SizeType i = 0u; i != centre.dimension(); ++i) {
@@ -173,10 +177,7 @@ std::optional<UpperBoxType> certify_bound(
     if (!candidate) {
         return std::nullopt;
     }
-    const auto actual_radius = radius_about(*candidate, centre);
-    if (!actual_radius) {
-        return std::nullopt;
-    }
+    const FloatDP actual_radius = radius_about(*candidate, centre);
     const auto arguments = argument_box(*candidate, parameters, timed, physical_time);
     const auto eta = residual_lipschitz(f, arguments, linear);
     if (!eta) {
@@ -186,15 +187,13 @@ std::optional<UpperBoxType> certify_bound(
     if (!finite_interval(contraction) || contraction.upper_raw() > contraction_limit) {
         return std::nullopt;
     }
-    const BoundsScalar image_radius = base + contraction * BoundsScalar(*actual_radius);
+    const BoundsScalar image_radius = base + contraction * BoundsScalar(actual_radius);
     if (!finite_interval(image_radius) || !(image_radius.upper_raw() < trial_radius)) {
         return std::nullopt;
     }
-    const auto enclosure = enclosing_ball(centre, image_radius.upper_raw());
-    if (!enclosure) {
-        return std::nullopt;
-    }
-    return UpperBoxType(*enclosure);
+    // Outward rounding is monotone, so the smaller ball has finite endpoints
+    // whenever the trial ball at the same centre does.
+    return UpperBoxType(enclosing_ball(centre, image_radius.upper_raw()).value());
 }
 
 } // namespace
@@ -270,10 +269,7 @@ Pair<StepSizeType, UpperBoxType> ExponentialBounder::_compute(
     }
 
     const auto centre = centre_box(state_domain);
-    const auto initial_radius = radius_about(state_domain, centre);
-    if (!initial_radius) {
-        throw BoundingNotFoundException("Nonfinite exponential initial radius");
-    }
+    const FloatDP initial_radius = radius_about(state_domain, centre);
     const auto initial_arguments = argument_box(state_domain, parameter_domain, has_explicit_time,
                                                 IntegrationDetail::outward_time_domain(initial_time, initial_time));
     const auto linear = exponential_linear_part(f, initial_arguments);
@@ -288,7 +284,7 @@ Pair<StepSizeType, UpperBoxType> ExponentialBounder::_compute(
     while (true) {
         const auto bound = certify_bound(f, centre, parameter_domain, has_explicit_time,
                                          initial_time, duration, linear, logarithmic_norm,
-                                         *initial_radius, contraction_limit);
+                                         initial_radius, contraction_limit);
         if (bound) {
             return std::make_pair(duration, *bound);
         }
