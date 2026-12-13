@@ -165,11 +165,11 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         std::ostringstream description;
         description << static_cast<const BounderInterface&>(bounder);
         ARIADNE_TESTING_EXPECT_EQUAL(description.str(), "ExponentialBounder");
-        const ExactDouble infinity(std::numeric_limits<double>::infinity());
+        const ExactDouble unbounded_tolerance(std::numeric_limits<double>::infinity());
         ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
-            std::invalid_argument, ExponentialBounder(LipschitzTolerance(infinity)), "Invalid exponential bounder tolerances");
+            std::invalid_argument, ExponentialBounder(LipschitzTolerance(unbounded_tolerance)), "Invalid exponential bounder tolerances");
         ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
-            std::invalid_argument, ExponentialBounder(LipschitzTolerance(0.5_x), MinimumStepSize(infinity)),
+            std::invalid_argument, ExponentialBounder(LipschitzTolerance(0.5_x), MinimumStepSize(unbounded_tolerance)),
             "Invalid exponential bounder tolerances");
 
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -204,6 +204,25 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         const auto result = bounder.compute(stationary, initial, suggest(duration));
         ARIADNE_TESTING_EXPECT_EQUAL(result.first, duration);
         ARIADNE_TESTING_PROVE(refines(UpperBoxType(initial), result.second));
+    }
+
+    //! \brief Only finite suggested durations can be reduced by halving.
+    void test_unbounded_step_suggestion() {
+        const EffectiveVectorMultivariateFunction stationary{EffectiveScalarMultivariateFunction::constant(1u, 0u)};
+        const ExactBoxType zero{
+            {0, 0}
+        };
+        const FloatDP largest = FloatDP::max(dp);
+        const StepSizeType limit(largest);
+        const ExponentialBounder bounder(LipschitzTolerance(0.5_x), MinimumStepSize(ExactDouble(largest.get_d())));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, bounder.compute(stationary, zero, suggest(StepSizeType::inf())),
+            "Invalid exponential bounder domain or step");
+
+        // This dyadic is finite although its DP enclosure is not. A single halving makes it representable.
+        const auto result = bounder.compute(stationary, zero, suggest(limit + limit));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.first, limit);
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(zero), result.second));
     }
 
     //! \brief Adversarial fields fail distinct stages of the a priori certificate.
@@ -279,6 +298,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_retry_and_invalid);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_linearization_contract);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_large_finite_state_midpoint);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_unbounded_step_suggestion);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_certificate_failure_stages);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_rejections);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);

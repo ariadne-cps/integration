@@ -264,7 +264,7 @@ Pair<StepSizeType, UpperBoxType> ExponentialBounder::_compute(
     StepSizeType duration = suggested_time_step.suggestion();
     if (n == 0u || f.result_size() != n ||
         f.argument_size() != n + parameter_domain.dimension() + (has_explicit_time ? 1u : 0u) ||
-        !(duration > StepSizeType(0u)) || !finite_domain(state_domain) ||
+        !is_finite(duration) || !(duration > StepSizeType(0u)) || !finite_domain(state_domain) ||
         !finite_domain(parameter_domain)) {
         throw std::invalid_argument("Invalid exponential bounder domain or step");
     }
