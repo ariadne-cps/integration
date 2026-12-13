@@ -296,6 +296,25 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
             FlowTimeStepException, solver.step(request), "Taylor posterior residual does not certify the requested step");
     }
 
+    //! \brief Endpoint evaluation roundoff must fit the budget after path correction.
+    void test_endpoint_roundoff_budget() {
+        const EffectiveVectorMultivariateFunction drift{EffectiveScalarMultivariateFunction::constant(1u, 1u)};
+        const ExactBoxType initial{
+            {1, 1}
+        };
+        const StepSizeType duration(1, 52u);
+        // The rounded midpoint introduces a path correction of 2^-53.
+        // Endpoint evaluation contributes another 2^-53.
+        const PosteriorTaylorIntegrator tight(StepMaximumError(0x1.8p-53), SpacialOrder(1u), TemporalOrder(1u));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, tight.step(drift, initial, duration), "Taylor posterior flow exceeds requested accuracy");
+
+        const PosteriorTaylorIntegrator enough(StepMaximumError(0x1p-52), SpacialOrder(1u), TemporalOrder(1u));
+        const auto step = enough.step(drift, initial, duration);
+        const auto value = evaluate_point(step.evolve_model(), Vector<X>{X(1u, dp)});
+        ARIADNE_TESTING_PROVE(refines(X(StepSizeType(1u) + duration, dp), value));
+    }
+
     //! \brief An extreme initial state overflows the correction certificate.
     void test_extreme_state_overflow() {
         ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, ([&] {
@@ -413,6 +432,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_unrepresentable_fixed_duration);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_nonfinite_correction_bounds);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_correction_retry_cap);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_endpoint_roundoff_budget);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_extreme_state_overflow);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_contract_violations);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
