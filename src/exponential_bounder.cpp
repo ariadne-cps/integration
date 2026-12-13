@@ -28,6 +28,7 @@
 
 #include "integration/exponential_bounder.hpp"
 
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 
@@ -60,11 +61,11 @@ bool finite_domain(const BoxDomainType& domain) {
 //! \brief Return a point box at the validated domain's midpoint.
 BoxDomainType centre_box(const BoxDomainType& domain) {
     BoxDomainType result(domain.dimension());
+    RoundingSession<FloatDP> rounding;
+    rounding.set(near);
     for (SizeType i = 0u; i != domain.dimension(); ++i) {
-        const FloatDP centre_value = midpoint(cast_singleton(domain[i]));
-        if (!is_finite(centre_value)) {
-            throw BoundingNotFoundException("Exponential bounder midpoint is nonfinite");
-        }
+        const auto bounds = cast_singleton(domain[i]);
+        const FloatDP centre_value(ExactDouble(std::midpoint(bounds.lower_raw().get_d(), bounds.upper_raw().get_d())), dp);
         result[i] = IntervalDomainType(centre_value, centre_value);
     }
     return result;

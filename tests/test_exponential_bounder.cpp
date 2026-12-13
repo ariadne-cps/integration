@@ -193,6 +193,19 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
             "Invalid exponential bounder domain or step");
     }
 
+    //! \brief The centre of a finite state box remains finite when its endpoint sum overflows.
+    void test_large_finite_state_midpoint() {
+        const ExactDouble large(0x1.8p1023);
+        const FloatDP point(large, dp);
+        const ExactBoxType initial(1u, IntervalDomainType(point, point));
+        const EffectiveVectorMultivariateFunction stationary{EffectiveScalarMultivariateFunction::constant(1u, 0u)};
+        const ExponentialBounder bounder;
+        const StepSizeType duration(0.125_x);
+        const auto result = bounder.compute(stationary, initial, suggest(duration));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.first, duration);
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(initial), result.second));
+    }
+
     //! \brief Adversarial fields fail distinct stages of the a priori certificate.
     void test_certificate_failure_stages() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -265,6 +278,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_retry_and_invalid);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_linearization_contract);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_large_finite_state_midpoint);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_certificate_failure_stages);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_rejections);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
