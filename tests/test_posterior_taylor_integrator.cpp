@@ -233,6 +233,46 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
                 FlowTimeStepException, solver.step(field, initial, duration), "Taylor posterior step or radius is not representable");
         }
+        const PosteriorTaylorIntegrator vanishing_radius{StepMaximumError(std::numeric_limits<double>::denorm_min())};
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, vanishing_radius.step(field, initial, StepSizeType(1u)),
+            "Taylor posterior step or radius is not representable");
+    }
+
+    //! \brief Nonfinite intermediate enclosure bounds cannot certify a step.
+    void test_nonfinite_correction_bounds() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const FloatDP largest = FloatDP::max(dp);
+        const ExactBoxType zero{
+            {0, 0}
+        };
+        const ExactBoxType maximal_point(1u, IntervalDomainType(largest, largest));
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-3));
+
+        // Even a stationary candidate at the largest finite state can have an overflowing range bound.
+        const EffectiveVectorMultivariateFunction stationary{EffectiveScalarMultivariateFunction::constant(1u, 0u)};
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, solver.step(stationary, maximal_point, StepSizeType(1u)), "Nonfinite Taylor posterior patch range");
+
+        // The residual at zero is exact but its trial enclosure intersects the pole at one.
+        const EffectiveVectorMultivariateFunction singular{x / (1 - x)};
+        const PosteriorTaylorIntegrator wide_trial(StepMaximumError(2.0));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, wide_trial.step(singular, zero, StepSizeType(0.125_x)), "Inconclusive Taylor posterior Jacobian");
+    }
+
+    //! \brief Retrying stops at the iteration cap even while the minimum step is smaller.
+    void test_correction_retry_cap() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction stiff{x * ExactDouble(0x1p100)};
+        const ExactBoxType zero{
+            {0, 0}
+        };
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-3), SpacialOrder(1u), TemporalOrder(1u),
+                                               MinimumStepSize(0x1p-100_x));
+        const ValidatedIntegrationRequest request(stiff, zero, suggest(StepSizeType(1u)));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, solver.step(request), "Taylor posterior residual does not certify the requested step");
     }
 
     //! \brief An extreme initial state overflows the correction certificate.
@@ -350,6 +390,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_rejection_and_retry);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_timed_duration_underflow);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_unrepresentable_fixed_duration);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_nonfinite_correction_bounds);
+    ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_correction_retry_cap);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_extreme_state_overflow);
     ARIADNE_TESTING_ADD_TEST(TestPosteriorTaylorIntegrator, test_contract_violations);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
