@@ -1660,6 +1660,69 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
                                       PreconditionedBoxMultifunction(field, centre, wrong_columns, local));
     }
 
+    Void test_stationary_singleton_velocity() {
+        const BoxDomainType domain{
+            {-1, 1}
+        };
+        const ThresholdSweeper<FloatDP> sweeper(dp, 1e-10);
+        const Scalar stationary = Scalar::zero(domain, sweeper);
+        const ValidatedIntervalTaylorBoxMultifunctionDP field(VectorModel({stationary}));
+        const auto data = field.inclusion_integrator_field();
+        ARIADNE_TESTING_EXPECT_EQUAL(data.inputs, BoxDomainType({
+                                                      {0, 0}
+        }));
+        using X = FloatDPBounds;
+        const auto values = data.field(Vector<X>({X(0.5_x, dp), X(0u, dp)}));
+        ARIADNE_TESTING_PROVE(refines(values[0u], X(0u, dp)));
+
+        const ExactBoxType initial{
+            {0.25_x, 0.5_x}
+        };
+        const auto step = TaylorMultifunctionIntegrator().step(
+            ValidatedIntegrationRequest(field, initial, StepSizeType(0.25_x), UpperBoxType(domain)));
+        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(cast_exact_box(step.evolve()), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(cast_exact_box(step.reach()), initial);
+    }
+
+    Void test_invalid_multifunction_provider_data() {
+        class InvalidProvider final : public ValidatedBoxMultifunctionInterface,
+                                      public InclusionIntegratorFieldProvider {
+          public:
+            explicit InvalidProvider(const InclusionIntegratorFieldData& data) : _data(data) {}
+            SizeType argument_size() const override { return 1u; }
+            SizeType result_size() const override { return 1u; }
+            BoxDomainType domain() const override { return BoxDomainType({
+                {-1, 1}
+ }); }
+            UpperBoxType evaluate(const UpperBoxType&) const override { return UpperBoxType({
+                {0, 0}
+ }); }
+            InclusionIntegratorFieldData inclusion_integrator_field() const override { return _data; }
+
+          private:
+            InclusionIntegratorFieldData _data;
+        };
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const BoxDomainType local{
+            {-1, 1}
+        };
+        const Vector<FloatDP> centre({FloatDP(0u, dp)});
+        const Matrix<FloatDP> identity({{FloatDP(1u, dp)}});
+        const InvalidProvider wrong_results({EffectiveVectorMultivariateFunction({x, x}), BoxDomainType(0u)});
+        const InvalidProvider missing_input({
+            EffectiveVectorMultivariateFunction({      x}
+            ), BoxDomainType({{-1, 1}}
+            )
+        });
+        const PreconditionedBoxMultifunction first(wrong_results, centre, identity, local);
+        const PreconditionedBoxMultifunction second(missing_input, centre, identity, local);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument, first.inclusion_integrator_field(),
+                                              "Incompatible structured inclusion field data");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument, second.inclusion_integrator_field(),
+                                              "Incompatible structured inclusion field data");
+    }
+
     //! \brief Non-provider multifunctions cannot supply structured inclusion data.
     Void test_non_provider_multifunctions() {
         class PlainBoxMultifunction final : public ValidatedBoxMultifunctionInterface {
@@ -1730,6 +1793,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_dimension_mismatch);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_adapter_and_preconditioner_contracts);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_incompatible_affine_geometry);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_stationary_singleton_velocity);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_invalid_multifunction_provider_data);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_non_provider_multifunctions);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_interior_valid_step);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_boundary_domain_check);
