@@ -26,6 +26,9 @@
  *  @brief Analytic and adaptive tests of residual-based exponential bounds.
  */
 
+#include <limits>
+#include <sstream>
+
 #include "integration/exponential_bounder.hpp"
 #include "logging/test_runner.hpp"
 
@@ -156,6 +159,40 @@ class TestExponentialBounder : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EXCEPTION(ExponentialBounder(LipschitzTolerance(1.0_x)));
     }
 
+    //! \brief Validate the exponential bounder and its public linearization input.
+    void test_linearization_contract() {
+        const ExponentialBounder bounder;
+        std::ostringstream description;
+        description << static_cast<const BounderInterface&>(bounder);
+        ARIADNE_TESTING_EXPECT_EQUAL(description.str(), "ExponentialBounder");
+        const ExactDouble infinity(std::numeric_limits<double>::infinity());
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, ExponentialBounder(LipschitzTolerance(infinity)), "Invalid exponential bounder tolerances");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, ExponentialBounder(LipschitzTolerance(0.5_x), MinimumStepSize(infinity)),
+            "Invalid exponential bounder tolerances");
+
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const EffectiveVectorMultivariateFunction f{x}, two_outputs{x, x};
+        const auto empty = EffectiveVectorMultivariateFunction::zeros(0u, 1u);
+        const ExactBoxType domain{
+            {-1, 1}
+        },
+            two_states{{-1, 1}, {-1, 1}};
+        const ExactBoxType unbounded(1u, IntervalDomainType(FloatDP(0u, dp), FloatDP::inf(dp)));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, exponential_linear_part(empty, domain), "Invalid exponential linearization domain");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, exponential_linear_part(two_outputs, domain), "Invalid exponential linearization domain");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, exponential_linear_part(f, two_states), "Invalid exponential linearization domain");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, exponential_linear_part(f, unbounded), "Invalid exponential linearization domain");
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            std::invalid_argument, bounder.compute(f, two_states, suggest(StepSizeType(0.125_x))),
+            "Invalid exponential bounder domain or step");
+    }
+
     //! \brief Adversarial fields fail distinct stages of the a priori certificate.
     void test_certificate_failure_stages() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -227,6 +264,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonlinear_stiff);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_retry_and_invalid);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_linearization_contract);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_certificate_failure_stages);
     ARIADNE_TESTING_ADD_TEST(TestExponentialBounder, test_nonfinite_rejections);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
