@@ -259,6 +259,13 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         const PosteriorTaylorIntegrator wide_trial(StepMaximumError(2.0));
         ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
             FlowTimeStepException, wide_trial.step(singular, zero, StepSizeType(0.125_x)), "Inconclusive Taylor posterior Jacobian");
+
+        // The stationary solution has zero defect, but the long horizon times the finite Jacobian overflows.
+        const EffectiveVectorMultivariateFunction steep{8 * x};
+        const PosteriorTaylorIntegrator linear_solver(StepMaximumError(1e-3), SpacialOrder(1u), TemporalOrder(1u));
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
+            FlowTimeStepException, linear_solver.step(steep, zero, StepSizeType(0x1p1022_x)),
+            "Nonfinite Taylor posterior correction bounds");
     }
 
     //! \brief Retrying stops at the iteration cap even while the minimum step is smaller.
