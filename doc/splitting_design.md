@@ -1,0 +1,34 @@
+# Numerical splitting in Integration
+
+## 2026-12-17 — Numerical benchmark migration
+
+Source: [Evolution splitting c644381](https://github.com/ariadne-cps/evolution/commit/c64438110d6d128da36b4d8ae5a3dfa9fe83137b).
+The old branch and its [design journal](https://github.com/ariadne-cps/evolution/blob/c64438110d6d128da36b4d8ae5a3dfa9fe83137b/doc/splitting_design.md) remain historical references. Do not merge the Enclosure changes.
+
+Numerical partitioning belongs in Integration; hybrid guards, resets, genealogy and semantic branching remain in Evolution. This increment is a benchmark harness, not a production partitioned request/result API.
+
+Both benchmarks carry the native ValidatedIntegrationStep intact. Autonomous groups own separate charts; shared groups use one chart and many subdomains. CVDP23 uses mu=1, b'=0 with b in [1,3], ARCH radius partition, order 5/5, QR, 1e-7 step error, interval policy and history-based 0.02 cap. The existing benchmark_CVDP uses a different fixed-parameter instance and is unchanged. SPRE22 transfers only approaching-mode native QR/symbolic continuation (32 generators, 8e-5, default orders, directional continuation disabled), x/y partitioning and strict x<-100 guard. Its default horizon is 10, observation window 1. No hybrid automaton, prescribed-step composition diagnostic, plotting or recombination is imported. No successful full approaching run is assumed.
+
+Initial charts use the integrator's FunctionPatch factory. CVDP autonomous child identities are created directly; SPRE uses restriction of the parent identity. The exact dyadic clock is retained, the dispatched cap rounded downward, and returned reach/endpoint parameter domains checked. A failure in any group rejects the common observation window. SPRE retains the legacy apply guard gate independently of the diagnostic bounding method.
+
+Function supports range(domain, BoundingMethod::Native), Bernstein and Combined on polymorphic patches. Legacy apply is distinct from Native, whose subbox bound uses validated pullback. No diagnostic bounding result is fed back to the integrator. Each selected method observes the same native reach slabs and endpoint. Combined uses Function's intersection implementation.
+
+## Reproduction
+
+From the Integration build directory:
+
+    cmake --build . --target benchmark_cvdp23 benchmark_spre22 -j 16
+
+    ./benchmarks/benchmark_cvdp23 --mode both --duration 0.5 --range-evaluation all --concurrency 16 --samples 1 --warmups 0 --csv cvdp-t05-bounds.csv
+
+    ./benchmarks/benchmark_spre22 --mode both --duration 10 --fixed-step 1 --partition-depth 2 --range-evaluation all --concurrency 16 --samples 1 --warmups 0 --csv spre-t10-bounds.csv
+
+First run short smoke tests (duration 0.02 for CVDP and 1 for SPRE, partition-depth 1). Default range-evaluation is apply. The all setting runs apply, Native, and Bernstein/Combined at binary depths 0, 2, 4. A single Bernstein/Combined depth is selected with --bernstein-depth N. In SPRE apply is always evaluated as a separate row for the guard gate. Other options include --mode, --parallel-patches, --step-maximum-error, --qr-tolerance, --spatial-order, --temporal-order, --symbolic-remainder and --require-safe. Order zero selects the integrator default (SPRE). No --plot flag.
+
+CSV has one row per sample, representation and bounding strategy. Widths are componentwise maxima of local box widths, not widths of the hull of all local images. Final widths/errors refer to the last fully accepted observation window; maxima/work can include a failed window. Native metrics and campaign_total_ms are repeated on all strategy rows; do not sum them over rows. Range work sums per-group elapsed strategy times (overlapping for autonomous groups), not CPU time. In shared mode it includes elapsed parallel batch evaluation/reduction. Campaign total includes all selected methods; a separate apply-only run is needed for exclusive wall-clock baseline.
+
+Historical CVDP23 T=0.5: 467.435 s autonomous and 264.681 s shared; x2 final max local widths 0.110893 and 0.127289 respectively. Shared symbolic32 and order6 did not close the gap. These are historical measurements, not qualification of the new Function revision or migration.
+
+Baseline revision: 10d8cd8596c84b2949da6b29b7425d405519adfd; Function d163749; Threading dbaf62b. All five functional Integration/splitting workflows passed on the baseline, before this migration. Functional workflows are enabled for splitting.
+
+Validation of the migrated benchmarks: static source review only. No local build or benchmark executed. Verify numerical reproduction and exact coordinate mapping before choosing production partition and adaptive bounding policies. No production solver modifications in this increment.
