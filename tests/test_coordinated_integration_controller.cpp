@@ -92,86 +92,6 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_PROVE(summary.endpoint->certified_physical_errors[0u] <= target);
     }
 
-    //! \brief Common physical partition retries precede publication of controller history.
-    void test_parameter_partition_dispatch() {
-        const ExactBoxType domain{{-0.125_x, 0.125_x}};
-        const StepSizeType maximum(0.125_x);
-        const EffectiveVectorMultivariateFunction field{
-            EffectiveScalarMultivariateFunction::constant(1u, 1)};
-        const auto threshold = FloatDP(0x1p-30_x, dp);
-        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
-            dp, 6u, GradedSweepMode::Threshold, threshold);
-        const ExactBoxType target{{-0.25_x, 0.21875_x}};
-        const ParameterStepCertificate condition = [target](
-            const ValidatedIntegrationStep& candidate, const ExactBoxType& local_box) {
-            for (SizeType slab_index = 0u; slab_index != candidate.reach_models().size(); ++slab_index) {
-                if (!definitely(subset(candidate.reach_range(slab_index, local_box), target))) {
-                    return false;
-                }
-            }
-            return definitely(subset(candidate.endpoint_range(local_box), target));
-        };
-        for (const bool symbolic : {false, true}) {
-            for (const bool affine : {false, true}) {
-                TaylorSeriesIntegrator solver(step_maximum_error = 1e-6, graded,
-                                              lipschitz_tolerance = 0.5_x, order = 8);
-                if (symbolic)
-                    solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
-                if (affine)
-                    solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(1e-5));
-                ValidatedIntegrationRequest request(field, domain, suggest(maximum));
-                request.set_parameter_step_certification(0u, condition, ParameterPartitionPolicy::STATIC);
-
-                const auto check_result = [&](const ValidatedIntegrationStep& step) {
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), hlf(maximum));
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition_retries(), 1u);
-                    ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 0u);
-                    ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), affine);
-                    ARIADNE_TESTING_PROVE((step.symbolic_continuation() != nullptr) == symbolic);
-                    ARIADNE_TESTING_PROVE(condition(step, domain));
-                };
-                const auto ordinary = solver.step(request);
-                check_result(ordinary);
-
-                for (const bool controlled : {false, true}) {
-                    const std::vector<FloatDP> budgets{FloatDP(0x1p-10_x, dp)};
-                    const CoordinatedAccuracyConfiguration settings{
-                        controlled ? CoordinatedAccuracyTargets{budgets, budgets} : CoordinatedAccuracyTargets{},
-                        0u, false, CoordinatedDurationConfiguration{maximum, 4u}
-                    };
-                    CoordinatedIntegrationController controller(settings);
-                    const auto accepted = controller.step(solver, request);
-                    check_result(accepted);
-                    const auto report = controller.last_attempt_summary();
-                    ARIADNE_TESTING_PROVE(report.accepted);
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.requested_duration.value(), maximum);
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.dispatched_duration.value(), maximum);
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.local_duration.value(), hlf(maximum));
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.parameter_partition_retries, 1u);
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.rejected_attempt_count, 0u);
-                    if (controlled) {
-                        ARIADNE_TESTING_REQUIRE(report.endpoint && report.endpoint->complete);
-                        ARIADNE_TESTING_REQUIRE(!report.reaches.empty());
-                        for (const auto& branch : report.reaches) {
-                            ARIADNE_TESTING_PROVE(branch.complete);
-                        }
-                    }
-
-                    // A prescribed failure must not publish the rejected step
-                    // or alter accepted duration history.
-                    const UpperBoxType bound{{-1.0_x, 1.0_x}};
-                    ValidatedIntegrationRequest rejected(field, accepted, maximum, bound);
-                    rejected.set_parameter_step_certification(0u, condition, ParameterPartitionPolicy::STATIC);
-                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, controller.step(solver, rejected));
-                    const auto failed = controller.last_attempt_summary();
-                    ARIADNE_TESTING_PROVE(!failed.accepted);
-                    ARIADNE_TESTING_EXPECT_EQUAL(controller.propose_maximum_duration(maximum), hlf(maximum));
-                }
-            }
-        }
-    }
-
     void test_interval_local_accuracy_controller() {
         check_interval_accuracy_controller(false);
     }
@@ -1061,7 +981,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_parameter_partition_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_composition_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_inclusion_composition_accuracy);

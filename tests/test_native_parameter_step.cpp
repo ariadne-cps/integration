@@ -1,0 +1,227 @@
+/***************************************************************************
+ *            tests/test_native_parameter_step.cpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file tests/test_native_parameter_step.cpp
+ *  @brief Requested numerical duration takes precedence over temporal reduction.
+ */
+
+#include <stdexcept>
+#include <vector>
+
+#include "../src/native_parameter_step.hpp"
+#include "integration/posterior_correction.hpp"
+#include "ariadne-integration.hpp"
+#include "ariadne-testing.hpp"
+#include "logging/test_runner.hpp"
+
+using namespace Ariadne;
+
+namespace {
+
+using X = FloatDPBounds;
+using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+using IntegrationDetail::NativeParameterStepTrial;
+using IntegrationDetail::certify_native_parameter_step;
+
+//! \brief One global constant-in-time candidate p(a,t)=a for the exact
+//! equation x'=a(1-a), x(0)=a, a in [0,1].
+//! \details The polynomial is not declared to be the solution. The actual
+//! correction operator is T(e)(t)=t*a(1-a); its state Lipschitz constant is
+//! zero and its defect is bounded using the shared residual patch on each
+//! parameter subdomain. The existing posterior correction theorem is used
+//! in this test, not built into the common adaptation algorithm.
+struct Candidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunctionPatch point;
+    ValidatedVectorMultivariateFunctionPatch residual;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return point; }
+};
+
+Candidate make_candidate(const StepSizeType& duration, const ExactBoxType& chart) {
+    const auto coordinates = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+    const auto parameter = coordinates.get(0u);
+    return {duration, ValidatedVectorMultivariateFunctionPatch(Model({parameter})),
+            ValidatedVectorMultivariateFunctionPatch(Model({parameter - sqr(parameter)}))};
+}
+
+//! \brief Real numerical local error proof before assigning a uniform radius.
+std::optional<FloatDP> certify_correction(const Candidate& candidate, const ExactBoxType& leaf_domain) {
+    const UpperBoxType residual_range(candidate.residual.range(leaf_domain, BoundingMethod::Bernstein, 0u));
+    const FloatDP defect = (X(candidate.time_step(), dp) * X(mag(residual_range[0u]).raw())).upper_raw();
+    const PosteriorCorrectionBounds bounds{defect, FloatDP(0u, dp)};
+    return certify_contractive_correction({{bounds, bounds}}, FloatDP(0.1875_x, dp));
+}
+
+class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
+  public:
+    using ContextFixture::ContextFixture;
+
+    //! \brief Root proof fails at h=1/2, but both halves certify that SAME h.
+    void test_refine_before_halving() {
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType requested(0.5_x), smaller(0.25_x), floor_duration(0.0625_x);
+        std::vector<StepSizeType> prepared;
+        const auto prepare = [&](const StepSizeType& duration) {
+            prepared.push_back(duration);
+            return make_candidate(duration, chart);
+        };
+        std::vector<ExactBoxType> checked;
+        const auto certify_domain = [&](const Candidate& candidate, const ExactBoxType& leaf_domain) {
+            checked.push_back(leaf_domain);
+            return certify_correction(candidate, leaf_domain);
+        };
+
+        // For h=1/2, the root Bernstein defect is 1/4, and the two
+        // half-box defects are 1/8; only the latter meet the trial radius.
+        // For h=1/4, the root itself meets the same numerical tolerance.
+        const auto root_only = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, true, 0u}, prepare, certify_domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.duration, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.temporal_retries, 1u);
+        ARIADNE_TESTING_REQUIRE(prepared.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared[0u], requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared[1u], smaller);
+        ARIADNE_TESTING_REQUIRE(root_only.certificates.size() == 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.certificates[0u].domain, chart);
+        ARIADNE_TESTING_PROVE(root_only.certificates[0u].evidence == FloatDP(0.125_x, dp));
+
+        const auto halves = chart.split(0u);
+        for (const auto partition_policy: {ParameterPartitionPolicy::STATIC,
+                 ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY,
+                 ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION}) {
+            prepared.clear();
+            checked.clear();
+            const auto accepted = certify_native_parameter_step(chart, std::nullopt,
+                NativeParameterStepTrial{requested, floor_duration, true, 1u, partition_policy},
+                prepare, certify_domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.duration, requested);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.temporal_retries, 0u);
+            ARIADNE_TESTING_REQUIRE(prepared.size() == 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(prepared[0u], requested);
+            ARIADNE_TESTING_REQUIRE(checked.size() == 3u);
+            ARIADNE_TESTING_EXPECT_EQUAL(checked[0u], chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(checked[1u], halves.first);
+            ARIADNE_TESTING_EXPECT_EQUAL(checked[2u], halves.second);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.partition.maximum_depth(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.candidate.splitting_map().domain(), chart);
+            ARIADNE_TESTING_REQUIRE(accepted.certificates.size() == 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.certificates[0u].domain, halves.first);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.certificates[1u].domain, halves.second);
+            // The one uniform radius obtained from the two final proofs
+            // encloses the exact correction on the whole parameter domain.
+            for (const auto& proof: accepted.certificates) {
+                ARIADNE_TESTING_PROVE(proof.evidence == FloatDP(0.125_x, dp));
+            }
+        }
+        // Exact requested durations can benefit from refinement, but must
+        // not be silently reduced when the permitted partition fails.
+        const auto prescribed = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, false, 1u}, prepare, certify_domain);
+        ARIADNE_TESTING_EXPECT_EQUAL(prescribed.duration, requested);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, std::nullopt,
+                (NativeParameterStepTrial{requested, floor_duration, false, 0u}), prepare, certify_domain));
+    }
+
+    //! \brief Static freezing and reactive recombination use only current proofs.
+    void test_inherited_geometry() {
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType requested(0.5_x), smaller(0.25_x), floor_duration(0.0625_x);
+        const auto prepare = [&](const StepSizeType& duration) { return make_candidate(duration, chart); };
+        const auto first = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{smaller, floor_duration, true, 2u, ParameterPartitionPolicy::STATIC},
+            prepare, certify_correction);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.partition.maximum_depth(), 0u);
+        const auto frozen = certify_native_parameter_step(chart, first.partition,
+            NativeParameterStepTrial{requested, floor_duration, true, 2u, ParameterPartitionPolicy::STATIC},
+            prepare, certify_correction);
+        ARIADNE_TESTING_EXPECT_EQUAL(frozen.duration, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(frozen.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(frozen.partition.maximum_depth(), 0u);
+
+        const auto refined = certify_native_parameter_step(chart, first.partition,
+            NativeParameterStepTrial{requested, floor_duration, true, 2u}, prepare, certify_correction);
+        ARIADNE_TESTING_EXPECT_EQUAL(refined.duration, requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(refined.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(refined.temporal_retries, 0u);
+        const auto retained = certify_native_parameter_step(chart, refined.partition,
+            NativeParameterStepTrial{smaller, floor_duration, true, 2u, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY},
+            prepare, certify_correction);
+        ARIADNE_TESTING_REQUIRE(retained.certificates.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.partition.maximum_depth(), 1u);
+        // Children now prove radius 1/16, but a successfully recombined
+        // parent proves radius 1/8. Only the parent's CURRENT evidence
+        // may be used for final assembly, not the pruned children.
+        const auto recombined = certify_native_parameter_step(chart, refined.partition,
+            NativeParameterStepTrial{smaller, floor_duration, true, 2u}, prepare, certify_correction);
+        ARIADNE_TESTING_EXPECT_EQUAL(recombined.partition.maximum_depth(), 0u);
+        ARIADNE_TESTING_REQUIRE(recombined.certificates.size() == 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(recombined.certificates[0u].domain, chart);
+        ARIADNE_TESTING_PROVE(recombined.certificates[0u].evidence == FloatDP(0.125_x, dp));
+        for (const auto& proof: retained.certificates) {
+            ARIADNE_TESTING_PROVE(proof.evidence == FloatDP(0.0625_x, dp));
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(refined.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.partition.maximum_depth(), 0u);
+    }
+
+    //! \brief No implicit adaptive backend call or exhausted retry can publish a partition.
+    void test_failure_contract() {
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType requested(0.5_x), smaller(0.25_x);
+        const ParameterPartition inherited(chart);
+        const auto prepare = [&](const StepSizeType& duration) { return make_candidate(duration, chart); };
+        const auto shortened = [&](const StepSizeType&) { return make_candidate(smaller, chart); };
+        SizeType proof_calls = 0u;
+        const auto proof = [&](const Candidate& candidate, const ExactBoxType& leaf_domain) {
+            ++proof_calls;
+            return certify_correction(candidate, leaf_domain);
+        };
+        const NativeParameterStepTrial adaptive{requested, requested, true, 0u};
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            certify_native_parameter_step(chart, inherited, adaptive, shortened, proof));
+        ARIADNE_TESTING_EXPECT_EQUAL(proof_calls, 0u);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, inherited, adaptive, prepare, proof));
+        ARIADNE_TESTING_EXPECT_EQUAL(proof_calls, 1u);
+        const auto broken_proof = [](const Candidate&, const ExactBoxType&) -> std::optional<FloatDP> {
+            throw std::runtime_error("Unexpected certificate failure");
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error,
+            certify_native_parameter_step(chart, inherited, adaptive, prepare, broken_proof));
+        ARIADNE_TESTING_EXPECT_EQUAL(inherited.maximum_depth(), 0u);
+    }
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    ARIADNE_TESTING_SUITE("test_native_parameter_step");
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
+    return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
+}

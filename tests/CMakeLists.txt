@@ -13,6 +13,7 @@ set(UNIT_TESTS
     test_symbolic_flow_step
     test_coordinated_integration_controller
     test_parameter_partition
+    test_native_parameter_step
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction

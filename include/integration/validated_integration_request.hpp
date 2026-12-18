@@ -44,24 +44,6 @@ namespace IntegrationDetail {
 class CoordinatedAccuracyController;
 }
 
-/** @brief Additional domain-sensitive acceptance condition on the complete validated step.
- *  @details The predicate must be sound on the entire supplied parameter box,
- *  for the same immutable physical reach and endpoint models. False means
- *  inconclusive, not necessarily mathematically false. This is independent
- *  of the native ODE/inclusion proof and cannot waive any native accuracy
- *  condition. The predicate must not change the request or solver and may
- *  be invoked multiple times, with different candidates and subdomains.
- */
-using ParameterStepCertificate =
-    std::function<bool(const ValidatedIntegrationStep&, const ExactBoxType&)>;
-
-//! \brief Partition policy and explicit acceptance condition for one common step.
-struct ParameterStepCertification {
-    SizeType maximum_partition_depth;
-    ParameterPartitionPolicy policy;
-    ParameterStepCertificate certificate;
-};
-
 /** @brief Validated step request, independent of the algorithm.
  *
  *  This is a numerical request, not a system model. Single-valued function
@@ -95,7 +77,6 @@ class ValidatedIntegrationRequest {
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorState> _symbolic_initial_mapping;
     std::optional<ParameterPartition> _inherited_parameter_partition;
-    std::optional<ParameterStepCertification> _parameter_step_certification;
     struct ExternalConditioning {
         ValidatedScalarMultivariateFunctionPatch clock;
         ValidatedVectorMultivariateFunctionPatch parameters;
@@ -310,31 +291,10 @@ class ValidatedIntegrationRequest {
     /** @brief Generic numerical metadata, also valid for timed inclusions. */
     bool has_explicit_time() const;
     const ExactBoxType& constant_parameter_domain() const;
-    /** @brief Require an additional certified condition on the common result.
-     *  @details All native integration and composition checks remain mandatory.
-     *  The common dispatcher tries the inherited partition (or a fresh root),
-     *  applies the chosen policy, and retries with a shorter actual duration
-     *  on failure for adaptive requests. Prescribed durations fail without
-     *  shortening. Zero depth is a root-only baseline. The condition is
-     *  explicitly supplied per request; it is not implicitly copied to a
-     *  new continuation, which inherits only the accepted geometry.
-     *  The condition operates on the complete physical step, not a local
-     *  affine or symbolic working chart.
-     */
-    void set_parameter_step_certification(
-        SizeType maximum_partition_depth, ParameterStepCertificate certificate,
-        ParameterPartitionPolicy policy = DEFAULT_PARAMETER_PARTITION_POLICY);
-
-    //! \brief Remove the additional condition from this request.
-    void clear_parameter_step_certification() { _parameter_step_certification.reset(); }
-
-    //! \brief Whether the common dispatcher must establish this condition.
-    bool has_parameter_step_certification() const { return _parameter_step_certification.has_value(); }
-
     //! \brief Partition geometry inherited from the preceding structured step.
     //! \details Absent on a fresh request; no previous local certificate is
-    //! valid for a new candidate. The common dispatch consumes this geometry
-    //! only when an explicit additional partition certificate is requested.
+    //! valid for a new candidate. Native dispatch does not use this metadata
+    //! until a numerical certification path explicitly consumes it.
     const std::optional<ParameterPartition>& inherited_parameter_partition() const {
         return _inherited_parameter_partition;
     }

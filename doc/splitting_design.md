@@ -1,5 +1,55 @@
 # Numerical splitting in Integration
 
+## Binding current contract — requested numerical duration first (2026-12-18)
+
+This section supersedes the later experimental supplemental acceptance and guard
+benchmark entries below. Those entries record historical work, not approved
+design. The maintainer explicitly reaffirmed that the only trigger for
+numerical splitting is failure to certify the requested numerical time step.
+A safety guard, observation region, physical width/volume or failure of a
+property check on an already validated map is not that trigger.
+
+For each numerical request, start at the requested duration h and the last
+accepted partition on the original parameter chart (the full root initially).
+Prepare one global candidate for exactly h. Check the actual numerical
+certification conditions on each inherited leaf, before allowing the solver
+to choose a shorter duration. If any leaf fails, refine only failed leaves
+using the existing radius-weighted Jacobian column criterion; keep successful
+certificates of the SAME candidate. If the partition cannot certify h within
+the permitted depth or the policy disallows further refinement, reject the
+entire candidate and retry h/2 from the last accepted geometry. Prescribed
+durations must either certify exactly h or fail. No partial step publication.
+
+If all inherited leaves certify, REACTIVE_ONE_LEVEL_RECOMBINATION may prove
+each original sibling pair's parent independently, once, and prune only
+certified parents. Do not coarsen after refinement in the same attempt.
+REACTIVE_REFINEMENT_ONLY omits recombination. STATIC refines until the first
+accepted partition on the chart, including a successful root, then never
+changes that geometry; a later failure goes directly to temporal reduction.
+An unsuccessful first trial never freezes the partition.
+
+One global map, no local integration or materialization, no geometric
+threshold, no leaf-count cap, no time-axis splitting. The numerical method
+provides its own fixed-duration candidate and sound domain-dependent proof
+evidence; the common infrastructure owns all partition policy, the retry
+decision and the association of the final covering certificates. Do not
+change a method's mathematical proof, tolerances or replace it with a
+different method under the name of splitting. The proof must be obtained
+before the relevant domain-dependent quantity becomes a global uniform
+remainder. In particular a native solve on the hull of all carried initial
+states must not be certified using bounds that cover only a subset of that
+hull. A local chart is not the original parameter chart. A global bound
+or remainder must be sound for all covered fibres and all time slabs,
+including the independent endpoint.
+
+The optional accuracy controller, affine working chart, remainder policy,
+and bounding method must not select or own the splitting policy. No changes
+required to any pre-campaign public API or its default behavior. Work on
+Integration/main. Do not run or request further CVDP/SPRE policy benchmarks
+until the fixed-duration numerical certificate path is actually wired and
+tested. Use benchmarks/ as executable prefix in reproduction commands.
+
+
 ## 2026-12-17 — Numerical benchmark migration
 
 Source: [Evolution splitting c644381](https://github.com/ariadne-cps/evolution/commit/c64438110d6d128da36b4d8ae5a3dfa9fe83137b).
@@ -98,3 +148,59 @@ Rebase and fast-forward merge into main at b4a70b3; tree identical to green spli
 The developer ran partition.csv and partition_qr_symbolic.csv (24 rows each, 3 samples, 2 solvers, 4 policies). All 48 runs completed T=1.25 in 6 accepted steps; 0 partition retries, 0 failed certificates, 1 leaf and depth 0 throughout. The final endpoint error was 1.1174120045221682e-15 for interval and 7.3552275381416621e-16 for QR/symbolic. The workload did not discriminate adaptation because the native bounder capped the first step at 0.2 (maximum accepted step approximately 0.2173913). Timing differences do not establish an adaptation benefit.
 
 Reuse the existing uncertain-coupling CVDP23 workload and ARCH safety guard y1,y2<2.75, factoring the field/domain/guard into a shared benchmark header without changing the historical comparison. Add benchmark_cvdp23_adaptive on main. The benchmark uses a single shared chart, GradedTaylorSeriesIntegrator, QR and the same order/error defaults and duration proposal cap 0.02 as the previous CVDP23 campaign. The root and three policies use exactly the same Bernstein depth-zero guard over every complete reach slab. No artificial bound on physical width, volume, native accuracy or number of leaves. Start at the root; retry a shorter duration if the actual guard cannot be proved under the policy and depth limit. The benchmark retains incomplete prefixes and records certificate work including rejected attempts; the accepted-step trace records geometry changes, retries and final endpoint ranges. Record widths and products of four dynamic-coordinate bounding-box widths (exclude fixed b), for the hull and individual leaves. These are diagnostics, not the actual reachable-set volume or a refinement criterion; different leaf images can overlap. Extra endpoint range diagnostics have separate timing. No native solver or API changes. A full cycle may be expensive or fail due to native uniform error or the guard; start with short smoke runs. The varying volume alone does not establish a need for subdivision, and the guard may remain inactive. Do not claim improvement of native integration accuracy from this benchmark. Need the common pre-uniform numerical evidence contract for that objective. CI/build/run of the new executable pending.
+
+## 2026-12-18 — Correct the native certification boundary
+
+Parent b091674 (all five functional workflows passed). The maintainer rejected
+the additional physical-acceptance condition as a splitting trigger and
+reaffirmed the requested-duration-first diagram. The common dispatch at
+722917c (rebased b4a70b3) and the two subsequent policy benchmarks are not
+implementations of that requirement. The timed analytic workload and the
+CVDP23 guard runs kept one leaf; their results do not qualify splitting.
+Remove the three erroneous increments at the content level, using the
+verified three-policy tree c97980d8 (rebased ed68a5d) as the base. Keep this
+journal, the original reference benchmarks, the Tree/Function dependencies,
+and all earlier partition/range/continuation tests. Only the additional
+predicate-dispatch API and diagnostics introduced by the rejected increment
+are withdrawn; no API present before the campaign is removed. No reset of main.
+
+Introduce src/native_parameter_step.hpp as an internal numerical orchestration
+contract, not a public alternate solver. One fixed-h preparation, one shared
+candidate with a state map on the original chart, and an actual numerical
+proof callback returning typed evidence on a subdomain. Existing
+ParameterPartition selects all refinement/recombination decisions. Final
+evidence is taken only from the successful covering leaves, discarding
+proofs for a rejected duration and children pruned by a certified parent.
+The existing minimum duration is supplied by the caller; no added arbitrary
+retry cap. Prescribed duration never shrinks. Reject a provider that already
+shortens h. No exception masking, automatic new accuracy target, per-backend
+capability flag or controller dependency. The driver is generic in evidence
+type and proof algorithm; the original solver's numerical obligations must
+be preserved. Only after a complete certificate may the caller assemble
+one sound global result and publish history.
+
+New test_native_parameter_step uses an actual numerical defect proof with
+the existing posterior correction theorem for x'=a(1-a), x(0)=a and a
+single constant-in-time point polynomial p(a,t)=a. Its root Bernstein
+defect at h=1/2 is 1/4; both halves prove 1/8 against the same trial radius
+3/16. Root-only must halve; the three policies initially accept the
+requested h with one prepared candidate. Test prescribed-step behavior,
+static freezing, reactive one-level recombination with current parent
+evidence rather than pruned child evidence, inheritance and minimum-duration
+failure, and rejection of a provider that silently shortens the request.
+The test uses the theorem as a real numerical proof example, not as the
+common algorithm or a replacement for existing integration methods.
+
+Remaining blocker: the existing native kernels are still monolithic in
+different ways. EulerBounder::_compute selects and can reduce h before the
+native solve; bounded and single-flow integrators also retry internally;
+Taylor/Picard/graded, posterior and exponential kernels establish different
+proof obligations before returning validated maps. The common dispatcher
+cannot recover unvalidated fixed-h evidence from such results. Next
+migrate the existing numerical preparation and proof sites to this
+contract, including the bounder stage and the original carried chart,
+without putting adaptation in a backend. Do not enable production
+partitioning until those actual proof paths are connected. This increment
+does not yet increase a native integrator's accepted time step.
+Static source review only; functional CI and native benchmark execution
+remain pending. No dependency, pre-campaign API or numerical kernel change.

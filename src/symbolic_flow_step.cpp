@@ -736,7 +736,7 @@ void certify_local_accuracy(const ValidatedIntegrationStep& local, const FloatDP
 //! not a guarantee about the next flow or its duration.
 bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
                            const FloatDP& limit) {
-    if (!attempt.local || !attempt.rejected_steps.empty() || attempt.parameter_partition_retries != 0u) {
+    if (!attempt.local || !attempt.rejected_steps.empty()) {
         return false;
     }
     const auto margin = [](const FloatDP& bound) {
@@ -972,7 +972,6 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         auto result = integrator._dispatch_step(numerical, nullptr);
         const auto accepted = result.time_step();
         _attempt.local_duration = accepted;
-        _attempt.parameter_partition_retries = result.parameter_partition_retries();
         if (!(accepted > StepSizeType(0u)) || accepted > dispatched ||
             (!request.step_size_is_maximum() && accepted != dispatched)) {
             throw std::logic_error("Invalid duration of coordinated interval result");

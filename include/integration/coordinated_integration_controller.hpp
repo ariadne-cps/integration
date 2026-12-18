@@ -55,7 +55,6 @@ struct CoordinatedAccuracyAttemptSummary {
     std::optional<CoordinatedBranchCertificate> endpoint;     //!< Independent controlled endpoint.
     std::vector<FloatDP> reach_input_approximation_errors;    //!< Completed high-order reach radii.
     std::vector<FloatDP> endpoint_input_approximation_errors; //!< Completed high-order endpoint radii.
-    SizeType parameter_partition_retries = 0u;                 //!< Separate outer partition retries.
 };
 
 /** @brief Coordinate validated accuracy for a single uninterrupted continuation.
