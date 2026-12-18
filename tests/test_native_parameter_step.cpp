@@ -30,6 +30,8 @@
 #include <vector>
 
 #include "../src/native_parameter_step.hpp"
+#include "../src/series_flow_evidence.hpp"
+#include "function/formula.hpp"
 #include "integration/posterior_correction.hpp"
 #include "ariadne-integration.hpp"
 #include "ariadne-testing.hpp"
@@ -87,6 +89,62 @@ struct BoundingCandidate {
 class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
+
+    //! \brief Both real SERIES recurrences expose centre and range evidence
+    //! independently, using exactly the existing global assembly.
+    void test_series_evidence() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(coordinate)});
+        const ExactBoxType initial{{0.0_x, 0.125_x}};
+        const StepSizeType duration(0.125_x);
+        const ExactIntervalType time_interval(0u, duration);
+        const SeriesFlowChart chart{initial, time_interval, ExactBoxType(0u)};
+        const UpperBoxType global_bound{{-0.125_x, 0.25_x}};
+        const UpperBoxType tighter_bound{{0.0_x, 0.25_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const DegreeType spatial_degree = 3u;
+        const DegreeType temporal_degree = 3u;
+        const DegreeType truncation_degree = 3u;
+
+        const auto centre = classical_series_centre_derivatives(field, chart, truncation_degree);
+        const auto ranges = classical_series_range_derivatives(field, chart, global_bound, truncation_degree);
+        const auto narrower_ranges = classical_series_range_derivatives(field, chart, tighter_bound, truncation_degree);
+        // Both boxes enclose every needed forward trajectory for x'=x^2.
+        // Narrower evidence is obtained without recomputing the centre jet.
+        const MultiIndex time_index{0u, 3u};
+        const X broad_coefficient = ranges[0u][time_index];
+        const X narrow_coefficient = narrower_ranges[0u][time_index];
+        ARIADNE_TESTING_PROVE(refines(narrow_coefficient, broad_coefficient));
+
+        const auto assembled = assemble_classical_series(chart, centre, ranges, sweeper);
+        const TaylorSeriesIntegrator taylor(sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(truncation_degree));
+        const auto ordinary = taylor.flow_step(field, initial, duration, global_bound);
+        ARIADNE_TESTING_EXPECT_EQUAL(assembled.domain(), ordinary.domain());
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(assembled.range()), UpperBoxType(ordinary.range())));
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(ordinary.range()), UpperBoxType(assembled.range())));
+
+        const Vector<Procedure<ValidatedNumber>> procedure(field);
+        const auto graded_centre = graded_series_centre_derivatives(procedure, chart, spatial_degree, temporal_degree);
+        const auto graded_ranges = graded_series_range_derivatives(procedure, chart, global_bound, spatial_degree, temporal_degree);
+        const auto graded_model = assemble_graded_series(chart, graded_centre, graded_ranges, sweeper,
+                                                         spatial_degree, temporal_degree);
+        const GradedTaylorSeriesIntegrator graded(StepMaximumError(1.0), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(spatial_degree), MinimumTemporalOrder(temporal_degree),
+            MaximumSpacialOrder(spatial_degree), MaximumTemporalOrder(temporal_degree));
+        const auto ordinary_graded = graded.flow_step(field, initial, duration, global_bound);
+        ARIADNE_TESTING_EXPECT_EQUAL(graded_model.domain(), ordinary_graded.domain());
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(graded_model.range()), UpperBoxType(ordinary_graded.range())));
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(ordinary_graded.range()), UpperBoxType(graded_model.range())));
+
+        // Independently check the same forward flow at a nonzero endpoint.
+        const X exact = X(0.125_x, dp) / (X(1u, dp) - X(0.125_x, dp) * X(duration, dp));
+        const Vector<X> argument{X(0.125_x, dp), X(duration, dp)};
+        const X classical_value = assembled(argument)[0u];
+        const X graded_value = graded_model(argument)[0u];
+        ARIADNE_TESTING_PROVE(refines(exact, classical_value));
+        ARIADNE_TESTING_PROVE(refines(exact, graded_value));
+    }
 
     //! \brief The actual Euler bounding step limit is subject to the common partition policy.
     //! \details For x'=-x^2, x(0)=p(1-p), p in [0,1], the Bernstein root
@@ -292,6 +350,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_native_parameter_step");
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_evidence);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);

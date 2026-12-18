@@ -251,3 +251,54 @@ checks on the shared original chart, assemble a single certified
 reach/endpoint result, and publish geometry atomically. No production
 splitting setting enabled yet. No benchmark or dependency changes.
 Static source verification; CI/build/run not yet established.
+
+
+## 2026-12-18 — Separate the existing SERIES derivative evidence
+
+Parent ef390e3. All five functional workflows passed both 653f882 and
+ef390e3, including the numerical correction and fixed-duration bounding
+regressions. Keep the requested-duration-first contract at the top of
+this journal. Do not introduce any additional triggering condition.
+
+The ordinary Taylor and GradedTaylor SERIES kernels currently combine
+centre coefficients and validated derivative ranges immediately into a
+Taylor model with a uniform error. Extract these existing numerical
+operations in internal src/series_flow_evidence.hpp. The fixed reference
+chart (state, absolute forward time, fixed parameters) is distinguished
+from a carried parameter chart. The centre jet is independent of the
+range jet; the latter can now be computed without constructing a local
+flow model. Existing classical assembly and graded flow_differential /
+flow_function remain the production assembly, with the same orders,
+sweepers, acceptance tolerances and numerical method. The ordinary
+TaylorSeriesBounder path shares the classical range and assembly code.
+The graded centre proposal reuses the centre recurrence. The original
+affine Procedure recurrence still evaluates the physical Procedure and
+retains separate local and physical flow bounds; split its centre and
+range branches and reuse the same graded assembly. No partition tree,
+policy, or temporal adaptation is introduced into an integrator.
+
+Important mathematical precondition: Taylor derivative ranges must cover
+the trajectories involved in the Taylor remainder theorem, including
+interpolation from the fixed global expansion centre. A range bound of a
+carried leaf alone does not establish that precondition. Do not assemble
+a full native rectangular flow patch from derivative evidence valid
+only on carried leaf fibres. The next step is a common error certificate
+for one immutable selected polynomial on the original carried chart,
+with each leaf's actual derivative evidence (and corresponding
+interpolation-region proof), followed by sound global assembly. In
+particular, the point coefficients selected by legacy global assembly
+depend on the derivative intervals. They cannot be selected separately
+for each leaf and treated as the same polynomial. The existing SERIES
+point selection and acceptance are unchanged in this refactor; no
+alternate selection policy is enabled.
+
+Regression exercises the actual ordinary and graded numerical recurrences
+for x'=x^2, compares the separated full-domain assembly with the existing
+public flow_step and checks analytic inclusion at a nonzero endpoint.
+It also obtains a narrower classical derivative range with the same
+centre recurrence and no restricted flow model. Existing functional,
+affine, symbolic, and adaptive regressions remain unchanged. No
+production splitting setting enabled, no benchmark requested, and no
+API or dependency change. Static source verification only; CI required
+for the new commit. Remaining native Picard, posterior and exponential
+proof sites still need to be connected to the common fixed-h transaction.

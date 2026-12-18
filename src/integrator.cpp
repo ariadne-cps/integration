@@ -48,6 +48,7 @@
 #include "function/taylor_function.hpp"
 #include "function/taylor_model.hpp"
 #include "graded_flow_candidate.hpp"
+#include "series_flow_evidence.hpp"
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
@@ -977,38 +978,14 @@ FlowStepTaylorModelType
         DegreeType so,
         DegreeType to) {
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::CentreProposal);
-    const SizeType n = domx.dimension();
-    ExactBoxType doma;
-    Vector<ValidatedNumericType> dx = cast_singleton(domx);
-    Vector<ValidatedNumericType> mdx = midpoint(dx);
-    Vector<ValidatedNumericType> da;
-    StepSizeType t = static_cast<StepSizeType>(domt.lower_bound());
-    StepSizeType h = static_cast<StepSizeType>(domt.upper_bound()) - t;
-    ExactIntervalType widt(t - h, t + h);
-    Scalar<ValidatedNumericType> mdt = midpoint(cast_singleton(widt));
-
-    ValidatedDifferential dzero(n, so, dx.element_characteristics());
-    GradedValidatedDifferential null(0u, dzero);
-    Vector<GradedValidatedDifferential> dphic(0u, null), fdphic(0u, null);
-    List<GradedValidatedDifferential> tmpdphic;
-
-    Ariadne::graded_flow_init(
-        p, fdphic, tmpdphic, dphic, mdx, mdt, da, so, to);
-
-    for (DegreeType i = 0u; i != to; ++i) {
-        graded_flow_iterate(p, fdphic, tmpdphic, dphic);
-    }
+    const IntegrationDetail::SeriesFlowChart chart{domx, domt, ExactBoxType(0u)};
+    const auto centre = IntegrationDetail::graded_series_centre_derivatives(p, chart, so, to);
 
     // Use the centre branch for every retained coefficient, including the
-    // highest temporal/spatial terms.  This is intentionally not a validated
-    // flow enclosure; it is the polynomial candidate whose residual we want
-    // to measure before attaching a separate validated remainder.
-    Vector<ValidatedDifferential> dphi =
-        flow_differential(dphic, dphic, so, to);
-
-    FlowStepTaylorModelType polynomial =
-        flow_function(dphi, domx, domt, doma, sweeper);
-    return polynomial;
+    // highest temporal/spatial terms. This is intentionally a polynomial
+    // proposal, not a validated flow enclosure. The Gronwall certificate
+    // subsequently selects the point polynomial and checks its defect.
+    return IntegrationDetail::assemble_graded_series(chart, centre, centre, sweeper, so, to);
 }
 
 // Materialization is a proposal optimization, never a proof of derivatives
@@ -1222,64 +1199,106 @@ FlowStepTaylorModelType
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::SeriesRecurrence);
     const SizeType n = domy.dimension();
     // The caller supplies validated bounds for all trajectories starting
-    // in the widened local initial box.
-
-    Vector<ValidatedNumericType> dy = cast_singleton(domy);
-    Scalar<ValidatedNumericType> dt = cast_singleton(domt);
-    Vector<ValidatedNumericType> by = cast_singleton(bndy);
-    Vector<ValidatedNumericType> physical_bounding_values =
-        cast_singleton(physical_bounding_box);
-    Vector<ValidatedNumericType> mdy = midpoint(dy);
+    // in the widened local initial box. Retain the original Procedure and
+    // the distinction between local coordinates and physical range values.
+    const Vector<ValidatedNumericType> dy = cast_singleton(domy);
     const Vector<ValidatedNumericType> da = cast_singleton(doma);
-    const auto mda = midpoint(da);
-    StepSizeType t = static_cast<StepSizeType>(domt.lower_bound());
-    StepSizeType h = static_cast<StepSizeType>(domt.upper_bound()) - t;
-    ExactIntervalType widt(t - h, t + h);
-    Scalar<ValidatedNumericType> mdt = midpoint(cast_singleton(widt));
+    const Vector<ValidatedNumericType> by = cast_singleton(bndy);
+    const Vector<ValidatedNumericType> physical_bounding_values = cast_singleton(physical_bounding_box);
+    const Scalar<ValidatedNumericType> centre_time = midpoint(cast_singleton(forwards_backwards_time_domain(domt)));
+    const Scalar<ValidatedNumericType> range_time = cast_singleton(domt);
 
-    ValidatedDifferential dzero(n + doma.dimension(), so, dy.element_characteristics());
-    GradedValidatedDifferential null(0u, dzero);
-    Vector<GradedValidatedDifferential> dphic(0u, null), fdphic(0u, null);
-    Vector<GradedValidatedDifferential> dphib(0u, null), fdphib(0u, null);
-    List<GradedValidatedDifferential> unused_tmp_c, unused_tmp_b;
-
-    Ariadne::graded_flow_init(
-        physical_p, fdphic, unused_tmp_c, dphic, mdy, mdt, mda, so, to);
-    Ariadne::graded_flow_init(
-        physical_p, fdphib, unused_tmp_b, dphib, by, dt, da, so, to);
-
-    GradedValidatedDifferential physical_null(dphic[0u].characteristics());
-    Vector<GradedValidatedDifferential> physical_f_c(n, physical_null);
-    Vector<GradedValidatedDifferential> physical_f_b(n, physical_null);
-    List<GradedValidatedDifferential> physical_tmp_c(
-        physical_p.temporaries_size(), physical_null);
-    List<GradedValidatedDifferential> physical_tmp_b(
-        physical_p.temporaries_size(), physical_null);
-
-    for (DegreeType i = 0u; i != to; ++i) {
-        graded_flow_iterate_affine_procedure(
-            physical_p, centre, A, inverse_A,
-            fdphic, physical_f_c, physical_tmp_c, dphic,
-            nullptr);
-        graded_flow_iterate_affine_procedure(
-            physical_p, centre, A, inverse_A,
-            fdphib, physical_f_b, physical_tmp_b, dphib,
-            &physical_bounding_values);
-    }
-
-    // Flow assembly consumes state outputs only, not the clock and
-    // fixed-parameter jets retained as inputs to the Procedure.
-    dphic = project(dphic, range(0u, n));
-    dphib = project(dphib, range(0u, n));
-    Vector<ValidatedDifferential> dphi =
-        flow_differential(dphic, dphib, so, to);
-    FlowStepTaylorModelType tphi =
-        flow_function(dphi, domy, domt, doma, sweeper);
+    const auto branch = [&](const Vector<ValidatedNumericType>& states,
+                            const Scalar<ValidatedNumericType>& clock,
+                            const Vector<ValidatedNumericType>& parameters,
+                            const Vector<ValidatedNumericType>* physical_values) {
+        ValidatedDifferential zero_jet(n + doma.dimension(), so, states.element_characteristics());
+        GradedValidatedDifferential null(0u, zero_jet);
+        Vector<GradedValidatedDifferential> state_jet(0u, null), field_jet(0u, null);
+        List<GradedValidatedDifferential> unused_temporaries;
+        graded_flow_init(physical_p, field_jet, unused_temporaries, state_jet, states, clock, parameters, so, to);
+        GradedValidatedDifferential physical_null(state_jet[0u].characteristics());
+        Vector<GradedValidatedDifferential> physical_field_jet(n, physical_null);
+        List<GradedValidatedDifferential> physical_temporaries(physical_p.temporaries_size(), physical_null);
+        for (DegreeType coefficient_index = 0u; coefficient_index != to; ++coefficient_index) {
+            graded_flow_iterate_affine_procedure(physical_p, centre, A, inverse_A,
+                field_jet, physical_field_jet, physical_temporaries, state_jet, physical_values);
+        }
+        return Vector<GradedValidatedDifferential>(project(state_jet, range(0u, n)));
+    };
+    const auto centre_derivatives = branch(midpoint(dy), centre_time, midpoint(da), nullptr);
+    const auto range_derivatives = branch(by, range_time, da, &physical_bounding_values);
+    const IntegrationDetail::SeriesFlowChart chart{domy, domt, doma};
+    FlowStepTaylorModelType tphi = IntegrationDetail::assemble_graded_series(
+        chart, centre_derivatives, range_derivatives, sweeper, so, to);
 
     return tphi;
 }
 
 } // namespace
+
+namespace {
+
+//! \brief Evaluate exactly one graded branch using the existing recurrence.
+//! \details The iteration callable selects ordinary or original affine
+//! Procedure evaluation, not partitioning or a temporal retry policy.
+template<class Iterate>
+Vector<GradedValidatedDifferential> graded_series_branch(
+    const Vector<ValidatedProcedure>& procedure,
+    const Vector<ValidatedNumericType>& states,
+    const Scalar<ValidatedNumericType>& clock,
+    const Vector<ValidatedNumericType>& parameters,
+    DegreeType spatial_degree, DegreeType temporal_degree,
+    Iterate&& iterate) {
+    ValidatedDifferential zero_jet(states.size() + parameters.size(), spatial_degree,
+                                   states.element_characteristics());
+    GradedValidatedDifferential null(0u, zero_jet);
+    Vector<GradedValidatedDifferential> state_jet(0u, null), field_jet(0u, null);
+    List<GradedValidatedDifferential> temporaries;
+    graded_flow_init(procedure, field_jet, temporaries, state_jet, states, clock, parameters,
+                     spatial_degree, temporal_degree);
+    for (DegreeType coefficient_index = 0u; coefficient_index != temporal_degree; ++coefficient_index) {
+        iterate(field_jet, temporaries, state_jet);
+    }
+    return Vector<GradedValidatedDifferential>(project(state_jet, range(0u, states.size())));
+}
+
+} // namespace
+
+IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_centre_derivatives(
+    const Vector<ValidatedProcedure>& procedure, const SeriesFlowChart& chart,
+    DegreeType spatial_degree, DegreeType temporal_degree) {
+    const Vector<ValidatedNumericType> dx = cast_singleton(chart.initial);
+    const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
+    const ExactIntervalType symmetric_time = forwards_backwards_time_domain(chart.time);
+    const Vector<ValidatedNumericType> mdx = midpoint(dx);
+    const Vector<ValidatedNumericType> mda = midpoint(da);
+    const Scalar<ValidatedNumericType> clock = midpoint(symmetric_time);
+    return graded_series_branch(procedure, mdx, clock, mda, spatial_degree, temporal_degree,
+        [&](auto& field_jet, auto& temporaries, auto& state_jet) {
+            graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
+        });
+}
+
+IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_range_derivatives(
+    const Vector<ValidatedProcedure>& procedure, const SeriesFlowChart& chart,
+    const UpperBoxType& bound, DegreeType spatial_degree, DegreeType temporal_degree) {
+    const Vector<ValidatedNumericType> bx = cast_singleton(bound);
+    const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
+    const Scalar<ValidatedNumericType> clock = cast_singleton(chart.time);
+    return graded_series_branch(procedure, bx, clock, da, spatial_degree, temporal_degree,
+        [&](auto& field_jet, auto& temporaries, auto& state_jet) {
+            graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
+        });
+}
+
+ValidatedVectorMultivariateTaylorFunctionModelDP IntegrationDetail::assemble_graded_series(
+    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
+    const GradedSeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper,
+    DegreeType spatial_degree, DegreeType temporal_degree) {
+    const auto derivatives = flow_differential(centre, ranges, spatial_degree, temporal_degree);
+    return flow_function(derivatives, chart.initial, chart.time, chart.parameters, sweeper);
+}
 
 // Flow step using graded differential with fixed degree
 FlowStepTaylorModelType
@@ -1296,54 +1315,10 @@ FlowStepTaylorModelType
     ARIADNE_PRECONDITION(f.argument_size() == domx.dimension() + doma.dimension() || f.argument_size() == domx.dimension() + 1u + doma.dimension());
     ARIADNE_PRECONDITION(bndx.dimension() == domx.dimension());
 
-    SizeType nx = domx.dimension();
-
-    StepSizeType t = static_cast<StepSizeType>(domt.lower_bound());
-    StepSizeType h = static_cast<StepSizeType>(domt.upper_bound()) - t;
-
-    ExactIntervalType widt(t - h, t + h);
-
-    Vector<ValidatedNumericType> dx = cast_singleton(domx);
-    Scalar<ValidatedNumericType> dt = cast_singleton(domt);
-    Scalar<ValidatedNumericType> wdt = cast_singleton(widt);
-    Vector<ValidatedNumericType> da = cast_singleton(doma);
-    Vector<ValidatedNumericType> bx = cast_singleton(bndx);
-
-    Vector<ValidatedNumericType> mdx = midpoint(dx);
-    Scalar<ValidatedNumericType> mdt = midpoint(widt);
-    Vector<ValidatedNumericType> mda = midpoint(da);
-
-    Vector<ValidatedNumericType> dc = midpoint(join(dx, wdt, da));
-    Vector<ValidatedNumericType> db = join(bx, dt, da);
-    ExactBoxType domc = join(domx, domt, doma);
-
-    LOGGING_PRINTLN_AT(2, "dx=" << dx << ", dt=" << dt << ", da=" << da << ", wdt=" << wdt << ", bx=" << bx);
-
-    ValidatedDifferential dzero(domx.dimension() + doma.dimension(), so, dx.element_characteristics());
-    GradedValidatedDifferential null(0u, dzero);
-    Vector<GradedValidatedDifferential> dphic(0u, null), fdphic(0u, null), dphib(0u, null), fdphib(0u, null);
-    List<GradedValidatedDifferential> tmpdphic, tmpdphib;
-
-    Ariadne::graded_flow_init(f, fdphic, tmpdphic, dphic, mdx, mdt, mda, so, to);
-    Ariadne::graded_flow_init(f, fdphib, tmpdphib, dphib, bx, dt, da, so, to);
-
-    for (DegreeType i = 0; i != to; ++i) {
-        Ariadne::graded_flow_iterate(f, fdphic, tmpdphic, dphic);
-        Ariadne::graded_flow_iterate(f, fdphib, tmpdphib, dphib);
-    }
-    LOGGING_PRINTLN_AT(3, "dphic=" << dphic);
-    LOGGING_PRINTLN_AT(3, "dphib=" << dphib);
-
-    dphic = project(dphic, range(0, nx));
-    dphib = project(dphib, range(0, nx));
-    LOGGING_PRINTLN_AT(3, "dphic=" << dphic);
-    LOGGING_PRINTLN_AT(3, "dphib=" << dphib);
-
-    Vector<ValidatedDifferential> dphi = flow_differential(dphic, dphib, so, to);
-    LOGGING_PRINTLN_AT(2, "dphi=" << dphi);
-
-    FlowStepTaylorModelType tphi = flow_function(dphi, domx, domt, doma, sweeper);
-
+    const IntegrationDetail::SeriesFlowChart chart{domx, domt, doma};
+    const auto centre = IntegrationDetail::graded_series_centre_derivatives(f, chart, so, to);
+    const auto ranges = IntegrationDetail::graded_series_range_derivatives(f, chart, bndx, so, to);
+    FlowStepTaylorModelType tphi = IntegrationDetail::assemble_graded_series(chart, centre, ranges, sweeper, so, to);
     LOGGING_PRINTLN("phi=" << tphi);
 
     return tphi;
@@ -1494,6 +1469,45 @@ ValidatedVectorMultivariateTaylorFunctionModel<FLT>
     return restriction(phi, domain);
 }
 
+IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(
+    const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
+    DegreeType truncation_degree) {
+    using X = FloatDPBounds;
+    const bool autonomous = field.argument_size() == chart.initial.dimension() + chart.parameters.dimension();
+    const Vector<X> centre(midpoint(chart.initial), dp);
+    const X clock(chart.time.lower_bound(), dp);
+    const Vector<X> parameters(midpoint(chart.parameters), dp);
+    const auto field_jet = autonomous
+        ? field.differential(join(centre, parameters), truncation_degree)
+        : field.differential(join(centre, clock, parameters), truncation_degree);
+    return autonomous ? flow(field_jet, centre, parameters)
+                      : flow(field_jet, centre, clock, parameters);
+}
+
+IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_range_derivatives(
+    const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
+    const UpperBoxType& bound, DegreeType truncation_degree) {
+    using X = FloatDPBounds;
+    const bool autonomous = field.argument_size() == chart.initial.dimension() + chart.parameters.dimension();
+    const Vector<X> states = cast_singleton(bound);
+    const X clock = cast_singleton(chart.time, dp);
+    const Vector<X> parameters = cast_singleton(chart.parameters, dp);
+    const auto field_jet = autonomous
+        ? field.differential(join(states, parameters), truncation_degree)
+        : field.differential(join(states, clock, parameters), truncation_degree);
+    return autonomous ? flow(field_jet, states, parameters)
+                      : flow(field_jet, states, clock, parameters);
+}
+
+ValidatedVectorMultivariateTaylorFunctionModelDP IntegrationDetail::assemble_classical_series(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
+    const SeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper) {
+    auto wide_domain = product(chart.initial, forwards_backwards_time_domain(chart.time), chart.parameters);
+    auto model = make_taylor_function_model(wide_domain, centre, ranges, sweeper);
+    wide_domain[chart.initial.dimension()] = chart.time;
+    return restriction(model, wide_domain);
+}
+
 FlowStepModelType
     series_flow_step(const ValidatedVectorMultivariateFunction& f,
                      const ExactBoxType& domx,
@@ -1504,26 +1518,9 @@ FlowStepModelType
                      DegreeType deg,
                      Sweeper<FloatDP> swp,
                      Nat = 0) {
-    using FLT = FloatDP;
-    using X = Bounds<FLT>;
-    auto pr = swp.precision();
-    bool is_autonomous = (f.argument_size() == domx.size() + doma.size());
-
-    auto fbdomt = forwards_backwards_time_domain(domt);
-    ExactBoxType domxta = product(domx, fbdomt, doma);
-
-    Vector<X> bndx = cast_singleton(bndbx);
-    Vector<X> rngx = cast_singleton(domx, pr);
-    Scalar<X> rngt = cast_singleton(domt, pr);
-    Vector<X> rnga = cast_singleton(doma, pr);
-
-    Vector<Differential<X>> rngdf = is_autonomous ? f.differential(join(bndx, rnga), deg) : f.differential(join(bndx, rngt, rnga), deg);
-    Vector<Differential<X>> rngdphi = is_autonomous ? flow(rngdf, bndx, rnga) : flow(rngdf, bndx, rngt, rnga);
-
-    FlowStepModelType phi = make_taylor_function_model(domxta, cdphi, rngdphi, swp);
-    domxta[domx.size()] = domt;
-    phi = restriction(phi, domxta);
-    return phi;
+    const IntegrationDetail::SeriesFlowChart chart{domx, domt, doma};
+    const auto ranges = IntegrationDetail::classical_series_range_derivatives(f, chart, bndbx, deg);
+    return IntegrationDetail::assemble_classical_series(chart, cdphi, ranges, swp);
 }
 
 // Solve \f$\dt{\phi}(x,t,a)=f(\phi(x,t),t,a)\f$ for x in domx, t in domt, and a in doma, assuming x remains in bndx.
@@ -1538,33 +1535,10 @@ FlowStepModelType
     ARIADNE_PRECONDITION(f.result_size() == domx.dimension());
     ARIADNE_PRECONDITION(f.argument_size() == domx.dimension() + doma.dimension() || f.argument_size() == domx.dimension() + domt.dimension() + doma.dimension());
     ARIADNE_PRECONDITION(bndbx.dimension() == domx.dimension());
-    const bool is_autonomous = f.argument_size() == domx.dimension() + doma.dimension();
-
-    typedef DoublePrecision PR;
-    typedef FloatBounds<PR> X;
-    PR pr;
-
-    // Extend time domain from [t:t+h] to [t-h:t+h]
-    auto wide_domt = forwards_backwards_time_domain(domt);
-    ExactBoxType domxta = product(domx, wide_domt, doma);
-
-    Vector<X> cx(midpoint(domx), pr);
-    X t0(domt.lower_bound(), pr);
-    Vector<X> ca(midpoint(doma), pr);
-    Vector<Differential<X>> cdf = is_autonomous ? f.differential(join(cx, ca), deg) : f.differential(join(cx, t0, ca), deg);
-    Vector<Differential<X>> centre_flow_derivatives = is_autonomous ? flow(cdf, cx, ca) : flow(cdf, cx, t0, ca);
-
-    Vector<X> bndx = cast_singleton(bndbx);
-    Vector<X> rngx = cast_singleton(domx, pr);
-    X rngt = cast_singleton(domt, pr);
-    Vector<X> rnga = cast_singleton(doma, pr);
-    Vector<Differential<X>> rngdf = is_autonomous ? f.differential(join(bndx, rnga), deg) : f.differential(join(bndx, rngt, rnga), deg);
-    Vector<Differential<X>> range_flow_derivatives = is_autonomous ? flow(rngdf, bndx, rnga) : flow(rngdf, bndx, rngt, rnga);
-
-    FlowStepModelType forwards_backwards_taylor_function_model = make_taylor_function_model(domxta, centre_flow_derivatives, range_flow_derivatives, swp);
-    domxta[domx.size()] = ExactIntervalType(domt);
-    FlowStepModelType forwards_taylor_function_model = restriction(forwards_backwards_taylor_function_model, domxta);
-    return forwards_taylor_function_model;
+    const IntegrationDetail::SeriesFlowChart chart{domx, domt, doma};
+    const auto centre = IntegrationDetail::classical_series_centre_derivatives(f, chart, deg);
+    const auto ranges = IntegrationDetail::classical_series_range_derivatives(f, chart, bndbx, deg);
+    return IntegrationDetail::assemble_classical_series(chart, centre, ranges, swp);
 }
 
 FlowStepModelType
