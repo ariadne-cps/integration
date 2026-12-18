@@ -156,6 +156,50 @@ std::optional<std::vector<FloatDP>> series_polynomial_error(
     const ValidatedVectorMultivariateTaylorFunctionModelDP& point,
     const SeriesCoefficientEvidence& evidence, const ExactBoxType& observation);
 
+//! \brief Fixed-order classical SERIES candidate on one carried chart.
+//! \details The point polynomial is immutable during domain certification.
+//! The optional global bound is used for legacy point selection, not as
+//! a prerequisite for preparing a candidate. If unavailable, the centre
+//! jet supplies a point proposal through the same native assembly.
+//! Neither proposal has a certified remainder until the leaf proofs succeed.
+struct ClassicalSeriesStepCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    SeriesFlowChart reference_chart;
+    DegreeType field_jet_degree;
+    std::optional<FloatDP> maximum_error;
+    SeriesDerivatives centre;
+    std::optional<UpperBoxType> global_bound;
+    ValidatedVectorMultivariateTaylorFunctionModelDP point;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+//! \brief Prepare exactly one point polynomial at the requested duration.
+//! \pre The reference initial box contains the carried state image; the
+//! full reference parameter domain is retained in every numerical proof.
+ClassicalSeriesStepCandidate prepare_classical_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType field_jet_degree, const Sweeper<FloatDP>& sweeper,
+    std::optional<FloatDP> maximum_error);
+
+//! \brief Numerical proof data for the same point on one carried leaf.
+struct ClassicalSeriesLeafEvidence {
+    UpperBoxType interpolation_bound;
+    std::vector<FloatDP> radii;
+};
+
+//! \brief Certify the full forward slab, including its endpoint.
+//! \details Bound the interpolation region, use the existing range
+//! recurrence and check the numerical error budget before adding any
+//! uniform remainder. The common driver owns partition policy and retry.
+std::optional<ClassicalSeriesLeafEvidence> certify_classical_series_leaf(
+    const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
+    const ExactBoxType& leaf_domain);
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif

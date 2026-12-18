@@ -1666,6 +1666,58 @@ FlowStepTaylorModelType IntegrationDetail::graded_series_reference(
         series_reference_domain(chart), sweeper));
 }
 
+IntegrationDetail::ClassicalSeriesStepCandidate IntegrationDetail::prepare_classical_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType field_jet_degree, const Sweeper<FloatDP>& sweeper,
+    std::optional<FloatDP> maximum_error) {
+    if (mapping.result_size() != chart.initial.dimension() ||
+        field_jet_degree == 0u ||
+        (maximum_error && (!is_finite(*maximum_error) || *maximum_error < FloatDP(0u, dp)))) {
+        throw std::invalid_argument("Invalid classical SERIES candidate configuration");
+    }
+    const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+    auto global_bound = try_series_interpolation_bound(bounder, field, chart, chart.initial);
+    auto centre = classical_series_centre_derivatives(field, chart, field_jet_degree);
+    // Retain native point selection if the global bound is available.
+    // Otherwise use the centre recurrence for proposal data ONLY.
+    // No globally valid derivative range is asserted in the latter case.
+    auto point = global_bound
+        ? classical_series_reference(chart, centre,
+              classical_series_range_derivatives(field, chart, *global_bound, field_jet_degree), sweeper)
+        : classical_series_reference(chart, centre, centre, sweeper);
+    return {duration, field, mapping, chart, field_jet_degree, maximum_error,
+            std::move(centre), std::move(global_bound), std::move(point)};
+}
+
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::certify_classical_series_leaf(
+    const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
+    const ExactBoxType& leaf_domain) {
+    const auto observation = cast_exact_box(UpperBoxType(
+        candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u)));
+    const auto& chart = candidate.reference_chart;
+    if (!definitely(subset(observation, chart.initial))) {
+        throw std::invalid_argument("Classical SERIES observation outside the reference chart");
+    }
+    // A cached root proof is used only for the identical observation.
+    auto bound = definitely(observation == chart.initial)
+        ? candidate.global_bound
+        : try_series_interpolation_bound(bounder, candidate.field, chart, observation);
+    if (!bound) return std::nullopt;
+    const auto ranges = classical_series_range_derivatives(
+        candidate.field, chart, *bound, candidate.field_jet_degree);
+    const auto evidence = classical_series_coefficients(chart, candidate.centre, ranges);
+    auto radii = series_polynomial_error(candidate.point, evidence,
+        product(observation, chart.time, chart.parameters));
+    if (!radii) return std::nullopt;
+    if (candidate.maximum_error) {
+        for (const auto& radius : *radii) {
+            if (radius > *candidate.maximum_error) return std::nullopt;
+        }
+    }
+    return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
+}
+
 std::optional<std::vector<FloatDP>> IntegrationDetail::series_polynomial_error(
     const FlowStepTaylorModelType& point, const SeriesCoefficientEvidence& evidence,
     const ExactBoxType& observation) {

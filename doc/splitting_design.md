@@ -409,3 +409,42 @@ connect this evidence to a complete fixed-duration SERIES candidate,
 including reference selection when root bounding fails and sound global
 carried reach/endpoint assembly. No production dispatch, public API,
 policy, dependency or benchmark change.
+
+## 2026-12-18 — Classical SERIES fixed-duration candidate and leaf proof
+
+Parent 377ecdf; Ubuntu, macOS, Coverage and Sanitizers passed, Windows
+was still in progress at initial inspection. Connect the classical fixed-order
+recurrence to the common native parameter step driver without enabling
+production dispatch. Prepare one immutable point, with the original
+reference chart, field, configured order, sweeper and error budget.
+If the full reference bound is available, retain the native point
+selection. Otherwise use the centre jet for the range input of the same
+midpoint/sweep assembly, strictly as a point proposal. This fallback is
+necessary because the legacy midpoint of an unavailable global range
+cannot be selected. It is not a new proof method: never treat the centre
+jet as a validated remainder, and never replace the point on a leaf.
+This explicit proposal choice is confined to the internal candidate.
+
+For every carried leaf, evaluate the initial state image with Bernstein
+(depth zero), certify its interpolation region for exactly the requested
+interval using the configured bounder, compute the original classical
+range derivatives and compare their coefficients to the fixed point.
+Reject an inconclusive bound or error exceeding the supplied native
+budget. The result retains both the interpolation bound and component
+radii; an identical reference observation reuses the root proof result.
+No partition or retry logic in the provider and no local integration.
+
+New regression uses x'=-x^2, x0=p(1-p), p in [0,1], h=3/4, with the
+existing Euler bounding limit and a deliberately nonbinding numerical
+error tolerance 1 to isolate the bounding condition. The preceding
+regression with tolerance 1/32 still independently tests the SERIES
+error trigger. Root-only must halve; the two leaves must certify the
+prescribed h with one preparation even though the global bound failed.
+Check analytic solution inclusion with the same point and each leaf
+radius; at a new smaller duration recombination requires the current
+parent proof, while refinement-only retains the original leaves.
+No production API or default, benchmark, dependency or policy changes.
+This is still a fixed-order classical provider, not a fully assembled
+carried integration result; global reach/endpoint composition, graded
+order selection and production conditioning/continuation remain open.
+Static review only; new CI required.

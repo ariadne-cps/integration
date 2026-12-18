@@ -353,6 +353,76 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(exact, value));
     }
 
+    //! \brief Both bounding and SERIES error are proved on the same
+    //! candidate, even when no global root bound is available at h.
+    void test_classical_series_candidate() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p - sqr(p)}));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-sqr(x)});
+        const EulerBounder bounder;
+        const StepSizeType requested(0.75_x), smaller(0.375_x), minimum(0.0625_x);
+        // Isolate the actual bounding limit; the preceding SERIES
+        // regression independently discriminates the numerical error limit.
+        const FloatDP tolerance(1u, dp);
+        SizeType preparations = 0u;
+        const auto prepare = [&](const StepSizeType& duration) {
+            ++preparations;
+            return prepare_classical_series_candidate(bounder, field, mapping,
+                SeriesFlowChart{ExactBoxType{{0.0_x, 0.5_x}}, ExactIntervalType(0u, duration), ExactBoxType(0u)},
+                1u, sweeper, tolerance);
+        };
+        const auto prove = [&](const ClassicalSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
+            return certify_classical_series_leaf(bounder, candidate, leaf);
+        };
+        const auto root_only = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, minimum, true, 0u}, prepare, prove);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.duration, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, 2u);
+        ARIADNE_TESTING_REQUIRE(root_only.candidate.global_bound.has_value());
+
+        preparations = 0u;
+        const auto partitioned = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, minimum, false, 1u}, prepare, prove);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.duration, requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.temporal_retries, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, 1u);
+        ARIADNE_TESTING_PROVE(!partitioned.candidate.global_bound.has_value());
+        ARIADNE_TESTING_REQUIRE(partitioned.certificates.size() == 2u);
+        ARIADNE_TESTING_PROVE(!prove(partitioned.candidate, chart).has_value());
+        for (const auto& certificate : partitioned.certificates) {
+            const auto& evidence = certificate.evidence;
+            ARIADNE_TESTING_REQUIRE(evidence.radii.size() == 1u);
+            ARIADNE_TESTING_PROVE(evidence.radii[0u] <= tolerance);
+            const auto radius = evidence.radii[0u];
+            // Both halves of the original chart contain initial states
+            // covering [0,1/4]. Use the SAME point and current leaf radius.
+            for (const X& initial : {X(0u, dp), X(0.125_x, dp), X(0.25_x, dp)}) {
+                for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
+                    const X exact = initial / (X(1u, dp) + initial * elapsed);
+                    const X value = partitioned.candidate.point(Vector<X>{initial, elapsed})[0u] + X(-radius, radius);
+                    ARIADNE_TESTING_PROVE(refines(exact, value));
+                }
+            }
+        }
+        // The parent must prove the NEW duration before recombination.
+        const auto recombined = certify_native_parameter_step(chart, partitioned.partition,
+            NativeParameterStepTrial{smaller, minimum, false, 1u}, prepare, prove);
+        ARIADNE_TESTING_EXPECT_EQUAL(recombined.partition.maximum_depth(), 0u);
+        ARIADNE_TESTING_REQUIRE(recombined.certificates.size() == 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(recombined.certificates[0u].domain, chart);
+        const auto retained = certify_native_parameter_step(chart, partitioned.partition,
+            NativeParameterStepTrial{smaller, minimum, false, 1u, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY},
+            prepare, prove);
+        ARIADNE_TESTING_REQUIRE(retained.certificates.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
+    }
+
     //! \brief Graded evidence retains swept terms and uses the same fixed reference.
     void test_graded_series_polynomial_error() {
         using namespace Ariadne::IntegrationDetail;
@@ -596,6 +666,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_evidence);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_partition_proof);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_interpolation_bound);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
