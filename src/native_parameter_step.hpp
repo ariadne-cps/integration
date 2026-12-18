@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
 #include "integration/parameter_partition.hpp"
 #include "integration/validated_integration_step.hpp"
@@ -80,6 +81,13 @@ struct CertifiedNativeParameterStep {
 
 namespace NativeParameterStepDetail {
 
+//! \brief Accept a definite candidate or explicit duration-wide inconclusiveness.
+template<class Preparation>
+struct PreparedCandidate { using Type = Preparation; };
+
+template<class Candidate>
+struct PreparedCandidate<std::optional<Candidate>> { using Type = Candidate; };
+
 //! \brief Order exact finite boxes by their endpoints, without changing their chart.
 //! \details Used only to associate already computed proofs with final leaves;
 //! this is neither a partition representation nor a choice of splitting axis.
@@ -104,8 +112,12 @@ struct BoxLess {
  *  @param trial Fixed-duration request and common adaptation policy.
  *  @param prepare Construct one immutable global numerical candidate at the given h.
  *  @param certify_domain Establish the method's actual numerical proof on a leaf.
- *  @details The preparation result is a value with time_step() and splitting_map()
- *  (a shared state patch on chart). Preparation must not silently shorten h,
+ *  @details Preparation returns a Candidate value with time_step() and
+ *  splitting_map() (a shared state patch on chart), or optional<Candidate>.
+ *  An empty optional means a genuinely duration-wide numerical failure:
+ *  no usable single global candidate can be constructed at this h.
+ *  It must NEVER encode a failed root bound or any leaf-dependent proof
+ *  that splitting might discharge. Preparation must not silently shorten h,
  *  assign an unproved remainder, or independently integrate each leaf. A
  *  point polynomial is a function patch, not yet a certified solution. All
  *  domain-dependent numerical rejection conditions (including any required
@@ -119,13 +131,15 @@ struct BoxLess {
  *  covering partition, including the independent endpoint and all applicable
  *  numerical tolerances. An observation/guard condition on an already
  *  validated flow, or an already uniform error radius, is not that proof.
- *  Preparation and proof exceptions propagate; only inconclusive numerical
- *  proofs cause refinement or temporal retry. Neither callable owns tree
+ *  Preparation and proof exceptions propagate; only explicit inconclusive
+ *  numerical results cause refinement or temporal retry. Neither callable owns tree
  *  geometry, temporal adaptation, or accepted history.
  *
- *  For each h the existing ParameterPartition performs the entire agreed
- *  refinement/recombination policy on the same candidate. Only a failed
- *  partition permits h/2. Every retry starts with the last published
+ *  For each h with a candidate the existing ParameterPartition performs
+ *  the entire agreed refinement/recombination policy on that candidate.
+ *  Only an explicitly unavailable global candidate or a failed partition
+ *  permits h/2. No leaf can be tested without a candidate. Every retry
+ *  starts with the last published
  *  partition, not a failed refinement or stale certificate. No local
  *  numerical substeps or local model materialization.
  *
@@ -137,8 +151,9 @@ template<class Prepare, class Certify>
 auto certify_native_parameter_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
     const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain) {
-    using Candidate = std::invoke_result_t<Prepare&, const StepSizeType&>;
-    static_assert(!std::is_reference_v<Candidate>);
+    using Preparation = std::invoke_result_t<Prepare&, const StepSizeType&>;
+    static_assert(!std::is_reference_v<Preparation>);
+    using Candidate = typename NativeParameterStepDetail::PreparedCandidate<Preparation>::Type;
     using Proof = std::invoke_result_t<Certify&, const Candidate&, const ExactBoxType&>;
     using Evidence = typename Proof::value_type;
     using Result = CertifiedNativeParameterStep<Candidate, Evidence>;
@@ -162,41 +177,50 @@ auto certify_native_parameter_step(
     auto duration = trial.requested_duration;
     SizeType temporal_retries = 0u;
     for (;;) {
-        auto candidate = std::invoke(prepare, std::as_const(duration));
-        if (candidate.time_step() != duration) {
-            throw std::logic_error("Native candidate changed its requested duration before partition certification");
-        }
-        // Keep only successful proof data, without cloning/restricting the
-        // global candidate. Lookup of final leaves is logarithmic in the
-        // number of successful proofs, including possible pruned children.
-        std::map<ExactBoxType, Evidence, NativeParameterStepDetail::BoxLess> proven;
-        auto partition = input.certify(candidate.splitting_map(), trial.maximum_partition_depth,
-            [&](const ExactBoxType& leaf_domain) {
-                if (proven.find(leaf_domain) != proven.end()) return true;
-                auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
-                if (!evidence) return false;
-                proven.emplace(leaf_domain, std::move(*evidence));
-                return true;
-            }, trial.policy);
-        if (partition) {
-            const auto leaves = partition->subdomains();
-            std::vector<NativeParameterLeafCertificate<Evidence>> certificates;
-            certificates.reserve(leaves.size());
-            for (const auto& leaf_domain: leaves) {
-                const auto proof = proven.find(leaf_domain);
-                if (proof == proven.end()) {
-                    throw std::logic_error("Final native partition leaf has no current certificate");
-                }
-                certificates.push_back({leaf_domain, std::move(proof->second)});
+        std::optional<Candidate> prepared(std::invoke(prepare, std::as_const(duration)));
+        if (prepared) {
+            auto& candidate = *prepared;
+            if (candidate.time_step() != duration) {
+                throw std::logic_error("Native candidate changed its requested duration before partition certification");
             }
-            return Result{duration, std::move(candidate), std::move(*partition),
-                          std::move(certificates), temporal_retries};
+            // Keep only successful proof data, without cloning/restricting the
+            // global candidate. Lookup of final leaves is logarithmic in the
+            // number of successful proofs, including possible pruned children.
+            std::map<ExactBoxType, Evidence, NativeParameterStepDetail::BoxLess> proven;
+            auto partition = input.certify(candidate.splitting_map(), trial.maximum_partition_depth,
+                [&](const ExactBoxType& leaf_domain) {
+                    if (proven.find(leaf_domain) != proven.end()) return true;
+                    auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
+                    if (!evidence) return false;
+                    proven.emplace(leaf_domain, std::move(*evidence));
+                    return true;
+                }, trial.policy);
+            if (partition) {
+                const auto leaves = partition->subdomains();
+                std::vector<NativeParameterLeafCertificate<Evidence>> certificates;
+                certificates.reserve(leaves.size());
+                for (const auto& leaf_domain: leaves) {
+                    const auto proof = proven.find(leaf_domain);
+                    if (proof == proven.end()) {
+                        throw std::logic_error("Final native partition leaf has no current certificate");
+                    }
+                    certificates.push_back({leaf_domain, std::move(proof->second)});
+                }
+                return Result{duration, std::move(candidate), std::move(*partition),
+                              std::move(certificates), temporal_retries};
+            }
         }
         if (!trial.adaptive) {
+            if (!prepared) {
+                throw FlowTimeStepException("Cannot prepare a global candidate at the prescribed numerical duration");
+            }
             throw FlowTimeStepException("Parameter partition cannot certify the prescribed numerical duration");
         }
         const StepSizeType smaller(hlf(duration));
         if (!(smaller > zero_duration) || !(smaller < duration) || smaller < trial.minimum_duration) {
+            if (!prepared) {
+                throw FlowTimeStepException("Global candidate preparation exhausted the minimum numerical duration");
+            }
             throw FlowTimeStepException("Parameter partition exhausted the minimum numerical duration");
         }
         duration = smaller;
@@ -276,6 +300,121 @@ struct NativeParameterStepMaps {
     StepSizeType time_offset;
     std::any representation = {};
 };
+
+//! \brief Native Taylor branch with its explicit global argument mapping.
+//! \details The provider selects the point and the exact meaning/order of
+//! arguments. Its proof must cover every argument value of these maps on
+//! the final carried leaves. The point may already include independently
+//! validated evaluation/roundoff error, but not the new path correction.
+struct NativeParameterAdditiveBranch {
+    ValidatedVectorMultivariateTaylorFunctionModelDP point;
+    ValidatedVectorMultivariateTaylorFunctionModelDP arguments;
+};
+
+//! \brief Global composed branches before attaching any new proof radii.
+//! \details All existing arithmetic and carried-map errors are retained.
+//! This is an optional adapter for additive Taylor proofs, not a required
+//! representation for every numerical method or remainder policy.
+struct NativeParameterAdditiveMaps {
+    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> reaches;
+    ValidatedVectorMultivariateTaylorFunctionModelDP endpoint;
+};
+
+//! \brief Compose one global native branch, retaining validated arithmetic.
+//! \pre The explicit argument map lies in the native point's domain.
+inline ValidatedVectorMultivariateTaylorFunctionModelDP compose_native_parameter_branch(
+    const NativeParameterAdditiveBranch& branch) {
+    return compose(branch.point, branch.arguments);
+}
+
+//! \brief Compose each branch ONCE per candidate, before the leaf proofs.
+//! \details No leaf chart is used and no path correction is assumed.
+inline NativeParameterAdditiveMaps prepare_native_additive_maps(
+    const std::vector<NativeParameterAdditiveBranch>& reaches,
+    const NativeParameterAdditiveBranch& endpoint) {
+    if (reaches.empty()) throw std::invalid_argument("Missing native additive reach branches");
+    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> composed;
+    composed.reserve(reaches.size());
+    for (const auto& branch : reaches) composed.push_back(compose_native_parameter_branch(branch));
+    return {std::move(composed), compose_native_parameter_branch(endpoint)};
+}
+
+namespace NativeParameterStepDetail {
+
+//! \brief The same outward error addition is used for testing and attachment.
+inline FloatDPError augmented_native_error(
+    const ValidatedVectorMultivariateTaylorFunctionModelDP& model,
+    SizeType component, const FloatDP& radius) {
+    if (!is_finite(radius) || radius < FloatDP(0u, dp)) {
+        throw std::logic_error("Invalid native additive radius");
+    }
+    return model.model(component).error() + FloatDPError(radius);
+}
+
+//! \brief Check every component of every reach slab and independent endpoint.
+template<class Visit>
+void visit_native_additive_errors(const NativeParameterAdditiveMaps& maps,
+                                  const NativeParameterErrorEnvelope& errors, Visit&& visit) {
+    if (maps.reaches.empty() || maps.reaches.size() != errors.reach.size() ||
+        maps.endpoint.result_size() != errors.endpoint.size() || errors.endpoint.empty()) {
+        throw std::logic_error("Incompatible native additive branches");
+    }
+    for (SizeType slab = 0u; slab != maps.reaches.size(); ++slab) {
+        const auto& model = maps.reaches[slab];
+        if (model.result_size() != errors.endpoint.size() || model.result_size() != errors.reach[slab].size()) {
+            throw std::logic_error("Incompatible native additive reach components");
+        }
+        for (SizeType j = 0u; j != model.result_size(); ++j) {
+            std::invoke(visit, std::optional<SizeType>(slab), j, augmented_native_error(model, j, errors.reach[slab][j]));
+        }
+    }
+    for (SizeType j = 0u; j != maps.endpoint.result_size(); ++j) {
+        std::invoke(visit, std::optional<SizeType>{}, j, augmented_native_error(maps.endpoint, j, errors.endpoint[j]));
+    }
+}
+
+} // namespace NativeParameterStepDetail
+
+//! \brief Check finite augmented errors against a caller-supplied budget.
+//! \details The caller chooses whether this budget applies in these
+//! coordinates; it is not a new universal tolerance or a replacement for
+//! the native numerical theorem. Call before accepting each leaf. Because
+//! the same global maps and monotone componentwise addition are used,
+//! maxima of accepted radii also satisfy the same budget.
+inline bool native_additive_errors_fit(const NativeParameterAdditiveMaps& maps,
+                                       const NativeParameterErrorEnvelope& errors,
+                                       const FloatDP& limit) {
+    if (!is_finite(limit) || limit < FloatDP(0u, dp)) {
+        throw std::invalid_argument("Invalid native additive error budget");
+    }
+    bool accepted = true;
+    NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
+        [&](std::optional<SizeType>, SizeType, const FloatDPError& error) {
+            if (!is_finite(error.raw()) || error.raw() > limit) accepted = false;
+        });
+    return accepted;
+}
+
+//! \brief Attach already proved covering radii to copies of the shared maps.
+//! \details No proof, duration selection or partition manipulation occurs
+//! here. The exact same arithmetic used by native_additive_errors_fit is
+//! used to attach errors; independent endpoint arithmetic is not lost.
+inline NativeParameterStepMaps assemble_native_additive_maps(
+    const NativeParameterAdditiveMaps& maps, const NativeParameterErrorEnvelope& errors,
+    const StepSizeType& initial_time, SizeType time_index, bool has_explicit_time,
+    const ExactBoxType& constant_parameters, const StepSizeType& time_offset) {
+    auto corrected = maps;
+    NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
+        [&](std::optional<SizeType> slab, SizeType j, const FloatDPError& error) {
+            if (!is_finite(error.raw())) throw std::logic_error("Nonfinite certified native additive error");
+            auto& model = slab ? corrected.reaches[*slab] : corrected.endpoint;
+            model.model(j).set_error(error);
+        });
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    for (auto& reach : corrected.reaches) reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
+    return {std::move(reaches), ValidatedVectorMultivariateFunctionPatch(corrected.endpoint),
+            initial_time, time_index, has_explicit_time, constant_parameters, time_offset};
+}
 
 //! \brief Complete numerical result and its associated accepted geometry.
 //! \details Still private trial data, not accepted continuation history.

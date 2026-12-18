@@ -584,3 +584,52 @@ not one duplicated per backend. Next check the actual CI and migrate
 other proof families, especially Picard's pre-uniform error propagation
 and inclusion evidence; do not pursue a vertical posterior-only pipeline.
 Static review only; no local build or benchmark.
+
+## 2026-12-18 — Common preparation failure and additive branch assembly
+
+Parent 80f1a26: all five functional workflows passed (Ubuntu, macOS,
+Windows, Coverage, Sanitizers). Reread the binding generality requirement.
+The common driver accepts either a definite candidate or an optional
+candidate. Empty preparation explicitly means no usable global candidate
+exists for this duration, not a failed root or any proof which a partition
+could discharge. No proof or geometry change is possible without a point.
+The same existing retry path handles this case (exact request fails,
+adaptive halves subject to minimum, last accepted partition preserved).
+No broad catch of numerical/programming exceptions and no implicit
+backend duration selection. Existing direct-candidate callers unchanged.
+Regression distinguishes explicit absence from leaf rejection and thrown
+errors; asserts no proof on absent candidate, no temporal change for an
+exact request, minimum handling and immutable inherited geometry.
+
+Add one optional common additive-Taylor adapter for composing explicitly
+supplied global branch arguments with native reference points, retaining
+all existing arithmetic. The independent endpoint and each reach slab
+are composed once per candidate, not per leaf. The method remains
+responsible for defining its native argument order, proving that those
+argument observations are covered and selecting the applicable budget
+(native/local versus carried/physical); no new universal tolerance.
+Use exactly the same outward FloatDPError addition when checking each
+leaf's radii and when attaching covering maxima on copies of the maps.
+Component and slab shape checks, finite nonnegative radii, independent
+endpoint error and existing error retention are common. The adapter does
+not require that set-valued, symbolic or other native proofs use additive
+Taylor radii; these continue to use the general maps/evidence contract.
+
+Use the adapter in the actual SERIES coefficient regression and actual
+POSTERIOR kernel regression, replacing their duplicated composition,
+error budget and attachment code. For SERIES take the endpoint directly
+from the native polynomial before composition, then account for endpoint
+arithmetic independently; preserve the discriminating native coefficient
+radius assertions and analytic reach/endpoint inclusion. Test distinct
+slab and endpoint errors, endpoint-only budget rejection and immutable
+composed maps. The budget in these regressions is explicitly selected by
+the test; no production tolerance changes. Shared argument coordinate
+lifting for timed, conditioned, symbolic and inclusion paths still needs
+connection to existing composition helpers; this adapter consumes the
+explicit argument maps rather than inventing chart conventions.
+
+No production dispatch, public API, default, dependency or policy change.
+No benchmarks. Next migrate non-additive/iterative proof families without
+forcing them into this adapter, and connect the common transaction to
+existing conditioning/continuation/controller paths. Static review only;
+new CI required.

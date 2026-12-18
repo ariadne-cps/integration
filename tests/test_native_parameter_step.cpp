@@ -87,6 +87,7 @@ struct ClassicalSeriesCandidate {
     IntegrationDetail::SeriesFlowChart reference_chart;
     IntegrationDetail::SeriesDerivatives centre;
     Model point;
+    IntegrationDetail::NativeParameterAdditiveMaps composed;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
@@ -195,7 +196,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(centre.degree(), 2u);
             ARIADNE_TESTING_EXPECT_EQUAL(ranges.degree(), 2u);
             auto point = classical_series_reference(reference_chart, centre, ranges, sweeper);
-            return ClassicalSeriesCandidate{duration, mapping, reference_chart, std::move(centre), std::move(point)};
+            const auto carried = embed(initial_map, reference_chart.time);
+            const auto clock = ValidatedScalarMultivariateTaylorFunctionModelDP::coordinate(
+                carried.domain(), 1u, sweeper);
+            auto composed = prepare_native_additive_maps(
+                {{point, join(carried, clock)}},
+                {partial_evaluate(point, 1u, duration), initial_map});
+            return ClassicalSeriesCandidate{duration, mapping, reference_chart, std::move(centre), std::move(point),
+                std::move(composed)};
         };
         const auto numerical_radii = [&](const ClassicalSeriesCandidate& candidate, const ExactBoxType& leaf_domain)
                 -> std::optional<std::vector<FloatDP>> {
@@ -216,6 +224,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 -> std::optional<std::vector<FloatDP>> {
             auto radii = numerical_radii(candidate, leaf_domain);
             if (!radii || (*radii)[0u] > tolerance) return std::nullopt;
+            if (!native_additive_errors_fit(candidate.composed, NativeParameterErrorEnvelope{{*radii}, *radii}, tolerance))
+                return std::nullopt;
             return radii;
         };
 
@@ -268,30 +278,19 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto radius = envelope.reach[0u][0u];
         ARIADNE_TESTING_PROVE(radius <= tolerance);
 
-        // Only the carried chart is covered by the proof. Compose the point
-        // polynomial ONCE with the original initial map and the forward
-        // time coordinate, then add the certified error. Do not mark the
-        // entire rectangular native reference domain as a validated flow.
-        const auto carried = embed(initial_map, partitioned.candidate.reference_chart.time);
-        const auto clock = ValidatedScalarMultivariateTaylorFunctionModelDP::coordinate(
-            carried.domain(), 1u, sweeper);
-        const auto arguments = join(carried, clock);
-        auto reach = compose(partitioned.candidate.point, arguments);
-        auto endpoint = partial_evaluate(reach, 1u, requested);
-        reach.model(0u).set_error(reach.model(0u).error() + FloatDPError(radius));
-        endpoint.model(0u).set_error(endpoint.model(0u).error() + FloatDPError(envelope.endpoint[0u]));
+        // Attach the covering proof on the carried chart, not on the
+        // unproved remainder of the rectangular native reference chart.
         const auto completed = assemble_certified_native_step(partitioned,
-            [&](const ClassicalSeriesCandidate&, const auto&) {
-                List<ValidatedVectorMultivariateFunctionPatch> reaches;
-                reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
-                return NativeParameterStepMaps{std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint),
-                    StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u)};
+            [&](const ClassicalSeriesCandidate& candidate, const auto&) {
+                return assemble_native_additive_maps(candidate.composed, envelope,
+                    StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
             });
         ARIADNE_TESTING_EXPECT_EQUAL(completed.step.time_step(), requested);
         ARIADNE_TESTING_EXPECT_EQUAL(completed.partition.maximum_depth(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(completed.step.reach_parameter_domain(0u), chart);
         ARIADNE_TESTING_EXPECT_EQUAL(completed.step.evolve_model().domain(), chart);
-        ARIADNE_TESTING_EXPECT_EQUAL(endpoint.domain(), chart);
+        const auto& reach = completed.step.reach_models()[0u];
+        const auto& endpoint = completed.step.evolve_model();
         ARIADNE_TESTING_PROVE(reach.error().raw() <= tolerance);
         ARIADNE_TESTING_PROVE(endpoint.error().raw() <= tolerance);
         for (const X& sample_parameter : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
@@ -693,8 +692,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         struct KernelCandidate {
             PosteriorFlowEvidence native;
             ValidatedVectorMultivariateFunctionPatch mapping;
-            Model reach_point;
-            Model endpoint_point;
+            NativeParameterAdditiveMaps composed;
             const StepSizeType& time_step() const { return native.duration; }
             const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
         };
@@ -706,9 +704,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto embedded = embed(carried, ExactIntervalType(0u, duration));
             const auto time = ValidatedScalarMultivariateTaylorFunctionModelDP::coordinate(
                 embedded.domain(), 1u, sweeper);
-            auto reach = compose(native.point, join(embedded, time));
-            auto endpoint = compose(partial_evaluate(native.point, 1u, duration), carried);
-            return KernelCandidate{std::move(native), mapping, std::move(reach), std::move(endpoint)};
+            auto composed = prepare_native_additive_maps(
+                {{native.point, join(embedded, time)}},
+                {partial_evaluate(native.point, 1u, duration), carried});
+            return KernelCandidate{std::move(native), mapping, std::move(composed)};
         };
         const auto prove = [&](const KernelCandidate& candidate, const ExactBoxType& leaf) -> std::optional<FloatDP> {
             const auto observation = cast_exact_box(UpperBoxType(
@@ -717,23 +716,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             if (!radius) return std::nullopt;
             // Keep the independent endpoint evaluation and all already
             // incurred global composition arithmetic within the test budget.
-            const auto reach_error = (X(candidate.reach_point.error().raw()) + X(*radius)).upper_raw();
-            const auto endpoint_error = (X(candidate.endpoint_point.error().raw()) + X(*radius)).upper_raw();
-            if (reach_error > limit || endpoint_error > limit) return std::nullopt;
+            if (!native_additive_errors_fit(candidate.composed, NativeParameterErrorEnvelope{{{*radius}}, {*radius}}, limit))
+                return std::nullopt;
             return radius;
         };
         const auto assemble = [&](const KernelCandidate& candidate, const auto& certificates) {
             const auto errors = covering_parameter_errors(certificates, [](const FloatDP& radius) {
                 return NativeParameterErrorEnvelope{{{radius}}, {radius}};
             });
-            auto reach = candidate.reach_point;
-            auto endpoint = candidate.endpoint_point;
-            reach.model(0u).set_error(reach.model(0u).error() + FloatDPError(errors.reach[0u][0u]));
-            endpoint.model(0u).set_error(endpoint.model(0u).error() + FloatDPError(errors.endpoint[0u]));
-            List<ValidatedVectorMultivariateFunctionPatch> reaches;
-            reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
-            return NativeParameterStepMaps{std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint),
-                StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u)};
+            return assemble_native_additive_maps(candidate.composed, errors,
+                StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
         };
 
         // For x'=x the actual order-one point is x0*(1+s).
@@ -818,6 +810,91 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(first.partition.maximum_depth(), 0u);
     }
 
+    //! \brief Distinguish an unavailable global candidate from a leaf failure.
+    //! \details The preparation failure is an explicit test fixture, not a
+    //! proposed numerical splitting criterion. The subsequent proof uses
+    //! the actual correction theorem from the shared regression.
+    void test_inconclusive_preparation() {
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType requested(1u), next(0.5_x), smaller(0.25_x), floor_duration(0.0625_x);
+        const auto seed = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{smaller, floor_duration, false, 1u},
+            [&](const StepSizeType& h) { return make_candidate(h, chart); }, certify_correction);
+        std::vector<StepSizeType> preparations;
+        std::vector<StepSizeType> proofs;
+        const auto prepare = [&](const StepSizeType& h) -> std::optional<Candidate> {
+            preparations.push_back(h);
+            if (h == requested) return std::nullopt;
+            return make_candidate(h, chart);
+        };
+        const auto prove = [&](const Candidate& candidate, const ExactBoxType& leaf) {
+            proofs.push_back(candidate.duration);
+            return certify_correction(candidate, leaf);
+        };
+        const auto accepted = certify_native_parameter_step(chart, seed.partition,
+            NativeParameterStepTrial{requested, floor_duration, true, 1u}, prepare, prove);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.duration, next);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(seed.partition.maximum_depth(), 0u);
+        ARIADNE_TESTING_REQUIRE(preparations.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations[0u], requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations[1u], next);
+        ARIADNE_TESTING_REQUIRE(proofs.size() == 3u);
+        for (const auto& h : proofs) ARIADNE_TESTING_EXPECT_EQUAL(h, next);
+
+        preparations.clear();
+        proofs.clear();
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, seed.partition,
+                (NativeParameterStepTrial{requested, floor_duration, false, 1u}), prepare, prove));
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs.size(), 0u);
+        preparations.clear();
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, seed.partition,
+                (NativeParameterStepTrial{requested, requested, true, 1u}), prepare, prove));
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs.size(), 0u);
+
+        const auto broken = [](const StepSizeType&) -> std::optional<Candidate> {
+            throw std::invalid_argument("Unexpected preparation failure");
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            certify_native_parameter_step(chart, seed.partition,
+                (NativeParameterStepTrial{requested, floor_duration, true, 1u}), broken, prove));
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs.size(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(seed.partition.maximum_depth(), 0u);
+    }
+
+    //! \brief Distinct slabs and endpoint keep their pre-existing errors.
+    void test_common_additive_budget() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto identity = Model::identity(chart, sweeper);
+        auto first = embed(identity, ExactIntervalType(0.0_x, 0.25_x));
+        auto second = embed(identity, ExactIntervalType(0.25_x, 0.5_x));
+        auto endpoint = identity;
+        first.model(0u).set_error(FloatDPError(FloatDP(0.03125_x, dp)));
+        second.model(0u).set_error(FloatDPError(FloatDP(0.0625_x, dp)));
+        endpoint.model(0u).set_error(FloatDPError(FloatDP(0.125_x, dp)));
+        const NativeParameterAdditiveMaps maps{{first, second}, endpoint};
+        const NativeParameterErrorEnvelope errors{{{FloatDP(0.125_x, dp)}, {FloatDP(0.0625_x, dp)}}, {FloatDP(0.125_x, dp)}};
+        ARIADNE_TESTING_PROVE(!native_additive_errors_fit(maps, errors, FloatDP(0.1875_x, dp)));
+        ARIADNE_TESTING_PROVE(native_additive_errors_fit(maps, errors, FloatDP(0.25_x, dp)));
+        const auto corrected = assemble_native_additive_maps(maps, errors,
+            StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+        ARIADNE_TESTING_EXPECT_EQUAL(corrected.reaches.size(), 2u);
+        ARIADNE_TESTING_PROVE(corrected.reaches[0u].error().raw() == FloatDP(0.15625_x, dp));
+        ARIADNE_TESTING_PROVE(corrected.reaches[1u].error().raw() == FloatDP(0.125_x, dp));
+        ARIADNE_TESTING_PROVE(corrected.endpoint.error().raw() == FloatDP(0.25_x, dp));
+        ARIADNE_TESTING_PROVE(maps.endpoint.error().raw() == FloatDP(0.125_x, dp));
+        const NativeParameterErrorEnvelope malformed{{{FloatDP(0.125_x, dp)}}, {FloatDP(0.125_x, dp)}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            native_additive_errors_fit(maps, malformed, FloatDP(1u, dp)));
+    }
+
     //! \brief No implicit adaptive backend call or exhausted retry can publish a partition.
     void test_failure_contract() {
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -860,6 +937,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
