@@ -1,5 +1,19 @@
 # Numerical splitting in Integration
 
+# NON-NEGOTIABLE ARCHITECTURAL REQUIREMENT: SPLITTING AND RECOMBINATION MUST WORK FOR EVERY INTEGRATOR
+
+**READ THIS FIRST, IN EVERY NEW SESSION, BEFORE PLANNING OR IMPLEMENTING ANY CHANGE IN THIS CAMPAIGN. THIS IS A BINDING MAINTAINER REQUIREMENT, NOT A SUGGESTION OR A FUTURE EXTENSION.**
+
+**SPLITTING AND RECOMBINATION BELONG TO THE COMMON INTEGRATION INFRASTRUCTURE, NEVER TO AN INDIVIDUAL INTEGRATOR OR NUMERICAL FAMILY. SERIES IS NOT THE TARGET ARCHITECTURE, THE DEFAULT PROOF METHOD, OR A PRIVILEGED FIRST-CLASS CASE.**
+
+- The final design MUST support every applicable existing integrator and numerical proof strategy, independently of bounder, affine preconditioning, remainder representation and optional accuracy controller. Do not equate integrator independence with using the same mathematical proof for all methods.
+- There MUST be one common fixed-duration transaction and one common implementation of splitting, recombination, temporal retry, covering-certificate association, global result assembly and atomic history/partition publication. Numerical backends supply only their native candidate construction and method-specific proof/assembly primitives through a uniform contract. They must not own or know the partition policy.
+- The ONLY trigger for splitting is inability to certify the requested numerical duration using the actual native numerical conditions. Test inherited leaves at that exact duration before any temporal reduction. Keep one immutable global candidate; no per-leaf integration, model materialization, artificial observation/guard/width condition, or replacement of a native proof by another method.
+- **DO NOT CONTINUE A VERTICAL SERIES-ONLY IMPLEMENTATION.** Before further provider-specific development, inventory the actual proof sites of all existing integrators and define the common preparation, certification and assembly contract. Validate the abstraction against substantively different native proof families (at least SERIES and a non-SERIES family, such as posterior correction or Picard), not just classical and graded variants of SERIES. Implement shared logic once; migrate all applicable backends through it. Do not introduce a SERIES-only production dispatch or claim completion while other integrators are unsupported.
+- The existing SERIES experiments are useful proof primitives and regressions, NOT a mandate to finish a separate SERIES pipeline first. Retain them only insofar as they serve the common design. The previous revert of backend-specific PosteriorTaylorIntegrator splitting is a precedent that MUST NOT be repeated in another backend.
+- Preserve the native mathematical proof and error tolerances, the original carried parameter chart, all existing policies and default behavior. A numerical certificate must cover the entire forward reach and independent endpoint. Do not enable production partitioning or request CVDP23/SPRE22 benchmarks until the common numerical path is actually connected and tested.
+- At the start of each continuation, reread this section and the current binding contract below, inspect the remote HEAD and CI, and check the proposed increment against ALL these requirements. If an historical journal entry or previously proposed next step conflicts with this section, this section takes precedence. Do not treat historical experiments as approved architecture.
+
 ## Binding current contract — requested numerical duration first (2026-12-18)
 
 This section supersedes the later experimental supplemental acceptance and guard
