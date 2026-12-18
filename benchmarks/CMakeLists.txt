@@ -9,6 +9,7 @@ set(INTEGRATION_BENCHMARKS
     benchmark_LALO20
     benchmark_cvdp23
     benchmark_spre22
+    benchmark_parameter_partition
 )
 
 # Benchmarking is an interface-only client dependency. The standalone
