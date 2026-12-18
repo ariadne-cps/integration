@@ -16,6 +16,20 @@ def exact_box(bounds):
     return FloatDPExactBox([{exact(lower): exact(upper)} for lower, upper in bounds])
 
 
+class TestTreeDependency(unittest.TestCase):
+    def test_derivation_tree_registration(self):
+        tree = DerivationTree()
+        root = tree.create_root("domain", {"split_axis": 0})
+        left = tree.add_child(root, "left", {})
+        right = tree.add_child(root, "right", {})
+        self.assertEqual(tree.children(root), [left, right])
+        self.assertEqual(tree.metadata(root), {"split_axis": 0})
+        self.assertEqual(tree.prune(root), 2)
+        self.assertEqual(tree.children(root), [])
+        self.assertFalse(tree.contains(left))
+        self.assertFalse(tree.contains(right))
+
+
 class TestValidatedSteps(unittest.TestCase):
     def assert_encloses(self, box, lower, upper):
         expected = FloatDPBounds(exact(lower), exact(upper), dp)

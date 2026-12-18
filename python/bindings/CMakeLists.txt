@@ -29,6 +29,7 @@ target_include_directories(pyariadne-integration INTERFACE
 )
 target_link_libraries(pyariadne-integration INTERFACE
     pyariadne-function
+    pyariadne-tree
 )
 
 ariadne_add_python_module(

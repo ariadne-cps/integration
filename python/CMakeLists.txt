@@ -13,6 +13,10 @@ if(Python3_FOUND)
         message(FATAL_ERROR "The Function Python binding target is required to build pyariadne-integration.")
     endif()
 
+    if(NOT TARGET pyariadne-tree)
+        message(FATAL_ERROR "The Tree Python binding target is required to build pyariadne-integration.")
+    endif()
+
     add_subdirectory(bindings)
 
     if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
