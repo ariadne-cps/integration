@@ -462,3 +462,74 @@ This is still a fixed-order classical provider, not a fully assembled
 carried integration result; global reach/endpoint composition, graded
 order selection and production conditioning/continuation remain open.
 Static review only; new CI required.
+
+## 2026-12-18 — Cross-backend proof-site audit and common assembly contract
+
+Parent 7193057. Follow the NON-NEGOTIABLE requirement at the top; stop
+vertical SERIES work. At inspection 885de3c passed Ubuntu, macOS and
+Coverage; remaining runs pending. The documentation-only 7193057 run
+had an Ubuntu ARM Clang Debug CMake configuration failure (other Ubuntu
+jobs passed); the reason was not established from job metadata. No
+numerical failure was observed in those jobs. Do not mask the failure.
+
+### Inventory of existing numerical methods (source at 7193057)
+
+| Method or capability | Actual proof site | Required pre-uniform evidence / migration boundary |
+|---|---|---|
+| EulerBounder, ExponentialBounder | bounder.cpp: _lipschitz_step, _certify_duration; exponential_bounder.cpp: prepare_bound, certify_bound | Existing fixed-h bound operations; prove whole necessary interpolation/correction region, not only a narrower state image. |
+| TaylorPicardIntegrator | integrator.cpp: _flow_step, compose/antiderivative iterations and final error | Separate point recurrence from validated enclosure propagation. Preserve centred auxiliary time interval and original a priori proof; carry domain-sensitive errors before composition, integration and sweeping collapse them. No substitution by a posterior or SERIES theorem. |
+| GradedTaylorPicardIntegrator | integrator.cpp: _flow_step, validation pass, refinement loop and error budget | Same, additionally prove original validation/error refinement conditions; no local Picard solves or replacement of its iteration strategy. |
+| TaylorSeriesIntegrator | integrator.cpp: classical derivatives, coefficient assembly, flow_step | Fixed reference polynomial, valid interpolation region, interval coefficients and native tolerance. Existing experimental primitive is reusable. |
+| TaylorSeriesBounderIntegrator | integrator.cpp: flow_step, proposed widened box, refines(phi.range(), bndbx), strict error condition | Expose self-inclusion on the full required region as well as native coefficient error; do not silently substitute Euler bounding or relax strict inequality. |
+| GradedTaylorSeriesIntegrator SERIES and AffineIntegrator | integrator.cpp: graded_series_flow_step, order selection, original_affine_series_step | Shared coefficient proof but preserve native spatial/temporal order search, affine Procedure recurrence and separate local/physical bounds. AffineIntegrator delegates to fixed-order graded series. |
+| GradedTaylorSeriesIntegrator GRONWALL and GRONWALL fallback | integrator.cpp: certify_graded_gronwall_candidate, try_graded_gronwall_step | Initial defect, actual residual, Jacobian hull and row bounds, existing component Gronwall error; preserve candidate construction variants and native fallback at same h, never choose a new reference on a leaf. |
+| PosteriorTaylorIntegrator | posterior_taylor_integrator.cpp: _step | One point candidate, initial defect and residual patches, correction-domain Jacobian, B=E0+hD and Q=h eta, strict contraction/self-inclusion; independent endpoint evaluation and tolerance including rounding. Current _unconditioned_step retries before composition. |
+| ExponentialSeriesIntegrator | exponential_series_integrator.cpp: _step, certify_reference | Reference selection and forcing interpolation, slab-wise defect, state Jacobian, scalar/sequential/comparison correction proof, independent endpoint radii, semigroup/reference arithmetic and optional output compression. Candidate selection and time-slab geometry fixed per proof; preserve native iteration selection. |
+| Affine exponential / exponential polynomial kernels | affine_exponential_step.cpp: affine_slab, polynomial_slab, assemble_exponential_step | Matrix/semigroup enclosures, slab and endpoint error, time-slab budget and numerical representability. Existing time slabs are not parameter splitting axes. |
+| TaylorMultifunctionIntegrator | multifunction_integrator.cpp: certify_first_order_inclusion, first_order_inclusion_maps | Native velocity enclosure, strict tube inclusion and independent mean-velocity coordinates; not necessarily additive error certificates. One global map with sound velocity ranges/axes; don't infer deterministic ODE proof. |
+| SelectedParametricMultifunctionIntegrator and InclusionIntegratorImpl | selected_inclusion_integrator.cpp: structured_step, local_approximations and selected reach/evolve; inclusion_integrator.cpp: ApproximationErrorProcessor, local_approximation | Native surrogate solver proof plus input approximation error; separately selected reach/endpoint, piecewise stages, rigorous vs endpoint-only validity and new independent input coordinates. Preserve full uncertainty of those coordinates on each carried leaf. |
+| RungeKutta4Integrator | runge_kutta_integrator.cpp: approximate step/evolve | Nonvalidated approximate solver, outside certified numerical splitting until a genuine native validation contract exists. Do not silently add an unrelated proof or report it as validated. |
+
+Common dispatch boundary: IntegratorBase::_dispatch_step in
+validated_step_integrator.cpp currently receives already validated local
+maps; _interval_equation_step, _conditioned_equation_step, _symbolic_step,
+_affine_step, _high_order_inclusion_local_step and native preconditioned /
+timed helpers must preserve the original carried chart. Existing local
+retry loops cannot be wrapped as fixed-h preparation. The controller's
+retuned clone and fresh error/history accounting must participate in the
+same transaction, not create another partition policy. Reconditioning
+requires explicit chart retirement; independent newly added coordinates
+require an explicit lift of covering geometry before the next request.
+Directional continuations are auxiliary certificates, not splitting triggers.
+
+### Uniform internal prepare / prove / assemble transaction
+
+The existing native_parameter_step.hpp already provides typed candidate
+and evidence via callbacks without a solver tag. Extend it with a single
+assembly boundary: a method supplies global reach patches, independent
+endpoint and existing time/parameter/representation metadata from the
+immutable candidate and final covering certificates. The common layer
+checks candidate duration, chart and leaf association, computes physical
+boxes, checks complete ordered time coverage with ValidatedIntegrationStep
+and validates original carried prefix using existing domain helpers.
+Return the step and accepted partition together as private trial data;
+no history or result publication in this layer. Native composition and
+error attachment remain method primitives. No requirement that native
+proofs have a common mathematical form. A reusable optional componentwise
+maximum reducer supports additive radii per slab and separately for the
+endpoint; it is NOT mandatory for inclusion, other structured proof data
+or symbolic remainder representations. A provider must prove all numeric
+conditions, including any relevant composition/endpoint arithmetic, before
+accepting a leaf; assembly cannot invent a proof or request a new duration.
+
+Use the common boundary in the existing real classical SERIES coefficient
+regression and in a new analytic posterior-contraction regression using
+certify_contractive_correction, including split, recombination, exact-step
+failure, assembly failure rollback, independent endpoint, and distinct
+slab radii. This demonstrates cross-proof-family contract use but is not
+yet migration of the actual PosteriorTaylorIntegrator::_step candidate
+and residual preparation. Next extract that existing native proof site
+and verify the common contract against it, then other proof families
+before enabling dispatch. In particular do not continue a separate
+SERIES-only pipeline. No public API/default, dependency, production
+dispatch, policy or benchmark change. Static verification only; CI required.

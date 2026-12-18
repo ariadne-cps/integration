@@ -28,6 +28,7 @@
 #ifndef ARIADNE_NATIVE_PARAMETER_STEP_HPP
 #define ARIADNE_NATIVE_PARAMETER_STEP_HPP
 
+#include <any>
 #include <functional>
 #include <map>
 #include <optional>
@@ -38,6 +39,7 @@
 
 #include "integration/bounder.hpp"
 #include "integration/parameter_partition.hpp"
+#include "integration/validated_integration_step.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
@@ -200,6 +202,148 @@ auto certify_native_parameter_step(
         duration = smaller;
         ++temporal_retries;
     }
+}
+
+//! \brief Optional assembly primitive for proofs expressed as additive errors.
+//! \details Radii refer to the SAME global map per slab and component;
+//! the endpoint is an independent branch, not necessarily a slab section.
+//! Set-valued proofs and other native evidence need not use this representation.
+struct NativeParameterErrorEnvelope {
+    std::vector<std::vector<FloatDP>> reach;
+    std::vector<FloatDP> endpoint;
+};
+
+//! \brief Cover all final leaves by componentwise maxima, separately per branch.
+//! \details The projection belongs to the method, the reduction does not.
+//! Only current final-leaf certificates may be passed. No radii from pruned
+//! children or rejected candidates may enter this reduction. The caller
+//! must have established the numerical budget including assembly roundoff
+//! wherever the native contract requires it.
+template<class Evidence, class Project>
+NativeParameterErrorEnvelope covering_parameter_errors(
+    const std::vector<NativeParameterLeafCertificate<Evidence>>& certificates,
+    Project&& project) {
+    if (certificates.empty()) throw std::logic_error("Missing native covering certificates");
+    const auto validate = [](const NativeParameterErrorEnvelope& value) {
+        if (value.reach.empty() || value.endpoint.empty()) {
+            throw std::logic_error("Missing native reach or endpoint radii");
+        }
+        const auto check = [&](const std::vector<FloatDP>& radii) {
+            if (radii.size() != value.endpoint.size()) {
+                throw std::logic_error("Incompatible native component radii");
+            }
+            for (const auto& radius : radii) {
+                if (!is_finite(radius) || radius < FloatDP(0u, dp)) {
+                    throw std::logic_error("Invalid certified native radius");
+                }
+            }
+        };
+        check(value.endpoint);
+        for (const auto& slab : value.reach) check(slab);
+    };
+    auto result = std::invoke(project, certificates.front().evidence);
+    validate(result);
+    for (SizeType i = 1u; i != certificates.size(); ++i) {
+        const auto local = std::invoke(project, certificates[i].evidence);
+        validate(local);
+        if (local.reach.size() != result.reach.size() || local.endpoint.size() != result.endpoint.size()) {
+            throw std::logic_error("Incompatible native covering error shapes");
+        }
+        for (SizeType j = 0u; j != result.endpoint.size(); ++j) {
+            result.endpoint[j] = max(result.endpoint[j], local.endpoint[j]);
+            for (SizeType slab = 0u; slab != result.reach.size(); ++slab) {
+                result.reach[slab][j] = max(result.reach[slab][j], local.reach[slab][j]);
+            }
+        }
+    }
+    return result;
+}
+
+//! \brief Global certified maps supplied by the method's assembly primitive.
+//! \details Each branch preserves the original carried chart as a prefix
+//! after removing numerical time. Independent newly introduced coordinates
+//! may differ across reach slabs and endpoint (e.g. inclusions). Their
+//! entire ranges must be covered by the native proof on every leaf.
+//! The provider attaches its own certified evidence, not a local map;
+//! no common assumption about SERIES, posterior errors or input surrogates.
+struct NativeParameterStepMaps {
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    ValidatedVectorMultivariateFunctionPatch endpoint;
+    StepSizeType initial_time;
+    SizeType time_index;
+    bool has_explicit_time;
+    ExactBoxType constant_parameters;
+    StepSizeType time_offset;
+    std::any representation = {};
+};
+
+//! \brief Complete numerical result and its associated accepted geometry.
+//! \details Still private trial data, not accepted continuation history.
+//! Keeping these together prevents a failed assembly from publishing a
+//! partition. Production dispatch must commit both along with its other
+//! continuation metadata only after all numerical checks succeed.
+struct CompletedNativeParameterStep {
+    ValidatedIntegrationStep step;
+    ParameterPartition partition;
+    SizeType temporal_retries;
+};
+
+//! \brief Assemble the covering proof through one method-independent boundary.
+//! \param assemble Construct global reach/endpoint maps from the immutable
+//! candidate and its final certificates, without choosing another duration
+//! or refining the partition. All required domain-sensitive rejection
+//! conditions must already have been evaluated by the proof stage.
+//! \details The common layer checks certificate association, constructs
+//! physical bounds and validates time coverage and carried chart provenance.
+//! Native algebra/representation work remains in the supplied primitive.
+//! An exception aborts the transaction, not a partial step publication.
+template<class Candidate, class Evidence, class Assemble>
+CompletedNativeParameterStep assemble_certified_native_step(
+    const CertifiedNativeParameterStep<Candidate, Evidence>& certified,
+    Assemble&& assemble) {
+    const auto leaves = certified.partition.subdomains();
+    if (leaves.empty() || leaves.size() != certified.certificates.size() ||
+        certified.candidate.time_step() != certified.duration ||
+        !definitely(certified.candidate.splitting_map().domain() == certified.partition.domain())) {
+        throw std::logic_error("Incompatible native covering certificate");
+    }
+    for (SizeType i = 0u; i != leaves.size(); ++i) {
+        if (!definitely(leaves[i] == certified.certificates[i].domain)) {
+            throw std::logic_error("Native certificate does not match final leaf");
+        }
+    }
+    auto maps = std::invoke(assemble, certified.candidate, certified.certificates);
+    if (maps.reaches.empty()) throw std::logic_error("Missing native reach maps");
+    std::optional<UpperBoxType> tube;
+    for (const auto& reach : maps.reaches) {
+        const UpperBoxType box(reach.range());
+        tube = tube ? hull(*tube, box) : box;
+    }
+    const UpperBoxType endpoint_box(maps.endpoint.range());
+    ValidatedIntegrationStep step(certified.duration, *tube, endpoint_box,
+        std::move(maps.representation), std::move(maps.reaches), std::move(maps.endpoint),
+        maps.initial_time, maps.time_index, maps.has_explicit_time,
+        std::move(maps.constant_parameters), maps.time_offset);
+    const auto& chart = certified.partition.domain();
+    (void)step.endpoint_added_parameter_domain(chart);
+    for (SizeType i = 0u; i != step.reach_models().size(); ++i) {
+        (void)step.reach_added_parameter_domain(i, chart);
+    }
+    return {std::move(step), certified.partition, certified.temporal_retries};
+}
+
+//! \brief Uniform three-stage transaction: prepare, prove, assemble.
+//! \details No method tag, concrete integrator type or common error theorem.
+//! Only the existing driver controls duration and geometry; assembly is
+//! invoked once, after a complete covering proof. No public dispatch yet.
+template<class Prepare, class Certify, class Assemble>
+CompletedNativeParameterStep certify_and_assemble_native_step(
+    const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
+    const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain,
+    Assemble&& assemble) {
+    const auto certified = certify_native_parameter_step(chart, inherited, trial,
+        std::forward<Prepare>(prepare), std::forward<Certify>(certify_domain));
+    return assemble_certified_native_step(certified, std::forward<Assemble>(assemble));
 }
 
 } // namespace Ariadne::IntegrationDetail
