@@ -1,0 +1,95 @@
+/***************************************************************************
+ *            integration/parameter_partition.hpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file integration/parameter_partition.hpp
+ *  @brief Adaptive binary partition of one shared numerical chart.
+ */
+
+#ifndef ARIADNE_PARAMETER_PARTITION_HPP
+#define ARIADNE_PARAMETER_PARTITION_HPP
+
+#include <functional>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "function/function_patch.hpp"
+
+namespace Ariadne {
+
+/** @brief Immutable partition of one exact parameter box.
+ *  @details The leaves cover the root, with disjoint interiors. The tree
+ *  stores only domains and split metadata, never local function models.
+ *  Copies share immutable storage. A failed trial cannot change either
+ *  the input partition or any other copy. Chart provenance is established
+ *  by the caller; equal boxes alone do not establish equal coordinates.
+ */
+class ParameterPartition {
+    struct Storage;
+    std::shared_ptr<const Storage> _storage;
+    explicit ParameterPartition(std::shared_ptr<const Storage> storage);
+
+  public:
+    //! \brief Start with the entire parameter box, without any bisection.
+    //! \throws std::invalid_argument for an empty domain.
+    explicit ParameterPartition(const ExactBoxType& parameter_box);
+
+    //! \brief Original parameter box, unchanged by refinement.
+    const ExactBoxType& domain() const;
+
+    //! \brief Current leaf boxes in deterministic left-before-right order.
+    std::vector<ExactBoxType> subdomains() const;
+
+    //! \brief Largest current leaf depth, with root depth zero.
+    SizeType maximum_depth() const;
+
+    /** @brief Try to certify one fixed candidate on a partition of the chart.
+     *  @param candidate_map Shared state map used for the original
+     *         radius-weighted Jacobian column-norm splitting criterion.
+     *  @param maximum_partition_depth Maximum permitted leaf depth.
+     *  @param certify_domain Sound predicate for this fixed candidate:
+     *         true only when all required local certificates hold on the box.
+     *  @return New partition, or nullopt if no allowed refinement suffices.
+     *  @details First certify inherited leaves. If all succeed, try each
+     *  original sibling leaf pair's parent independently, at most one
+     *  level; keep only successful coarsenings. Otherwise split only
+     *  failed leaves, retaining successful leaves without recertification.
+     *  No coarsening is attempted following refinement in the same trial.
+     *  Depth exhaustion or an unsplittable failed leaf rejects the trial.
+     *  A false predicate does not assert mathematical invalidity.
+     *  Other exceptions propagate. No duration or integration history is
+     *  updated here. A new duration requires a new predicate and trial.
+     *  The caller must not change the candidate during certification.
+     *  @throws std::invalid_argument for mismatching chart domains, missing
+     *         predicate or a depth limit below the inherited depth.
+     */
+    std::optional<ParameterPartition> certify(
+        const ValidatedVectorMultivariateFunctionPatch& candidate_map,
+        SizeType maximum_partition_depth,
+        const std::function<bool(const ExactBoxType&)>& certify_domain) const;
+};
+
+} // namespace Ariadne
+
+#endif

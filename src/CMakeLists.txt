@@ -6,6 +6,7 @@ add_library(INTEGRATION_SRC OBJECT
     validated_step_integrator.cpp
     symbolic_flow_step.cpp
     coordinated_integration_controller.cpp
+    parameter_partition.cpp
     directional_flow_step.cpp
     affine_exponential_step.cpp
     exponential_series_integrator.cpp
