@@ -174,6 +174,77 @@ class TestParameterPartition : public Ariadne::Testing::ContextFixture {
             initial.certify(other_mapping, 2u, [](const ExactBoxType&) { return true; }));
     }
 
+    //! \brief A real Bernstein range certificate, with time in the first
+    //! coordinate, rather than a scripted boolean refinement oracle.
+    void test_shared_step_range_certificate() {
+        const ExactBoxType parameter_box{{0.0_x, 1.0_x}};
+        const StepSizeType duration(0.125_x);
+        const ExactBoxType native_box{{0.0_x, 0.125_x}, {0.0_x, 1.0_x}};
+        const auto sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto reach_coordinates = Model::identity(native_box, sweeper);
+        const auto endpoint_coordinates = Model::identity(parameter_box, sweeper);
+        const auto time_map = reach_coordinates.get(0u);
+        const auto parameter_map = reach_coordinates.get(1u);
+        const auto endpoint_parameter = endpoint_coordinates.get(0u);
+        const ValidatedVectorMultivariateFunctionPatch reach_mapping(
+            Model({parameter_map - sqr(parameter_map) + time_map}));
+        const ValidatedVectorMultivariateFunctionPatch endpoint_mapping(
+            Model({endpoint_parameter - sqr(endpoint_parameter) + duration}));
+        const auto upper_reach = UpperBoxType(reach_mapping.range());
+        const auto upper_endpoint = UpperBoxType(endpoint_mapping.range());
+        ValidatedIntegrationStep result(duration, upper_reach, upper_endpoint, {},
+                                        {reach_mapping}, endpoint_mapping, StepSizeType(0u), 0u);
+        const ExactBoxType target{{-0.125_x, 0.4375_x}};
+        const auto halves = parameter_box.split(0u);
+        const auto certificate = [&](const ExactBoxType& local_box) {
+            return definitely(subset(result.reach_range(0u, local_box), target))
+                && definitely(subset(result.endpoint_range(local_box), target));
+        };
+        // The global quadratic Bernstein control hull is too wide.
+        ARIADNE_TESTING_PROVE(!certificate(parameter_box));
+        ARIADNE_TESTING_PROVE(certificate(halves.first));
+        ARIADNE_TESTING_PROVE(certificate(halves.second));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_subdomain(0u, halves.first),
+            (ExactBoxType{{0.0_x, 0.125_x}, {0.0_x, 0.5_x}}));
+        ARIADNE_TESTING_PROVE(!result.certify_parameter_partition(std::nullopt, 0u, certificate));
+        ARIADNE_TESTING_PROVE(!result.parameter_partition().has_value());
+        const auto* original_reach = result.reach_models()[0u].raw_pointer();
+        const auto* original_endpoint = result.evolve_model().raw_pointer();
+        ARIADNE_TESTING_PROVE(result.certify_parameter_partition(std::nullopt, 1u, certificate));
+        ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_PROVE(result.reach_models()[0u].raw_pointer() == original_reach);
+        ARIADNE_TESTING_PROVE(result.evolve_model().raw_pointer() == original_endpoint);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
+
+        const EffectiveVectorMultivariateFunction field{
+            EffectiveScalarMultivariateFunction::constant(1u, 1)};
+        const ValidatedIntegrationRequest fresh(field, parameter_box, suggest(duration));
+        ARIADNE_TESTING_PROVE(!fresh.inherited_parameter_partition().has_value());
+        const ValidatedIntegrationRequest continuation(field, result, suggest(duration));
+        ARIADNE_TESTING_REQUIRE(continuation.inherited_parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(continuation.inherited_parameter_partition()->maximum_depth(), 1u);
+        const auto inherited = continuation.inherited_parameter_partition();
+        ARIADNE_TESTING_PROVE(!result.certify_parameter_partition(inherited, 1u, [](const ExactBoxType&) { return false; }));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 1u);
+        // A wider actual bound permits coarsening without changing either map.
+        const ExactBoxType wider_target{{-1.0_x, 1.0_x}};
+        ARIADNE_TESTING_PROVE(result.certify_parameter_partition(inherited, 1u, [&](const ExactBoxType& local_box) {
+            return definitely(subset(result.reach_range(0u, local_box), wider_target))
+                && definitely(subset(result.endpoint_range(local_box), wider_target));
+        }));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(continuation.inherited_parameter_partition()->maximum_depth(), 1u);
+
+        const ExactBoxType outside{{-0.125_x, 0.5_x}};
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, result.reach_range(0u, outside));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, result.endpoint_range(outside));
+        ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range, result.reach_range(1u, parameter_box));
+        ValidatedIntegrationStep box_only(duration, upper_reach, upper_endpoint);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            box_only.certify_parameter_partition(std::nullopt, 1u, certificate));
+    }
+
     void test_degenerate_parameter() {
         const ExactBoxType parameter_box{{0.0_x, 0.0_x}, {-1.0_x, 1.0_x}};
         const auto mapping = weighted_map(parameter_box, false);
@@ -197,6 +268,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_root_and_reactive_refinement);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_recombination_one_level_and_regrowth);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_failed_candidate_preserves_partition);
+    ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_shared_step_range_certificate);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_degenerate_parameter);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

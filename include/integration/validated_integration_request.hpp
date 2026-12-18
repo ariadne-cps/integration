@@ -76,6 +76,7 @@ class ValidatedIntegrationRequest {
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorState> _symbolic_initial_mapping;
+    std::optional<ParameterPartition> _inherited_parameter_partition;
     struct ExternalConditioning {
         ValidatedScalarMultivariateFunctionPatch clock;
         ValidatedVectorMultivariateFunctionPatch parameters;
@@ -290,6 +291,13 @@ class ValidatedIntegrationRequest {
     /** @brief Generic numerical metadata, also valid for timed inclusions. */
     bool has_explicit_time() const;
     const ExactBoxType& constant_parameter_domain() const;
+    //! \brief Partition geometry inherited from the preceding structured step.
+    //! \details Absent on a fresh request; no previous local certificate is
+    //! valid for a new candidate. Native dispatch does not use this metadata
+    //! until a numerical certification path explicitly consumes it.
+    const std::optional<ParameterPartition>& inherited_parameter_partition() const {
+        return _inherited_parameter_partition;
+    }
     bool has_initial_mapping() const;
     const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const;
 

@@ -234,6 +234,63 @@ ExactBoxType ValidatedIntegrationStep::reach_parameter_domain(SizeType slab) con
     return parameters;
 }
 
+ExactBoxType ValidatedIntegrationStep::reach_subdomain(
+    SizeType slab, const ExactBoxType& parameter_subbox) const {
+    const auto parameter_domain = reach_parameter_domain(slab);
+    if (parameter_subbox.dimension() != parameter_domain.dimension()
+        || definitely(parameter_subbox.is_empty())
+        || !definitely(subset(parameter_subbox, parameter_domain))) {
+        throw std::invalid_argument("Invalid reach parameter subdomain");
+    }
+    auto native_domain = checked_reach_model(slab).domain();
+    const SizeType time_index = _reach_time_index.value();
+    for (SizeType coordinate_index = 0u; coordinate_index != parameter_subbox.dimension(); ++coordinate_index) {
+        native_domain[coordinate_index < time_index ? coordinate_index : coordinate_index + 1u] = parameter_subbox[coordinate_index];
+    }
+    return native_domain;
+}
+
+UpperBoxType ValidatedIntegrationStep::reach_range(
+    SizeType slab, const ExactBoxType& parameter_subbox, BoundingMethod method,
+    SizeType subdivision_depth) const {
+    const auto native_domain = reach_subdomain(slab, parameter_subbox);
+    return UpperBoxType(checked_reach_model(slab).range(native_domain, method, subdivision_depth));
+}
+
+UpperBoxType ValidatedIntegrationStep::endpoint_range(
+    const ExactBoxType& parameter_subbox, BoundingMethod method,
+    SizeType subdivision_depth) const {
+    const auto& endpoint_mapping = evolve_model();
+    const auto parameter_domain = endpoint_mapping.domain();
+    if (parameter_subbox.dimension() != parameter_domain.dimension()
+        || definitely(parameter_subbox.is_empty())
+        || !definitely(subset(parameter_subbox, parameter_domain))) {
+        throw std::invalid_argument("Invalid endpoint parameter subdomain");
+    }
+    return UpperBoxType(endpoint_mapping.range(parameter_subbox, method, subdivision_depth));
+}
+
+bool ValidatedIntegrationStep::certify_parameter_partition(
+    const std::optional<ParameterPartition>& inherited, SizeType maximum_partition_depth,
+    const std::function<bool(const ExactBoxType&)>& certify_domain) {
+    if (!has_reach_models() || !has_evolve_model()) {
+        throw std::invalid_argument("Partition certification requires structured reach and endpoint models");
+    }
+    const auto parameter_domain = evolve_model().domain();
+    for (SizeType slab_index = 0u; slab_index != _reach_models.size(); ++slab_index) {
+        if (!definitely(reach_parameter_domain(slab_index) == parameter_domain)) {
+            throw std::invalid_argument("Partition certification requires a common reach and endpoint parameter chart");
+        }
+    }
+    const ParameterPartition input_partition = inherited ? *inherited : ParameterPartition(parameter_domain);
+    auto certified_partition = input_partition.certify(evolve_model(), maximum_partition_depth, certify_domain);
+    if (!certified_partition) {
+        return false;
+    }
+    _parameter_partition = std::move(certified_partition);
+    return true;
+}
+
 ExactBoxType ValidatedIntegrationStep::reach_added_parameter_domain(
     SizeType slab, const ExactBoxType& carried_domain) const {
     return added_parameter_domain(reach_parameter_domain(slab), carried_domain,

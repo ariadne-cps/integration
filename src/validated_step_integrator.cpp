@@ -203,6 +203,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuations(previous._directional_continuations),
+                                                                                             _inherited_parameter_partition(previous._parameter_partition),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     if (previous._symbolic_continuation) {
@@ -225,6 +226,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuations(previous._directional_continuations),
+                                                                                             _inherited_parameter_partition(previous._parameter_partition),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     if (previous._symbolic_continuation) {
@@ -247,6 +249,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                                                   : std::nullopt),
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuations(previous._directional_continuations),
+                                                                                             _inherited_parameter_partition(previous._parameter_partition),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     if (previous._symbolic_continuation) {
@@ -308,6 +311,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     auto request = with_conditioning(field, previous.evolve_model(), clock, parameters, maximum_step);
     request._affine_continuation = previous._affine_continuation;
     request._directional_continuations = previous._directional_continuations;
+    request._inherited_parameter_partition = previous._parameter_partition;
     if (previous._symbolic_continuation) {
         request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
@@ -334,6 +338,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     auto request = with_conditioning(field, previous.evolve_model(), clock, parameters, duration, physical_bound);
     request._affine_continuation = previous._affine_continuation;
     request._directional_continuations = previous._directional_continuations;
+    request._inherited_parameter_partition = previous._parameter_partition;
     if (previous._symbolic_continuation) {
         request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
@@ -2272,6 +2277,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             numerical._time_step = coordinated->attempt.dispatched_duration.value();
             if (request.has_initial_mapping())
                 numerical._initial = cast_exact_box(UpperBoxType(request.initial_mapping().range()));
+            numerical._inherited_parameter_partition.reset();
             numerical._initial_mapping.reset();
             numerical._affine_continuation.reset();
             numerical._symbolic_initial_mapping.reset();

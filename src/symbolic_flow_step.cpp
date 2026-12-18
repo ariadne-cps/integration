@@ -1209,6 +1209,9 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
                     ValidatedScalarMultivariateFunctionPatch(plan.apply(*clock, slots.at(offset))),
                     ValidatedVectorMultivariateFunctionPatch(plan.apply(*parameters_map, parameter_slots))});
             }
+            // The previous partition describes the retired chart, not the
+            // new coordinates (even if some interval endpoints coincide).
+            numerical._inherited_parameter_partition.reset();
             // Keep the field, physical bound, clock semantics, fixed-parameter
             // metadata and requested duration; replace only the carried chart.
             if constexpr (symbolic) {
@@ -1454,6 +1457,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     if (request.has_bounding_box()) {
         check_symbolic_initial_bound(numerical._initial, request.bounding_box());
     }
+    numerical._inherited_parameter_partition.reset();
     numerical._initial_mapping.reset();
     numerical._affine_continuation.reset();
     numerical._directional_continuations.reset();

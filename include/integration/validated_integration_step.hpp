@@ -36,6 +36,7 @@
 #include "function/function_patch.hpp"
 #include "geometry/box.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/parameter_partition.hpp"
 #include "integration/preconditioning.hpp"
 
 namespace Ariadne {
@@ -84,6 +85,7 @@ class ValidatedIntegrationStep {
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
+    std::optional<ParameterPartition> _parameter_partition;
     //! \brief Checked access to an existing structured reach slab.
     const ValidatedVectorMultivariateFunctionPatch& checked_reach_model(SizeType slab) const;
 
@@ -170,6 +172,58 @@ class ValidatedIntegrationStep {
      *  transform the reach model.
      */
     ExactBoxType reach_parameter_domain(SizeType slab) const;
+
+    /** @brief Insert the full native slab time interval into a parameter subbox.
+     *  @details The supplied box contains every non-time coordinate in its
+     *  original order, including any independently added input coordinates.
+     *  This is a domain query, not a local map restriction.
+     *  @throws std::invalid_argument For an empty or out-of-domain subbox.
+     */
+    ExactBoxType reach_subdomain(SizeType slab, const ExactBoxType& parameter_subbox) const;
+
+    /** @brief Enclose one reach slab on a parameter subbox and its full time interval.
+     *  @details Evaluate the existing shared map with the selected certified
+     *  bounding strategy. Do not materialize a local map or modify the result.
+     */
+    UpperBoxType reach_range(SizeType slab, const ExactBoxType& parameter_subbox,
+                             BoundingMethod method = BoundingMethod::Bernstein,
+                             SizeType subdivision_depth = 0u) const;
+
+    /** @brief Enclose the independently certified endpoint on a parameter subbox.
+     *  @details The supplied box must lie inside the full endpoint domain.
+     *  No reach section, local map or box fallback is used.
+     */
+    UpperBoxType endpoint_range(const ExactBoxType& parameter_subbox,
+                                BoundingMethod method = BoundingMethod::Bernstein,
+                                SizeType subdivision_depth = 0u) const;
+
+    //! \brief Partition recorded after successful supplemental certification.
+    //! \details Absence means no such certification was requested. This
+    //! geometry does not itself describe or replace the numerical proof.
+    const std::optional<ParameterPartition>& parameter_partition() const {
+        return _parameter_partition;
+    }
+
+    /** @brief Try a supplemental domain-sensitive certificate on a fixed result.
+     *  @param inherited Partition from the preceding accepted result, or absent
+     *         to start at the full chart. Caller establishes chart provenance.
+     *  @param maximum_partition_depth Maximum permitted refinement depth.
+     *  @param certify_domain Sound predicate for all required local conditions
+     *         on the immutable candidate; may use reach_range/endpoint_range.
+     *  @return True and record the successful partition, or false and leave the
+     *          result unchanged. Exceptions also preserve recorded geometry.
+     *  @details Requires a structured endpoint and all reach slabs on exactly
+     *  the same parameter domain after removing time. Do not implicitly drop,
+     *  add or reorder coordinates. The endpoint map supplies the original
+     *  splitting heuristic. This does not certify the underlying ODE,
+     *  modify any map/remainder, change the duration, or update controller
+     *  history. Native proofs are required independently. No predicate may
+     *  modify the candidate while certification is in progress.
+     */
+    bool certify_parameter_partition(
+        const std::optional<ParameterPartition>& inherited,
+        SizeType maximum_partition_depth,
+        const std::function<bool(const ExactBoxType&)>& certify_domain);
 
     /** @brief Return the additional parameter domain of one reach slab.
      *  @param slab Zero-based index in reach_models().
