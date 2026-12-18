@@ -226,6 +226,11 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _dispatch_step(
         const ValidatedIntegrationRequest& request,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+    //! \brief Original solver/continuation dispatch for one numerical candidate.
+    //! \details The request has no outer partition certification condition.
+    ValidatedIntegrationStep _dispatch_numerical_step(
+        const ValidatedIntegrationRequest& request,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
     //! \brief Native local surrogate certificates before carried composition.
     struct HighOrderInclusionLocalStep {
         ValidatedVectorMultivariateTaylorFunctionModelDP reach;

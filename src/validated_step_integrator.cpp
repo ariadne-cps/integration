@@ -2246,11 +2246,117 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
     return result;
 }
 
+void ValidatedIntegrationRequest::set_parameter_step_certification(
+    SizeType maximum_partition_depth, ParameterStepCertificate certificate,
+    ParameterPartitionPolicy policy) {
+    if (!certificate) {
+        throw std::invalid_argument("Parameter step certification requires a predicate");
+    }
+    switch (policy) {
+        case ParameterPartitionPolicy::STATIC:
+        case ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY:
+        case ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION:
+            break;
+        default:
+            throw std::invalid_argument("Unknown parameter partition policy");
+    }
+    if (_inherited_parameter_partition &&
+        _inherited_parameter_partition->maximum_depth() > maximum_partition_depth) {
+        throw std::invalid_argument("Parameter step certification depth is below the inherited depth");
+    }
+    _parameter_step_certification.emplace(
+        ParameterStepCertification{maximum_partition_depth, policy, std::move(certificate)});
+}
+
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
     return this->_dispatch_step(request, nullptr);
 }
 
 ValidatedIntegrationStep IntegratorBase::_dispatch_step(
+    const ValidatedIntegrationRequest& request,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    if (!request._parameter_step_certification) {
+        return this->_dispatch_numerical_step(request, coordinated);
+    }
+
+    // Only the outer physical dispatch consumes this condition. Native
+    // subrequests, affine working coordinates and retuned clones must not
+    // accidentally evaluate it on a different chart.
+    const auto& configuration = *request._parameter_step_certification;
+    auto numerical = request;
+    numerical._parameter_step_certification.reset();
+    const auto dispatched = coordinated != nullptr
+        ? coordinated->attempt.dispatched_duration.value() : request.time_step();
+    StepSizeType cap = dispatched;
+    SizeType partition_retries = 0u;
+    for (;;) {
+        numerical._time_step = cap;
+        numerical.validate();
+        // Native failures are not partition failures and propagate normally.
+        // On a controlled path the current cap belongs to the candidate,
+        // whereas the public report retains the original dispatch cap.
+        auto result = [&]() {
+            if (coordinated == nullptr) {
+                return this->_dispatch_numerical_step(numerical, nullptr);
+            }
+            auto& attempt = coordinated->attempt;
+            attempt.dispatched_duration = cap;
+            try {
+                auto trial = this->_dispatch_numerical_step(numerical, coordinated);
+                attempt.dispatched_duration = dispatched;
+                return trial;
+            } catch (...) {
+                attempt.dispatched_duration = dispatched;
+                throw;
+            }
+        }();
+        const auto duration = result.time_step();
+        if (!(duration > StepSizeType(0u)) || duration > cap ||
+            (!request.step_size_is_maximum() && duration != cap)) {
+            throw std::logic_error("Invalid duration before parameter step certification");
+        }
+
+        // All reach slabs and the independent endpoint stay in the original
+        // global result. Only the exact parameter boxes are partitioned.
+        if (result.certify_parameter_partition(
+                request.inherited_parameter_partition(), configuration.maximum_partition_depth,
+                [&](const ExactBoxType& local_box) {
+                    return configuration.certificate(result, local_box);
+                }, configuration.policy)) {
+            result._parameter_partition_retries = partition_retries;
+            return result;
+        }
+
+        if (!request.step_size_is_maximum() || partition_retries >= 64u) {
+            throw FlowTimeStepException("Parameter partition does not certify the requested step");
+        }
+        // Halve the actual returned duration, not merely the requested cap.
+        // Round down to a positive representable step, as in native retries.
+        const StepSizeType smaller(FloatDP(hlf(duration), FloatDP::ROUND_DOWNWARD, dp));
+        if (!(smaller > StepSizeType(0u)) || !(smaller < duration) ||
+            smaller < StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value())) {
+            throw FlowTimeStepException("Parameter partition certification exhausted the minimum step");
+        }
+        cap = smaller;
+        ++partition_retries;
+        if (coordinated != nullptr) {
+            // Discard all per-candidate evidence and predictions for this
+            // rejected result. The borrowed accepted history is unchanged.
+            // Retain already archived native accuracy retries separately.
+            auto& attempt = coordinated->attempt;
+            IntegrationDetail::CoordinatedAccuracyAttemptReport fresh;
+            fresh.requested_duration = attempt.requested_duration;
+            fresh.dispatched_duration = dispatched;
+            fresh.reused_affine_prediction = attempt.reused_affine_prediction;
+            fresh.reused_affine_scalar = attempt.reused_affine_scalar;
+            fresh.rejected_steps = std::move(attempt.rejected_steps);
+            fresh.parameter_partition_retries = partition_retries;
+            attempt = std::move(fresh);
+        }
+    }
+}
+
+ValidatedIntegrationStep IntegratorBase::_dispatch_numerical_step(
     const ValidatedIntegrationRequest& request,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {

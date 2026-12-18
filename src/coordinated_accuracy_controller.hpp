@@ -129,6 +129,9 @@ struct CoordinatedAccuracyAttemptReport {
     CoordinatedAccuracyStepRecord record;
     std::vector<RejectedCoordinatedAccuracyStep> rejected_steps;
     bool accepted = false;
+    //! \brief Outer partition failures that caused a shorter-duration retry.
+    //! \details Separate from rejected native/composition accuracy candidates.
+    SizeType parameter_partition_retries = 0u;
     std::optional<CoordinatedLocalAccuracyEvidence> local;
     std::optional<CoordinatedAffineAccuracyStepRecord> affine_record = std::nullopt;
     std::optional<AffinePredictionFrame> affine_input_frame = std::nullopt;

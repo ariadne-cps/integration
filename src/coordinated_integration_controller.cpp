@@ -67,7 +67,7 @@ const CoordinatedAccuracyConfiguration& CoordinatedIntegrationController::config
 CoordinatedAccuracyAttemptSummary CoordinatedIntegrationController::last_attempt_summary() const {
     const auto& attempt = _implementation->last_attempt();
     CoordinatedAccuracyAttemptSummary summary{
-        attempt.requested_duration, attempt.dispatched_duration, attempt.local_duration, attempt.accepted, attempt.rejected_steps.size(), {}, std::nullopt, attempt.reach_input_approximation_errors, attempt.endpoint_input_approximation_errors};
+        attempt.requested_duration, attempt.dispatched_duration, attempt.local_duration, attempt.accepted, attempt.rejected_steps.size(), {}, std::nullopt, attempt.reach_input_approximation_errors, attempt.endpoint_input_approximation_errors, attempt.parameter_partition_retries};
     if (attempt.affine_record) {
         summarize_branches(summary, *attempt.affine_record, configuration().targets);
     } else {

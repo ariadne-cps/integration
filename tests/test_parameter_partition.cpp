@@ -376,6 +376,104 @@ class TestParameterPartition : public Ariadne::Testing::ContextFixture {
             box_only.certify_parameter_partition(std::nullopt, 1u, certificate));
     }
 
+    //! \brief Use the common dispatch on different numerical backends.
+    //! \details The exact solution for the shared initial polynomial is
+    //! p-p^2+t. The root Bernstein upper bound is 1/2+t, while both
+    //! half boxes give 1/4+t. The additional physical bound is explicit;
+    //! it is not a replacement for the solver's native error certificate.
+    void test_common_step_certification() {
+        const ExactBoxType parameter_box{{0.0_x, 1.0_x}};
+        const StepSizeType duration(0.125_x);
+        const auto coordinate = Model::identity(parameter_box, TrivialSweeper<FloatDP>(dp)).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({coordinate - sqr(coordinate)}));
+        const EffectiveVectorMultivariateFunction field{
+            EffectiveScalarMultivariateFunction::constant(1u, 1)};
+        const auto condition = [](const ExactBoxType& target) -> ParameterStepCertificate {
+            return [target](const ValidatedIntegrationStep& candidate, const ExactBoxType& local_box) {
+                for (SizeType slab_index = 0u; slab_index != candidate.reach_models().size(); ++slab_index) {
+                    if (!definitely(subset(candidate.reach_range(slab_index, local_box), target))) {
+                        return false;
+                    }
+                }
+                return definitely(subset(candidate.endpoint_range(local_box), target));
+            };
+        };
+        const auto first_condition = condition(ExactBoxType{{-0.125_x, 0.59375_x}});
+        const auto second_condition = condition(ExactBoxType{{-0.125_x, 0.46875_x}});
+        const auto wider_condition = condition(ExactBoxType{{-0.125_x, 1.0_x}});
+        const auto exercise = [&](const IntegratorBase& solver) {
+            ValidatedIntegrationRequest root_request(field, mapping, suggest(duration));
+            root_request.set_parameter_step_certification(0u, first_condition);
+            const auto root_only = solver.step(root_request);
+            ARIADNE_TESTING_EXPECT_EQUAL(root_only.time_step(), hlf(duration));
+            ARIADNE_TESTING_EXPECT_EQUAL(root_only.parameter_partition_retries(), 1u);
+            ARIADNE_TESTING_REQUIRE(root_only.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(root_only.parameter_partition()->maximum_depth(), 0u);
+
+            const auto halves = parameter_box.split(0u);
+            for (const auto partition_policy : {ParameterPartitionPolicy::STATIC,
+                     ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY,
+                     ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION}) {
+                ValidatedIntegrationRequest request(field, mapping, suggest(duration));
+                request.set_parameter_step_certification(2u, first_condition, partition_policy);
+                const auto first = solver.step(request);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), duration);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition_retries(), 0u);
+                ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->maximum_depth(), 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), parameter_box);
+                const auto leaves = first.parameter_partition()->subdomains();
+                ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], halves.first);
+                ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], halves.second);
+
+                // This new physical bound forces a shorter second step for
+                // all policies, because the exact midpoint trajectory exits
+                // it at the full duration. No refinement can prove otherwise.
+                ValidatedIntegrationRequest continuation(field, first, suggest(duration));
+                ARIADNE_TESTING_PROVE(!continuation.has_parameter_step_certification());
+                continuation.set_parameter_step_certification(2u, second_condition, partition_policy);
+                const auto second = solver.step(continuation);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), hlf(duration));
+                ARIADNE_TESTING_EXPECT_EQUAL(second.parameter_partition_retries(), 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), parameter_box);
+                ARIADNE_TESTING_REQUIRE(second.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(second.parameter_partition()->maximum_depth(), 1u);
+
+                ValidatedIntegrationRequest wider(field, second, suggest(duration));
+                wider.set_parameter_step_certification(2u, wider_condition, partition_policy);
+                const auto third = solver.step(wider);
+                ARIADNE_TESTING_EXPECT_EQUAL(third.time_step(), duration);
+                ARIADNE_TESTING_REQUIRE(third.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(third.parameter_partition()->maximum_depth(),
+                    partition_policy == ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION ? 0u : 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->maximum_depth(), 1u);
+            }
+
+            // Clearing the requirement preserves the original numerical path.
+            root_request.clear_parameter_step_certification();
+            const auto ordinary = solver.step(root_request);
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.time_step(), duration);
+            ARIADNE_TESTING_PROVE(!ordinary.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.parameter_partition_retries(), 0u);
+        };
+
+        const TaylorSeriesIntegrator taylor(StepMaximumError(1e-6), Order(6u));
+        const GradedTaylorSeriesIntegrator graded(StepMaximumError(1e-6));
+        exercise(taylor);
+        exercise(graded);
+
+        // A prescribed duration may not be silently shortened.
+        const UpperBoxType physical_bound{{-1.0_x, 2.0_x}};
+        const auto seed = taylor.step(ValidatedIntegrationRequest(field, mapping, suggest(duration)));
+        ValidatedIntegrationRequest prescribed(field, seed, duration, physical_bound);
+        prescribed.set_parameter_step_certification(0u, first_condition);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, taylor.step(prescribed));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            prescribed.set_parameter_step_certification(1u, ParameterStepCertificate{}));
+    }
+
     void test_degenerate_parameter() {
         const ExactBoxType parameter_box{{0.0_x, 0.0_x}, {-1.0_x, 1.0_x}};
         const auto mapping = weighted_map(parameter_box, false);
@@ -402,6 +500,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_static_policy);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_failed_candidate_preserves_partition);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_shared_step_range_certificate);
+    ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_common_step_certification);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_degenerate_parameter);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
