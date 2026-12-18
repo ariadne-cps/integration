@@ -27,7 +27,7 @@ Include `ariadne-integration.hpp` in C++ or import `pyariadne_integration` when 
 ## Dependencies
 
 - [Ariadne Function](https://github.com/ariadne-cps/function)
-- [Ariadne Logging](https://github.com/ariadne-cps/logging)
+- [Ariadne Threading](https://github.com/ariadne-cps/threading)
 - [Ariadne Build](https://github.com/ariadne-cps/build)
 - [Ariadne Benchmarking](https://github.com/ariadne-cps/benchmarking)
 - [Ariadne Testing](https://github.com/ariadne-cps/testing)

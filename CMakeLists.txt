@@ -21,8 +21,8 @@ endif()
 
 
 require_same_dependency_commit(Build CHAINS
-    "build" "function|build" "logging|build")
+    "build" "function|build" "threading|build")
 require_same_dependency_commit(Logging CHAINS
-    "logging" "benchmarking|logging")
+    "threading|logging" "benchmarking|logging")
 
 ariadne_setup_module(integration)

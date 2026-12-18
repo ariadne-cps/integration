@@ -8,9 +8,9 @@
 [submodule "tst"]
 	path = ss/tst
 	url = https://github.com/ariadne-cps/testing
-[submodule "log"]
-	path = ss/log
-	url = https://github.com/ariadne-cps/logging
+[submodule "thr"]
+	path = ss/thr
+	url = https://github.com/ariadne-cps/threading
 [submodule "bmk"]
 	path = ss/bmk
 	url = https://github.com/ariadne-cps/benchmarking
