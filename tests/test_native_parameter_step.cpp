@@ -179,19 +179,24 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType reference_initial{{0.0_x, 0.5_x}};
         const UpperBoxType reference_bound{{-0.5_x, 0.5_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const DegreeType truncation_degree = 2u;
+        // flow() integrates the field jet and increases its total degree
+        // by one. A degree-one field jet is the intended degree-two flow
+        // polynomial (including its second-order remainder coefficients).
+        const DegreeType field_jet_degree = 1u;
         const StepSizeType requested(0.125_x), smaller(0.0625_x), floor_duration(0.03125_x);
         const FloatDP tolerance(0.03125_x, dp);
         SizeType preparations = 0u;
         const auto prepare = [&](const StepSizeType& duration) {
             ++preparations;
             const SeriesFlowChart reference_chart{reference_initial, ExactIntervalType(0u, duration), ExactBoxType(0u)};
-            auto centre = classical_series_centre_derivatives(field, reference_chart, truncation_degree);
-            const auto ranges = classical_series_range_derivatives(field, reference_chart, reference_bound, truncation_degree);
+            auto centre = classical_series_centre_derivatives(field, reference_chart, field_jet_degree);
+            const auto ranges = classical_series_range_derivatives(field, reference_chart, reference_bound, field_jet_degree);
+            ARIADNE_TESTING_EXPECT_EQUAL(centre.degree(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(ranges.degree(), 2u);
             auto point = classical_series_reference(reference_chart, centre, ranges, sweeper);
             return ClassicalSeriesCandidate{duration, mapping, reference_chart, std::move(centre), std::move(point)};
         };
-        const auto prove = [&](const ClassicalSeriesCandidate& candidate, const ExactBoxType& leaf_domain)
+        const auto numerical_radii = [&](const ClassicalSeriesCandidate& candidate, const ExactBoxType& leaf_domain)
                 -> std::optional<std::vector<FloatDP>> {
             const auto initial_box = cast_exact_box(UpperBoxType(candidate.mapping.range(
                 leaf_domain, BoundingMethod::Bernstein, 0u)));
@@ -201,14 +206,47 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto interpolation_box = hull(initial_box, ExactBoxType{{0.25_x, 0.25_x}});
             const UpperBoxType flow_bound(interpolation_box);
             const auto ranges = classical_series_range_derivatives(
-                field, candidate.reference_chart, flow_bound, truncation_degree);
+                field, candidate.reference_chart, flow_bound, field_jet_degree);
             const auto evidence = classical_series_coefficients(candidate.reference_chart, candidate.centre, ranges);
-            auto radii = series_polynomial_error(candidate.point, evidence,
+            return series_polynomial_error(candidate.point, evidence,
                 product(initial_box, candidate.reference_chart.time, ExactBoxType(0u)));
-            if (!radii) return std::nullopt;
-            if ((*radii)[0u] > tolerance) return std::nullopt;
+        };
+        const auto prove = [&](const ClassicalSeriesCandidate& candidate, const ExactBoxType& leaf_domain)
+                -> std::optional<std::vector<FloatDP>> {
+            auto radii = numerical_radii(candidate, leaf_domain);
+            if (!radii || (*radii)[0u] > tolerance) return std::nullopt;
             return radii;
         };
+
+        // Establish the discriminating numerical conditions separately
+        // from the adaptation driver, with the original error tolerance.
+        // For the second-degree flow, the range terms include
+        // -2*x*(x0-1/4)*t and x^3*t^2. The reference bound is symmetric;
+        // the actual interpolation boxes are [0,1/2] and [0,1/4].
+        // Root h=1/8 fails, both halves at h and the root at h/2 pass.
+        const auto halves = chart.split(0u);
+        {
+            const auto candidate = prepare(requested);
+            const auto root_radius = numerical_radii(candidate, chart);
+            const auto left_radius = numerical_radii(candidate, halves.first);
+            const auto right_radius = numerical_radii(candidate, halves.second);
+            ARIADNE_TESTING_REQUIRE(root_radius.has_value());
+            ARIADNE_TESTING_REQUIRE(left_radius.has_value());
+            ARIADNE_TESTING_REQUIRE(right_radius.has_value());
+            ARIADNE_TESTING_NOTE("Requested duration root radius: " << (*root_radius)[0u]);
+            ARIADNE_TESTING_NOTE("Requested duration half radii: " << (*left_radius)[0u] << ", " << (*right_radius)[0u]);
+            ARIADNE_TESTING_PROVE((*root_radius)[0u] > tolerance);
+            ARIADNE_TESTING_PROVE((*left_radius)[0u] <= tolerance);
+            ARIADNE_TESTING_PROVE((*right_radius)[0u] <= tolerance);
+        }
+        {
+            const auto candidate = prepare(smaller);
+            const auto root_radius = numerical_radii(candidate, chart);
+            ARIADNE_TESTING_REQUIRE(root_radius.has_value());
+            ARIADNE_TESTING_NOTE("Reduced duration root radius: " << (*root_radius)[0u]);
+            ARIADNE_TESTING_PROVE((*root_radius)[0u] <= tolerance);
+        }
+        preparations = 0u;
         const auto root_only = certify_native_parameter_step(chart, std::nullopt,
             NativeParameterStepTrial{requested, floor_duration, true, 0u}, prepare, prove);
         ARIADNE_TESTING_EXPECT_EQUAL(root_only.duration, smaller);

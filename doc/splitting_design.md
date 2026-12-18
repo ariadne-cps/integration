@@ -356,3 +356,26 @@ publication still require wiring. In particular do not infer general
 proof of the interpolation region from a leaf's state image alone.
 No default behavior, public API, benchmark, dependency or integration
 policy change. Static verification only; CI required for this increment.
+
+
+## 2026-12-18 — Correct the classical SERIES regression's order
+
+The de671ff functional CI failed on all five platforms because
+test_native_parameter_step/classical_series_partition_proof accepted the
+root at h=1/8, contrary to its expected h/2. The test described a
+degree-two flow but supplied a degree-two field jet. Algebra's
+Vector<Differential<X>>::_flow constructs a flow jet with degree
+min(min(df.degree(),dt0a.degree())+1,dx0.degree()); the existing
+classical_series_centre_derivatives and range_derivatives thus returned
+degree THREE in this test. The centre/range assembly takes the degree
+of the flow jet, so the actual remainder terms differed from the
+degree-two analysis. This is a regression setup/expectation error,
+not evidence of an adaptation error. Correct the field jet degree
+to one, explicitly assert the actual centre/range flow degree is two,
+and check the numerical radii directly before any policy invocation:
+root at 1/8 above 1/32, both halves at 1/8 at most 1/32, root at 1/16
+at most 1/32. Keep the same equation, chart, initial map, global
+reference box, numerical tolerance, requested and expected accepted
+durations, depth, preparation count and analytic reach/endpoint
+inclusion checks. No production code, policy or tolerance change.
+Static verification only; new CI required.
