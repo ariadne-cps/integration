@@ -314,16 +314,33 @@ struct NativeParameterAdditiveBranch {
 
 //! \brief Use the production carried-coordinate construction for a native point.
 //! \details No new coordinate convention is defined by the additive adapter.
-//! The proof observes the same carried state/conditioning maps used here.
-//! The caller retains responsibility for covering the native point domain;
-//! no implicit chart normalization or extrapolation occurs in this helper.
+//! The native point may live on a larger auxiliary time chart than the
+//! slab actually being certified. Require the precise forward slab for
+//! every reach branch, in the point's own time coordinates, and no time
+//! interval for the independent endpoint. Keep the point and its original
+//! scaling unchanged; only the global argument map uses the smaller slab.
+//! The proof must cover all these arguments on the carried leaves.
+//! No implicit chart normalization or extrapolation occurs in this helper.
 inline NativeParameterAdditiveBranch native_additive_branch(
     const ValidatedVectorMultivariateTaylorFunctionModelDP& point,
     const ValidatedVectorMultivariateFunctionPatch& previous,
     const ExactBoxType& parameters, const std::optional<SizeType>& time_index,
+    const std::optional<IntervalDomainType>& forward_time,
     const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    auto argument_domain = point.domain();
+    if (time_index.has_value() != forward_time.has_value()) {
+        throw std::invalid_argument("Native reach requires an explicit certified time slab");
+    }
+    if (time_index) {
+        if (*time_index >= argument_domain.dimension() ||
+            !definitely(subset(*forward_time, argument_domain[*time_index])) ||
+            !definitely(forward_time->lower_bound() < forward_time->upper_bound())) {
+            throw std::invalid_argument("Invalid native certified time slab");
+        }
+        argument_domain[*time_index] = *forward_time;
+    }
     const auto arguments = carried_flow_arguments(
-        previous, point.domain(), parameters, time_index, conditioning);
+        previous, argument_domain, parameters, time_index, conditioning);
     using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
     const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
     if (native == nullptr) {

@@ -713,3 +713,32 @@ splitting, policy or dependency change; no benchmark. Next work must
 resolve the common pre-uniform certification boundary demonstrated above,
 not add another dedicated backend adapter. Static inspection only; new CI
 required, including existing ordinary/affine/conditioned/inclusion tests.
+
+## 2026-12-18 — Preserve the certified forward slab in common point composition
+
+Parent 046fe23. Maintainer reported test_native_parameter_step: 13 passed,
+1 unhandled exception in classical_series_partition_proof after the
+covering radius check. The reported root/half/reduced radii are unchanged
+and discriminate the intended numerical acceptance (root 0.033203125,
+leaves 0.015869140625, reduced root 0.01611328125, tolerance 0.03125).
+This is a common chart/assembly regression, not a failed SERIES proof.
+Source verification: series_reference_domain uses the symmetric
+forwards_backwards_time_domain, whereas the leaf coefficient certificate
+covers reference_chart.time, i.e. the forward interval. The 046fe23
+native_additive_branch mistakenly lifted the whole point.domain(),
+including the auxiliary negative-time part. ValidatedIntegrationStep
+correctly rejected that reach patch as outside the accepted step.
+
+Require an explicit certified forward time slab in the common additive
+branch helper, expressed in the native point's time coordinates; reject
+missing, out-of-domain, nonpositive, or endpoint-only time slabs. Keep
+the entire reference point and its scaling immutable, narrow only the
+argument time domain before composition, and keep the independent endpoint
+untimed. Both SERIES and POSTERIOR test callers use the same contract.
+Assert the symmetric reference is unchanged and the composed reach is
+exactly the forward interval, before assembly; exercise an independent
+nonzero-time common branch and invalid slab arguments. No changes to
+native numerical evidence, tolerances, policies or expected acceptance.
+Do not weaken ValidatedIntegrationStep's full time coverage checks.
+No benchmark or production splitting enablement. Static verification only;
+CI required. The common pre-uniform certification boundary remains open.

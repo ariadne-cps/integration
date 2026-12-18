@@ -204,10 +204,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(centre.degree(), 2u);
             ARIADNE_TESTING_EXPECT_EQUAL(ranges.degree(), 2u);
             auto point = classical_series_reference(reference_chart, centre, ranges, sweeper);
+            const auto reach_branch = native_additive_branch(
+                point, mapping, ExactBoxType(0u), 1u, reference_chart.time);
+            // The native series is scaled on [-h,h], but its proof only
+            // covers [0,h]. Composition must not enlarge the certified slab.
+            ARIADNE_TESTING_EXPECT_EQUAL(reach_branch.point.domain(), point.domain());
+            ARIADNE_TESTING_PROVE(point.domain()[1u].lower_bound() < 0);
+            ARIADNE_TESTING_PROVE(reach_branch.arguments.domain()[1u] == reference_chart.time);
             auto composed = prepare_native_additive_maps(
-                {native_additive_branch(point, mapping, ExactBoxType(0u), 1u)},
+                {reach_branch},
                 native_additive_branch(partial_evaluate(point, 1u, duration),
-                    mapping, ExactBoxType(0u), std::nullopt));
+                    mapping, ExactBoxType(0u), std::nullopt, std::nullopt));
+            ARIADNE_TESTING_PROVE(composed.reaches[0u].domain()[1u] == reference_chart.time);
             return ClassicalSeriesCandidate{duration, mapping, reference_chart, std::move(centre), std::move(point),
                 std::move(composed)};
         };
@@ -708,9 +716,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             auto native = prepare_posterior_flow_evidence(field, native_initial, duration,
                 StepSizeType(0u), ExactBoxType(0u), false, limit, 1u, 1u);
             auto composed = prepare_native_additive_maps(
-                {native_additive_branch(native.point, mapping, ExactBoxType(0u), 1u)},
+                {native_additive_branch(native.point, mapping, ExactBoxType(0u), 1u,
+                    ExactIntervalType(0u, duration))},
                 native_additive_branch(partial_evaluate(native.point, 1u, duration),
-                    mapping, ExactBoxType(0u), std::nullopt));
+                    mapping, ExactBoxType(0u), std::nullopt, std::nullopt));
             return KernelCandidate{std::move(native), mapping, std::move(composed)};
         };
         const auto prove = [&](const KernelCandidate& candidate, const ExactBoxType& leaf) -> std::optional<FloatDP> {
@@ -912,6 +921,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType wrong_chart{{0.0_x, 0.5_x}, {2.0_x, 3.0_x}};
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
             carried_argument_observation(args, wrong_chart, leaf));
+
+        // A common native branch may have a larger auxiliary time interval.
+        // Test a nonzero starting time with fixed parameters and a time
+        // axis following those parameters.
+        const ExactBoxType auxiliary{{0.0_x, 1.0_x}, {2.0_x, 3.0_x}, {0.0_x, 2.0_x}};
+        const auto point = Model::projection(auxiliary, range(0u, 1u), sweeper);
+        const ExactIntervalType forward(1.0_x, 1.5_x);
+        const auto branch = native_additive_branch(point, mapping, parameters, 2u, forward);
+        ARIADNE_TESTING_EXPECT_EQUAL(branch.point.domain(), auxiliary);
+        ARIADNE_TESTING_PROVE(branch.arguments.domain()[2u] == forward);
+        ARIADNE_TESTING_PROVE(compose_native_parameter_branch(branch).domain()[2u] == forward);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            native_additive_branch(point, mapping, parameters, 2u, std::nullopt));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            native_additive_branch(point, mapping, parameters, 2u, ExactIntervalType(1.0_x, 3.0_x)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            native_additive_branch(point, mapping, parameters, std::nullopt, forward));
     }
 
     //! \brief Distinct slabs and endpoint keep their pre-existing errors.
