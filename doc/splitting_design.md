@@ -644,3 +644,72 @@ and recombination, including the QR/remainder/controller configurations used
 by the workloads, with the original numerical tolerances and carried chart.
 Report any genuine missing common abstraction as an explicit design obstacle,
 with source evidence, instead of reverting to a per-integrator campaign.
+
+## 2026-12-18 — Shared production coordinate construction and actual proof boundary
+
+Parent 33047dd (documentation only). Its CI was still running. Code
+parent 112c881 had widespread Debug/test build failures; Release jobs
+inspected succeeded. The job log endpoint is unavailable to the connector.
+Static inspection found a concrete compilation defect: the new tests
+called .raw() on the type-erased function patch's error() (declared as
+PositiveValidatedUpperNumber in Function at the pinned revision), rather
+than the concrete DP Taylor model error. Correct the five offending
+assertions by inspecting the actual concrete DP model, without changing
+any expected bound, numerical tolerance or discriminating scenario.
+Further build/test errors cannot be ruled out until new CI completes.
+
+### Source-based architectural finding (not a backend migration plan)
+
+The common public IntegratorBase::step -> _dispatch_step is a continuation
+and configuration boundary, not currently a pre-uniform numerical proof
+boundary. For example _interval_equation_step calls _unconditioned_step
+before coordinated->inspect_local and compose_interval_flow_step;
+SingleFlowIntegratorBase::_unconditioned_step calls flow_step before
+constructing the carried result. In integrator.cpp, TaylorPicard's
+compose/antiderivative iterations already propagate Taylor model error
+before the phi.error() acceptance test; classical/graded Taylor series
+collapse coefficient ranges in native assembly before the error test.
+Posterior and exponential proofs reduce residual evidence independently.
+Consequently wrapping _dispatch_step or evaluating reach_range after
+acceptance cannot recover the lost pre-uniform data, and replacing these
+proofs with one unrelated residual theorem would change native methods.
+There is no existing universal pre-uniform proof hook at this boundary.
+This is a concrete common-design obstacle, not justification for a
+backend-by-backend splitting campaign. A valid shared proof abstraction
+must preserve native domain-dependent evidence at its point of reduction,
+not infer it from accepted maps. Do not claim production splitting works
+until that abstraction actually feeds the common transaction. Do not gate
+benchmark readiness on visiting every class individually.
+
+### Implementation at the existing common coordinate level
+
+Move the production inclusion/controlled-interval argument construction
+from validated_step_integrator.cpp into flow_argument_coordinates.hpp as
+carried_flow_arguments. It already handled the general case (fixed
+parameters, optional independent clock at the native time index, external
+conditioning, and fresh input suffixes). Reuse it for ordinary/conditioned
+equation branches, affine transition composition and SingleFlow's ordinary
+continuation, replacing duplicated coordinate construction. The SingleFlow
+bridge retains its original explicit forward time domain. The interval
+embedding overload in Function delegates to the same one-axis box embedding.
+Keep controlled normalization unchanged and do not infer new independent
+coordinates for trajectory-constant parameters. These changes are to common
+production composition, not to an individual numerical integrator.
+
+Expose carried_argument_observation: evaluate the same global argument
+map on a carried leaf, verifying its original chart prefix and leaving
+ALL newly appended axes at full range. This is not a guard or a certified
+flow; it supplies domain evidence before numerical proof reduction. Use
+the shared coordinate builder in the existing SERIES/POSTERIOR additive
+regressions and the observation primitive in their proofs. No separate
+chart convention, leaf integration or local materialization. Add a common
+coordinate regression with a nontrivial carried map, fixed parameter,
+interior time index, fresh independent inputs and independently conditioned
+endpoint, including rejection of incompatible chart geometry. Do not force
+symbolic/set-valued proofs into the optional additive adapter.
+
+No production partition enablement, public API, integrator-specific
+splitting, policy or dependency change; no benchmark. Next work must
+resolve the common pre-uniform certification boundary demonstrated above,
+not add another dedicated backend adapter. Static inspection only; new CI
+required, including existing ordinary/affine/conditioned/inclusion tests.

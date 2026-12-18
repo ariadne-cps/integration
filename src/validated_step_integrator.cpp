@@ -441,31 +441,6 @@ void ValidatedIntegrationRequest::validate() const {
 
 namespace {
 
-//! \brief Lift the carried map into a local flow's reported argument order.
-ValidatedVectorMultivariateFunctionPatch ordinary_flow_arguments(
-    const ValidatedVectorMultivariateFunctionPatch& previous,
-    const ExactBoxType& parameters,
-    const std::optional<IntervalDomainType>& time,
-    SizeType local_time_index) {
-    const SizeType n = previous.result_size();
-    const SizeType m = previous.argument_size();
-    const SizeType np = parameters.dimension();
-    auto arguments = time.has_value() ? embed(previous, time.value()) : previous;
-    auto properties = factory(arguments);
-    const SizeType count = n + np + (time.has_value() ? 1u : 0u);
-    SizeType parameter = 0u;
-    for (SizeType i = n; i != count; ++i) {
-        const SizeType coordinate = time.has_value() && i == local_time_index
-                                      ? m
-                                      : n + parameter++;
-        const auto value = properties.create(
-            ValidatedScalarMultivariateFunction::coordinate(
-                m + (time.has_value() ? 1u : 0u), coordinate));
-        arguments = join(arguments, value);
-    }
-    return arguments;
-}
-
 //! \brief Time the actual production operation only when diagnostics are active.
 template<class Operation>
 auto measured_composition_operation(double* seconds, Operation operation) {
@@ -611,7 +586,7 @@ ValidatedIntegrationStep compose_interval_flow_step(
             profile ? &profile->reach.arguments_seconds : nullptr, [&] {
                 if (controls_interval_branch(coordinated, true))
                     return prepare_interval_composition_chart(native, previous, parameters, index, nullptr);
-                return IntervalCompositionChart{native, ordinary_flow_arguments(previous, parameters, domain[index], index)};
+                return IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, domain, parameters, index)};
             });
         const auto& arguments = chart.arguments;
         const auto reach = measured_composition_operation(
@@ -636,7 +611,7 @@ ValidatedIntegrationStep compose_interval_flow_step(
         profile ? &profile->endpoint.arguments_seconds : nullptr, [&] {
             if (controls_interval_branch(coordinated, false))
                 return prepare_interval_composition_chart(native, previous, parameters, std::nullopt, nullptr);
-            return IntervalCompositionChart{native, ordinary_flow_arguments(previous, parameters, std::nullopt, n)};
+            return IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, endpoint.domain(), parameters, std::nullopt)};
         });
     const auto& arguments = chart.arguments;
     const auto evolve = measured_composition_operation(
@@ -895,28 +870,6 @@ ConditioningChart prepare_conditioning(
 }
 
 // Lift the original maps into the local state/time/conditioning order.
-ValidatedVectorMultivariateFunctionPatch conditioned_flow_arguments(
-    const ValidatedVectorMultivariateFunctionPatch& previous,
-    const ValidatedVectorMultivariateFunctionPatch& conditioning,
-    const std::optional<IntervalDomainType>& time,
-    SizeType local_time_index) {
-    const SizeType n = previous.result_size(), m = previous.argument_size();
-    const SizeType np = conditioning.result_size();
-    auto arguments = time ? embed(previous, *time) : previous;
-    auto properties = factory(arguments);
-    SizeType parameter = 0u;
-    for (SizeType i = n; i != n + np + (time ? 1u : 0u); ++i) {
-        if (time && i == local_time_index) {
-            arguments = join(arguments, properties.create(
-                                            ValidatedScalarMultivariateFunction::coordinate(m + 1u, m)));
-        } else {
-            const auto value = conditioning.get(parameter++);
-            arguments = join(arguments, time ? embed(value, *time) : value);
-        }
-    }
-    return arguments;
-}
-
 ValidatedIntegrationStep compose_conditioned_flow(
     const ValidatedIntegrationStep& local,
     const ValidatedVectorMultivariateFunctionPatch& previous,
@@ -945,7 +898,7 @@ ValidatedIntegrationStep compose_conditioned_flow(
         const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
         const auto chart = controls_interval_branch(coordinated, true)
                              ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), index, &conditioning)
-                             : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, domain[index], index)};
+                             : IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, domain, local.constant_parameter_domain(), index, &conditioning)};
         const auto reach = compose_interval_branch(model, chart.outer, chart.arguments, true, coordinated, frame);
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
@@ -954,7 +907,7 @@ ValidatedIntegrationStep compose_conditioned_flow(
     const auto& native = native_local != nullptr ? native_local->evolve_model() : local.evolve_model();
     const auto chart = controls_interval_branch(coordinated, false)
                          ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), std::nullopt, &conditioning)
-                         : IntervalCompositionChart{native, conditioned_flow_arguments(previous, conditioning, std::nullopt, n)};
+                         : IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, local.evolve_model().domain(), local.constant_parameter_domain(), std::nullopt, &conditioning)};
     const auto endpoint = compose_interval_branch(local.evolve_model(), chart.outer, chart.arguments, false, coordinated, frame);
     return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
                                     std::move(reaches), endpoint, StepSizeType(0u), previous.argument_size(),
@@ -1002,79 +955,6 @@ PreconditionedState factor_conditioned_endpoint(
     return interval_endpoint_in_frame(endpoint, factory, precondition_state(seed, factory, strategy));
 }
 
-// Append new numerical input coordinates without changing the domain
-// of any previous parameter. Each reach slab may have a different
-// number of fresh inputs from the independent endpoint.
-ValidatedVectorMultivariateFunctionPatch inclusion_flow_arguments(
-    const ValidatedVectorMultivariateFunctionPatch& previous,
-    const ExactBoxType& local_domain,
-    const ExactBoxType& parameters,
-    const std::optional<SizeType>& time_index,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
-    ExactBoxType* normalized_chart = nullptr) {
-    const SizeType n = previous.result_size(), m = previous.argument_size();
-    const SizeType np = parameters.dimension(), nt = time_index ? 1u : 0u;
-    const SizeType prefix = n + np + nt;
-    if ((!conditioning && np != 0u && m < n + np) || local_domain.dimension() < prefix ||
-        (time_index && (*time_index < n || *time_index > n + np))) {
-        throw std::invalid_argument("Incompatible local inclusion arguments");
-    }
-    // Ariadne logical predicates may overload &&/||; do not combine
-    // pointer guards with predicates that could dereference the pointer.
-    if (conditioning != nullptr) {
-        if (conditioning->result_size() != np ||
-            !(conditioning->domain() == previous.domain())) {
-            throw std::invalid_argument("Incompatible external inclusion conditioning");
-        }
-    }
-    const auto old_domain = previous.domain();
-    for (SizeType j = 0u; j != np; ++j) {
-        const SizeType k = n + j;
-        const SizeType local = k + (time_index && *time_index <= k ? 1u : 0u);
-        if (conditioning == nullptr) {
-            if (!(old_domain[k] == parameters[j])) {
-                throw std::invalid_argument("Inclusion must retain fixed parameter coordinates");
-            }
-        }
-        if (!(local_domain[local] == parameters[j])) {
-            throw std::invalid_argument("Incompatible local inclusion parameter domain");
-        }
-    }
-    ExactBoxType appended(local_domain.dimension() - n - np);
-    SizeType next = 0u;
-    if (time_index) {
-        appended[next++] = local_domain[*time_index];
-    }
-    for (SizeType i = prefix; i != local_domain.dimension(); ++i) {
-        appended[next++] = local_domain[i];
-    }
-    auto arguments = appended.dimension() ? embed(previous, appended) : previous;
-    auto creator = factory(arguments);
-    SizeType parameter = 0u, input = 0u;
-    for (SizeType i = n; i != local_domain.dimension(); ++i) {
-        if (conditioning && i < prefix && !(time_index && i == *time_index)) {
-            const auto value = conditioning->get(parameter++);
-            arguments = join(arguments, appended.dimension() ? embed(value, appended) : value);
-            continue;
-        }
-        const SizeType coordinate = time_index && i == *time_index ? m
-                                                                   : (i < prefix ? n + parameter++ : m + nt + input++);
-        if (normalized_chart != nullptr) {
-            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-            const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
-            if (native == nullptr)
-                throw std::invalid_argument("Controlled interval composition requires a native DP Taylor chart");
-            const auto value = IntegrationDetail::structural_flow_coordinate(
-                arguments.domain(), coordinate, i, *normalized_chart, native->properties());
-            arguments = join(arguments, ValidatedScalarMultivariateFunctionPatch(value));
-        } else {
-            arguments = join(arguments, creator.create(
-                                            ValidatedScalarMultivariateFunction::coordinate(m + appended.dimension(), coordinate)));
-        }
-    }
-    return arguments;
-}
-
 //! \brief Common chart preparation for controlled interval equation and inclusion branches.
 IntervalCompositionChart prepare_interval_composition_chart(
     const ValidatedVectorMultivariateFunctionPatch& outer,
@@ -1086,7 +966,7 @@ IntervalCompositionChart prepare_interval_composition_chart(
     if (native == nullptr)
         throw std::invalid_argument("Controlled interval composition requires a native DP Taylor patch");
     auto chart = native->domain();
-    auto arguments = inclusion_flow_arguments(previous, outer.domain(), parameters, time, conditioning, &chart);
+    auto arguments = IntegrationDetail::carried_flow_arguments(previous, outer.domain(), parameters, time, conditioning, &chart);
     if (chart == native->domain())
         return {outer, std::move(arguments)};
     return {ValidatedVectorMultivariateFunctionPatch(Native(chart, native->models())), std::move(arguments)};
@@ -1107,7 +987,7 @@ ValidatedVectorMultivariateFunctionPatch compose_interval_inclusion_branch(
         return compose_interval_branch(physical_outer, chart.outer, chart.arguments,
                                        time.has_value(), coordinated, frame);
     }
-    const auto arguments = inclusion_flow_arguments(previous, physical_outer.domain(), parameters, time, conditioning);
+    const auto arguments = IntegrationDetail::carried_flow_arguments(previous, physical_outer.domain(), parameters, time, conditioning);
     return ValidatedVectorMultivariateFunctionPatch(compose(physical_outer, arguments));
 }
 
@@ -1349,7 +1229,7 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     }
     auto endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
     restore_local_stationary_components(endpoint, stationary, previous, factory);
-    const auto arguments = inclusion_flow_arguments(old, endpoint.domain(), parameters, std::nullopt, conditioning);
+    const auto arguments = IntegrationDetail::carried_flow_arguments(old, endpoint.domain(), parameters, std::nullopt, conditioning);
     auto physical_endpoint = compose_interval_inclusion_branch(
         endpoint, local.evolve_model(), old, parameters, std::nullopt, conditioning, coordinated, &previous);
 
@@ -1589,11 +1469,9 @@ PreconditionedFlowStep finish_preconditioned_flow(
         auto next = interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
         return PreconditionedFlowStep{std::move(physical), std::move(next)};
     }
-    const auto arguments = conditioning
-                             ? conditioned_flow_arguments(previous.normalised_mapping(), *conditioning,
-                                                          std::nullopt, previous.centre().size())
-                             : ordinary_flow_arguments(previous.normalised_mapping(),
-                                                       parameters, std::nullopt, previous.centre().size());
+    const auto arguments = IntegrationDetail::carried_flow_arguments(
+        previous.normalised_mapping(), transition.normalised_mapping().domain(),
+        parameters, std::nullopt, conditioning);
     auto next_mapping = ValidatedVectorMultivariateFunctionPatch(
         compose(transition.normalised_mapping(), arguments));
     auto next_domain = cast_exact_box(widen(next_mapping.range()));
@@ -2228,14 +2106,14 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
     for (const auto& model: local.reach_models()) {
-        const auto arguments = inclusion_flow_arguments(initial, model.domain(), domain,
+        const auto arguments = IntegrationDetail::carried_flow_arguments(initial, model.domain(), domain,
                                                         local.reach_time_index(), &conditioning);
         const ValidatedVectorMultivariateFunctionPatch reach(compose(model, arguments));
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
         reaches.append(reach);
     }
-    const auto arguments = inclusion_flow_arguments(initial, local.evolve_model().domain(), domain,
+    const auto arguments = IntegrationDetail::carried_flow_arguments(initial, local.evolve_model().domain(), domain,
                                                     std::nullopt, &conditioning);
     const ValidatedVectorMultivariateFunctionPatch endpoint(compose(local.evolve_model(), arguments));
     ValidatedIntegrationStep result(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
@@ -2757,18 +2635,10 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
     const SizeType time_index = previous.argument_size();
     const auto composed = [&] {
         const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::IntervalComposition);
-        const auto embedded = embed(previous, IntervalDomainType(time_domain));
-        const auto time_function = factory(embedded).create(
-            ValidatedScalarMultivariateFunction::coordinate(time_index + 1u, time_index));
-        auto arguments = join(embedded, time_function);
-        for (SizeType i = 0u; i != np; ++i) {
-            // Fixed parameters are existing original-domain coordinates;
-            // do NOT introduce an independent value at every step.
-            const auto parameter = factory(embedded).create(
-                ValidatedScalarMultivariateFunction::coordinate(
-                    time_index + 1u, n + i));
-            arguments = join(arguments, parameter);
-        }
+        auto forward_domain = local.domain();
+        forward_domain[n] = IntervalDomainType(time_domain);
+        const auto arguments = IntegrationDetail::carried_flow_arguments(
+            previous, forward_domain, request.constant_parameter_domain(), n);
         return FlowStepModelType(compose(local, arguments));
     }();
     composition.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);
@@ -2813,14 +2683,14 @@ ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_uncondition
             std::optional<UpperBoxType> tube;
             for (const auto& model: local.reach_models()) {
                 const ValidatedVectorMultivariateFunctionPatch reach(compose(
-                    model, inclusion_flow_arguments(previous, model.domain(), parameters, local.reach_time_index())));
+                    model, IntegrationDetail::carried_flow_arguments(previous, model.domain(), parameters, local.reach_time_index())));
                 const UpperBoxType box(reach.range());
                 tube = tube ? hull(*tube, box) : box;
                 reaches.append(reach);
             }
             const auto& model = local.evolve_model();
             const ValidatedVectorMultivariateFunctionPatch endpoint(compose(
-                model, inclusion_flow_arguments(previous, model.domain(), parameters, std::nullopt)));
+                model, IntegrationDetail::carried_flow_arguments(previous, model.domain(), parameters, std::nullopt)));
             return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
                                             std::move(reaches), endpoint, local.initial_time(), previous.argument_size(),
                                             local.has_explicit_time(), parameters, local.reach_time_offset());

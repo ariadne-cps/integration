@@ -10,6 +10,10 @@
 #ifndef ARIADNE_FLOW_ARGUMENT_COORDINATES_HPP
 #define ARIADNE_FLOW_ARGUMENT_COORDINATES_HPP
 
+#include <optional>
+#include <stdexcept>
+
+#include "function/function_patch.hpp"
 #include "function/taylor_function.hpp"
 
 namespace Ariadne::IntegrationDetail {
@@ -35,6 +39,107 @@ inline ValidatedScalarMultivariateTaylorFunctionModelDP structural_flow_coordina
         }
     }
     return coordinate;
+}
+
+//! \brief Lift a carried state into the native order of a flow branch.
+//! \details Keep every original parameter coordinate. Append only numerical
+//! time (if any) and the full independent input axes of this branch. Fixed
+//! parameters are existing original coordinates or supplied conditioning maps.
+//! A controlled caller may explicitly normalize independent outer axes.
+//! This is the existing production equation/inclusion argument construction;
+//! it neither certifies an ODE nor chooses a partition.
+inline ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& local_domain,
+    const ExactBoxType& parameters,
+    const std::optional<SizeType>& time_index,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+    ExactBoxType* normalized_chart = nullptr) {
+    const SizeType n = previous.result_size(), m = previous.argument_size();
+    const SizeType np = parameters.dimension(), nt = time_index ? 1u : 0u;
+    const SizeType prefix = n + np + nt;
+    if ((!conditioning && np != 0u && m < n + np) || local_domain.dimension() < prefix ||
+        (time_index && (*time_index < n || *time_index > n + np))) {
+        throw std::invalid_argument("Incompatible local flow arguments");
+    }
+    // Ariadne logical predicates may overload &&/||; do not combine
+    // pointer guards with predicates that could dereference the pointer.
+    if (conditioning != nullptr) {
+        if (conditioning->result_size() != np ||
+            !(conditioning->domain() == previous.domain())) {
+            throw std::invalid_argument("Incompatible external flow conditioning");
+        }
+    }
+    const auto old_domain = previous.domain();
+    for (SizeType j = 0u; j != np; ++j) {
+        const SizeType k = n + j;
+        const SizeType local = k + (time_index && *time_index <= k ? 1u : 0u);
+        if (conditioning == nullptr) {
+            if (!(old_domain[k] == parameters[j])) {
+                throw std::invalid_argument("Flow must retain fixed parameter coordinates");
+            }
+        }
+        if (!(local_domain[local] == parameters[j])) {
+            throw std::invalid_argument("Incompatible local flow parameter domain");
+        }
+    }
+    ExactBoxType appended(local_domain.dimension() - n - np);
+    SizeType next = 0u;
+    if (time_index) {
+        appended[next++] = local_domain[*time_index];
+    }
+    for (SizeType i = prefix; i != local_domain.dimension(); ++i) {
+        appended[next++] = local_domain[i];
+    }
+    auto arguments = appended.dimension() ? embed(previous, appended) : previous;
+    auto creator = factory(arguments);
+    SizeType parameter = 0u, input = 0u;
+    for (SizeType i = n; i != local_domain.dimension(); ++i) {
+        if (conditioning && i < prefix && !(time_index && i == *time_index)) {
+            const auto value = conditioning->get(parameter++);
+            arguments = join(arguments, appended.dimension() ? embed(value, appended) : value);
+            continue;
+        }
+        const SizeType coordinate = time_index && i == *time_index ? m
+                                                                   : (i < prefix ? n + parameter++ : m + nt + input++);
+        if (normalized_chart != nullptr) {
+            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+            const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
+            if (native == nullptr)
+                throw std::invalid_argument("Controlled interval composition requires a native DP Taylor chart");
+            const auto value = IntegrationDetail::structural_flow_coordinate(
+                arguments.domain(), coordinate, i, *normalized_chart, native->properties());
+            arguments = join(arguments, ValidatedScalarMultivariateFunctionPatch(value));
+        } else {
+            arguments = join(arguments, creator.create(
+                                            ValidatedScalarMultivariateFunction::coordinate(m + appended.dimension(), coordinate)));
+        }
+    }
+    return arguments;
+}
+
+//! \brief Observe a shared branch argument map on one original carried leaf.
+//! \details All appended axes (time, fresh inputs) retain their full native
+//! domains. No local function patch is created or re-integrated. This is a
+//! numerical range operation, not a certificate of a solution. The caller
+//! must apply the method's own pre-uniform proof to the returned evidence.
+inline ExactBoxType carried_argument_observation(
+    const ValidatedVectorMultivariateFunctionPatch& arguments,
+    const ExactBoxType& carried_chart, const ExactBoxType& leaf,
+    BoundingMethod method = BoundingMethod::Bernstein, SizeType subdivision_depth = 0u) {
+    auto domain = arguments.domain();
+    const SizeType m = carried_chart.dimension();
+    if (m > domain.dimension() || leaf.dimension() != m ||
+        definitely(leaf.is_empty()) || !definitely(subset(leaf, carried_chart))) {
+        throw std::invalid_argument("Invalid carried flow observation");
+    }
+    for (SizeType i = 0u; i != m; ++i) {
+        if (!definitely(domain[i] == carried_chart[i])) {
+            throw std::invalid_argument("Flow observation does not preserve the carried chart");
+        }
+        domain[i] = leaf[i];
+    }
+    return cast_exact_box(UpperBoxType(arguments.range(domain, method, subdivision_depth)));
 }
 
 } // namespace Ariadne::IntegrationDetail

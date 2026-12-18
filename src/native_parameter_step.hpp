@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "flow_argument_coordinates.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
 #include "integration/parameter_partition.hpp"
@@ -310,6 +311,26 @@ struct NativeParameterAdditiveBranch {
     ValidatedVectorMultivariateTaylorFunctionModelDP point;
     ValidatedVectorMultivariateTaylorFunctionModelDP arguments;
 };
+
+//! \brief Use the production carried-coordinate construction for a native point.
+//! \details No new coordinate convention is defined by the additive adapter.
+//! The proof observes the same carried state/conditioning maps used here.
+//! The caller retains responsibility for covering the native point domain;
+//! no implicit chart normalization or extrapolation occurs in this helper.
+inline NativeParameterAdditiveBranch native_additive_branch(
+    const ValidatedVectorMultivariateTaylorFunctionModelDP& point,
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& parameters, const std::optional<SizeType>& time_index,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    const auto arguments = carried_flow_arguments(
+        previous, point.domain(), parameters, time_index, conditioning);
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
+    if (native == nullptr) {
+        throw std::invalid_argument("Native additive composition requires native DP Taylor arguments");
+    }
+    return {point, *native};
+}
 
 //! \brief Global composed branches before attaching any new proof radii.
 //! \details All existing arithmetic and carried-map errors are retained.
