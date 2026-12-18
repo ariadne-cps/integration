@@ -77,6 +77,20 @@ std::optional<FloatDP> certify_correction(const Candidate& candidate, const Exac
     return certify_contractive_correction({{bounds, bounds}}, FloatDP(0.1875_x, dp));
 }
 
+//! \brief Shared reference polynomial and real classical centre derivatives.
+//! \details The state chart of the SERIES polynomial is not the original
+//! carried parameter chart. Only the original state mapping is split.
+struct ClassicalSeriesCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    IntegrationDetail::SeriesFlowChart reference_chart;
+    IntegrationDetail::SeriesDerivatives centre;
+    Model point;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
 //! \brief One immutable initial chart used by a fixed-duration bounding trial.
 //! \details Only ranges of the shared state map are evaluated on a leaf.
 struct BoundingCandidate {
@@ -144,6 +158,137 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const X graded_value = graded_model(argument)[0u];
         ARIADNE_TESTING_PROVE(refines(exact, classical_value));
         ARIADNE_TESTING_PROVE(refines(exact, graded_value));
+    }
+
+    //! \brief Real classical SERIES coefficient errors at the requested h.
+    //! \details For x'=-x^2, x0=p(1-p), p in [0,1], every trajectory
+    //! with initial value x0 in [0,u] remains in [0,u]. This supplies
+    //! an independent analytic a priori bound, including the straight
+    //! segments from the single global expansion centre x0=1/4.
+    //! Use the legacy order-two polynomial selected with reference
+    //! derivative bound [-1/2,1/2], held fixed throughout each trial.
+    void test_classical_series_partition_proof() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const auto coordinates = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+        const auto parameter = coordinates.get(0u);
+        const Model initial_map({parameter - sqr(parameter)});
+        const ValidatedVectorMultivariateFunctionPatch mapping(initial_map);
+        const auto coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-sqr(coordinate)});
+        const ExactBoxType reference_initial{{0.0_x, 0.5_x}};
+        const UpperBoxType reference_bound{{-0.5_x, 0.5_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const DegreeType truncation_degree = 2u;
+        const StepSizeType requested(0.125_x), smaller(0.0625_x), floor_duration(0.03125_x);
+        const FloatDP tolerance(0.03125_x, dp);
+        SizeType preparations = 0u;
+        const auto prepare = [&](const StepSizeType& duration) {
+            ++preparations;
+            const SeriesFlowChart reference_chart{reference_initial, ExactIntervalType(0u, duration), ExactBoxType(0u)};
+            auto centre = classical_series_centre_derivatives(field, reference_chart, truncation_degree);
+            const auto ranges = classical_series_range_derivatives(field, reference_chart, reference_bound, truncation_degree);
+            auto point = classical_series_reference(reference_chart, centre, ranges, sweeper);
+            return ClassicalSeriesCandidate{duration, mapping, reference_chart, std::move(centre), std::move(point)};
+        };
+        const auto prove = [&](const ClassicalSeriesCandidate& candidate, const ExactBoxType& leaf_domain)
+                -> std::optional<std::vector<FloatDP>> {
+            const auto initial_box = cast_exact_box(UpperBoxType(candidate.mapping.range(
+                leaf_domain, BoundingMethod::Bernstein, 0u)));
+            // Enclose the initial straight segments from the common centre.
+            // For this ODE, [0,max(x0,1/4)] is forward invariant; thus the
+            // derivative evidence also covers all interpolation trajectories.
+            const auto interpolation_box = hull(initial_box, ExactBoxType{{0.25_x, 0.25_x}});
+            const UpperBoxType flow_bound(interpolation_box);
+            const auto ranges = classical_series_range_derivatives(
+                field, candidate.reference_chart, flow_bound, truncation_degree);
+            const auto evidence = classical_series_coefficients(candidate.reference_chart, candidate.centre, ranges);
+            auto radii = series_polynomial_error(candidate.point, evidence,
+                product(initial_box, candidate.reference_chart.time, ExactBoxType(0u)));
+            if (!radii) return std::nullopt;
+            if ((*radii)[0u] > tolerance) return std::nullopt;
+            return radii;
+        };
+        const auto root_only = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, true, 0u}, prepare, prove);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.duration, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, 2u);
+        preparations = 0u;
+        const auto partitioned = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, true, 1u}, prepare, prove);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.duration, requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.temporal_retries, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, 1u);
+        ARIADNE_TESTING_REQUIRE(partitioned.certificates.size() == 2u);
+        FloatDP radius(0u, dp);
+        for (const auto& proof : partitioned.certificates) {
+            ARIADNE_TESTING_REQUIRE(proof.evidence.size() == 1u);
+            radius = max(radius, proof.evidence[0u]);
+        }
+        ARIADNE_TESTING_PROVE(radius <= tolerance);
+
+        // Only the carried chart is covered by the proof. Compose the point
+        // polynomial ONCE with the original initial map and the forward
+        // time coordinate, then add the certified error. Do not mark the
+        // entire rectangular native reference domain as a validated flow.
+        const auto carried = embed(initial_map, partitioned.candidate.reference_chart.time);
+        const auto clock = ValidatedScalarMultivariateTaylorFunctionModelDP::coordinate(
+            carried.domain(), 1u, sweeper);
+        const auto arguments = join(carried, clock);
+        auto reach = compose(partitioned.candidate.point, arguments);
+        reach.model(0u).set_error(reach.model(0u).error() + FloatDPError(radius));
+        const auto endpoint = partial_evaluate(reach, 1u, requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(endpoint.domain(), chart);
+        ARIADNE_TESTING_PROVE(reach.error().raw() <= tolerance);
+        ARIADNE_TESTING_PROVE(endpoint.error().raw() <= tolerance);
+        for (const X& sample_parameter : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X initial = sample_parameter * (X(1u, dp) - sample_parameter);
+            for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
+                const X exact = initial / (X(1u, dp) + initial * elapsed);
+                const X value = reach(Vector<X>{sample_parameter, elapsed})[0u];
+                ARIADNE_TESTING_PROVE(refines(exact, value));
+            }
+            const X exact = initial / (X(1u, dp) + initial * X(requested, dp));
+            const X value = endpoint(Vector<X>{sample_parameter})[0u];
+            ARIADNE_TESTING_PROVE(refines(exact, value));
+        }
+    }
+
+    //! \brief Graded evidence retains swept terms and uses the same fixed reference.
+    void test_graded_series_polynomial_error() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(coordinate)});
+        const Vector<Procedure<ValidatedNumber>> procedure(field);
+        const ExactBoxType initial{{0.0_x, 0.125_x}};
+        const StepSizeType duration(0.125_x);
+        const SeriesFlowChart chart{initial, ExactIntervalType(0u, duration), ExactBoxType(0u)};
+        const UpperBoxType bound{{0.0_x, 0.25_x}};
+        const DegreeType spatial_degree = 3u, temporal_degree = 3u;
+        const auto centre = graded_series_centre_derivatives(procedure, chart, spatial_degree, temporal_degree);
+        const auto ranges = graded_series_range_derivatives(procedure, chart, bound, spatial_degree, temporal_degree);
+        const auto evidence = graded_series_coefficients(chart, centre, ranges, spatial_degree, temporal_degree);
+        const auto observation = product(initial, chart.time, chart.parameters);
+        // Force actual nonzero polynomial terms to be swept by the existing
+        // sweeper. Evidence is not reconstructed from the swept expansion.
+        const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, 0.0625_x);
+        auto point = graded_series_reference(chart, centre, ranges, sweeper, spatial_degree, temporal_degree);
+        const auto radii = series_polynomial_error(point, evidence, observation);
+        ARIADNE_TESTING_REQUIRE(radii.has_value());
+        ARIADNE_TESTING_REQUIRE(radii->size() == 1u);
+        ARIADNE_TESTING_PROVE((*radii)[0u] > FloatDP(0u, dp));
+        const auto half_observation = product(ExactBoxType{{0.0_x, 0.0625_x}}, chart.time, chart.parameters);
+        const auto half_radii = series_polynomial_error(point, evidence, half_observation);
+        ARIADNE_TESTING_REQUIRE(half_radii.has_value());
+        ARIADNE_TESTING_PROVE((*half_radii)[0u] <= (*radii)[0u]);
+        point.model(0u).set_error(FloatDPError((*radii)[0u]));
+        const X initial_value(0.125_x, dp);
+        const X exact = initial_value / (X(1u, dp) - initial_value * X(duration, dp));
+        const X value = point(Vector<X>{initial_value, X(duration, dp)})[0u];
+        ARIADNE_TESTING_PROVE(refines(exact, value));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            series_polynomial_error(point, evidence, observation));
     }
 
     //! \brief The actual Euler bounding step limit is subject to the common partition policy.
@@ -351,6 +496,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_native_parameter_step");
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_evidence);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_partition_proof);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);

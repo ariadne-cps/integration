@@ -29,7 +29,9 @@
 #include "integration/integrator.hpp"
 
 #include <cmath>
+#include <map>
 #include <optional>
+#include <stdexcept>
 
 #include "affine_step_profile.hpp"
 #include "algebra/algebra.hpp"
@@ -1506,6 +1508,191 @@ ValidatedVectorMultivariateTaylorFunctionModelDP IntegrationDetail::assemble_cla
     auto model = make_taylor_function_model(wide_domain, centre, ranges, sweeper);
     wide_domain[chart.initial.dimension()] = chart.time;
     return restriction(model, wide_domain);
+}
+
+namespace {
+
+//! \brief Use the native scaling of the existing SERIES assembly.
+ExactBoxType series_reference_domain(const IntegrationDetail::SeriesFlowChart& chart) {
+    return product(chart.initial, forwards_backwards_time_domain(chart.time), chart.parameters);
+}
+
+//! \brief Strip only the error of the selected reference polynomial.
+//! \details Never return this proposal as a certified flow.
+FlowStepTaylorModelType series_point_reference(FlowStepTaylorModelType proposal) {
+    for (SizeType component_index = 0u; component_index != proposal.result_size(); ++component_index) {
+        proposal.model(component_index).set_error(0u);
+    }
+    return proposal;
+}
+
+//! \brief Deterministic coefficient lookup independent of expansion ordering.
+struct SeriesIndexLess {
+    bool operator()(const MultiIndex& lhs, const MultiIndex& rhs) const {
+        if (lhs.size() != rhs.size()) return lhs.size() < rhs.size();
+        for (SizeType axis_index = 0u; axis_index != lhs.size(); ++axis_index) {
+            if (lhs[axis_index] < rhs[axis_index]) return true;
+            if (rhs[axis_index] < lhs[axis_index]) return false;
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::classical_series_coefficients(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
+    const SeriesDerivatives& ranges) {
+    using X = FloatDPBounds;
+    const auto reference_domain = series_reference_domain(chart);
+    const SizeType argument_count = reference_domain.dimension();
+    const auto truncation_degree = ranges.degree();
+    if (centre.argument_size() != argument_count || ranges.argument_size() != argument_count ||
+        centre.result_size() != ranges.result_size() || centre.degree() != truncation_degree ||
+        truncation_degree == 0u) {
+        throw std::invalid_argument("Incompatible classical series derivative evidence");
+    }
+    const auto zero_coefficient = ranges.zero_element().zero_coefficient();
+    // Exactly the same coefficient scaling and degree selection as the
+    // classical make_taylor_function_model overload above. Do not select
+    // midpoints or accumulate uniform errors at this stage.
+    auto scalings = Vector<Differential<X>>(argument_count, [&](SizeType axis_index) {
+        return Differential<X>::variable(argument_count, truncation_degree, zero_coefficient, axis_index)
+            * rad(reference_domain[axis_index]);
+    });
+    const auto scaled_centre = compose(centre, scalings);
+    const auto scaled_ranges = compose(ranges, scalings);
+    SeriesCoefficientEvidence evidence{reference_domain, {}};
+    evidence.coefficients.resize(ranges.result_size());
+    for (SizeType component_index = 0u; component_index != ranges.result_size(); ++component_index) {
+        auto& coefficients = evidence.coefficients[component_index];
+        for (const auto& term : scaled_centre[component_index]) {
+            if (term.index().degree() < truncation_degree) {
+                coefficients.emplace_back(MultiIndex(term.index()), X(term.coefficient()));
+            }
+        }
+        for (const auto& term : scaled_ranges[component_index]) {
+            if (term.index().degree() >= truncation_degree) {
+                coefficients.emplace_back(MultiIndex(term.index()), X(term.coefficient()));
+            }
+        }
+    }
+    return evidence;
+}
+
+IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::graded_series_coefficients(
+    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
+    const GradedSeriesDerivatives& ranges, DegreeType spatial_degree, DegreeType temporal_degree) {
+    using X = FloatDPBounds;
+    const auto reference_domain = series_reference_domain(chart);
+    const auto derivatives = flow_differential(centre, ranges, spatial_degree, temporal_degree);
+    const SizeType argument_count = reference_domain.dimension();
+    if (derivatives.argument_size() != argument_count) {
+        throw std::invalid_argument("Incompatible graded series derivative evidence");
+    }
+    const auto truncation_degree = derivatives.degree();
+    // Match the native graded make_taylor_function_model overload, including
+    // its degree-zero special case. Neither branch materializes a model.
+    auto scalings = scale(Differential<X>::variables(
+        truncation_degree, Vector<X>(argument_count, dp)), reference_domain);
+    const auto scaled = truncation_degree == 0u ? derivatives : compose(derivatives, scalings);
+    SeriesCoefficientEvidence evidence{reference_domain, {}};
+    evidence.coefficients.resize(derivatives.result_size());
+    for (SizeType component_index = 0u; component_index != derivatives.result_size(); ++component_index) {
+        auto& coefficients = evidence.coefficients[component_index];
+        for (const auto& term : scaled[component_index]) {
+            coefficients.emplace_back(MultiIndex(term.index()), X(term.coefficient()));
+        }
+    }
+    return evidence;
+}
+
+FlowStepTaylorModelType IntegrationDetail::classical_series_reference(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
+    const SeriesDerivatives& reference_ranges, const Sweeper<FloatDP>& sweeper) {
+    return series_point_reference(make_taylor_function_model(
+        series_reference_domain(chart), centre, reference_ranges, sweeper));
+}
+
+FlowStepTaylorModelType IntegrationDetail::graded_series_reference(
+    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
+    const GradedSeriesDerivatives& reference_ranges, const Sweeper<FloatDP>& sweeper,
+    DegreeType spatial_degree, DegreeType temporal_degree) {
+    return series_point_reference(make_taylor_function_model(
+        flow_differential(centre, reference_ranges, spatial_degree, temporal_degree),
+        series_reference_domain(chart), sweeper));
+}
+
+std::optional<std::vector<FloatDP>> IntegrationDetail::series_polynomial_error(
+    const FlowStepTaylorModelType& point, const SeriesCoefficientEvidence& evidence,
+    const ExactBoxType& observation) {
+    using X = FloatDPBounds;
+    const auto& reference_domain = evidence.reference_domain;
+    if (!definitely(point.domain() == reference_domain) ||
+        point.result_size() != evidence.coefficients.size() ||
+        observation.dimension() != reference_domain.dimension() ||
+        definitely(observation.is_empty()) || !definitely(subset(observation, reference_domain))) {
+        throw std::invalid_argument("Series polynomial evidence uses an incompatible observation or reference");
+    }
+    const FloatDP zero_value(0u, dp);
+    std::vector<FloatDP> magnitudes;
+    magnitudes.reserve(observation.dimension());
+    for (SizeType axis_index = 0u; axis_index != observation.dimension(); ++axis_index) {
+        const X normalized = unscale(cast_singleton(observation[axis_index]), reference_domain[axis_index]);
+        if (!is_finite(normalized.lower_raw()) || !is_finite(normalized.upper_raw())) {
+            return std::nullopt;
+        }
+        // Membership in the exact reference domain independently proves
+        // |normalized coordinate| <= 1, even if outward rounding exceeds it.
+        magnitudes.push_back(min(FloatDP(1u, dp), abs(normalized).upper_raw()));
+    }
+    std::vector<FloatDP> radii;
+    radii.reserve(point.result_size());
+    for (SizeType component_index = 0u; component_index != point.result_size(); ++component_index) {
+        const auto& model = point.model(component_index);
+        if (model.error().raw() != zero_value) {
+            throw std::invalid_argument("Series polynomial evidence requires a zero-error point reference");
+        }
+        // Merge the supports; absence is a zero coefficient, not missing
+        // uncertainty. In particular swept terms remain in the difference.
+        std::map<MultiIndex, X, SeriesIndexLess> differences;
+        for (const auto& entry : evidence.coefficients[component_index]) {
+            if (entry.first.size() != observation.dimension()) {
+                throw std::invalid_argument("Invalid series evidence coefficient index");
+            }
+            const auto inserted = differences.emplace(entry.first, entry.second);
+            if (!inserted.second) {
+                throw std::invalid_argument("Duplicate series evidence coefficient index");
+            }
+        }
+        for (const auto& term : model.expansion()) {
+            const MultiIndex coefficient_index(term.index());
+            const X coefficient(term.coefficient());
+            const auto found = differences.find(coefficient_index);
+            if (found == differences.end()) {
+                differences.emplace(coefficient_index, -coefficient);
+            } else {
+                found->second = found->second - coefficient;
+            }
+        }
+        FloatDP radius(0u, dp);
+        for (const auto& entry : differences) {
+            const auto& coefficient = entry.second;
+            if (!is_finite(coefficient.lower_raw()) || !is_finite(coefficient.upper_raw())) {
+                return std::nullopt;
+            }
+            FloatDP term_bound = abs(coefficient).upper_raw();
+            for (SizeType axis_index = 0u; axis_index != observation.dimension(); ++axis_index) {
+                for (DegreeType exponent_index = 0u; exponent_index != entry.first[axis_index]; ++exponent_index) {
+                    term_bound = mul(up, term_bound, magnitudes[axis_index]);
+                }
+            }
+            radius = add(up, radius, term_bound);
+            if (!is_finite(radius)) return std::nullopt;
+        }
+        radii.push_back(radius);
+    }
+    return radii;
 }
 
 FlowStepModelType

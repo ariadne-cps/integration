@@ -302,3 +302,57 @@ production splitting setting enabled, no benchmark requested, and no
 API or dependency change. Static source verification only; CI required
 for the new commit. Remaining native Picard, posterior and exponential
 proof sites still need to be connected to the common fixed-h transaction.
+
+
+## 2026-12-18 — Fixed-reference SERIES coefficient certification
+
+Parent 041db7e. Ubuntu and macOS passed, Windows/Coverage/Sanitizers
+were still running at preparation. Follow the binding contract above.
+The existing SERIES method represents its Taylor remainder using
+interval-valued coefficients, then selects their midpoints and collapses
+their radii and swept terms to one uniform error. A domain-specific
+certificate can use the same coefficient intervals before that collapse.
+
+Expose classical_series_coefficients and graded_series_coefficients
+using exactly the native normalized differential scaling and the existing
+centre/range degree selection. The evidence is a collection of interval
+coefficients on the fixed symmetric reference chart, not a local model
+or a validated flow on that rectangle. Select one point reference using
+the existing native assembly and sweeper with supplied reference range
+data, then discard the unproved uniform radius only as a point proposal.
+Do not select a different polynomial when a leaf fails. For each
+observation, compare every coefficient interval with the corresponding
+retained point coefficient, including coefficients discarded by cleanup
+and absent terms. Sum outward upper bounds of the coefficient differences
+weighted by the supremum magnitudes of the normalized monomials on the
+observation. This is the original interval Taylor series representation,
+not a residual-based replacement of the native mathematical method.
+The reference polynomial and derivative coefficient chart must match
+exactly. Nonfinite evidence rejects; invalid inputs throw. This utility
+does not select a partition, alter a duration, or use property checks.
+
+Regression uses the real order-two classical SERIES recurrence for
+x'=-x^2, x0=p(1-p), p in [0,1]. The global reference initial domain is
+[0,1/2], centre 1/4, with a valid supplied reference bound [-1/2,1/2].
+The fixed point is selected by existing assembly; for each leaf obtain
+actual derivative ranges over the analytically certified positive
+forward-invariant interpolation box [0,max(x0,1/4)]. At h=1/8 the
+root-only coefficient error exceeds the native tolerance 1/32;
+both halves certify h against that same tolerance. Root-only halves;
+the common driver keeps one reference when refining. After full cover
+compose that point once on the carried chart and attach the maximum
+component error, checking the forward reach and independently evaluated
+endpoint against the exact solution and the same tolerance. The
+rectangular native chart is NOT published as a certified flow. The
+graded regression uses the original recurrence and an existing threshold
+sweeper and checks that swept terms are accounted for. No local integration.
+
+This connects real SERIES coefficient proof evidence and global assembly
+in a targeted regression. It is not yet a production partitioned request:
+the general interpolation-region bounding, reference selection when root
+bounding cannot certify, graded adaptive orders, Picard/other numerical
+providers, common conditioning/continuation/controller assembly and
+publication still require wiring. In particular do not infer general
+proof of the interpolation region from a leaf's state image alone.
+No default behavior, public API, benchmark, dependency or integration
+policy change. Static verification only; CI required for this increment.

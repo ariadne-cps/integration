@@ -29,6 +29,8 @@
 #define ARIADNE_SERIES_FLOW_EVIDENCE_HPP
 
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "algebra/algebra.hpp"
 #include "algebra/differential.hpp"
@@ -88,6 +90,58 @@ ValidatedVectorMultivariateTaylorFunctionModelDP assemble_graded_series(
     const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
     const GradedSeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper,
     DegreeType spatial_degree, DegreeType temporal_degree);
+
+//! \brief Interval coefficients in the original normalized symmetric chart.
+//! \details The coefficients include the actual Taylor remainder terms,
+//! not just the centre jet. They enclose the series representation only
+//! on those arguments for which the range-derivative proof is valid.
+//! The domain identifies the scaling and expansion centre, NOT the set
+//! on which the differential equation has been certified.
+struct SeriesCoefficientEvidence {
+    ExactBoxType reference_domain;
+    std::vector<std::vector<std::pair<MultiIndex, FloatDPBounds>>> coefficients;
+};
+
+//! \brief Coefficient evidence from the original classical SERIES formula.
+SeriesCoefficientEvidence classical_series_coefficients(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
+    const SeriesDerivatives& ranges);
+
+//! \brief Coefficient evidence from the original graded SERIES formula.
+SeriesCoefficientEvidence graded_series_coefficients(
+    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
+    const GradedSeriesDerivatives& ranges,
+    DegreeType spatial_degree, DegreeType temporal_degree);
+
+//! \brief Select the exact polynomial retained by the existing native assembly.
+//! \details These are point proposals on the symmetric reference chart,
+//! NOT certified flows. Use the same reference for every leaf, including
+//! its swept coefficients. No local reference may be substituted.
+//! A provider must obtain suitable reference derivative data; this does
+//! not require that the reference satisfies the numerical error budget.
+ValidatedVectorMultivariateTaylorFunctionModelDP classical_series_reference(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
+    const SeriesDerivatives& reference_ranges, const Sweeper<FloatDP>& sweeper);
+ValidatedVectorMultivariateTaylorFunctionModelDP graded_series_reference(
+    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
+    const GradedSeriesDerivatives& reference_ranges, const Sweeper<FloatDP>& sweeper,
+    DegreeType spatial_degree, DegreeType temporal_degree);
+
+//! \brief Bound the error of one fixed point polynomial using interval coefficients.
+//! \pre The range evidence must be valid on the whole argument observation
+//! (including all intermediate arguments required by the remainder theorem).
+//! The point polynomial must have zero stored error and the same scaling.
+//! \details Every coefficient is compared against the SAME retained point,
+//! including missing or swept terms. Bound each normalized monomial over
+//! the observation, not the whole reference domain. Return componentwise
+//! upper radii before the native uniform remainder is attached. No local
+//! function patches or independent polynomial selections are constructed.
+//! Nonfinite/inconclusive arithmetic returns nullopt. Chart mismatches
+//! or a non-point reference are invalid arguments. A successful result
+//! does not itself certify the supplied differential-equation evidence.
+std::optional<std::vector<FloatDP>> series_polynomial_error(
+    const ValidatedVectorMultivariateTaylorFunctionModelDP& point,
+    const SeriesCoefficientEvidence& evidence, const ExactBoxType& observation);
 
 } // namespace Ariadne::IntegrationDetail
 
