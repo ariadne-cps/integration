@@ -35,6 +35,7 @@
 #include "function/taylor_function.hpp"
 #include "graded_flow_candidate.hpp"
 #include "integration/posterior_correction.hpp"
+#include "posterior_flow_evidence.hpp"
 #include "state_jacobian_bound.hpp"
 
 namespace Ariadne {
@@ -48,8 +49,10 @@ using IntegrationDetail::finite_interval;
 using IntegrationDetail::residual_lipschitz;
 
 //! \brief Enclose the infinity norm of every value of a native patch.
-FloatDP patch_radius(const P& patch) {
-    const auto enclosure = patch.range();
+FloatDP patch_radius(const P& patch, const std::optional<ExactBoxType>& observation = std::nullopt) {
+    const auto enclosure = observation
+        ? patch.range(*observation, BoundingMethod::Bernstein, 0u)
+        : patch.range();
     FloatDP radius(0u, dp);
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
         const X value = cast_singleton(enclosure[i]);
@@ -65,8 +68,11 @@ FloatDP patch_radius(const P& patch) {
 }
 
 //! \brief A convex box containing every candidate state and trial correction.
-ExactBoxType expanded_candidate(const P& patch, const FloatDP& radius) {
-    const auto enclosure = cast_exact_box(UpperBoxType(patch.range()));
+ExactBoxType expanded_candidate(const P& patch, const FloatDP& radius,
+                                const std::optional<ExactBoxType>& observation = std::nullopt) {
+    const auto enclosure = cast_exact_box(UpperBoxType(observation
+        ? patch.range(*observation, BoundingMethod::Bernstein, 0u)
+        : patch.range()));
     ExactBoxType result(patch.result_size());
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
         const X value = cast_singleton(enclosure[i]) + X(-radius, radius);
@@ -192,10 +198,12 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::step(
     return _step(field, initial, duration, initial_time, constant_parameters, true);
 }
 
-ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
-    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
-    const StepSizeType& duration, const StepSizeType& initial_time,
-    const ExactBoxType& parameters, bool timed) const {
+IntegrationDetail::PosteriorFlowEvidence IntegrationDetail::prepare_posterior_flow_evidence(
+    const ValidatedVectorMultivariateFunction& field,
+    const ExactBoxType& initial, const StepSizeType& duration,
+    const StepSizeType& initial_time, const ExactBoxType& parameters,
+    bool timed, const FloatDP& limit, DegreeType spatial_degree,
+    DegreeType temporal_degree) {
     const SizeType n = initial.dimension();
     const SizeType np = parameters.dimension();
     const SizeType time_index = n + np;
@@ -204,7 +212,6 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
         !(duration > StepSizeType(0u))) {
         throw std::invalid_argument("Taylor posterior field does not match state, time and parameters");
     }
-    const FloatDP limit(cast_exact(_tolerance.value()), dp);
     const FloatDP trial_radius = (X(limit) * X(3u, dp) / X(4u, dp)).lower_raw();
     const X h(duration, dp), half(hlf(duration), dp);
     // The native scaled derivative divides by the interval radius.
@@ -221,57 +228,96 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
         }
     }
     const Matrix<X> zero_linear(n, n, X(0u, dp));
-    const P candidate = taylor_candidate(field, zero_linear, initial, parameters,
-                                         initial_time, duration, _spatial_degree.value(), _temporal_degree.value());
+    P candidate = taylor_candidate(field, zero_linear, initial, parameters,
+                                   initial_time, duration, spatial_degree, temporal_degree);
     const Sweeper<FloatDP> exact_sweeper = TrivialSweeper<FloatDP>(dp);
     const P identity = np == 0u ? P::identity(argument_domain, exact_sweeper)
                                 : P::projection(argument_domain, range(0u, n), exact_sweeper);
-    const FloatDP initial_defect = patch_radius(partial_evaluate(candidate, time_index, StepSizeType(0u)) - identity);
+    auto initial_defect = partial_evaluate(candidate, time_index, StepSizeType(0u)) - identity;
 
     // Differentiation is valid because candidate denotes a selected exact
     // polynomial. Sweep only AFTER differentiating, so its derivative
     // roundoff and every subsequent discarded term remain in the defect.
     const auto evaluation_degree = static_cast<DegreeType>(
-        static_cast<unsigned>(_spatial_degree.value()) + static_cast<unsigned>(_temporal_degree.value()));
+        static_cast<unsigned>(spatial_degree) + static_cast<unsigned>(temporal_degree));
     const Sweeper<FloatDP> evaluation_sweeper = GradedSweeper<FloatDP>(dp, evaluation_degree);
     auto differential = derivative(candidate, time_index);
     differential.set_properties(evaluation_sweeper);
     const auto field_value = field_on_candidate(field, candidate, initial_time, np, timed, evaluation_sweeper);
-    const FloatDP defect = patch_radius(field_value - differential);
+    auto residual = field_value - differential;
 
-    const ExactBoxType state_box = expanded_candidate(candidate, trial_radius);
-    const ExactBoxType jacobian_box = timed
-                                        ? product(state_box, IntegrationDetail::outward_time_domain(initial_time, initial_time + duration), parameters)
-                                        : state_box;
-    const auto eta = residual_lipschitz(field, jacobian_box, zero_linear);
-    if (!eta.has_value()) {
-        throw FlowTimeStepException("Inconclusive Taylor posterior Jacobian");
-    }
+    return {duration, initial_time, parameters, timed, limit, trial_radius,
+            field, std::move(candidate), std::move(initial_defect), std::move(residual)};
+}
 
-    // Classical Picard correction on C([0,h],R^n) for each fixed (x0,a):
-    // e(s)=x0-p(0)+int_0^s(f(p+e)-p')dv. Thus B=E0+h*D, Q=h*eta.
-    // The state box contains p and every p+e in the trial ball. The
-    // clock and fixed parameters are not perturbed. The shared proof
-    // checks strict self-inclusion and contraction, not sample accuracy.
-    const X b = X(initial_defect) + h * X(defect);
-    const X q = h * X(eta.value());
-    if (!finite_interval(b) || !finite_interval(q)) {
-        throw FlowTimeStepException("Nonfinite Taylor posterior correction bounds");
+std::optional<FloatDP> IntegrationDetail::posterior_flow_radius(
+    const PosteriorFlowEvidence& candidate, const std::optional<ExactBoxType>& observation) {
+    const SizeType n = candidate.point.result_size();
+    std::optional<ExactBoxType> tube_observation;
+    if (observation) {
+        const auto initial_domain = candidate.initial_defect.domain();
+        if (observation->dimension() != initial_domain.dimension() ||
+            observation->is_empty() || !observation->is_bounded() ||
+            !definitely(subset(*observation, initial_domain))) {
+            throw std::invalid_argument("Invalid Taylor posterior native observation");
+        }
+        tube_observation = product(*observation, candidate.point.domain()[initial_domain.dimension()]);
     }
-    const PosteriorCorrectionBounds observation{b.upper_raw(), q.upper_raw()};
-    const auto radius = certify_contractive_correction({
-                                                           {observation, observation}
-    },
-                                                       trial_radius);
-    if (!radius.has_value()) {
-        throw FlowTimeStepException("Taylor posterior residual does not certify the requested step");
+    try {
+        const auto initial_defect = patch_radius(candidate.initial_defect, observation);
+        const auto defect = patch_radius(candidate.residual, tube_observation);
+        const auto state_box = expanded_candidate(candidate.point, candidate.trial_radius, tube_observation);
+        // Keep the full fixed parameter domain for the Jacobian proof; the
+        // observed native parameter values are contained in it.
+        const auto jacobian_box = candidate.timed
+            ? product(state_box, outward_time_domain(candidate.initial_time,
+                          candidate.initial_time + candidate.duration), candidate.parameters)
+            : state_box;
+        const Matrix<X> zero_linear(n, n, X(0u, dp));
+        const auto eta = residual_lipschitz(candidate.field, jacobian_box, zero_linear);
+        if (!eta.has_value()) {
+            throw FlowTimeStepException("Inconclusive Taylor posterior Jacobian");
+        }
+
+        // The original Picard correction proof, now with domain-sensitive
+        // defect and state-Jacobian evidence before the uniform remainder.
+        // T(e)(s)=x0-p(0)+int_0^s(f(p+e)-p')dv; B=E0+hD, Q=h*eta.
+        const X h(candidate.duration, dp);
+        const X b = X(initial_defect) + h * X(defect);
+        const X q = h * X(eta.value());
+        if (!finite_interval(b) || !finite_interval(q)) {
+            throw FlowTimeStepException("Nonfinite Taylor posterior correction bounds");
+        }
+        const PosteriorCorrectionBounds bounds{b.upper_raw(), q.upper_raw()};
+        const auto radius = certify_contractive_correction({{bounds, bounds}}, candidate.trial_radius);
+        if (!radius.has_value()) {
+            throw FlowTimeStepException("Taylor posterior residual does not certify the requested step");
+        }
+        return radius;
+    } catch (const FlowTimeStepException&) {
+        // Keep the existing ordinary solver diagnostics. Only a numerical
+        // failure of an explicitly observed region becomes a failed proof.
+        if (!observation) throw;
+        return std::nullopt;
     }
+}
+
+ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
+    const StepSizeType& duration, const StepSizeType& initial_time,
+    const ExactBoxType& parameters, bool timed) const {
+    const FloatDP limit(cast_exact(_tolerance.value()), dp);
+    const auto candidate = IntegrationDetail::prepare_posterior_flow_evidence(
+        field, initial, duration, initial_time, parameters, timed, limit,
+        _spatial_degree.value(), _temporal_degree.value());
+    const auto radius = IntegrationDetail::posterior_flow_radius(candidate);
+    const SizeType time_index = initial.dimension() + parameters.dimension();
 
     // Evaluate the point candidate endpoint before adding the unknown
     // path correction. Account separately for endpoint evaluation roundoff.
-    const P endpoint = with_correction(partial_evaluate(candidate, time_index, duration),
+    const P endpoint = with_correction(partial_evaluate(candidate.point, time_index, duration),
                                        radius.value(), limit);
-    const P reach = with_correction(candidate, radius.value(), limit);
+    const P reach = with_correction(candidate.point, radius.value(), limit);
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
     return ValidatedIntegrationStep(duration, UpperBoxType(reach.range()), UpperBoxType(endpoint.range()),

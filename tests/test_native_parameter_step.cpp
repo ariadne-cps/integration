@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "../src/native_parameter_step.hpp"
+#include "../src/posterior_flow_evidence.hpp"
 #include "../src/series_flow_evidence.hpp"
 #include "function/formula.hpp"
 #include "integration/posterior_correction.hpp"
@@ -675,6 +676,106 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             covering_parameter_errors(invalid, [](const auto& proof) { return proof; }));
     }
 
+    //! \brief The actual production posterior kernel supplies the native
+    //! proposal and contraction proof, with the same common transaction.
+    void test_native_posterior_kernel() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}}, native_initial{{0.0_x, 0.5_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const Model carried({p - sqr(p)});
+        const ValidatedVectorMultivariateFunctionPatch mapping(carried);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const StepSizeType requested(0.5_x), smaller(0.25_x), floor_duration(0.0625_x);
+        const FloatDP limit(0.25_x, dp);
+        struct KernelCandidate {
+            PosteriorFlowEvidence native;
+            ValidatedVectorMultivariateFunctionPatch mapping;
+            Model reach_point;
+            Model endpoint_point;
+            const StepSizeType& time_step() const { return native.duration; }
+            const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+        };
+        SizeType preparations = 0u;
+        const auto prepare = [&](const StepSizeType& duration) {
+            ++preparations;
+            auto native = prepare_posterior_flow_evidence(field, native_initial, duration,
+                StepSizeType(0u), ExactBoxType(0u), false, limit, 1u, 1u);
+            const auto embedded = embed(carried, ExactIntervalType(0u, duration));
+            const auto time = ValidatedScalarMultivariateTaylorFunctionModelDP::coordinate(
+                embedded.domain(), 1u, sweeper);
+            auto reach = compose(native.point, join(embedded, time));
+            auto endpoint = compose(partial_evaluate(native.point, 1u, duration), carried);
+            return KernelCandidate{std::move(native), mapping, std::move(reach), std::move(endpoint)};
+        };
+        const auto prove = [&](const KernelCandidate& candidate, const ExactBoxType& leaf) -> std::optional<FloatDP> {
+            const auto observation = cast_exact_box(UpperBoxType(
+                candidate.mapping.range(leaf, BoundingMethod::Bernstein, 0u)));
+            const auto radius = posterior_flow_radius(candidate.native, observation);
+            if (!radius) return std::nullopt;
+            // Keep the independent endpoint evaluation and all already
+            // incurred global composition arithmetic within the test budget.
+            const auto reach_error = (X(candidate.reach_point.error().raw()) + X(*radius)).upper_raw();
+            const auto endpoint_error = (X(candidate.endpoint_point.error().raw()) + X(*radius)).upper_raw();
+            if (reach_error > limit || endpoint_error > limit) return std::nullopt;
+            return radius;
+        };
+        const auto assemble = [&](const KernelCandidate& candidate, const auto& certificates) {
+            const auto errors = covering_parameter_errors(certificates, [](const FloatDP& radius) {
+                return NativeParameterErrorEnvelope{{{radius}}, {radius}};
+            });
+            auto reach = candidate.reach_point;
+            auto endpoint = candidate.endpoint_point;
+            reach.model(0u).set_error(reach.model(0u).error() + FloatDPError(errors.reach[0u][0u]));
+            endpoint.model(0u).set_error(endpoint.model(0u).error() + FloatDPError(errors.endpoint[0u]));
+            List<ValidatedVectorMultivariateFunctionPatch> reaches;
+            reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
+            return NativeParameterStepMaps{std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint),
+                StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u)};
+        };
+
+        // For x'=x the actual order-one point is x0*(1+s).
+        // With x0=p(1-p), the root Bernstein upper bound of x0 is
+        // 1/2, but each half bounds it by 1/4. At h=1/2 the original
+        // correction theorem has Q=1/2 and root B=1/8 versus leaf
+        // B=1/16. Only the leaves pass the unchanged trial radius 3/16.
+        const PosteriorTaylorIntegrator ordinary(StepMaximumError(0.25), SpacialOrder(1u), TemporalOrder(1u));
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, ordinary.step(field, native_initial, requested));
+        const auto native_small = ordinary.step(field, native_initial, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(native_small.time_step(), smaller);
+        const auto root_only = certify_and_assemble_native_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, true, 0u}, prepare, prove, assemble);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.step.time_step(), smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, 2u);
+        preparations = 0u;
+        const auto partitioned = certify_and_assemble_native_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, false, 1u}, prepare, prove, assemble);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.step.time_step(), requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.temporal_retries, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.step.reach_parameter_domain(0u), chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.step.evolve_model().domain(), chart);
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X initial = sample * (X(1u, dp) - sample);
+            for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
+                const X exact = initial * exp(elapsed);
+                const auto actual = partitioned.step.reach_models()[0u](Vector<X>{sample, elapsed});
+                ARIADNE_TESTING_PROVE(refines(exact, actual[0u]));
+            }
+            const X exact = initial * exp(X(requested, dp));
+            const auto actual = partitioned.step.evolve_model()(Vector<X>{sample});
+            ARIADNE_TESTING_PROVE(refines(exact, actual[0u]));
+        }
+        const auto recombined = certify_and_assemble_native_step(chart, partitioned.partition,
+            NativeParameterStepTrial{smaller, floor_duration, false, 1u}, prepare, prove, assemble);
+        ARIADNE_TESTING_EXPECT_EQUAL(recombined.partition.maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
+    }
+
     //! \brief Static freezing and reactive recombination use only current proofs.
     void test_inherited_geometry() {
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -757,6 +858,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);

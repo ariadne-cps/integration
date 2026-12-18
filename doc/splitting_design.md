@@ -533,3 +533,54 @@ and verify the common contract against it, then other proof families
 before enabling dispatch. In particular do not continue a separate
 SERIES-only pipeline. No public API/default, dependency, production
 dispatch, policy or benchmark change. Static verification only; CI required.
+
+## 2026-12-18 — Reuse the production posterior proof through the common transaction
+
+Parent 5d0878a. Reread the binding generality requirement. macOS passed;
+Coverage (Ubuntu GCC) and Sanitizers (ASan/UBSan) failed at Configure
+CMake, before tests; the other jobs in those workflows succeeded.
+Ubuntu and Windows were pending at inspection. The earlier document-only
+7193057 had CMake configuration failures on Ubuntu and Windows; all five
+functional workflows on code parent 885de3c passed. No precise CMake
+failure cause established; do not claim a green baseline.
+
+Extract the existing posterior point and independent defect construction
+into PosteriorFlowEvidence, and the actual fixed-duration Picard
+correction into posterior_flow_radius. Keep the existing point recurrence,
+post-differentiation sweep, B=E0+hD, Q=h eta, trial radius 3/4 of tolerance,
+strict self-inclusion, contraction theorem and separate endpoint budget.
+The ordinary PosteriorTaylorIntegrator::_step calls these same primitives
+with the original full-domain range method and diagnostics; it does not
+learn any partition policy. For explicit native observations, evaluate
+shared defect and point patches on the requested state/parameter subbox
+and full elapsed interval using Bernstein, and keep the original full
+fixed-parameter domain for the Jacobian. Numerical proof failure returns
+nullopt only in this observation path. No restriction/materialization of
+local flow patches. The radius is a path correction, not by itself a
+complete native step acceptance condition. All existing ordinary solver
+regressions remain in place, including the endpoint roundoff test.
+
+The new cross-backend regression exercises the actual production
+candidate and proof (rather than an analytic proposal) through the
+unchanged common certify_and_assemble_native_step transaction. Use x'=x,
+x0=p(1-p), p in [0,1], order one, tolerance 1/4, requested h=1/2. The
+native polynomial is x0*(1+s). Root and half Bernstein upper bounds of
+x0 are 1/2 and 1/4; Q=1/2, B=1/8 and 1/16 respectively; only the halves
+satisfy strict self-inclusion at the same trial radius 3/16. Without
+splitting the actual ordinary native solver rejects h, and common
+adaptation halves; with splitting it accepts prescribed h. The test
+composes the point and independently evaluated endpoint once on the
+original carried chart, accounts for arithmetic, attaches the maximum
+current radius once, checks analytic inclusion and recombines at h/2.
+
+This is a method primitive refactor and cross-family contract regression,
+not a posterior-specific dispatch or splitting implementation. Production
+partitioning remains disabled, public API and default solver policy
+unchanged. A remaining common issue is how to report truly duration-wide
+inconclusive candidate preparation (where no finite point exists) without
+confusing it with a leaf failure or a programming error. Also require a
+shared adapter for the complete carried coordinate and endpoint budgets,
+not one duplicated per backend. Next check the actual CI and migrate
+other proof families, especially Picard's pre-uniform error propagation
+and inclusion evidence; do not pursue a vertical posterior-only pipeline.
+Static review only; no local build or benchmark.
