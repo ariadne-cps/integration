@@ -32,3 +32,9 @@ Historical CVDP23 T=0.5: 467.435 s autonomous and 264.681 s shared; x2 final max
 Baseline revision: 10d8cd8596c84b2949da6b29b7425d405519adfd; Function d163749; Threading dbaf62b. All five functional Integration/splitting workflows passed on the baseline, before this migration. Functional workflows are enabled for splitting.
 
 Validation of the migrated benchmarks: static source review only. No local build or benchmark executed. Verify numerical reproduction and exact coordinate mapping before choosing production partition and adaptive bounding policies. No production solver modifications in this increment.
+
+## 2026-12-17 — Tree dependency and partition representation decision
+
+Use Ariadne Tree's existing generic `DerivationTree<Object, Metadata>` (Tree main 3cc3bc0) for the numerical partition, with a binary invariant imposed by Integration. Node objects describe exact parameter boxes; metadata can record the selected split axis. Only the leaves form the current partition. The generic Boolean `BinaryTreeNode` has different membership and automatic reduction semantics and is not used. No new tree container, trajectory genealogy, autonomous model materialization or multiple-model abstraction is required.
+
+Replace the direct Threading dependency with Tree, which already depends on the same Threading revision dbaf62b and the same Foundation revision 6fab105 as the Function chain. Logging remains transitive through Tree/Threading. The CMake dependency checks explicitly enforce compatible Build, Foundation and Logging revisions. This increment changes dependency wiring only; it does not yet introduce the production partition API or change step certification. Cross-platform build and CI remain to be verified.
