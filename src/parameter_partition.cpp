@@ -99,7 +99,7 @@ struct ParameterPartition::Storage {
 };
 
 ParameterPartition::ParameterPartition(std::shared_ptr<const Storage> storage)
-    : _storage(std::move(storage)) {}
+    : _storage(std::move(storage)), _has_certified_candidate(true) {}
 
 ParameterPartition::ParameterPartition(const ExactBoxType& parameter_box) {
     if (definitely(parameter_box.is_empty())) {
@@ -150,6 +150,7 @@ std::optional<ParameterPartition> ParameterPartition::certify(
             try_recombination = true;
             break;
         case ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY:
+        case ParameterPartitionPolicy::STATIC:
             break;
         default:
             throw std::invalid_argument("Unknown parameter partition policy");
@@ -157,6 +158,19 @@ std::optional<ParameterPartition> ParameterPartition::certify(
     if (!definitely(candidate_map.domain() == domain()) || !certify_domain
         || maximum_depth() > maximum_partition_depth) {
         throw std::invalid_argument("Invalid parameter partition certification request");
+    }
+
+    // Once a static partition has certified a candidate, no tree mutation
+    // or axis selection is necessary. A failed leaf rejects the duration,
+    // even when a finer partition would be within the depth limit.
+    if (policy == ParameterPartitionPolicy::STATIC && _has_certified_candidate) {
+        const auto& accepted_tree = _storage->partition_tree;
+        for (const auto node_id : partition_nodes(accepted_tree)) {
+            if (accepted_tree.children(node_id).empty() && !certify_domain(accepted_tree.object(node_id))) {
+                return std::nullopt;
+            }
+        }
+        return *this;
     }
 
     auto trial_storage = std::make_shared<Storage>();
@@ -182,7 +196,7 @@ std::optional<ParameterPartition> ParameterPartition::certify(
 
     if (failed.empty()) {
         if (!try_recombination) {
-            return *this;
+            return ParameterPartition(_storage);
         }
         // Snapshot candidates before pruning: newly formed sibling pairs
         // are not reconsidered during this trial.
@@ -195,7 +209,7 @@ std::optional<ParameterPartition> ParameterPartition::certify(
             }
         }
         if (!changed) {
-            return *this;
+            return ParameterPartition(_storage);
         }
     } else {
         // Adapt the shared map to the original derivative interface once.

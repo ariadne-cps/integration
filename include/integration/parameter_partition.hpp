@@ -39,13 +39,16 @@
 namespace Ariadne {
 
 /** @brief Select how a certified numerical partition adapts between steps.
- *  @details Both strategies refine only failed leaves and use the same
- *  splitting axis criterion, depth limit and transactional certificate.
+ *  @details All strategies refine only failed leaves when refinement is
+ *  allowed, and use the same splitting axis criterion, depth limit and
+ *  transactional certificate. STATIC permits refinement only until the
+ *  first successful certification on the chart.
  *  Neither may prune a node without certifying the entire parent domain.
  */
 enum class ParameterPartitionPolicy {
     REACTIVE_ONE_LEVEL_RECOMBINATION, //!< Recombine one level when all inherited leaves certify.
-    REACTIVE_REFINEMENT_ONLY         //!< Retain all certified inherited leaves without recombination.
+    REACTIVE_REFINEMENT_ONLY,        //!< Retain all certified inherited leaves without recombination.
+    STATIC                           //!< Refine initially; thereafter certify exactly the accepted partition.
 };
 
 inline constexpr ParameterPartitionPolicy DEFAULT_PARAMETER_PARTITION_POLICY =
@@ -61,6 +64,9 @@ inline constexpr ParameterPartitionPolicy DEFAULT_PARAMETER_PARTITION_POLICY =
 class ParameterPartition {
     struct Storage;
     std::shared_ptr<const Storage> _storage;
+    // A successfully certified root is distinct from a fresh root.
+    bool _has_certified_candidate = false;
+    //! \brief Construct a successfully certified partition sharing immutable geometry.
     explicit ParameterPartition(std::shared_ptr<const Storage> storage);
 
   public:
@@ -89,7 +95,14 @@ class ParameterPartition {
      *  one-level recombination policy tries each original sibling leaf
      *  pair's parent independently; the refinement-only policy retains
      *  the inherited partition. Otherwise both split only failed leaves,
-     *  retaining successful leaves without recertification.
+     *  retaining successful leaves without recertification. STATIC initially
+     *  behaves as refinement-only; after the first successful certification
+     *  (even if it needed no split), it checks the inherited leaves without
+     *  changing their geometry. Any failed leaf then rejects the candidate,
+     *  even below the maximum depth. Selecting STATIC on an already
+     *  certified partition freezes that partition, regardless of which
+     *  policy produced it. An unsuccessful initial trial does not freeze
+     *  the input. All certificates must be obtained anew for every candidate.
      *  No coarsening is attempted following refinement in the same trial.
      *  Depth exhaustion or an unsplittable failed leaf rejects the trial.
      *  A false predicate does not assert mathematical invalidity.

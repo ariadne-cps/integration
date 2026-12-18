@@ -206,7 +206,9 @@ class ValidatedIntegrationStep {
 
     /** @brief Try a supplemental domain-sensitive certificate on a fixed result.
      *  @param inherited Partition from the preceding accepted result, or absent
-     *         to start at the full chart. Caller establishes chart provenance.
+     *         to start at the full chart. With STATIC, an inherited certified
+     *         partition is frozen, even if it consists of just the root.
+     *         Caller establishes chart provenance.
      *  @param maximum_partition_depth Maximum permitted refinement depth.
      *  @param certify_domain Sound predicate for all required local conditions
      *         on the immutable candidate; may use reach_range/endpoint_range.

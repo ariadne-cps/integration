@@ -182,6 +182,73 @@ class TestParameterPartition : public Ariadne::Testing::ContextFixture {
                             static_cast<ParameterPartitionPolicy>(-1)));
     }
 
+    //! \brief Static adaptation stops after the first successful candidate.
+    void test_static_policy() {
+        const ExactBoxType parameter_box{{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}};
+        const auto mapping = weighted_map(parameter_box, true);
+        const ParameterPartition initial(parameter_box);
+        const auto halves = parameter_box.split(1u);
+        const auto policy = ParameterPartitionPolicy::STATIC;
+        // An unsuccessful first attempt must not freeze the fresh root.
+        const auto rejected_initial = initial.certify(mapping, 1u, [](const ExactBoxType&) {
+            return false;
+        }, policy);
+        ARIADNE_TESTING_PROVE(!rejected_initial.has_value());
+        const auto refined = initial.certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+            return !definitely(local_box == parameter_box);
+        }, policy);
+        ARIADNE_TESTING_REQUIRE(refined.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(refined->maximum_depth(), 1u);
+
+        // A subsequent failure is not repaired by refinement, even with
+        // unused depth and a predicate which would certify the grandchildren.
+        std::vector<ExactBoxType> visited;
+        const auto rejected_later = refined->certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+            visited.push_back(local_box);
+            return !definitely(local_box == halves.second);
+        }, policy);
+        ARIADNE_TESTING_PROVE(!rejected_later.has_value());
+        ARIADNE_TESTING_REQUIRE(visited.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(visited[0u], halves.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(visited[1u], halves.second);
+        ARIADNE_TESTING_EXPECT_EQUAL(refined->maximum_depth(), 1u);
+
+        // A new candidate with successful certificates retains both leaves;
+        // the parent would also certify, but is deliberately not examined.
+        visited.clear();
+        const auto retry = refined->certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+            visited.push_back(local_box);
+            return true;
+        }, policy);
+        ARIADNE_TESTING_REQUIRE(retry.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(retry->maximum_depth(), 1u);
+        ARIADNE_TESTING_REQUIRE(visited.size() == 2u);
+        const auto leaves = retry->subdomains();
+        ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], halves.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], halves.second);
+
+        // A certified root is already frozen, unlike an untried root.
+        // Also verify switching from each reactive policy to STATIC.
+        for (const auto first_policy : {policy,
+                 ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY,
+                 ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION}) {
+            const auto root_only = initial.certify(mapping, 2u, [](const ExactBoxType&) {
+                return true;
+            }, first_policy);
+            ARIADNE_TESTING_REQUIRE(root_only.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(root_only->maximum_depth(), 0u);
+            SizeType calls = 0u;
+            const auto rejected_root = root_only->certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+                ++calls;
+                return !definitely(local_box == parameter_box);
+            }, policy);
+            ARIADNE_TESTING_PROVE(!rejected_root.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(calls, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(root_only->maximum_depth(), 0u);
+        }
+    }
+
     void test_failed_candidate_preserves_partition() {
         const ExactBoxType parameter_box{{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}};
         const auto mapping = weighted_map(parameter_box, true);
@@ -290,6 +357,16 @@ class TestParameterPartition : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(continuation.inherited_parameter_partition()->maximum_depth(), 1u);
 
+        // The root has been certified. Freezing it must reject the narrower
+        // real range certificate, despite the available bisection depth.
+        const auto certified_root = result.parameter_partition();
+        ARIADNE_TESTING_PROVE(!result.certify_parameter_partition(
+            certified_root, 1u, certificate, ParameterPartitionPolicy::STATIC));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_PROVE(result.certify_parameter_partition(
+            certified_root, 1u, certificate, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 1u);
+
         const ExactBoxType outside{{-0.125_x, 0.5_x}};
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, result.reach_range(0u, outside));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, result.endpoint_range(outside));
@@ -322,6 +399,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_root_and_reactive_refinement);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_recombination_one_level_and_regrowth);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_policy_selection);
+    ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_static_policy);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_failed_candidate_preserves_partition);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_shared_step_range_certificate);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_degenerate_parameter);
