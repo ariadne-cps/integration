@@ -28,6 +28,8 @@
 
 #include "bounder.hpp"
 
+#include <stdexcept>
+
 #include "function/formula.hpp"
 #include "function/taylor_model.hpp"
 
@@ -47,6 +49,17 @@ Pair<StepSizeType, UpperBoxType> BounderHandle::compute(const ValidatedVectorMul
 }
 Pair<StepSizeType, UpperBoxType> BounderHandle::compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
     return _impl->compute(f, D, t, A, hsug);
+}
+std::optional<UpperBoxType> BounderInterface::try_compute_fixed(
+    const ValidatedVectorMultivariateFunction&, const BoxDomainType&, const StepSizeType&,
+    const BoxDomainType&, bool, const StepSizeType&) const {
+    throw std::logic_error("Fixed-duration numerical proof is not implemented by this bounder");
+}
+std::optional<UpperBoxType> BounderHandle::try_compute_fixed(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+    const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+    bool has_explicit_time, const StepSizeType& duration) const {
+    return _impl->try_compute_fixed(f, state_domain, initial_time, parameter_domain, has_explicit_time, duration);
 }
 BounderHandle* BounderHandle::clone() const { return new BounderHandle(*this); }
 Void BounderHandle::_write(OutputStream& os) const { _impl->_write(os); }
@@ -93,68 +106,86 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::compute(const ValidatedVectorMult
     return this->_compute(f, D, t, A, hsug);
 }
 
-Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
+StepSizeType EulerBounder::_lipschitz_step(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t,
+    const BoxDomainType& A, const StepSizeType& h) const {
+    const FloatDPUpperBound lipschitz =
+        norm(f.jacobian(Vector<FloatDPBounds>(cast_singleton(product(D, to_time_bounds(t, t + h), A))))).upper();
+    return static_cast<StepSizeType>(cast_exact(this->_lipschitz_tolerance.value() / lipschitz));
+}
+
+std::optional<UpperBoxType> EulerBounder::_certify_duration(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t,
+    const BoxDomainType& A, const StepSizeType& h) const {
     LOGGING_SCOPE_CREATE;
     const PositiveFloatDP BOX_RADIUS_WIDENING = cast_positive(0.25_exact);
     const PositiveFloatDP NO_WIDENING = cast_positive(1.0_exact);
     const PositiveFloatDP INITIAL_STARTING_WIDENING = cast_positive(2.0_exact);
     const PositiveFloatDP INITIAL_REFINING_WIDENING = cast_positive(1.125_exact);
-    const StepSizeType MINIMUM_STEP_SIZE(1, 20u);
     const CounterType EXPANSION_STEPS = 4;
     const CounterType REFINEMENT_STEPS = 4;
-
-    StepSizeType h = hsug.suggestion();
-
-    FloatDPUpperBound lipschitz = norm(f.jacobian(Vector<FloatDPBounds>(cast_singleton(product(D, to_time_bounds(t, t + h), A))))).upper();
-    StepSizeType hlip = static_cast<StepSizeType>(cast_exact(this->_lipschitz_tolerance.value() / lipschitz));
-    h = min(hlip, h);
-    LOGGING_PRINTLN("min(hlip,h)=" << h);
-
-    IntervalDomainType T = to_time_bounds(t, t + h);
+    const IntervalDomainType T = to_time_bounds(t, t + h);
 
     LOGGING_PRINTLN("Finding contraction");
-
-    UpperBoxType B = D;
-    Bool success = false;
-    StepSizeType hprev = h * 1.5_dy;
-    while (!success) {
-        B = this->_formula(f, D, T, A, D, BOX_RADIUS_WIDENING, INITIAL_STARTING_WIDENING);
-        for (CounterType i = 0; i < EXPANSION_STEPS; ++i) {
-            UpperBoxType Br = this->_refinement(f, D, T, A, B);
-            if (not definitely(is_bounded(Br))) {
-                success = false;
-                LOGGING_PRINTLN_AT(1, "B is not bounded.");
-                break;
-            } else if (refines(Br, B)) {
-                B = Br;
-                success = true;
-                LOGGING_PRINTLN_AT(1, "Found contraction of B=" << B);
-                break;
-            } else {
-                B = this->_formula(f, D, T, A, B, NO_WIDENING, INITIAL_REFINING_WIDENING);
-                LOGGING_PRINTLN_AT(1, "Expanding B to " << B);
+    UpperBoxType B = this->_formula(f, D, T, A, D, BOX_RADIUS_WIDENING, INITIAL_STARTING_WIDENING);
+    for (CounterType i = 0; i < EXPANSION_STEPS; ++i) {
+        UpperBoxType Br = this->_refinement(f, D, T, A, B);
+        if (not definitely(is_bounded(Br))) {
+            LOGGING_PRINTLN_AT(1, "B is not bounded.");
+            return std::nullopt;
+        }
+        if (refines(Br, B)) {
+            B = Br;
+            LOGGING_PRINTLN_AT(1, "Found contraction of B=" << B);
+            LOGGING_PRINTLN("Refining B");
+            for (CounterType refinement_index = 0; refinement_index < REFINEMENT_STEPS; ++refinement_index) {
+                B = this->_refinement(f, D, T, A, B);
+                LOGGING_PRINTLN_AT(1, "B=" << B);
             }
+            return B;
         }
-        if (!success) {
-            StepSizeType hnew = hlf(hprev);
-            LOGGING_PRINTLN_AT(1, "Reduced h to " << h);
-            hprev = h;
-            h = StepSizeType(hnew.get_d());
-            if (h < this->_minimum_step_size.value())
-                ARIADNE_THROW(BoundingNotFoundException, "EulerBounder::_compute", "The step size is lower than the minimum (" << this->_minimum_step_size.value() << ") allowed, bounding could not be found.");
-            T = to_time_bounds(t, t + h);
+        B = this->_formula(f, D, T, A, B, NO_WIDENING, INITIAL_REFINING_WIDENING);
+        LOGGING_PRINTLN_AT(1, "Expanding B to " << B);
+    }
+    return std::nullopt;
+}
+
+std::optional<UpperBoxType> EulerBounder::try_compute_fixed(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+    const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+    bool has_explicit_time, const StepSizeType& duration) const {
+    if (f.result_size() != state_domain.dimension() ||
+        f.argument_size() != state_domain.dimension() + parameter_domain.dimension() + (has_explicit_time ? 1u : 0u) ||
+        !is_finite(duration) || !(duration > StepSizeType(0u))) {
+        throw std::invalid_argument("Invalid fixed-duration Euler bounder domain or step");
+    }
+    // Preserve the existing numerical step limit. A failed limit is a
+    // failed proof of this requested duration, not a smaller duration.
+    if (!(duration <= _lipschitz_step(f, state_domain, initial_time, parameter_domain, duration))) {
+        return std::nullopt;
+    }
+    return _certify_duration(f, state_domain, initial_time, parameter_domain, duration);
+}
+
+Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
+    LOGGING_SCOPE_CREATE;
+    StepSizeType h = hsug.suggestion();
+    h = min(_lipschitz_step(f, D, t, A, h), h);
+    LOGGING_PRINTLN("min(hlip,h)=" << h);
+    StepSizeType hprev = h * 1.5_dy;
+    // Keep the historical adaptive proposal/retry sequence unchanged.
+    for (;;) {
+        if (auto bound = _certify_duration(f, D, t, A, h)) {
+            LOGGING_PRINTLN("Found B=" << *bound << " using h=" << h);
+            return std::make_pair(h, *bound);
         }
+        StepSizeType hnew = hlf(hprev);
+        LOGGING_PRINTLN_AT(1, "Reduced h to " << h);
+        hprev = h;
+        h = StepSizeType(hnew.get_d());
+        if (h < this->_minimum_step_size.value())
+            ARIADNE_THROW(BoundingNotFoundException, "EulerBounder::_compute", "The step size is lower than the minimum (" << this->_minimum_step_size.value() << ") allowed, bounding could not be found.");
     }
-
-    LOGGING_PRINTLN("Refining B");
-    for (CounterType i = 0; i < REFINEMENT_STEPS; ++i) {
-        B = this->_refinement(f, D, T, A, B);
-        LOGGING_PRINTLN_AT(1, "B=" << B);
-    }
-
-    LOGGING_PRINTLN("Found B=" << B << " using h=" << h);
-
-    return std::make_pair(h, B);
 }
 
 UpperBoxType EulerBounder::_refinement(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const IntervalDomainType& T, const BoxDomainType& A, const UpperBoxType& B) const {

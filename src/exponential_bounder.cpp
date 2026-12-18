@@ -196,6 +196,37 @@ std::optional<UpperBoxType> certify_bound(
     return UpperBoxType(enclosing_ball(centre, image_radius.upper_raw()).value());
 }
 
+//! \brief Existing linearization and data, independent of the trial duration.
+struct PreparedExponentialBound {
+    BoxDomainType centre;
+    FloatDP initial_radius;
+    Matrix<FloatDPBounds> linear;
+    FloatDPUpperBound logarithmic_norm;
+};
+
+PreparedExponentialBound prepare_bound(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+    const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+    bool has_explicit_time, const StepSizeType& duration) {
+    const SizeType n = state_domain.dimension();
+    if (n == 0u || f.result_size() != n ||
+        f.argument_size() != n + parameter_domain.dimension() + (has_explicit_time ? 1u : 0u) ||
+        !is_finite(duration) || !(duration > StepSizeType(0u)) || !finite_domain(state_domain) ||
+        !finite_domain(parameter_domain)) {
+        throw std::invalid_argument("Invalid exponential bounder domain or step");
+    }
+    const auto centre = centre_box(state_domain);
+    const FloatDP initial_radius = radius_about(state_domain, centre);
+    const auto initial_arguments = argument_box(state_domain, parameter_domain, has_explicit_time,
+                                                IntegrationDetail::outward_time_domain(initial_time, initial_time));
+    const auto linear = exponential_linear_part(f, initial_arguments);
+    const auto logarithmic_norm = log_norm(linear);
+    if (!is_finite(logarithmic_norm.raw())) {
+        throw BoundingNotFoundException("Nonfinite exponential logarithmic norm");
+    }
+    return {centre, initial_radius, linear, logarithmic_norm};
+}
+
 } // namespace
 
 Matrix<FloatDPBounds> exponential_linear_part(
@@ -255,36 +286,36 @@ Pair<StepSizeType, UpperBoxType> ExponentialBounder::compute(
     return _compute(f, state_domain, initial_time, parameter_domain, true, suggested_time_step);
 }
 
+std::optional<UpperBoxType> ExponentialBounder::try_compute_fixed(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+    const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+    bool has_explicit_time, const StepSizeType& duration) const {
+    try {
+        const auto prepared = prepare_bound(f, state_domain, initial_time, parameter_domain, has_explicit_time, duration);
+        return certify_bound(f, prepared.centre, parameter_domain, has_explicit_time,
+                             initial_time, duration, prepared.linear, prepared.logarithmic_norm,
+                             prepared.initial_radius, FloatDP(_lipschitz_tolerance.value(), dp));
+    } catch (const BoundingNotFoundException&) {
+        // Only a numerical inability to establish the bound is inconclusive.
+        // Invalid arguments and unrelated errors retain their normal contract.
+        return std::nullopt;
+    }
+}
+
 Pair<StepSizeType, UpperBoxType> ExponentialBounder::_compute(
     const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
     const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
     bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step) const {
-    const SizeType n = state_domain.dimension();
     StepSizeType duration = suggested_time_step.suggestion();
-    if (n == 0u || f.result_size() != n ||
-        f.argument_size() != n + parameter_domain.dimension() + (has_explicit_time ? 1u : 0u) ||
-        !is_finite(duration) || !(duration > StepSizeType(0u)) || !finite_domain(state_domain) ||
-        !finite_domain(parameter_domain)) {
-        throw std::invalid_argument("Invalid exponential bounder domain or step");
-    }
-
-    const auto centre = centre_box(state_domain);
-    const FloatDP initial_radius = radius_about(state_domain, centre);
-    const auto initial_arguments = argument_box(state_domain, parameter_domain, has_explicit_time,
-                                                IntegrationDetail::outward_time_domain(initial_time, initial_time));
-    const auto linear = exponential_linear_part(f, initial_arguments);
-    const auto logarithmic_norm = log_norm(linear);
-    if (!is_finite(logarithmic_norm.raw())) {
-        throw BoundingNotFoundException("Nonfinite exponential logarithmic norm");
-    }
+    const auto prepared = prepare_bound(f, state_domain, initial_time, parameter_domain, has_explicit_time, duration);
     const FloatDP contraction_limit(_lipschitz_tolerance.value(), dp);
     const StepSizeType retry_limit(_minimum_step_size.value());
     // The chosen linear part is independent of the trial duration.
     // Retry only smaller exact dyadic steps; never enlarge the suggestion.
     while (true) {
-        const auto bound = certify_bound(f, centre, parameter_domain, has_explicit_time,
-                                         initial_time, duration, linear, logarithmic_norm,
-                                         initial_radius, contraction_limit);
+        const auto bound = certify_bound(f, prepared.centre, parameter_domain, has_explicit_time,
+                                         initial_time, duration, prepared.linear, prepared.logarithmic_norm,
+                                         prepared.initial_radius, contraction_limit);
         if (bound) {
             return std::make_pair(duration, *bound);
         }

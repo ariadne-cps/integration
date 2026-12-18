@@ -29,6 +29,8 @@
 #ifndef ARIADNE_BOUNDER_HPP
 #define ARIADNE_BOUNDER_HPP
 
+#include <optional>
+
 #include "algebra/algebra.hpp"
 #include "function/domain.hpp"
 #include "function/function_model.hpp"
@@ -106,6 +108,20 @@ class BounderInterface {
     //! Arguments: \f$f\f$ is the \a vector_field, \f$dom\f$ is the \a state_domain and \f$h_{sug}\f$ is the suggested time step.
     virtual Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& differential_equation, const BoxDomainType& state_domain, const StepSizeType& initial_time, const BoxDomainType& parameter_domain, const Suggestion<StepSizeType>& suggested_time_step) const = 0;
 
+    /** @brief Try the existing numerical bounding proof at exactly the requested duration.
+     *  @details No time-step selection or retry is allowed. Return a certified
+     *  bound for the complete state/parameter box and time interval, or nullopt
+     *  if the proof is inconclusive. The explicit-time flag selects the existing
+     *  field convention. This operation does not choose a partition or construct
+     *  a local integration map. Older custom bounders retain their compute()
+     *  contract; the default fixed-duration operation reports that this new
+     *  operation is unavailable rather than calling an adaptive solve.
+     */
+    virtual std::optional<UpperBoxType> try_compute_fixed(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+        const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+        bool has_explicit_time, const StepSizeType& duration) const;
+
   public:
     /** @brief Perform the integration operation. */
     virtual Void _write(OutputStream& os) const = 0;
@@ -150,8 +166,20 @@ class EulerBounder final : public BounderBase {
     virtual Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const override;
     virtual Void _write(OutputStream& os) const override;
     virtual EulerBounder* clone() const override;
+    //! \brief Fixed-duration Euler bounding proof, using the existing Lipschitz limit.
+    std::optional<UpperBoxType> try_compute_fixed(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+        const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+        bool has_explicit_time, const StepSizeType& duration) const override;
 
   private:
+    //! \brief Original Lipschitz step cap, shared with the adaptive entry point.
+    StepSizeType _lipschitz_step(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+                                const StepSizeType& t, const BoxDomainType& A, const StepSizeType& h) const;
+    //! \brief One existing Euler expansion/refinement attempt, without changing h.
+    std::optional<UpperBoxType> _certify_duration(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const BoxDomainType& A, const StepSizeType& h) const;
     // Compute the bounds on the reach set of dx/dt = f(x,t,a) starting at time t, for a suggested step size of h.
     /** @brief Perform the integration operation. */
     Pair<StepSizeType, UpperBoxType> _compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const;
@@ -174,6 +202,12 @@ class BounderHandle {
     BounderHandle& operator=(const BounderHandle& other);
 
     operator const BounderInterface&() const;
+
+    //! \brief Forward the fixed-duration proof without adaptive fallback.
+    std::optional<UpperBoxType> try_compute_fixed(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+        const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+        bool has_explicit_time, const StepSizeType& duration) const;
 
     Void _write(OutputStream& os) const;
     BounderHandle* clone() const;

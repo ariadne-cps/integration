@@ -204,3 +204,50 @@ partitioning until those actual proof paths are connected. This increment
 does not yet increase a native integrator's accepted time step.
 Static source review only; functional CI and native benchmark execution
 remain pending. No dependency, pre-campaign API or numerical kernel change.
+
+
+## 2026-12-18 — Expose fixed-duration bounding proofs
+
+Parent 653f882. The five functional workflows were still running when
+this increment began. The first premature temporal decision in several
+existing integration paths is bounding, not the uniform remainder test.
+Expose a non-pure BounderInterface::try_compute_fixed operation for
+exactly h with the original field convention and a typed optional bound.
+Both built-in Euler and Exponential bounders implement it using their
+existing numerical conditions. The handle forwards it. A custom bounder
+that only implements the old adaptive interface remains source-compatible;
+its new fixed-duration operation explicitly reports unavailable rather
+than calling compute and silently retrying. No policy or partition state
+enters either bounder.
+
+Extract the Euler Lipschitz cap and single expansion/refinement proof from
+_compute. The existing adaptive API preserves its initial cap, original
+retry recurrence, widening, contraction and refinement counts. The new
+entry point tests the same Lipschitz limit at h and then makes exactly
+one proof attempt. Extract the exponential duration-independent
+linearization preparation; both entry points use the existing
+certify_bound theorem unchanged. The adaptive exponential path retains
+its original halving loop and error propagation. The fixed path converts
+only a numerical BoundingNotFoundException into an inconclusive proof.
+No artificial acceptance condition or alternate integrator.
+
+Test through the common native_parameter_step driver using the real Euler
+bounder for x'=-x^2 and one shared initial state map x0=p(1-p).
+The original parameter chart is [0,1]; root Bernstein state upper bound
+1/2 gives an initial Lipschitz cap of 1/2, whereas each half gives 1/4
+and cap 1. At requested h=3/4 root-only must halve, while a partition
+can retain h. No local flow model is generated. This certifies the
+a priori bound stage, not the full integration error. Test the identical
+bound returned by each built-in fixed and adaptive entry point when the
+latter accepts h, handle forwarding and dimension errors. Keep all
+previous bounder and partition regressions unchanged.
+
+This is a numerical proof stage, not a production partitioned step.
+Leaf flow bounds apply to their mapped initial fibres only; they cannot
+be passed as global rectangular flow bounds to certify a solver over a
+larger physical initial hull. Still need to connect the actual candidate
+construction/defect and other method-specific numerical acceptance
+checks on the shared original chart, assemble a single certified
+reach/endpoint result, and publish geometry atomically. No production
+splitting setting enabled yet. No benchmark or dependency changes.
+Static source verification; CI/build/run not yet established.

@@ -91,6 +91,12 @@ class ExponentialBounder final : public BounderBase {
         const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
         const Suggestion<StepSizeType>& suggested_time_step) const override;
 
+    //! \brief Fixed-duration residual/semigroup bounding proof without temporal retry.
+    std::optional<UpperBoxType> try_compute_fixed(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+        const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+        bool has_explicit_time, const StepSizeType& duration) const override;
+
     //! \brief Copy the configured bounder.
     ExponentialBounder* clone() const override;
 

@@ -75,9 +75,81 @@ std::optional<FloatDP> certify_correction(const Candidate& candidate, const Exac
     return certify_contractive_correction({{bounds, bounds}}, FloatDP(0.1875_x, dp));
 }
 
+//! \brief One immutable initial chart used by a fixed-duration bounding trial.
+//! \details Only ranges of the shared state map are evaluated on a leaf.
+struct BoundingCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
 class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
+
+    //! \brief The actual Euler bounding step limit is subject to the common partition policy.
+    //! \details For x'=-x^2, x(0)=p(1-p), p in [0,1], the Bernstein root
+    //! state box has upper endpoint 1/2, while both half boxes have upper
+    //! endpoint 1/4. The unchanged Lipschitz step cap is therefore 1/2
+    //! on the root and 1 on each half. At h=3/4 the actual bounder proof
+    //! must try the two parameter halves before reducing time.
+    void test_fixed_duration_bounding() {
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType requested(0.75_x), smaller(0.375_x), floor_duration(0.0625_x);
+        const auto coordinates = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+        const auto parameter = coordinates.get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({parameter - sqr(parameter)}));
+        const auto state_coordinate = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-sqr(state_coordinate)});
+        const EulerBounder euler;
+        const BounderInterface& bounder = euler;
+        const ExactBoxType fixed_parameters(0u);
+        const StepSizeType start(0u);
+        const auto prepare = [&](const StepSizeType& duration) {
+            return BoundingCandidate{duration, mapping};
+        };
+        const auto prove_bound = [&](const BoundingCandidate& candidate, const ExactBoxType& leaf_domain) {
+            const ExactBoxType initial = cast_exact_box(UpperBoxType(
+                candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u)));
+            return bounder.try_compute_fixed(field, initial, start, fixed_parameters, true, candidate.duration);
+        };
+        const auto root_only = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, true, 0u}, prepare, prove_bound);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.duration, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.temporal_retries, 1u);
+        const auto partitioned = certify_native_parameter_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, true, 1u}, prepare, prove_bound);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.duration, requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.temporal_retries, 0u);
+        ARIADNE_TESTING_REQUIRE(partitioned.certificates.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
+        for (const auto& proof : partitioned.certificates) {
+            ARIADNE_TESTING_PROVE(definitely(is_bounded(proof.evidence)));
+            // Every half contains a parameter giving x(0)=1/4 and one
+            // giving x(0)=0. The whole certified tube includes these.
+            ARIADNE_TESTING_PROVE(refines(UpperBoxType{{0.0_x, 0.25_x}}, proof.evidence));
+        }
+
+        // Both built-in bounders expose the same fixed-h proof operation.
+        // On a case where the ordinary adaptive entry point accepts exactly
+        // h, the proof result must equal its bound, including forwarding.
+        const ExponentialBounder exponential;
+        const ExactBoxType small_initial{{0.0_x, 0.125_x}};
+        const StepSizeType short_duration(0.125_x);
+        for (const BounderInterface* configured : {static_cast<const BounderInterface*>(&euler),
+                                                 static_cast<const BounderInterface*>(&exponential)}) {
+            const auto adaptive = configured->compute(field, small_initial, start, fixed_parameters, suggest(short_duration));
+            ARIADNE_TESTING_EXPECT_EQUAL(adaptive.first, short_duration);
+            const BounderHandle handle(*configured);
+            const auto exact = handle.try_compute_fixed(field, small_initial, start, fixed_parameters, true, short_duration);
+            ARIADNE_TESTING_REQUIRE(exact.has_value());
+            ARIADNE_TESTING_PROVE(refines(*exact, adaptive.second));
+            ARIADNE_TESTING_PROVE(refines(adaptive.second, *exact));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                handle.try_compute_fixed(field, small_initial, start, fixed_parameters, false, short_duration));
+        }
+    }
 
     //! \brief Root proof fails at h=1/2, but both halves certify that SAME h.
     void test_refine_before_halving() {
@@ -220,6 +292,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_native_parameter_step");
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
