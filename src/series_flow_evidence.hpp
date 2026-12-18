@@ -36,6 +36,7 @@
 #include "algebra/differential.hpp"
 #include "algebra/graded.hpp"
 #include "function/taylor_function.hpp"
+#include "integration/bounder.hpp"
 #include "integration/integrator.hpp"
 
 namespace Ariadne::IntegrationDetail {
@@ -51,6 +52,18 @@ struct SeriesFlowChart {
     ExactIntervalType time;
     ExactBoxType parameters;
 };
+
+//! \brief Certify the full forward interpolation region for a SERIES observation.
+//! \details The initial box encloses a carried leaf's state image in the fixed
+//! reference chart. Bound trajectories from its rectangular hull with the
+//! global expansion centre, using the full reference parameter domain and
+//! the original fixed duration. This also covers all straight spatial
+//! interpolation segments needed by the classical and graded remainder.
+//! A failure is inconclusive; no adaptive solve or local flow patch is used.
+//! The returned bound is NOT a certificate on the whole reference chart.
+std::optional<UpperBoxType> try_series_interpolation_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const SeriesFlowChart& chart, const ExactBoxType& initial_observation);
 
 //! \brief Ordinary Taylor centre jet, independent of derivative-range evidence.
 SeriesDerivatives classical_series_centre_derivatives(

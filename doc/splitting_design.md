@@ -379,3 +379,33 @@ reference box, numerical tolerance, requested and expected accepted
 durations, depth, preparation count and analytic reach/endpoint
 inclusion checks. No production code, policy or tolerance change.
 Static verification only; new CI required.
+
+## 2026-12-18 — Certify the SERIES interpolation region at fixed duration
+
+Parent 70303ae; all five functional workflows passed. Connect the existing
+fixed-duration bounder proof to the missing SERIES remainder precondition.
+For a state observation inside the fixed reference chart, form the exact
+rectangular hull with the global expansion centre. Bound all trajectories
+from this enlarged initial box for the original absolute forward interval
+and the full fixed-parameter domain. This covers the spatial interpolation
+segments required by the existing classical and graded recurrences; a bound
+only on the observed initial fibres does not. Autonomous and parameter-only
+fields are projected to the timed convention without changing the equation.
+The configured bounder supplies its own proof; no shorter duration, local
+flow model, independent partition policy or alternate numerical method.
+Invalid geometry throws; an inconclusive fixed-duration proof remains nullopt.
+The resulting bound is not valid for arbitrary initial values in the reference
+rectangle. Existing coefficient and partition regressions remain unchanged.
+
+New regression uses the real Euler bounder at nonzero initial time on
+x'=-x^2: a small observation admits h=3/4 by itself, but its hull with centre
+1/2 fails the existing Lipschitz condition. With centre 1/4 the same h is
+certified, and the bound agrees with direct bounding of the interpolation
+hull for both field conventions. Also use a numerical interpolation bound
+in the existing classical coefficient proof and check analytic inclusion
+at a nonzero endpoint, without declaring the reference polynomial globally
+certified. Static verification only; CI required. The next increment must
+connect this evidence to a complete fixed-duration SERIES candidate,
+including reference selection when root bounding fails and sound global
+carried reach/endpoint assembly. No production dispatch, public API,
+policy, dependency or benchmark change.

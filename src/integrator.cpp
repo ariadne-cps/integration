@@ -1471,6 +1471,49 @@ ValidatedVectorMultivariateTaylorFunctionModel<FLT>
     return restriction(phi, domain);
 }
 
+std::optional<UpperBoxType> IntegrationDetail::try_series_interpolation_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const SeriesFlowChart& chart, const ExactBoxType& initial_observation) {
+    const SizeType n = chart.initial.dimension();
+    const SizeType np = chart.parameters.dimension();
+    const StepSizeType start(chart.time.lower_bound());
+    const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
+    if (chart.initial.is_empty() || !chart.initial.is_bounded() ||
+        chart.parameters.is_empty() || !chart.parameters.is_bounded() ||
+        initial_observation.dimension() != n || initial_observation.is_empty() ||
+        !initial_observation.is_bounded() || !definitely(subset(initial_observation, chart.initial)) ||
+        field.result_size() != n || !(duration > StepSizeType(0u)) ||
+        (field.argument_size() != n + np && field.argument_size() != n + 1u + np)) {
+        throw std::invalid_argument("Invalid SERIES interpolation observation or reference chart");
+    }
+
+    // The Taylor theorem also needs trajectories from the segment joining
+    // the fixed expansion centre to each possible observed initial state.
+    // The rectangular hull overapproximates all those segments. Keep the
+    // full fixed-parameter domain (including its interpolation centre).
+    ExactBoxType interpolation_initial = initial_observation;
+    for (SizeType i = 0u; i != n; ++i) {
+        const auto centre = chart.initial[i].midpoint();
+        interpolation_initial[i] = hull(initial_observation[i], ExactIntervalType(centre, centre));
+    }
+    if (field.argument_size() == n + 1u + np) {
+        return bounder.try_compute_fixed(field, interpolation_initial, start, chart.parameters, true, duration);
+    }
+
+    // Express autonomous and parameter-only equations in the existing
+    // timed bounder convention by projection, without changing the ODE.
+    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 1u + np);
+    List<ValidatedScalarMultivariateFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        arguments.append(coordinates[i]);
+    }
+    for (SizeType i = 0u; i != np; ++i) {
+        arguments.append(coordinates[n + 1u + i]);
+    }
+    const auto timed_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
+    return bounder.try_compute_fixed(timed_field, interpolation_initial, start, chart.parameters, true, duration);
+}
+
 IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(
     const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
     DegreeType truncation_degree) {

@@ -293,6 +293,66 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief A fixed-duration SERIES proof must include the global centre,
+    //! even when the carried observation is far away from it.
+    void test_series_interpolation_bound() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const ValidatedVectorMultivariateFunction timed_field(EffectiveVectorMultivariateFunction{-sqr(x)});
+        const auto autonomous_x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-sqr(autonomous_x)});
+        const EulerBounder euler;
+        const ExactBoxType parameters(0u);
+        const ExactBoxType observation{{0.0_x, 0.125_x}};
+        const StepSizeType start(0.25_x), duration(0.75_x);
+        const ExactIntervalType time(start, start + duration);
+        const SeriesFlowChart wide_chart{ExactBoxType{{0.0_x, 1.0_x}}, time, parameters};
+        // The small observation alone admits h, but the path from the
+        // global centre 1/2 does not pass the same Euler Lipschitz limit.
+        const auto local_only = euler.try_compute_fixed(timed_field, observation, start, parameters, true, duration);
+        ARIADNE_TESTING_REQUIRE(local_only.has_value());
+        ARIADNE_TESTING_PROVE(!try_series_interpolation_bound(euler, timed_field, wide_chart, observation).has_value());
+        ARIADNE_TESTING_PROVE(!try_series_interpolation_bound(euler, field, wide_chart, observation).has_value());
+
+        const SeriesFlowChart chart{ExactBoxType{{0.0_x, 0.5_x}}, time, parameters};
+        const ExactBoxType interpolation{{0.0_x, 0.25_x}};
+        const auto direct = euler.try_compute_fixed(timed_field, interpolation, start, parameters, true, duration);
+        const auto timed = try_series_interpolation_bound(euler, timed_field, chart, observation);
+        const auto autonomous = try_series_interpolation_bound(euler, field, chart, observation);
+        ARIADNE_TESTING_REQUIRE(direct.has_value());
+        ARIADNE_TESTING_REQUIRE(timed.has_value());
+        ARIADNE_TESTING_REQUIRE(autonomous.has_value());
+        ARIADNE_TESTING_PROVE(refines(*timed, *direct));
+        ARIADNE_TESTING_PROVE(refines(*direct, *timed));
+        ARIADNE_TESTING_PROVE(refines(*autonomous, *direct));
+        ARIADNE_TESTING_PROVE(refines(*direct, *autonomous));
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(interpolation), *timed));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            try_series_interpolation_bound(euler, field, chart, ExactBoxType{{0.0_x, 0.75_x}}));
+
+        // Obtain the actual classical coefficient proof using the numerical
+        // bound, not an analytically supplied invariant. A single fixed
+        // reference is used; only its observed arguments are certified.
+        const SeriesFlowChart short_chart{chart.initial, ExactIntervalType(0u, StepSizeType(0.125_x)), parameters};
+        const auto bound = try_series_interpolation_bound(euler, field, short_chart, observation);
+        ARIADNE_TESTING_REQUIRE(bound.has_value());
+        const auto centre = classical_series_centre_derivatives(field, short_chart, 1u);
+        const auto reference_ranges = classical_series_range_derivatives(
+            field, short_chart, UpperBoxType{{-0.5_x, 0.5_x}}, 1u);
+        const auto ranges = classical_series_range_derivatives(field, short_chart, *bound, 1u);
+        auto point = classical_series_reference(short_chart, centre, reference_ranges, TrivialSweeper<FloatDP>(dp));
+        const auto evidence = classical_series_coefficients(short_chart, centre, ranges);
+        const auto radii = series_polynomial_error(point, evidence, product(observation, short_chart.time, parameters));
+        ARIADNE_TESTING_REQUIRE(radii.has_value());
+        ARIADNE_TESTING_REQUIRE(radii->size() == 1u);
+        const X initial(0.125_x, dp);
+        const X elapsed(0.125_x, dp);
+        const X exact = initial / (X(1u, dp) + initial * elapsed);
+        const X value = point(Vector<X>{initial, elapsed})[0u] +
+            X(-(*radii)[0u], (*radii)[0u]);
+        ARIADNE_TESTING_PROVE(refines(exact, value));
+    }
+
     //! \brief Graded evidence retains swept terms and uses the same fixed reference.
     void test_graded_series_polynomial_error() {
         using namespace Ariadne::IntegrationDetail;
@@ -535,6 +595,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_native_parameter_step");
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_evidence);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_partition_proof);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_interpolation_bound);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
