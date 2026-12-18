@@ -38,6 +38,19 @@
 
 namespace Ariadne {
 
+/** @brief Select how a certified numerical partition adapts between steps.
+ *  @details Both strategies refine only failed leaves and use the same
+ *  splitting axis criterion, depth limit and transactional certificate.
+ *  Neither may prune a node without certifying the entire parent domain.
+ */
+enum class ParameterPartitionPolicy {
+    REACTIVE_ONE_LEVEL_RECOMBINATION, //!< Recombine one level when all inherited leaves certify.
+    REACTIVE_REFINEMENT_ONLY         //!< Retain all certified inherited leaves without recombination.
+};
+
+inline constexpr ParameterPartitionPolicy DEFAULT_PARAMETER_PARTITION_POLICY =
+    ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION;
+
 /** @brief Immutable partition of one exact parameter box.
  *  @details The leaves cover the root, with disjoint interiors. The tree
  *  stores only domains and split metadata, never local function models.
@@ -70,11 +83,13 @@ class ParameterPartition {
      *  @param maximum_partition_depth Maximum permitted leaf depth.
      *  @param certify_domain Sound predicate for this fixed candidate:
      *         true only when all required local certificates hold on the box.
+     *  @param policy Select the adaptation strategy for this trial.
      *  @return New partition, or nullopt if no allowed refinement suffices.
-     *  @details First certify inherited leaves. If all succeed, try each
-     *  original sibling leaf pair's parent independently, at most one
-     *  level; keep only successful coarsenings. Otherwise split only
-     *  failed leaves, retaining successful leaves without recertification.
+     *  @details First certify inherited leaves. If all succeed, the
+     *  one-level recombination policy tries each original sibling leaf
+     *  pair's parent independently; the refinement-only policy retains
+     *  the inherited partition. Otherwise both split only failed leaves,
+     *  retaining successful leaves without recertification.
      *  No coarsening is attempted following refinement in the same trial.
      *  Depth exhaustion or an unsplittable failed leaf rejects the trial.
      *  A false predicate does not assert mathematical invalidity.
@@ -82,12 +97,13 @@ class ParameterPartition {
      *  updated here. A new duration requires a new predicate and trial.
      *  The caller must not change the candidate during certification.
      *  @throws std::invalid_argument for mismatching chart domains, missing
-     *         predicate or a depth limit below the inherited depth.
+     *         predicate, unknown policy or a depth limit below the inherited depth.
      */
     std::optional<ParameterPartition> certify(
         const ValidatedVectorMultivariateFunctionPatch& candidate_map,
         SizeType maximum_partition_depth,
-        const std::function<bool(const ExactBoxType&)>& certify_domain) const;
+        const std::function<bool(const ExactBoxType&)>& certify_domain,
+        ParameterPartitionPolicy policy = DEFAULT_PARAMETER_PARTITION_POLICY) const;
 };
 
 } // namespace Ariadne

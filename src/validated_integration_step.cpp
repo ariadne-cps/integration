@@ -272,7 +272,8 @@ UpperBoxType ValidatedIntegrationStep::endpoint_range(
 
 bool ValidatedIntegrationStep::certify_parameter_partition(
     const std::optional<ParameterPartition>& inherited, SizeType maximum_partition_depth,
-    const std::function<bool(const ExactBoxType&)>& certify_domain) {
+    const std::function<bool(const ExactBoxType&)>& certify_domain,
+    ParameterPartitionPolicy policy) {
     if (!has_reach_models() || !has_evolve_model()) {
         throw std::invalid_argument("Partition certification requires structured reach and endpoint models");
     }
@@ -283,7 +284,7 @@ bool ValidatedIntegrationStep::certify_parameter_partition(
         }
     }
     const ParameterPartition input_partition = inherited ? *inherited : ParameterPartition(parameter_domain);
-    auto certified_partition = input_partition.certify(evolve_model(), maximum_partition_depth, certify_domain);
+    auto certified_partition = input_partition.certify(evolve_model(), maximum_partition_depth, certify_domain, policy);
     if (!certified_partition) {
         return false;
     }

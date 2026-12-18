@@ -210,6 +210,7 @@ class ValidatedIntegrationStep {
      *  @param maximum_partition_depth Maximum permitted refinement depth.
      *  @param certify_domain Sound predicate for all required local conditions
      *         on the immutable candidate; may use reach_range/endpoint_range.
+     *  @param policy Select the partition adaptation strategy.
      *  @return True and record the successful partition, or false and leave the
      *          result unchanged. Exceptions also preserve recorded geometry.
      *  @details Requires a structured endpoint and all reach slabs on exactly
@@ -223,7 +224,8 @@ class ValidatedIntegrationStep {
     bool certify_parameter_partition(
         const std::optional<ParameterPartition>& inherited,
         SizeType maximum_partition_depth,
-        const std::function<bool(const ExactBoxType&)>& certify_domain);
+        const std::function<bool(const ExactBoxType&)>& certify_domain,
+        ParameterPartitionPolicy policy = DEFAULT_PARAMETER_PARTITION_POLICY);
 
     /** @brief Return the additional parameter domain of one reach slab.
      *  @param slab Zero-based index in reach_models().

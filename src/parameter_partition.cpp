@@ -140,7 +140,20 @@ SizeType ParameterPartition::maximum_depth() const {
 std::optional<ParameterPartition> ParameterPartition::certify(
     const ValidatedVectorMultivariateFunctionPatch& candidate_map,
     SizeType maximum_partition_depth,
-    const std::function<bool(const ExactBoxType&)>& certify_domain) const {
+    const std::function<bool(const ExactBoxType&)>& certify_domain,
+    ParameterPartitionPolicy policy) const {
+    // Policy selects only the adaptation decisions; all certification,
+    // tree invariants and transactional publication remain shared.
+    bool try_recombination = false;
+    switch (policy) {
+        case ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION:
+            try_recombination = true;
+            break;
+        case ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY:
+            break;
+        default:
+            throw std::invalid_argument("Unknown parameter partition policy");
+    }
     if (!definitely(candidate_map.domain() == domain()) || !certify_domain
         || maximum_depth() > maximum_partition_depth) {
         throw std::invalid_argument("Invalid parameter partition certification request");
@@ -161,13 +174,16 @@ std::optional<ParameterPartition> ParameterPartition::certify(
                 }
                 failed.push_back(node_id);
             }
-        } else if (trial_tree.children(children[0u]).empty()
+        } else if (try_recombination && trial_tree.children(children[0u]).empty()
                    && trial_tree.children(children[1u]).empty()) {
             coarsening_candidates.push_back(node_id);
         }
     }
 
     if (failed.empty()) {
+        if (!try_recombination) {
+            return *this;
+        }
         // Snapshot candidates before pruning: newly formed sibling pairs
         // are not reconsidered during this trial.
         bool changed = false;

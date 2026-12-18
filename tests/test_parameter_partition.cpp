@@ -133,6 +133,55 @@ class TestParameterPartition : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(changed_leaves[1u], changed_halves.second);
     }
 
+    //! \brief The same numerical evidence supports distinct adaptation policies.
+    void test_policy_selection() {
+        const ExactBoxType parameter_box{{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}};
+        const auto mapping = weighted_map(parameter_box, true);
+        const ParameterPartition initial(parameter_box);
+        const auto halves = parameter_box.split(1u);
+        const auto refined = initial.certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+            return !definitely(local_box == parameter_box);
+        }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        ARIADNE_TESTING_REQUIRE(refined.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(refined->maximum_depth(), 1u);
+
+        std::vector<ExactBoxType> visited;
+        const auto keep = refined->certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+            visited.push_back(local_box);
+            return true;
+        }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        ARIADNE_TESTING_REQUIRE(keep.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(keep->maximum_depth(), 1u);
+        ARIADNE_TESTING_REQUIRE(visited.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(visited[0u], halves.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(visited[1u], halves.second);
+
+        visited.clear();
+        const auto coarsen = keep->certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+            visited.push_back(local_box);
+            return true;
+        }, ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION);
+        ARIADNE_TESTING_REQUIRE(coarsen.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(coarsen->maximum_depth(), 0u);
+        ARIADNE_TESTING_REQUIRE(visited.size() == 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(visited[2u], parameter_box);
+
+        // Refinement-only does not mean accepting an unsuccessful leaf.
+        const auto selective = keep->certify(mapping, 2u, [&](const ExactBoxType& local_box) {
+            return !definitely(local_box == halves.first);
+        }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        ARIADNE_TESTING_REQUIRE(selective.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(selective->subdomains().size(), 3u);
+        const auto rejected = keep->certify(mapping, 1u, [](const ExactBoxType&) {
+            return false;
+        }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        ARIADNE_TESTING_PROVE(!rejected.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(keep->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            initial.certify(mapping, 2u, [](const ExactBoxType&) { return true; },
+                            static_cast<ParameterPartitionPolicy>(-1)));
+    }
+
     void test_failed_candidate_preserves_partition() {
         const ExactBoxType parameter_box{{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}};
         const auto mapping = weighted_map(parameter_box, true);
@@ -232,6 +281,11 @@ class TestParameterPartition : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(result.certify_parameter_partition(inherited, 1u, [&](const ExactBoxType& local_box) {
             return definitely(subset(result.reach_range(0u, local_box), wider_target))
                 && definitely(subset(result.endpoint_range(local_box), wider_target));
+        }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY));
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_PROVE(result.certify_parameter_partition(inherited, 1u, [&](const ExactBoxType& local_box) {
+            return definitely(subset(result.reach_range(0u, local_box), wider_target))
+                && definitely(subset(result.endpoint_range(local_box), wider_target));
         }));
         ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(continuation.inherited_parameter_partition()->maximum_depth(), 1u);
@@ -267,6 +321,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_parameter_partition");
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_root_and_reactive_refinement);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_recombination_one_level_and_regrowth);
+    ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_policy_selection);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_failed_candidate_preserves_partition);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_shared_step_range_certificate);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_degenerate_parameter);
