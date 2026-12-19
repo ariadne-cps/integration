@@ -89,17 +89,6 @@ class NativeProofFixture final : public IntegratorBase {
     }
 };
 
-//! \brief Enable the internal common policy on real numerical solvers.
-//! \details The policy is not public until the full production path is
-//! qualified. Form the protected member pointer in a derived context.
-struct NativePartitionTestAccess : IntegratorBase {
-    static void configure(IntegratorBase& solver, SizeType depth,
-                          ParameterPartitionPolicy policy = DEFAULT_PARAMETER_PARTITION_POLICY) {
-        const auto setter = &NativePartitionTestAccess::_set_numerical_partition_policy;
-        (solver.*setter)(depth, policy);
-    }
-};
-
 //! \brief One global constant-in-time candidate p(a,t)=a for the exact
 //! equation x'=a(1-a), x(0)=a, a in [0,1].
 //! \details The polynomial is not declared to be the solution. The actual
@@ -518,26 +507,6 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             prepare, prove);
         ARIADNE_TESTING_REQUIRE(retained.certificates.size() == 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
-
-        // The real numerical producer now supplies its own proof to the
-        // common transaction. No fixture or test-defined proof is used.
-        TaylorSeriesIntegrator actual(StepMaximumError(1.0), sweeper,
-                                      DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
-        const ValidatedIntegrationRequest request(field, mapping, suggest(requested));
-        NativePartitionTestAccess::configure(actual, 0u);
-        const auto ordinary_root = actual.step(request);
-        ARIADNE_TESTING_EXPECT_EQUAL(ordinary_root.time_step(), smaller);
-        NativePartitionTestAccess::configure(actual, 1u);
-        const auto ordinary_split = actual.step(request);
-        ARIADNE_TESTING_EXPECT_EQUAL(ordinary_split.time_step(), requested);
-        ARIADNE_TESTING_REQUIRE(ordinary_split.parameter_partition().has_value());
-        ARIADNE_TESTING_EXPECT_EQUAL(ordinary_split.parameter_partition()->maximum_depth(), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(ordinary_split.evolve_model().domain(), chart);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial = sample * (X(1u, dp) - sample);
-            const X exact = initial / (X(1u, dp) + initial * X(requested, dp));
-            ARIADNE_TESTING_PROVE(refines(exact, ordinary_split.evolve_model()(Vector<X>{sample})[0u]));
-        }
     }
 
     //! \brief Graded evidence retains swept terms and uses the same fixed reference.
@@ -845,42 +814,6 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, ordinary.step(field, native_initial, requested));
         const auto native_small = ordinary.step(field, native_initial, smaller);
         ARIADNE_TESTING_EXPECT_EQUAL(native_small.time_step(), smaller);
-
-        // The actual posterior solver, not the analytic fixture, uses
-        // precisely the same common operation as the classical producer.
-        PosteriorTaylorIntegrator actual(StepMaximumError(0.25), SpacialOrder(1u), TemporalOrder(1u));
-        const ValidatedIntegrationRequest actual_request(field, mapping, suggest(requested));
-        NativePartitionTestAccess::configure(actual, 0u);
-        const auto actual_root = actual.step(actual_request);
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_root.time_step(), smaller);
-        NativePartitionTestAccess::configure(actual, 1u);
-        const auto actual_split = actual.step(actual_request);
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_split.time_step(), requested);
-        ARIADNE_TESTING_REQUIRE(actual_split.parameter_partition().has_value());
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_split.parameter_partition()->maximum_depth(), 1u);
-        const auto actual_next = actual.step(ValidatedIntegrationRequest(field, actual_split, suggest(floor_duration)));
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_next.time_step(), floor_duration);
-        ARIADNE_TESTING_REQUIRE(actual_next.parameter_partition().has_value());
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_next.parameter_partition()->maximum_depth(), 0u);
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_split.parameter_partition()->maximum_depth(), 1u);
-
-        // The real producer needs no controller-specific splitting path.
-        const CoordinatedAccuracyConfiguration actual_settings{
-            {}, 0u, false, CoordinatedDurationConfiguration{requested, 2u}};
-        CoordinatedIntegrationController actual_controller(actual_settings);
-        const auto actual_controlled = actual_controller.step(actual,
-            ValidatedIntegrationRequest(field, mapping, suggest(StepSizeType(1u))));
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_controlled.time_step(), requested);
-        ARIADNE_TESTING_REQUIRE(actual_controlled.parameter_partition().has_value());
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_controlled.parameter_partition()->maximum_depth(), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(actual_controller.propose_maximum_duration(StepSizeType(1u)), requested);
-        ARIADNE_TESTING_PROVE(actual_controller.last_attempt_summary().accepted);
-
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial = sample * (X(1u, dp) - sample);
-            const X exact = initial * exp(X(actual_next.final_time(), dp));
-            ARIADNE_TESTING_PROVE(refines(exact, actual_next.evolve_model()(Vector<X>{sample})[0u]));
-        }
         const auto root_only = certify_and_assemble_native_step(chart, std::nullopt,
             NativeParameterStepTrial{requested, floor_duration, true, 0u}, prepare, prove, assemble);
         ARIADNE_TESTING_EXPECT_EQUAL(root_only.step.time_step(), smaller);

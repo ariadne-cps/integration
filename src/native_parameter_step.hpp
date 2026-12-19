@@ -457,20 +457,6 @@ inline NativeParameterStepMaps assemble_native_additive_maps(
             initial_time, time_index, has_explicit_time, constant_parameters, time_offset};
 }
 
-//! \brief One native additive proof and its single global composed function.
-//! \details The native point and independent endpoint are retained for the
-//! producer's original local accuracy conditions. Carried arithmetic is
-//! not charged against a native local tolerance unless the proof requires it.
-template<class Native>
-struct NativeAdditiveFunctionCandidate {
-    Native native;
-    ValidatedVectorMultivariateFunctionPatch mapping;
-    NativeParameterAdditiveMaps native_maps;
-    NativeParameterAdditiveMaps composed;
-    const StepSizeType& time_step() const { return native.duration; }
-    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
-};
-
 //! \brief Complete numerical result and its associated accepted geometry.
 //! \details Still private trial data, not accepted continuation history.
 //! Keeping these together prevents a failed assembly from publishing a
@@ -579,69 +565,6 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const auto suffix = completed.step.endpoint_added_parameter_domain(chart);
     completed.step._parameter_partition = completed.partition.lift_independent_suffix(suffix);
     return std::move(completed.step);
-}
-
-template<class Prepare, class Prove, class Finish, class Ordinary>
-ValidatedIntegrationStep IntegratorBase::_certify_native_additive_function(
-    const ValidatedIntegrationRequest& request, const StepSizeType& minimum_duration,
-    SizeType native_time_index, bool absolute_clock, Prepare&& prepare,
-    Prove&& prove, Finish&& finish, Ordinary&& ordinary) const {
-    // All policy selection stays here. No concrete numerical producer
-    // tests whether splitting is enabled.
-    if (!_numerical_partition_configured) return std::invoke(ordinary);
-
-    using namespace IntegrationDetail;
-    const auto parameters = request.constant_parameter_domain();
-    const auto mapping = request.has_initial_mapping()
-        ? request.initial_mapping()
-        : this->function_factory().create_projection(product(request.initial(), parameters),
-                                                       range(0u, request.initial().dimension()));
-    const auto chart = mapping.domain();
-    const auto initial = hull(cast_exact_box(UpperBoxType(mapping.range())),
-                              carried_argument_observation(mapping, chart, chart));
-    const auto clock_start = absolute_clock ? request.initial_time() : StepSizeType(0u);
-    using Preparation = std::invoke_result_t<Prepare&, const ValidatedIntegrationRequest&,
-        const ValidatedVectorMultivariateFunctionPatch&, const ExactBoxType&, const ExactIntervalType&>;
-    using Native = typename NativeParameterStepDetail::PreparedCandidate<Preparation>::Type;
-    using Candidate = NativeAdditiveFunctionCandidate<Native>;
-    const auto prepare_fixed = [&](const ValidatedIntegrationRequest& fixed) -> std::optional<Candidate> {
-        const ExactIntervalType slab(clock_start, clock_start + fixed.time_step());
-        // Only a genuinely unavailable fixed-duration point may cause
-        // preparation failure. Domain-dependent proof belongs below.
-        std::optional<Native> prepared(std::invoke(prepare, fixed, std::as_const(mapping),
-                                                   std::as_const(initial), slab));
-        if (!prepared) return std::nullopt;
-        auto& native = *prepared;
-        auto endpoint = partial_evaluate(native.point, native_time_index,
-                                         clock_start + fixed.time_step());
-        auto composed = prepare_native_additive_maps(
-            {native_additive_branch(native.point, mapping, parameters, native_time_index, slab)},
-            native_additive_branch(endpoint, mapping, parameters, std::nullopt, std::nullopt));
-        NativeParameterAdditiveMaps native_maps{{native.point}, std::move(endpoint)};
-        return Candidate{std::move(native), mapping, std::move(native_maps), std::move(composed)};
-    };
-    const auto certify = [&](const Candidate& candidate, const ExactBoxType& leaf)
-            -> std::optional<NativeParameterErrorEnvelope> {
-        auto errors = std::invoke(prove, candidate, leaf);
-        if (!errors) return std::nullopt;
-        // The carried map must have finite arithmetic; its total error
-        // is not a new local solver accuracy condition.
-        bool finite = true;
-        NativeParameterStepDetail::visit_native_additive_errors(candidate.composed, *errors,
-            [&](std::optional<SizeType>, SizeType, const FloatDPError& error) {
-                if (!is_finite(error.raw())) finite = false;
-            });
-        if (!finite) return std::nullopt;
-        return errors;
-    };
-    const auto assemble = [&](const Candidate& candidate, const auto& certificates) {
-        const auto errors = covering_parameter_errors(certificates, [](const auto& proof) { return proof; });
-        auto maps = assemble_native_additive_maps(candidate.composed, errors,
-            request.initial_time(), chart.dimension(), request.has_explicit_time(),
-            parameters, request.initial_time() - clock_start);
-        return std::invoke(finish, std::move(maps));
-    };
-    return this->_certify_native_function(request, chart, minimum_duration, prepare_fixed, certify, assemble);
 }
 
 } // namespace Ariadne

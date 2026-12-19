@@ -172,7 +172,6 @@ struct ClassicalSeriesStepCandidate {
     SeriesDerivatives centre;
     std::optional<UpperBoxType> global_bound;
     ValidatedVectorMultivariateTaylorFunctionModelDP point;
-    bool uses_supplied_bound = false;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
@@ -185,8 +184,7 @@ ClassicalSeriesStepCandidate prepare_classical_series_candidate(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
     DegreeType field_jet_degree, const Sweeper<FloatDP>& sweeper,
-    std::optional<FloatDP> maximum_error,
-    const std::optional<UpperBoxType>& supplied_bound = std::nullopt);
+    std::optional<FloatDP> maximum_error);
 
 //! \brief Numerical proof data for the same point on one carried leaf.
 struct ClassicalSeriesLeafEvidence {

@@ -10,6 +10,9 @@
 
 **THE SPLITTING/RECOMBINATION MECHANISM MUST BE COMPLETELY INDEPENDENT OF HOW THE GLOBAL FUNCTION IS PRODUCED AND HOW ITS NUMERICAL VALIDITY IS CERTIFIED.** This is the maintainer's explicit clarification of 2026-12-19.
 
+**HARD SCOPE LIMIT: DO NOT MODIFY ANY CONCRETE INTEGRATOR. IMPLEMENT THE REFACTORING IN THE COMMON BASE ONLY.** The maintainer explicitly reaffirmed this on 2026-12-19. No overrides, wrappers, new calls, optional branches, or proof adapters in individual integrator classes, even when used only to demonstrate two proof families. A regression may instantiate different existing integrators, but the mechanism under test must be installed by the common base, not by altering those integrators or by injecting test-only proof providers. A missing operation at the common base interface is a design constraint to identify precisely, not permission to change individual methods. Do not silently relax the fixed-duration, one-global-function or numerical-validity obligations to satisfy this scope. If they cannot be satisfied through the existing common interface, report that incompatibility explicitly before proposing any change outside the base.
+
+
 The common layer receives one fixed-duration function candidate (or an opaque handle to it), its original parameter chart, and an operation that establishes the required numerical certificate on a supplied subdomain. It reasons only about successful/inconclusive certification and the covering domains; it does not select, inspect, reconstruct or specialize the mathematical proof. The result must cover the entire forward reach and independent endpoint. Successful certification of a covering partition permits the ordinary global result to be accepted; successful certification of a parent permits recombination. A new duration needs a new candidate and new certificates.
 
 **No splitting logic specialized to a bounder, a remainder formula, an integrator family, QR, a remainder representation, an accuracy controller or a dispatch branch.** These are not separate splitting work packages. They are implementation details behind the numerical certification contract and combinations to exercise in regressions. A bounder is neither a prerequisite for certification nor the universal certificate. Do not introduce a mandatory bounder, extra numerical proof or solver-specific split adapter. Do not move splitting to Evolution or perform independent integrations of leaves.
@@ -969,3 +972,28 @@ proposal variant and other proof producers/configurations are not
 qualified by these tests; do not activate the internal policy on them
 or claim that ordinary integration as a whole supports it. Static
 review only, CI required.
+
+## 2026-12-19 — Restore base-only implementation scope
+
+The maintainer explicitly prohibits modifying any concrete integrator.
+Commit 37b3401 violated this scope by introducing separate entry points
+in TaylorSeriesIntegrator and PosteriorTaylorIntegrator, even though
+partition orchestration itself was shared. Withdraw that entire code
+increment, including the additive convenience function and policy flag
+added for those entry points and their corresponding new regressions.
+Restore all non-journal files byte-for-byte to db2b829. Preserve the
+historical journal entry as a record of the rejected experiment, not an
+approved implementation or a benchmark milestone.
+
+The inventory at the Evolution benchmark revision c644381 (Integration
+submodule b94b486) and at 37b3401 contains the same ten concrete validated
+integrators derived from IntegratorBase. There is no new solver family
+justifying a migration campaign. Future implementation must be limited
+to the common base and its shared infrastructure, with unchanged concrete
+integrators. Before further code, reconcile the historical Evolution
+certification operation with the actual base interface and the current
+one-candidate numerical contract. Do not claim that a method returning
+an already validated map or throwing can expose a failed candidate's
+lost numerical evidence without a sound common mechanism. No benchmark.
+The preceding experiment's CI was still running when withdrawn. No
+local compilation; verify the restored baseline and new CI separately.
