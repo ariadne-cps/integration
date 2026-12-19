@@ -6,6 +6,20 @@
 
 **SPLITTING AND RECOMBINATION BELONG TO THE COMMON INTEGRATION INFRASTRUCTURE, NEVER TO AN INDIVIDUAL INTEGRATOR OR NUMERICAL FAMILY. SERIES IS NOT THE TARGET ARCHITECTURE, THE DEFAULT PROOF METHOD, OR A PRIVILEGED FIRST-CLASS CASE.**
 
+## BINDING ABSTRACTION: CERTIFY THE FUNCTION, NOT THE IMPLEMENTATION
+
+**THE SPLITTING/RECOMBINATION MECHANISM MUST BE COMPLETELY INDEPENDENT OF HOW THE GLOBAL FUNCTION IS PRODUCED AND HOW ITS NUMERICAL VALIDITY IS CERTIFIED.** This is the maintainer's explicit clarification of 2026-12-19.
+
+The common layer receives one fixed-duration function candidate (or an opaque handle to it), its original parameter chart, and an operation that establishes the required numerical certificate on a supplied subdomain. It reasons only about successful/inconclusive certification and the covering domains; it does not select, inspect, reconstruct or specialize the mathematical proof. The result must cover the entire forward reach and independent endpoint. Successful certification of a covering partition permits the ordinary global result to be accepted; successful certification of a parent permits recombination. A new duration needs a new candidate and new certificates.
+
+**No splitting logic specialized to a bounder, a remainder formula, an integrator family, QR, a remainder representation, an accuracy controller or a dispatch branch.** These are not separate splitting work packages. They are implementation details behind the numerical certification contract and combinations to exercise in regressions. A bounder is neither a prerequisite for certification nor the universal certificate. Do not introduce a mandatory bounder, extra numerical proof or solver-specific split adapter. Do not move splitting to Evolution or perform independent integrations of leaves.
+
+The historical Evolution SPRE22 code demonstrates that a covering-domain certification can be orchestrated without knowing the proof implementation: comparison_flow_bounds subdivided on failure of the requested-duration bound and used the aggregate bound for one global flow construction. The shared-map range/guard checks were a different operation. Neither is a reason to identify all numerical certification with bounding. A bound covering only a carried image cannot certify arbitrary points of a larger native rectangle. These mathematical obligations remain inside the proof producer, not in the partition algorithm.
+
+**Implementation priority:** establish and use the actual common production function-certification contract. Reuse the existing ParameterPartition and fixed-duration transaction; do not add another independent orchestration path or a bounding-only campaign. Do not count test-injected proof callbacks as automatic production certification. If the current function abstraction has already discarded the information needed for a sound subdomain certificate, identify the precise interface/representation boundary and refactor it without changing native proof semantics. Do not recover a smaller remainder by merely restricting an already uniform remainder. The absence of a common existing hook must be reported concretely, not used to restart a per-integrator or per-configuration campaign.
+
+
+
 - The final design MUST support every applicable existing integrator and numerical proof strategy, independently of bounder, affine preconditioning, remainder representation and optional accuracy controller. Do not equate integrator independence with using the same mathematical proof for all methods.
 - There MUST be one common fixed-duration transaction and one common implementation of splitting, recombination, temporal retry, covering-certificate association, global result assembly and atomic history/partition publication. Numerical backends supply only their native candidate construction and method-specific proof/assembly primitives through a uniform contract. They must not own or know the partition policy.
 - The ONLY trigger for splitting is inability to certify the requested numerical duration using the actual native numerical conditions. Test inherited leaves at that exact duration before any temporal reduction. Keep one immutable global candidate; no per-leaf integration, model materialization, artificial observation/guard/width condition, or replacement of a native proof by another method.
@@ -842,3 +856,22 @@ fresh-error conditions. Do not count this controller increment as
 benchmark readiness or start a backend-by-backend migration. No public
 switch, kernel or dependency change; no benchmark. Static review only;
 CI required.
+
+## 2026-12-19 — Maintainer clarification: independence from function production AND certification
+
+The discussion following 11579ee corrected the proposed bounding-first
+direction: not every integrator uses a bounder, and the mechanism must
+not depend on the presence or type of one. The historic Evolution
+bounding experiment is a useful example of the abstract certification
+contract, not the target architecture. The proposed standalone
+IntegratorBase::certify_flow_bound increment was not published and is
+not the next milestone. Withdraw the previous list of QR, symbolic
+remainder and controller-specific splitting work packages. Their
+ordinary proof semantics must be preserved, and their combinations
+tested, without the partition machinery knowing about them.
+
+The binding section at the top defines the revised implementation
+priority. No new numerical or dispatch code in this documentation
+correction. The existing experimental request-bound proof program is
+not evidence that ordinary production requests already use the common
+certification contract.
