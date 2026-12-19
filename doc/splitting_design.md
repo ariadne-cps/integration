@@ -795,3 +795,50 @@ need to supply the common program automatically at the pre-uniform
 boundary, and all existing configuration paths must participate without
 bypassing their numerical checks. Do not start per-backend migrations or
 run benchmarks yet. Static review only; functional CI required.
+
+## 2026-12-19 — Common duration controller and unchanged-chart continuation
+
+Parent 349f0f8. At inspection macOS, Ubuntu, Coverage and Sanitizers
+passed; Windows was in progress. Reread the binding orthogonality
+contract. No method-specific dispatch, proof theorem or new per-integrator
+adapter. The existing common proof program is now usable through the
+actual CoordinatedIntegrationController duration-only branch: the
+controller proposes the cap, common dispatch prepares a fixed candidate
+at exactly that cap, and the existing partition driver is the only owner
+of splitting, recombination and numerical halving. The controller's
+accepted duration history is published only after the step and partition
+are completely assembled and checked. Prescribed requests retain their
+existing exact-duration semantics. No new history owner or retry loop.
+
+The controller's local and physical composition targets are a separate
+contract. They require fresh native and composition error evidence, not
+the total carried remainder. A bound numerical program without that
+contract is still rejected, as are unsupported affine/symbolic paths;
+no accuracy policy is silently bypassed. Reconditioning now permits a
+blocked decision without entering numerical dispatch and Disabled or
+NotRequired decisions on the unchanged chart. Ready still rejects a
+request-bound program because a captured observation on the old chart
+cannot safely be reused; the later numerical producer must bind a fresh
+program to the transformed chart. No change to existing ordinary
+reconditioning or duration-controller behavior for unbound requests.
+
+Extend the existing actual native posterior-kernel regression through
+the public controller: requested maximum 1, cap 1/2; depth zero accepts
+1/4 and lowers history, depth one accepts 1/2 and preserves history.
+Check one common candidate per duration, accepted partition, proposal
+metadata, unchanged-chart continuation/recombination, rejection at the
+minimum duration, chart retirement/blocked-decision history preservation,
+and refusal of an unsupported fresh composition target. No change in
+numerical proof, tolerance or existing regression expectations.
+
+Remaining structural obstacle: the actual solvers still reduce their
+native evidence at different points before returning a validated map.
+There is no sound automatic extraction from the existing uniform
+remainder, and no universal shared pre-uniform operation has been found.
+The request-bound program is an internal integration seam, not automatic
+production evidence. Further work must address the native numerical
+proof producer boundary and retain the actual affine/symbolic/local and
+fresh-error conditions. Do not count this controller increment as
+benchmark readiness or start a backend-by-backend migration. No public
+switch, kernel or dependency change; no benchmark. Static review only;
+CI required.

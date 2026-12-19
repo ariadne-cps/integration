@@ -922,11 +922,6 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
-    // Even duration-only coordination may call _dispatch_step with no
-    // accuracy candidate. Do not silently skip its proof/history contract.
-    if (request._native_parameter_dispatch) {
-        throw std::invalid_argument("Native numerical proof program is not yet bound to coordinated dispatch");
-    }
     if (integrator._directional_directions &&
         integrator._directional_directions->column_size() != request.initial().dimension()) {
         throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
@@ -965,7 +960,17 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     _attempt.dispatched_duration = dispatched;
     const auto previous_history = _history;
     auto candidate_history = *previous_history;
-    if (policy == nullptr && !_configuration.local && !has_composition_targets() && !high_order_inclusion) {
+    const bool duration_only = policy == nullptr && !_configuration.local &&
+                               !has_composition_targets() && !high_order_inclusion;
+    // A duration proposal does not add a numerical error condition. Pass
+    // the capped request to the same fixed-duration transaction, and commit
+    // the controller history only with its fully assembled result. A local
+    // or composition accuracy budget requires its own genuine evidence;
+    // never substitute the total carried error or silently omit that budget.
+    if (request._native_parameter_dispatch && !duration_only) {
+        throw std::invalid_argument("Native numerical proof program does not yet supply coordinated accuracy evidence");
+    }
+    if (duration_only) {
         // Duration proposals need no composition certificate. High-order
         // inclusions still use the common candidate to report intrinsic radii.
         // Preserve the interval policy and execute exactly the standalone
@@ -1125,9 +1130,6 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
     const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
     const std::vector<bool>& protected_axes,
     const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
-    if (request._native_parameter_dispatch) {
-        throw std::invalid_argument("Prepare the numerical proof program on the reconditioned chart");
-    }
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool inclusion = !equation &&
@@ -1201,6 +1203,13 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
         transformed.reserve(auxiliary.size());
         const bool changed = prepared.decision.status == ReconditioningDecisionStatus::Ready;
         if (changed) {
+            // A bound numerical program may contain observations or point
+            // construction data on the old chart. Do not reuse it across
+            // chart retirement, even if the exact interval endpoints match.
+            // A blocked or unchanged decision needs no such invalidation.
+            if (request._native_parameter_dispatch) {
+                throw std::invalid_argument("Prepare the numerical proof program on the reconditioned chart");
+            }
             for (SizeType i = 0u; i != auxiliary.size(); ++i) {
                 transformed.push_back(prepared.decision.plan->apply(auxiliary[i].map,
                                                                     prepared.decision.auxiliary_error_slots.at(i)));

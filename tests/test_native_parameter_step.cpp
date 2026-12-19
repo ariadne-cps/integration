@@ -34,6 +34,7 @@
 #include "../src/series_flow_evidence.hpp"
 #include "function/formula.hpp"
 #include "integration/posterior_correction.hpp"
+#include "integration/coordinated_integration_controller.hpp"
 #include "ariadne-integration.hpp"
 #include "ariadne-testing.hpp"
 #include "logging/test_runner.hpp"
@@ -850,6 +851,101 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto retained = run(next, 1u, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
         ARIADNE_TESTING_REQUIRE(retained.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(retained.parameter_partition()->maximum_depth(), 1u);
+
+        // A duration-only controller submits the same numerical program
+        // at its proposed cap, not at the caller's larger maximum. The
+        // ordinary numerical acceptance test still decides whether that
+        // cap needs splitting or temporal reduction.
+        const StepSizeType maximum(1u);
+        const ValidatedIntegrationRequest capped_input(field, mapping, suggest(maximum));
+        const auto bind = [&](const ValidatedIntegrationRequest& input, SizeType depth,
+                              const StepSizeType& minimum = StepSizeType(0.0625_x)) {
+            return NativeParameterDispatch::with_proof(input, minimum, depth,
+                DEFAULT_PARAMETER_PARTITION_POLICY, prepare_from_request, prove, assemble);
+        };
+        const CoordinatedAccuracyConfiguration settings{
+            {}, 0u, false, CoordinatedDurationConfiguration{requested, 2u}};
+        CoordinatedIntegrationController unsplit_controller(settings);
+        const auto before_unsplit = preparations;
+        const auto reduced = unsplit_controller.step(ordinary, bind(capped_input, 0u));
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations - before_unsplit, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.time_step(), smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(unsplit_controller.propose_maximum_duration(maximum), smaller);
+        const auto reduced_summary = unsplit_controller.last_attempt_summary();
+        ARIADNE_TESTING_PROVE(reduced_summary.accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced_summary.requested_duration.value(), maximum);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced_summary.dispatched_duration.value(), requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced_summary.local_duration.value(), smaller);
+
+        CoordinatedIntegrationController split_controller(settings);
+        const auto before_split = preparations;
+        const auto controlled = split_controller.step(ordinary, bind(capped_input, 1u));
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations - before_split, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(controlled.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(controlled.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(controlled.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(split_controller.propose_maximum_duration(maximum), requested);
+        const auto controlled_summary = split_controller.last_attempt_summary();
+        ARIADNE_TESTING_PROVE(controlled_summary.accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(controlled_summary.dispatched_duration.value(), requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(controlled_summary.local_duration.value(), requested);
+        ARIADNE_TESTING_PROVE(controlled_summary.reaches.empty());
+        ARIADNE_TESTING_PROVE(!controlled_summary.endpoint.has_value());
+
+        // The unchanged chart can use the existing program even through
+        // the reconditioning API. A shorter accepted continuation updates
+        // the controller only after publishing the recombined partition.
+        const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
+        const ValidatedIntegrationRequest controlled_next(field, controlled, suggest(floor_duration));
+        const auto continued = split_controller.step_reconditioned(
+            ordinary, bind(controlled_next, 1u), disabled);
+        ARIADNE_TESTING_EXPECT_EQUAL(continued.decision.status, ReconditioningDecisionStatus::Disabled);
+        ARIADNE_TESTING_REQUIRE(continued.step.has_value());
+        ARIADNE_TESTING_REQUIRE(continued.step->parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(continued.step->parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(continued.step->initial_time(), controlled.final_time());
+        ARIADNE_TESTING_EXPECT_EQUAL(continued.step->time_step(), floor_duration);
+        ARIADNE_TESTING_EXPECT_EQUAL(controlled.parameter_partition()->maximum_depth(), 1u);
+        const auto history_before_failure = split_controller.propose_maximum_duration(maximum);
+
+        // Fail a real native proof with no admissible shorter duration.
+        // Neither the controller nor any previously returned geometry is
+        // mutated; the latest attempt is independently marked rejected.
+        CoordinatedIntegrationController failed_controller(settings);
+        const auto failing = bind(capped_input, 0u, requested);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            failed_controller.step(ordinary, failing));
+        ARIADNE_TESTING_PROVE(!failed_controller.last_attempt_summary().accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(failed_controller.propose_maximum_duration(maximum), requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(controlled.parameter_partition()->maximum_depth(), 1u);
+
+        // A true chart replacement cannot reuse a request-bound program.
+        // If protection makes the proposed replacement impossible, report
+        // the existing blocked decision without starting a numerical proof.
+        const AdaptiveReconditioningPolicy enabled({FloatDP(0.001953125_x, dp)});
+        const AdaptiveReconditioningPolicy blocked({FloatDP(0.001953125_x, dp), 1u});
+        const auto before_blocked = preparations;
+        const auto blocked_result = split_controller.step_reconditioned(
+            ordinary, bind(controlled_next, 1u), blocked, {true});
+        ARIADNE_TESTING_EXPECT_EQUAL(blocked_result.decision.status, ReconditioningDecisionStatus::ParameterLimitBlocked);
+        ARIADNE_TESTING_PROVE(!blocked_result.step.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, before_blocked);
+        ARIADNE_TESTING_EXPECT_EQUAL(split_controller.propose_maximum_duration(maximum), history_before_failure);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            split_controller.step_reconditioned(ordinary, bind(controlled_next, 1u), enabled));
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, before_blocked);
+        ARIADNE_TESTING_EXPECT_EQUAL(split_controller.propose_maximum_duration(maximum), history_before_failure);
+
+        // Additional accuracy targets cannot silently turn into duration
+        // proposals, nor use the total carried error as a fresh certificate.
+        auto target_settings = settings;
+        target_settings.targets.endpoint = std::vector<FloatDP>{limit};
+        CoordinatedIntegrationController target_controller(target_settings);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            target_controller.step(ordinary, bind(capped_input, 1u)));
+        ARIADNE_TESTING_PROVE(!target_controller.last_attempt_summary().accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, before_blocked);
+
         for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
             const X initial = sample * (X(1u, dp) - sample);
             const X exact = initial * exp(X(second.final_time(), dp));

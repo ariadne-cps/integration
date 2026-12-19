@@ -547,9 +547,12 @@ struct NativeParameterDispatch {
     //! \brief Bind native numerical callbacks to a single internal request.
     //! \details No public opt-in or default solver behavior changes here.
     //! Bound callbacks must own their state or keep it alive for this request.
-    //! The common dispatcher currently accepts the ordinary interval seam;
-    //! conditioning, symbolic, affine and coordinated paths must supply
-    //! their native proof programs at their actual composition boundary.
+    //! The common dispatcher currently accepts the ordinary interval seam,
+    //! including the controller's duration-only proposal and unchanged
+    //! reconditioning decisions. Conditioning, symbolic, affine and
+    //! controlled-accuracy paths need genuine native/composition evidence
+    //! at their corresponding boundary. Chart retirement requires a fresh
+    //! program, not just a copy of the old callback closure.
     template<class Prepare, class Certify, class Assemble>
     static ValidatedIntegrationRequest with_proof(
         ValidatedIntegrationRequest request, const StepSizeType& minimum,
