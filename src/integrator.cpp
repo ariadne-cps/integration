@@ -54,6 +54,7 @@
 #include "function/taylor_model.hpp"
 #include "graded_flow_candidate.hpp"
 #include "series_flow_evidence.hpp"
+#include "numerical_producer.hpp"
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
@@ -2126,6 +2127,89 @@ FlowStepModelType
                                         << ", which exceeds maximum single-step error " << this->step_maximum_error())
     }
     return tphi;
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    struct SeriesCandidate {
+        ClassicalSeriesStepCandidate native;
+        NativeParameterAdditiveMaps local;
+        NativeParameterAdditiveMaps carried;
+        StepSizeType initial_time;
+        const StepSizeType& time_step() const { return native.time_step(); }
+        const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
+    };
+    const auto limit = this->has_step_maximum_error()
+        ? std::optional<FloatDP>(FloatDP(this->step_maximum_error(), dp)) : std::nullopt;
+    const auto generate = [this, limit](const FixedNumericalRequest& request) -> std::optional<SeriesCandidate> {
+        const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
+        if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
+            request.constant_parameter_domain().dimension() != 0u || this->bounding_partition_depth() != 0u) {
+            throw std::invalid_argument("Classical SERIES producer currently requires an ordinary autonomous equation without a supplied bound or auxiliary bounding subdivision");
+        }
+        const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
+            ? request.initial_mapping()
+            : ValidatedVectorMultivariateFunctionPatch(Model::identity(request.initial(), TrivialSweeper<FloatDP>(dp)));
+        const auto chart = mapping.domain();
+        const auto initial = request.has_initial_mapping()
+            ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
+            : request.initial();
+        const SeriesFlowChart reference_chart{initial, ExactIntervalType(0u, request.time_step()), ExactBoxType(0u)};
+        try {
+            auto native = prepare_classical_series_candidate(this->bounder(), *field, mapping,
+                reference_chart, this->order(), this->sweeper(), limit);
+            const SizeType time_index = initial.dimension();
+            // The immutable point lives on the symmetric reference chart.
+            // Account for native forward restriction and endpoint arithmetic
+            // before measuring the local budget, independently of composition.
+            auto forward_domain = native.point.domain();
+            forward_domain[time_index] = reference_chart.time;
+            auto forward_point = restriction(native.point, forward_domain);
+            NativeParameterAdditiveMaps local{{forward_point},
+                partial_evaluate(forward_point, time_index, request.time_step())};
+            auto carried = request.has_initial_mapping()
+                ? prepare_native_additive_maps(
+                    {native_additive_branch(native.point, mapping, ExactBoxType(0u),
+                        time_index, reference_chart.time)},
+                    native_additive_branch(local.endpoint, mapping, ExactBoxType(0u),
+                        std::nullopt, std::nullopt))
+                : local;
+            return SeriesCandidate{std::move(native), std::move(local), std::move(carried), request.initial_time()};
+        } catch (const FlowTimeStepException&) {
+            return std::nullopt;
+        }
+    };
+    const auto certify = [this](const SeriesCandidate& candidate, const ExactBoxType& domain)
+        -> std::optional<NativeParameterErrorProof<ClassicalSeriesLeafEvidence>> {
+        auto proof = evaluate_classical_series_leaf(this->bounder(), candidate.native, domain);
+        if (!proof) return std::nullopt;
+        const NativeParameterErrorEnvelope correction{{proof->radii}, proof->radii};
+        auto local_error = native_additive_error_envelope(candidate.local, correction);
+        if (!local_error) return std::nullopt;
+        if (!native_additive_error_envelope(candidate.carried, correction)) return std::nullopt;
+        return NativeParameterErrorProof<ClassicalSeriesLeafEvidence>{std::move(*proof), std::move(*local_error)};
+    };
+    const auto assemble = [](const SeriesCandidate& candidate, const auto& certificates) {
+        const auto correction = covering_parameter_errors(certificates,
+            [](const NativeParameterErrorProof<ClassicalSeriesLeafEvidence>& proof) {
+                return NativeParameterErrorEnvelope{{proof.native.radii}, proof.native.radii};
+            });
+        auto maps = assemble_native_additive_maps(candidate.carried, correction, candidate.initial_time,
+            candidate.splitting_map().domain().dimension(), false, ExactBoxType(0u), candidate.initial_time);
+        maps.representation = FlowStepModelType(maps.reaches[0u]);
+        return maps;
+    };
+    // This is the common requested-duration-first qualification path;
+    // the existing adaptive native flow_step remains unchanged.
+    return make_numerical_producer<SeriesCandidate, ClassicalSeriesLeafEvidence>(
+        StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), limit, SizeType(63u), generate, certify, assemble);
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegrator::_numerical_producer() const {
+    // Its adaptive path proves existence with its own centre-series proposal.
+    // Inheriting the other producer would silently replace that proof.
+    return nullptr;
 }
 
 OutputStream& TaylorSeriesIntegrator::_write(OutputStream& os) const {

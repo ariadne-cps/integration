@@ -301,10 +301,12 @@ claim that a fixture demonstrates production support. Do not enable
 general production splitting or request policy benchmarks before the
 common path is connected and qualified.
 
-At this revision the common transaction and optional native SERIES
-coefficient observation exist; ordinary integration does not yet invoke
-the error-driven covering transaction. The new direction is a binding
-design decision, not a claim of completed implementation.
+At this revision the common typed producer transaction is wired through
+public step under an internal qualification gate for ordinary autonomous
+PosteriorTaylorIntegrator and TaylorSeriesIntegrator. Their existing
+native proofs are exposed, but the default dispatch remains unchanged.
+The full cross-integrator and configuration qualification is incomplete.
+The four-phase direction is binding, not a claim of universal support.
 
 ## Previous implementation scope — transfer historical bounding first (2026-12-19)
 
@@ -2147,3 +2149,38 @@ coordinated paths and all other concrete integrators are not yet migrated;
 explicit qualification rejects unsupported dispatch, not silently falls back.
 Same-duration alternative candidate protocol remains open. No build/test run
 locally; CI must qualify this increment before enabling production splitting.
+
+
+## 2026-12-19 — Connect the classical a priori SERIES producer
+
+Parent a8ab910. Ubuntu, macOS and Coverage succeeded at inspection;
+Windows and Sanitizers were still running. Add the second real producer
+through the same common typed transaction (no new acceptance algorithm).
+Use prepare_classical_series_candidate and evaluate_classical_series_leaf
+with the configured fixed-duration bounder, original centre/range jets,
+coefficient selection and sweeper. The interpolation certificate includes
+the fixed global expansion centre. A missing global bound is not a failed
+generation: the existing centre-only point proposal remains available.
+The native error envelope includes forward restriction and independent
+endpoint arithmetic before inherited-map composition. Assembly attaches
+the maximum covering radii on the single carried map. The original
+native tolerance is optional; do not manufacture one for the unlimited
+constructor. No default dispatch changes.
+
+Qualification initially supports ordinary autonomous equations without
+supplied bounds or auxiliary bounding subdivision; the latter remains
+an independent historical mechanism. The common requested-duration-first
+halving search uses the default minimum and the legacy 63 permitted
+flow-error reductions; the ordinary native adaptive entry point with
+its existing 3/4, 2/3 reductions and bounder semantics is unchanged.
+TaylorSeriesBounderIntegrator explicitly does not inherit this producer:
+its native self-bounding existence proof needs a separate migration.
+The new production regression uses an odd cubic carried chart and x'=x,
+requires a finite root error strictly larger than both finite leaf errors,
+selects a test tolerance between them, and checks root acceptance without
+a tolerance, temporal reduction with depth zero, unchanged duration with
+refinement, time metadata and independent analytic enclosures. No solver
+policy or tolerance defaults changed, no dependency updates, no local
+build/test or benchmark; CI must verify this increment. Same-duration
+candidate alternatives, the remaining proof families and other dispatch
+configurations remain open.

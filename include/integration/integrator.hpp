@@ -374,6 +374,7 @@ class TaylorSeriesIntegrator
     DegreeType _order;
 
   protected:
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
     std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
     Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
                                const std::optional<Sweeper<FloatDP>>& sweeper) override;
@@ -426,6 +427,10 @@ class TaylorSeriesIntegrator
 //! \brief An integrator which computes the Taylor series of the flow function with remainder term.
 class TaylorSeriesBounderIntegrator
     : public TaylorSeriesIntegrator {
+  protected:
+    //! \brief Do not substitute the ordinary SERIES bounder for the native self-bounding proof.
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
+
   public:
     //! \brief Constructor.
     TaylorSeriesBounderIntegrator(StepMaximumError err, Order order);

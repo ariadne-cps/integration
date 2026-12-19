@@ -561,6 +561,83 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
     }
 
+    //! \brief Real classical SERIES producer: finite native error drives refinement.
+    void test_classical_series_producer() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto p = Model::identity(chart, sweeper).get(0u);
+        // The odd cubic has tighter Bernstein observations on both halves.
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const StepSizeType requested(0.125_x), start(0.5_x);
+        const auto initial = hull(cast_exact_box(UpperBoxType(mapping.range())),
+                                  carried_argument_observation(mapping, chart, chart));
+        const SeriesFlowChart reference_chart{initial, ExactIntervalType(0u, requested), ExactBoxType(0u)};
+        const EulerBounder bounder;
+        const auto reference = prepare_classical_series_candidate(bounder, field, mapping,
+            reference_chart, 1u, sweeper, std::nullopt);
+        auto forward_domain = reference.point.domain();
+        forward_domain[1u] = reference_chart.time;
+        const auto forward = restriction(reference.point, forward_domain);
+        const NativeParameterAdditiveMaps local{{forward}, partial_evaluate(forward, 1u, requested)};
+        const auto local_error = [&](const ExactBoxType& observation) {
+            const auto proof = evaluate_classical_series_leaf(bounder, reference, observation);
+            if (!proof) throw std::logic_error("Expected finite SERIES proof for tolerance regression");
+            const auto error = native_additive_error_envelope(local, NativeParameterErrorEnvelope{{proof->radii}, proof->radii});
+            if (!error) throw std::logic_error("Expected finite SERIES arithmetic");
+            return max(error->reach[0u][0u], error->endpoint[0u]);
+        };
+        const auto halves = chart.split(0u);
+        const FloatDP root_error = local_error(chart);
+        const FloatDP leaf_error = max(local_error(halves.first), local_error(halves.second));
+        // Select a test tolerance strictly between independently observed
+        // certified errors; this is not a change to any solver default.
+        ARIADNE_TESTING_REQUIRE(leaf_error < root_error);
+        const double tolerance = (leaf_error.get_d() + root_error.get_d()) / 2.0;
+        const FloatDP limit(ExactDouble(tolerance), dp);
+        ARIADNE_TESTING_PROVE(leaf_error < limit);
+        ARIADNE_TESTING_PROVE(limit < root_error);
+
+        const ValidatedIntegrationRequest request(field, mapping, suggest(requested), start);
+        TaylorSeriesIntegrator unlimited(sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
+        NumericalProducerTestAccess::enable(unlimited, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto root = unlimited.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(root.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(root.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(root.parameter_partition()->maximum_depth(), 0u);
+
+        TaylorSeriesIntegrator solver(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
+        NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto unsplit = solver.step(request);
+        ARIADNE_TESTING_PROVE(unsplit.time_step() < requested);
+        NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto split = solver.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(split.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.initial_time(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.reach_time_offset(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.evolve_model().domain(), chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.reach_parameter_domain(0u), chart);
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+                const auto actual = split.reach_models()[0u](Vector<X>{sample, elapsed});
+                ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), actual[0u]));
+            }
+            const auto actual = split.evolve_model()(Vector<X>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), actual[0u]));
+        }
+
+        // A self-bounding SERIES method has a different existence proof,
+        // and must not silently inherit this newly qualified producer.
+        TaylorSeriesBounderIntegrator self_bounding(StepMaximumError(tolerance), Order(1u));
+        NumericalProducerTestAccess::enable(self_bounding, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, self_bounding.step(request));
+    }
+
     //! \brief Graded evidence retains swept terms and uses the same fixed reference.
     void test_graded_series_polynomial_error() {
         using namespace Ariadne::IntegrationDetail;
@@ -1724,6 +1801,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_partition_proof);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_interpolation_bound);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounded_base_partition);
