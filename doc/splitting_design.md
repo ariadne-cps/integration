@@ -1740,3 +1740,13 @@ no changes to bounding, default behavior, or mathematical proof. No local
 build/run; CI required. The next necessary seam is the actual common
 production pre-uniform error evidence boundary, not a per-solver splitting
 adapter or a smaller error inferred from a completed uniform remainder.
+
+
+## 2026-12-19 — Exhaustive proof-status switch with explicit default
+
+Parent 6569dcc. GCC 13 Debug rejects the new proof-status switch with
+-Werror=switch-default, even though all declared enumerators are handled.
+Add an explicit default that throws logic_error on an unknown status,
+rather than allowing unrecognized evidence to enter the accepted cache.
+No numerical semantics, tolerances, tests or solver changes. No local
+full build; CI must confirm compilation and the new regressions.

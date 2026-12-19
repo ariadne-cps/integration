@@ -291,6 +291,8 @@ auto certify_native_parameter_step(
                             return false;
                         case NativeParameterProofStatus::Certified:
                             break;
+                        default:
+                            throw std::logic_error("Unknown native parameter proof status");
                     }
                     proven.emplace(leaf_domain, std::move(*evidence));
                     return true;
