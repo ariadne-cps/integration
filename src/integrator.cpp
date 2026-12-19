@@ -50,6 +50,7 @@
 #include "function/taylor_function.hpp"
 #include "function/taylor_model.hpp"
 #include "graded_flow_candidate.hpp"
+#include "native_parameter_step.hpp"
 #include "series_flow_evidence.hpp"
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
@@ -1670,14 +1671,21 @@ IntegrationDetail::ClassicalSeriesStepCandidate IntegrationDetail::prepare_class
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
     DegreeType field_jet_degree, const Sweeper<FloatDP>& sweeper,
-    std::optional<FloatDP> maximum_error) {
+    std::optional<FloatDP> maximum_error,
+    const std::optional<UpperBoxType>& supplied_bound) {
     if (mapping.result_size() != chart.initial.dimension() ||
         field_jet_degree == 0u ||
         (maximum_error && (!is_finite(*maximum_error) || *maximum_error < FloatDP(0u, dp)))) {
         throw std::invalid_argument("Invalid classical SERIES candidate configuration");
     }
     const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
-    auto global_bound = try_series_interpolation_bound(bounder, field, chart, chart.initial);
+    // A prescribed native bound has the same precondition as the
+    // ordinary flow_step: it covers the complete interpolation domain.
+    if (supplied_bound && !definitely(subset(chart.initial, cast_exact_box(*supplied_bound)))) {
+        throw std::invalid_argument("Supplied SERIES bound excludes the reference initial domain");
+    }
+    auto global_bound = supplied_bound ? supplied_bound
+        : try_series_interpolation_bound(bounder, field, chart, chart.initial);
     auto centre = classical_series_centre_derivatives(field, chart, field_jet_degree);
     // Retain native point selection if the global bound is available.
     // Otherwise use the centre recurrence for proposal data ONLY.
@@ -1687,7 +1695,7 @@ IntegrationDetail::ClassicalSeriesStepCandidate IntegrationDetail::prepare_class
               classical_series_range_derivatives(field, chart, *global_bound, field_jet_degree), sweeper)
         : classical_series_reference(chart, centre, centre, sweeper);
     return {duration, field, mapping, chart, field_jet_degree, maximum_error,
-            std::move(centre), std::move(global_bound), std::move(point)};
+            std::move(centre), std::move(global_bound), std::move(point), supplied_bound.has_value()};
 }
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::certify_classical_series_leaf(
@@ -1699,8 +1707,9 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     if (!definitely(subset(observation, chart.initial))) {
         throw std::invalid_argument("Classical SERIES observation outside the reference chart");
     }
-    // A cached root proof is used only for the identical observation.
-    auto bound = definitely(observation == chart.initial)
+    // A caller-supplied bound covers the whole native rectangle.
+    // Otherwise a cached root proof is used only for the identical observation.
+    auto bound = candidate.uses_supplied_bound || definitely(observation == chart.initial)
         ? candidate.global_bound
         : try_series_interpolation_bound(bounder, candidate.field, chart, observation);
     if (!bound) return std::nullopt;
@@ -1842,6 +1851,42 @@ FlowStepModelType
                                         << ", which exceeds maximum single-step error " << this->step_maximum_error())
     }
     return tphi;
+}
+
+ValidatedIntegrationStep TaylorSeriesIntegrator::_unconditioned_step(
+    const ValidatedIntegrationRequest& request) const {
+    using namespace IntegrationDetail;
+    // The existing classical polynomial and coefficient proof are the
+    // numerical operations supplied here, not a splitting implementation.
+    return this->_certify_native_additive_function(request,
+        StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), request.initial().dimension(),
+        request.has_explicit_time(),
+        [&](const ValidatedIntegrationRequest& fixed,
+            const ValidatedVectorMultivariateFunctionPatch& mapping,
+            const ExactBoxType& initial, const ExactIntervalType& slab) {
+            const auto* field = fixed.field_as<ValidatedVectorMultivariateFunction>();
+            if (field == nullptr) throw std::invalid_argument("Classical SERIES requires an equation");
+            const auto limit = this->has_step_maximum_error()
+                ? std::optional<FloatDP>(FloatDP(this->step_maximum_error(), dp)) : std::nullopt;
+            const auto bound = fixed.has_bounding_box()
+                ? std::optional<UpperBoxType>(fixed.bounding_box()) : std::nullopt;
+            return prepare_classical_series_candidate(this->bounder(), *field, mapping,
+                SeriesFlowChart{initial, slab, fixed.constant_parameter_domain()},
+                this->order(), this->sweeper(), limit, bound);
+        },
+        [&](const auto& candidate, const ExactBoxType& leaf)
+                -> std::optional<NativeParameterErrorEnvelope> {
+            const auto certificate = certify_classical_series_leaf(this->bounder(), candidate.native, leaf);
+            if (!certificate) return std::nullopt;
+            return NativeParameterErrorEnvelope{{certificate->radii}, certificate->radii};
+        },
+        [](NativeParameterStepMaps maps) {
+            // Preserve the single-flow representation exposed by the
+            // ordinary integration step, in the actual carried chart.
+            maps.representation = std::any(FlowStepModelType(maps.reaches[0u]));
+            return maps;
+        },
+        [&] { return SingleFlowIntegratorBase::_unconditioned_step(request); });
 }
 
 OutputStream& TaylorSeriesIntegrator::_write(OutputStream& os) const {

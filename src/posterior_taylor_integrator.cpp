@@ -34,6 +34,7 @@
 
 #include "function/taylor_function.hpp"
 #include "graded_flow_candidate.hpp"
+#include "native_parameter_step.hpp"
 #include "integration/posterior_correction.hpp"
 #include "posterior_flow_evidence.hpp"
 #include "state_jacobian_bound.hpp"
@@ -338,37 +339,80 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const Va
             throw std::invalid_argument("Taylor posterior initial domain exceeds supplied state bound");
         }
     }
-    StepSizeType duration = request.time_step();
-    if (request.step_size_is_maximum() && request.has_explicit_time()) {
-        duration = StepSizeType(FloatDP(duration, FloatDP::ROUND_DOWNWARD, dp));
-        if (!(duration > StepSizeType(0u))) {
-            throw FlowTimeStepException("The timed step has no positive representable duration");
-        }
-    }
-    const StepSizeType retry_limit(_minimum_step.value());
-    for (unsigned retry = 0u;; ++retry) {
-        try {
-            auto result = _step(*field, current, duration, request.initial_time(),
-                                request.constant_parameter_domain(), request.has_explicit_time());
-            if (request.has_bounding_box()) {
-                if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
-                    throw FlowTimeStepException("Taylor posterior flow exceeds supplied state bound");
+    const FloatDP limit(cast_exact(_tolerance.value()), dp);
+    using namespace IntegrationDetail;
+    return this->_certify_native_additive_function(request, StepSizeType(_minimum_step.value()),
+        request.initial().dimension() + request.constant_parameter_domain().dimension(), false,
+        [&](const ValidatedIntegrationRequest& fixed,
+            const ValidatedVectorMultivariateFunctionPatch&,
+            const ExactBoxType& initial, const ExactIntervalType&)
+                -> std::optional<PosteriorFlowEvidence> {
+            // Preparation failure here means the global polynomial itself
+            // could not be constructed at this duration (e.g. clock or
+            // radius representability). No leaf certificate is attempted.
+            try {
+                return prepare_posterior_flow_evidence(*field, initial, fixed.time_step(),
+                    fixed.initial_time(), fixed.constant_parameter_domain(), fixed.has_explicit_time(),
+                    limit, _spatial_degree.value(), _temporal_degree.value());
+            } catch (const FlowTimeStepException&) {
+                return std::nullopt;
+            }
+        },
+        [&](const auto& candidate, const ExactBoxType& leaf)
+                -> std::optional<NativeParameterErrorEnvelope> {
+            const auto observation = carried_argument_observation(
+                candidate.mapping, candidate.mapping.domain(), leaf);
+            const auto native_observation = product(observation, candidate.native.parameters);
+            const auto radius = posterior_flow_radius(candidate.native, native_observation);
+            if (!radius) return std::nullopt;
+            const std::vector<FloatDP> radii(candidate.native.point.result_size(), *radius);
+            NativeParameterErrorEnvelope errors{{radii}, radii};
+            // The native correction and independent endpoint retain their
+            // existing tolerance. Inherited composition error is separate.
+            if (!native_additive_errors_fit(candidate.native_maps, errors, limit)) return std::nullopt;
+            return errors;
+        },
+        [&](NativeParameterStepMaps maps) {
+            if (request.has_bounding_box() &&
+                !definitely(subset(cast_exact_box(UpperBoxType(maps.reaches[0u].range())),
+                                   cast_exact_box(request.bounding_box())))) {
+                throw FlowTimeStepException("Taylor posterior flow exceeds supplied state bound");
+            }
+            return maps;
+        },
+        [&]() -> ValidatedIntegrationStep {
+            StepSizeType duration = request.time_step();
+            if (request.step_size_is_maximum() && request.has_explicit_time()) {
+                duration = StepSizeType(FloatDP(duration, FloatDP::ROUND_DOWNWARD, dp));
+                if (!(duration > StepSizeType(0u))) {
+                    throw FlowTimeStepException("The timed step has no positive representable duration");
                 }
             }
-            if (request.has_initial_mapping()) {
-                return compose_validated_flow_step(result, request.initial_mapping());
+            const StepSizeType retry_limit(_minimum_step.value());
+            for (unsigned retry = 0u;; ++retry) {
+                try {
+                    auto result = _step(*field, current, duration, request.initial_time(),
+                                        request.constant_parameter_domain(), request.has_explicit_time());
+                    if (request.has_bounding_box()) {
+                        if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
+                            throw FlowTimeStepException("Taylor posterior flow exceeds supplied state bound");
+                        }
+                    }
+                    if (request.has_initial_mapping()) {
+                        return compose_validated_flow_step(result, request.initial_mapping());
+                    }
+                    return result;
+                } catch (const FlowTimeStepException&) {
+                    if (!request.step_size_is_maximum() || retry >= 64u) {
+                        throw;
+                    }
+                    duration = hlf(duration);
+                    if (duration < retry_limit) {
+                        throw;
+                    }
+                }
             }
-            return result;
-        } catch (const FlowTimeStepException&) {
-            if (!request.step_size_is_maximum() || retry >= 64u) {
-                throw;
-            }
-            duration = hlf(duration);
-            if (duration < retry_limit) {
-                throw;
-            }
-        }
-    }
+        });
 }
 
 } // namespace Ariadne

@@ -185,6 +185,7 @@ class IntegratorBase : public IntegratorInterface {
     void _set_numerical_partition_policy(SizeType depth, ParameterPartitionPolicy policy) {
         _numerical_partition_depth = depth;
         _numerical_partition_policy = policy;
+        _numerical_partition_configured = true;
     }
 
     //! \brief Certify one global function candidate through the common numerical transaction.
@@ -199,6 +200,16 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
         const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
         Assemble&& assemble) const;
+    //! \brief Common convenience for a native single-slab additive proof.
+    //! \details Optional: no proof strategy or error tolerance is imposed.
+    //! The producer supplies its original point preparation and radii proof.
+    //! The existing ordinary operation remains the default until this
+    //! internal numerical certification policy is explicitly configured.
+    template<class Prepare, class Prove, class Finish, class Ordinary>
+    ValidatedIntegrationStep _certify_native_additive_function(
+        const ValidatedIntegrationRequest& request, const StepSizeType& minimum_duration,
+        SizeType native_time_index, bool absolute_clock, Prepare&& prepare,
+        Prove&& prove, Finish&& finish, Ordinary&& ordinary) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.
@@ -319,6 +330,7 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
         const SymbolicTaylorState* symbolic_initial = nullptr) const;
 
+    bool _numerical_partition_configured = false;
     SizeType _numerical_partition_depth = 0u;
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;
     bool _directional_continuation_enabled = false;

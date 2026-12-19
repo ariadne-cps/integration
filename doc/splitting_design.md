@@ -928,3 +928,44 @@ operation there. Do not add a second algorithm or a backend/configuration
 migration campaign. No concrete solver, tolerance, dependency or default
 behavior changed; no benchmark or production splitting enablement.
 Static review only; functional CI required.
+
+## 2026-12-19 — Native function producers call the same common operation
+
+Parent db2b829. Ubuntu and macOS passed at inspection; the other three
+workflows were in progress. The Function revision d163749 exposes
+range(subbox), restriction and the existing uniform error, not a generic
+operation that re-establishes the numerical validity of a failed ODE
+candidate. The native proof must be used before uniformization; no
+subdomain range query on an already validated map can replace it.
+
+The common IntegratorBase operation already exists. Reuse it directly
+from the two actual native proof producers whose domain-sensitive
+numerical operations are already extracted (classical coefficient proof
+and posterior residual proof). This is a demonstration of the common
+contract, not a plan to implement splitting for each solver. There is
+no splitting/recombination or duration-policy selection in either
+producer. Both supply their original preparation and mathematical
+proof to one optional additive-map convenience function, which reuses
+the existing common map composition, envelope, partition transaction
+and result publication. Preparation can explicitly report a genuinely
+unavailable global point, e.g. the native posterior representability
+failure; the same transaction, not the numerical producer, then retries. The local numerical budget is not replaced
+with a budget on inherited composition error. The caller's supplied
+bound and native endpoint condition are retained as applicable. The
+ordinary default numerical path is unchanged; the policy remains
+protected/internal, and is configured only by the regression. No
+public production opt-in or benchmark qualification.
+
+Add regressions using the actual TaylorSeriesIntegrator and
+PosteriorTaylorIntegrator through ordinary step(), without test
+proof callbacks: requested h vs reduced h at depth zero vs one,
+analytic inclusion, a genuine subsequent posterior step with
+recombination, and the ordinary duration controller with the same
+concrete producer (no special dispatch). Keep all existing tests, including their analytic
+coefficient and real-bounder checks. The two existing proof routines
+are reused; no new numerical theorem, second algorithm or dispatch
+branch for QR/remainder/controller. The classical derived bounder
+proposal variant and other proof producers/configurations are not
+qualified by these tests; do not activate the internal policy on them
+or claim that ordinary integration as a whole supports it. Static
+review only, CI required.
