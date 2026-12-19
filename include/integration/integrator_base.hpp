@@ -37,6 +37,7 @@
 #include "function/taylor_remainder_policy.hpp"
 #include "integration/bounder.hpp"
 #include "integration/integrator_interface.hpp"
+#include "integration/parameter_partition.hpp"
 #include "integration/preconditioning.hpp"
 #include "integration/reconditioning.hpp"
 
@@ -177,6 +178,27 @@ class IntegratorBase : public IntegratorInterface {
 
     //! \brief Native numerical step without the common affine orchestration.
     virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
+
+    //! \brief Configure the common partition policy, independently of numerical proof.
+    //! \details Internal until ordinary numerical producers use the common
+    //! certification contract. Depth zero retains a single root.
+    void _set_numerical_partition_policy(SizeType depth, ParameterPartitionPolicy policy) {
+        _numerical_partition_depth = depth;
+        _numerical_partition_policy = policy;
+    }
+
+    //! \brief Certify one global function candidate through the common numerical transaction.
+    //! \details Called at the native proof boundary, with the actual carried
+    //! chart and the existing candidate construction, domain certificate and
+    //! result assembly operations. The producer does not receive or choose
+    //! the partition policy. No solver type or representation is inspected.
+    //! The complete covering certificate and result are committed together.
+    //! Definition in the internal native_parameter_step.hpp.
+    template<class Prepare, class Certify, class Assemble>
+    ValidatedIntegrationStep _certify_native_function(
+        const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
+        const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
+        Assemble&& assemble) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.
@@ -297,6 +319,8 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
         const SymbolicTaylorState* symbolic_initial = nullptr) const;
 
+    SizeType _numerical_partition_depth = 0u;
+    ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;
     bool _directional_continuation_enabled = false;
     std::optional<Matrix<FloatDPBounds>> _directional_directions;
     struct AffineConfiguration {

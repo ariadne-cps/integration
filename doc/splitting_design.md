@@ -875,3 +875,56 @@ priority. No new numerical or dispatch code in this documentation
 correction. The existing experimental request-bound proof program is
 not evidence that ordinary production requests already use the common
 certification contract.
+
+## 2026-12-19 — Remove the experimental request-specific numerical dispatch
+
+Parent bb1ba36, documentation-only; five functional workflows were
+running at inspection. The functional parent 11579ee passed all five.
+The maintainer's instruction is a refactoring, not a new numerical
+certification method. Retain the single existing ParameterPartition /
+fixed-duration transaction. Remove the request-bound proof program and
+its alternative dispatch branch, including its configuration-specific
+rejections from coordinated accuracy and chart reconditioning. These
+were the wrong location for a common mechanism. Neither request nor
+controller should contain a numerical proof program or know about
+its implementation.
+
+Move the existing complete transaction and validated-result publication
+into IntegratorBase::_certify_native_function, invoked at the ordinary
+native function's numerical proof boundary. The producer supplies the
+actual chart and its existing prepare/certify/assemble operations.
+Only the common base owns the depth and policy. Candidate preparation
+receives exactly the requested duration, not inherited geometry;
+certificate evaluation remains unchanged. No type check on a bounder,
+solver, affine frame, remainder or controller. The ordinary virtual
+numerical dispatch is unchanged, and accepted geometry is published
+only with the fully assembled and metadata-checked result. This removes
+the old type-erasure and special dispatch rather than adding a second
+mechanism. The common policy is protected/internal, with a root-only
+default until actual numerical producers use it.
+
+Adapt the previous real SERIES and POSTERIOR proof regressions to use
+an ordinary test numerical producer calling this common function
+through the normal virtual step interface. No program is injected into
+a request. Retain the original analytic inclusion, duration,
+recombination, independent suffix, STATIC, rollback and controller
+checks. For local-controller and changed-chart failure tests, the
+analytic fixture rejects the unsupported chart at its own numerical
+precondition instead of a blanket common dispatch restriction. Existing
+blocked and unchanged reconditioning checks still apply. These are
+test numerical producers using real native proof routines, not
+evidence of automatic certification in the concrete solver classes.
+
+The exact remaining obstacle is the current native function interface:
+IntegratorBase::_unconditioned_step and the SingleFlow flow_step
+interface return an already validated map or throw; they cannot return
+the same unaccepted function with a domain-sensitive numerical
+certificate operation when global acceptance fails. Moving an already
+validated map or re-evaluating its uniform error is not equivalent to
+that operation. The common entry point now lives at the correct
+boundary without request-specific dispatch, but the actual function
+producer interface must still expose its existing numerical validity
+operation there. Do not add a second algorithm or a backend/configuration
+migration campaign. No concrete solver, tolerance, dependency or default
+behavior changed; no benchmark or production splitting enablement.
+Static review only; functional CI required.

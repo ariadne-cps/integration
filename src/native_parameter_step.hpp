@@ -31,7 +31,6 @@
 #include <any>
 #include <functional>
 #include <map>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -41,9 +40,11 @@
 #include "flow_argument_coordinates.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
+#include "integration/integrator_base.hpp"
 #include "integration/parameter_partition.hpp"
 #include "integration/validated_integration_step.hpp"
 #include "integration/validated_integration_request.hpp"
+#include "local_step_metadata.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
@@ -525,61 +526,47 @@ CompletedNativeParameterStep certify_and_assemble_native_step(
     return assemble_certified_native_step(certified, std::forward<Assemble>(assemble));
 }
 
-//! \brief Type-erased bridge from a numerical proof program to common dispatch.
-//! \details Erase the entire typed transaction, not the native evidence.
-//! The numerical producer supplies preparation at a fixed request, proof
-//! and assembly; it receives no inherited tree, depth, policy or adaptive
-//! duration. The common driver alone decides when to invoke those operations.
-//! Binding is internal, request-local and never copied into continuation
-//! history. The supplied proof must be for the actual request and configured
-//! numerical method, not for an already certified map. No solver type test
-//! or solver-specific adapter is needed at dispatch.
-struct NativeParameterDispatch {
-    using Run = std::function<CompletedNativeParameterStep(
-        const ValidatedIntegrationRequest&, const ExactBoxType&,
-        const std::optional<ParameterPartition>&, const NativeParameterStepTrial&)>;
-
-    StepSizeType minimum_duration;
-    SizeType maximum_partition_depth;
-    ParameterPartitionPolicy policy;
-    Run run;
-
-    //! \brief Bind native numerical callbacks to a single internal request.
-    //! \details No public opt-in or default solver behavior changes here.
-    //! Bound callbacks must own their state or keep it alive for this request.
-    //! The common dispatcher currently accepts the ordinary interval seam,
-    //! including the controller's duration-only proposal and unchanged
-    //! reconditioning decisions. Conditioning, symbolic, affine and
-    //! controlled-accuracy paths need genuine native/composition evidence
-    //! at their corresponding boundary. Chart retirement requires a fresh
-    //! program, not just a copy of the old callback closure.
-    template<class Prepare, class Certify, class Assemble>
-    static ValidatedIntegrationRequest with_proof(
-        ValidatedIntegrationRequest request, const StepSizeType& minimum,
-        SizeType depth, ParameterPartitionPolicy policy,
-        Prepare prepare, Certify certify, Assemble assemble) {
-        if (request._native_parameter_dispatch) {
-            throw std::invalid_argument("Numerical proof program is already bound to this request");
-        }
-        request._native_parameter_dispatch = std::make_shared<const NativeParameterDispatch>(
-            NativeParameterDispatch{minimum, depth, policy,
-                [prepare = std::move(prepare), certify = std::move(certify), assemble = std::move(assemble)](
-                    const ValidatedIntegrationRequest& numerical, const ExactBoxType& chart,
-                    const std::optional<ParameterPartition>& inherited, const NativeParameterStepTrial& trial) {
-                    const auto prepare_fixed = [&](const StepSizeType& duration) {
-                        auto fixed = numerical;
-                        fixed._time_step = duration;
-                        fixed._maximum_step = false;
-                        fixed.validate();
-                        return std::invoke(prepare, std::as_const(fixed));
-                    };
-                    return certify_and_assemble_native_step(chart, inherited, trial,
-                        prepare_fixed, certify, assemble);
-                }});
-        return request;
-    }
-};
-
 } // namespace Ariadne::IntegrationDetail
+
+namespace Ariadne {
+
+template<class Prepare, class Certify, class Assemble>
+ValidatedIntegrationStep IntegratorBase::_certify_native_function(
+    const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
+    const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
+    Assemble&& assemble) const {
+    // All ordinary numerical configuration remains in the producer's
+    // request and candidate construction. This layer knows only the
+    // requested duration, chart, proof operation and covering assembly.
+    const auto prepare_fixed = [&](const StepSizeType& duration) {
+        auto fixed = request;
+        fixed._time_step = duration;
+        fixed._maximum_step = false;
+        fixed._inherited_parameter_partition.reset();
+        fixed.validate();
+        return std::invoke(prepare, std::as_const(fixed));
+    };
+    const IntegrationDetail::NativeParameterStepTrial trial{
+        request.time_step(), minimum_duration, request.step_size_is_maximum(),
+        _numerical_partition_depth, _numerical_partition_policy};
+    auto completed = IntegrationDetail::certify_and_assemble_native_step(
+        chart, request.inherited_parameter_partition(), trial, prepare_fixed,
+        std::forward<Certify>(certify), std::forward<Assemble>(assemble));
+    IntegrationDetail::validate_local_step_metadata(
+        completed.step, request.initial_time(), request.time_step(),
+        request.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
+                                     : IntegrationDetail::LocalDurationContract::Exact,
+        request.has_explicit_time(), request.constant_parameter_domain(),
+        "Native numerical proof returned incompatible request metadata");
+    if (completed.step.evolve().dimension() != request.initial().dimension() ||
+        !definitely(completed.partition.domain() == chart)) {
+        throw std::logic_error("Native numerical proof returned an incompatible carried result");
+    }
+    const auto suffix = completed.step.endpoint_added_parameter_domain(chart);
+    completed.step._parameter_partition = completed.partition.lift_independent_suffix(suffix);
+    return std::move(completed.step);
+}
+
+} // namespace Ariadne
 
 #endif

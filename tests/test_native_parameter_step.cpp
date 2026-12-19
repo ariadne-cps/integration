@@ -56,6 +56,39 @@ FloatDP native_test_error(const ValidatedVectorMultivariateFunctionPatch& patch)
 using IntegrationDetail::NativeParameterStepTrial;
 using IntegrationDetail::certify_native_parameter_step;
 
+//! \brief Test producer using the ordinary numerical virtual interface.
+//! \details Supply the existing native proof operations at their normal
+//! numerical boundary, not by inserting a program into a request or
+//! bypassing the actual IntegratorBase dispatch. This fixture deliberately
+//! does not claim that every concrete production method already exposes
+//! these operations separately from its validated result.
+template<class Prepare, class Certify, class Assemble>
+class NativeProofFixture final : public IntegratorBase {
+    StepSizeType _minimum;
+    Prepare _prepare;
+    Certify _certify;
+    Assemble _assemble;
+
+  public:
+    NativeProofFixture(const StepSizeType& minimum, SizeType depth,
+                       ParameterPartitionPolicy policy, Prepare prepare,
+                       Certify certify, Assemble assemble)
+        : _minimum(minimum), _prepare(std::move(prepare)),
+          _certify(std::move(certify)), _assemble(std::move(assemble)) {
+        this->_set_numerical_partition_policy(depth, policy);
+    }
+    NativeProofFixture* clone() const override { return new NativeProofFixture(*this); }
+    OutputStream& _write(OutputStream& os) const override { return os << "NativeProofFixture"; }
+
+  protected:
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
+        const auto chart = request.has_initial_mapping()
+            ? request.initial_mapping().domain()
+            : product(request.initial(), request.constant_parameter_domain());
+        return this->_certify_native_function(request, chart, _minimum, _prepare, _certify, _assemble);
+    }
+};
+
 //! \brief One global constant-in-time candidate p(a,t)=a for the exact
 //! equation x'=a(1-a), x(0)=a, a in [0,1].
 //! \details The polynomial is not declared to be the solution. The actual
@@ -306,11 +339,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(completed.step.evolve_model().domain(), chart);
         // Exercise the same native coefficient proof through the actual
         // public common dispatch, not through a SERIES-specific dispatcher.
-        const TaylorSeriesIntegrator ordinary(StepMaximumError(0.03125), Order(1u));
         const ValidatedIntegrationRequest request(field, mapping, suggest(requested));
-        const auto public_step = static_cast<const IntegratorBase&>(ordinary).step(
-            NativeParameterDispatch::with_proof(request, floor_duration, 1u,
-                DEFAULT_PARAMETER_PARTITION_POLICY,
+        const NativeProofFixture producer(floor_duration, 1u, DEFAULT_PARAMETER_PARTITION_POLICY,
                 [&](const ValidatedIntegrationRequest& fixed) {
                     ARIADNE_TESTING_PROVE(!fixed.step_size_is_maximum());
                     ARIADNE_TESTING_PROVE(!fixed.inherited_parameter_partition().has_value());
@@ -323,7 +353,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         });
                     return assemble_native_additive_maps(candidate.composed, errors,
                         StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
-                }));
+                });
+        const auto public_step = producer.step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(public_step.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(public_step.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(public_step.parameter_partition()->maximum_depth(), 1u);
@@ -819,7 +850,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto prepare_from_request = [&](const ValidatedIntegrationRequest& fixed) {
             ARIADNE_TESTING_PROVE(!fixed.step_size_is_maximum());
             ARIADNE_TESTING_PROVE(!fixed.inherited_parameter_partition().has_value());
-            ARIADNE_TESTING_REQUIRE(fixed.has_initial_mapping());
+            // This analytic fixture is defined only on its original chart.
+            // Any replacement chart must construct an appropriate new
+            // numerical proof. The generic production dispatch does not
+            // reject chart changes or inspect the fixture's proof method.
+            if (!fixed.has_initial_mapping() ||
+                !definitely(fixed.initial_mapping().domain() == chart)) {
+                throw std::invalid_argument("Native proof fixture requires its analytic chart");
+            }
             ARIADNE_TESTING_REQUIRE(fixed.field_as<ValidatedVectorMultivariateFunction>() != nullptr);
             const auto& map = fixed.initial_mapping();
             const auto initial = hull(cast_exact_box(UpperBoxType(map.range())),
@@ -829,8 +867,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         };
         const ValidatedIntegrationRequest request(field, mapping, suggest(requested));
         const auto run = [&](const ValidatedIntegrationRequest& input, SizeType depth, ParameterPartitionPolicy policy) {
-            return ordinary.step(NativeParameterDispatch::with_proof(input, floor_duration, depth,
-                policy, prepare_from_request, prove, assemble));
+            const NativeProofFixture producer(floor_duration, depth, policy, prepare_from_request, prove, assemble);
+            return producer.step(input);
         };
         const auto unsplit = run(request, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
         ARIADNE_TESTING_EXPECT_EQUAL(unsplit.time_step(), smaller);
@@ -858,16 +896,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // cap needs splitting or temporal reduction.
         const StepSizeType maximum(1u);
         const ValidatedIntegrationRequest capped_input(field, mapping, suggest(maximum));
-        const auto bind = [&](const ValidatedIntegrationRequest& input, SizeType depth,
-                              const StepSizeType& minimum = StepSizeType(0.0625_x)) {
-            return NativeParameterDispatch::with_proof(input, minimum, depth,
-                DEFAULT_PARAMETER_PARTITION_POLICY, prepare_from_request, prove, assemble);
+        const auto make_producer = [&](SizeType depth,
+                                       const StepSizeType& minimum = StepSizeType(0.0625_x)) {
+            return NativeProofFixture(minimum, depth, DEFAULT_PARAMETER_PARTITION_POLICY,
+                prepare_from_request, prove, assemble);
         };
         const CoordinatedAccuracyConfiguration settings{
             {}, 0u, false, CoordinatedDurationConfiguration{requested, 2u}};
         CoordinatedIntegrationController unsplit_controller(settings);
         const auto before_unsplit = preparations;
-        const auto reduced = unsplit_controller.step(ordinary, bind(capped_input, 0u));
+        const auto reduced = unsplit_controller.step(make_producer(0u), capped_input);
         ARIADNE_TESTING_EXPECT_EQUAL(preparations - before_unsplit, 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(reduced.time_step(), smaller);
         ARIADNE_TESTING_EXPECT_EQUAL(unsplit_controller.propose_maximum_duration(maximum), smaller);
@@ -879,7 +917,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
         CoordinatedIntegrationController split_controller(settings);
         const auto before_split = preparations;
-        const auto controlled = split_controller.step(ordinary, bind(capped_input, 1u));
+        const auto controlled = split_controller.step(make_producer(1u), capped_input);
         ARIADNE_TESTING_EXPECT_EQUAL(preparations - before_split, 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(controlled.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(controlled.parameter_partition().has_value());
@@ -898,7 +936,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
         const ValidatedIntegrationRequest controlled_next(field, controlled, suggest(floor_duration));
         const auto continued = split_controller.step_reconditioned(
-            ordinary, bind(controlled_next, 1u), disabled);
+            make_producer(1u), controlled_next, disabled);
         ARIADNE_TESTING_EXPECT_EQUAL(continued.decision.status, ReconditioningDecisionStatus::Disabled);
         ARIADNE_TESTING_REQUIRE(continued.step.has_value());
         ARIADNE_TESTING_REQUIRE(continued.step->parameter_partition().has_value());
@@ -912,37 +950,40 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // Neither the controller nor any previously returned geometry is
         // mutated; the latest attempt is independently marked rejected.
         CoordinatedIntegrationController failed_controller(settings);
-        const auto failing = bind(capped_input, 0u, requested);
+        const auto failing = make_producer(0u, requested);
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-            failed_controller.step(ordinary, failing));
+            failed_controller.step(failing, capped_input));
         ARIADNE_TESTING_PROVE(!failed_controller.last_attempt_summary().accepted);
         ARIADNE_TESTING_EXPECT_EQUAL(failed_controller.propose_maximum_duration(maximum), requested);
         ARIADNE_TESTING_EXPECT_EQUAL(controlled.parameter_partition()->maximum_depth(), 1u);
 
-        // A true chart replacement cannot reuse a request-bound program.
-        // If protection makes the proposed replacement impossible, report
-        // the existing blocked decision without starting a numerical proof.
+        // A true chart replacement cannot reuse the analytic fixture's
+        // original chart. A blocked decision starts no numerical proof;
+        // otherwise the ordinary numerical producer sees the new chart and
+        // rejects it at its own precondition, not in common dispatch.
         const AdaptiveReconditioningPolicy enabled({FloatDP(0.001953125_x, dp)});
         const AdaptiveReconditioningPolicy blocked({FloatDP(0.001953125_x, dp), 1u});
         const auto before_blocked = preparations;
         const auto blocked_result = split_controller.step_reconditioned(
-            ordinary, bind(controlled_next, 1u), blocked, {true});
+            make_producer(1u), controlled_next, blocked, {true});
         ARIADNE_TESTING_EXPECT_EQUAL(blocked_result.decision.status, ReconditioningDecisionStatus::ParameterLimitBlocked);
         ARIADNE_TESTING_PROVE(!blocked_result.step.has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(preparations, before_blocked);
         ARIADNE_TESTING_EXPECT_EQUAL(split_controller.propose_maximum_duration(maximum), history_before_failure);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            split_controller.step_reconditioned(ordinary, bind(controlled_next, 1u), enabled));
+            split_controller.step_reconditioned(make_producer(1u), controlled_next, enabled));
         ARIADNE_TESTING_EXPECT_EQUAL(preparations, before_blocked);
         ARIADNE_TESTING_EXPECT_EQUAL(split_controller.propose_maximum_duration(maximum), history_before_failure);
 
-        // Additional accuracy targets cannot silently turn into duration
-        // proposals, nor use the total carried error as a fresh certificate.
+        // Additional accuracy targets must enter the ordinary local-proof
+        // path, not silently turn into duration proposals. That path asks
+        // the producer for a local numerical chart; this analytic fixture
+        // rejects that different chart at its own precondition.
         auto target_settings = settings;
         target_settings.targets.endpoint = std::vector<FloatDP>{limit};
         CoordinatedIntegrationController target_controller(target_settings);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            target_controller.step(ordinary, bind(capped_input, 1u)));
+            target_controller.step(make_producer(1u), capped_input));
         ARIADNE_TESTING_PROVE(!target_controller.last_attempt_summary().accepted);
         ARIADNE_TESTING_EXPECT_EQUAL(preparations, before_blocked);
 
@@ -961,8 +1002,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             maps.endpoint = embed(maps.endpoint, suffix);
             return maps;
         };
-        const auto extended = ordinary.step(NativeParameterDispatch::with_proof(request, floor_duration, 1u,
-            DEFAULT_PARAMETER_PARTITION_POLICY, prepare_from_request, prove, with_suffix));
+        const NativeProofFixture suffix_producer(floor_duration, 1u,
+            DEFAULT_PARAMETER_PARTITION_POLICY, prepare_from_request, prove, with_suffix);
+        const auto extended = suffix_producer.step(request);
         ARIADNE_TESTING_REQUIRE(extended.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(extended.parameter_partition()->domain(), product(chart, suffix));
         ARIADNE_TESTING_EXPECT_EQUAL(extended.parameter_partition()->maximum_depth(), 1u);
