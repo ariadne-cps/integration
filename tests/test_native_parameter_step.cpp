@@ -185,7 +185,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const X narrow_coefficient = narrower_ranges[0u][time_index];
         ARIADNE_TESTING_PROVE(refines(narrow_coefficient, broad_coefficient));
 
-        const auto assembled = assemble_classical_series(chart, centre, ranges, sweeper);
+        std::optional<SeriesAssemblyEvidence> classical_evidence;
+        const auto assembled = assemble_classical_series(chart, centre, ranges, sweeper, &classical_evidence);
+        ARIADNE_TESTING_REQUIRE(classical_evidence.has_value());
         const TaylorSeriesIntegrator taylor(sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(truncation_degree));
         const auto ordinary = taylor.flow_step(field, initial, duration, global_bound);
         ARIADNE_TESTING_EXPECT_EQUAL(assembled.domain(), ordinary.domain());
@@ -195,8 +197,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Vector<Procedure<ValidatedNumber>> procedure(field);
         const auto graded_centre = graded_series_centre_derivatives(procedure, chart, spatial_degree, temporal_degree);
         const auto graded_ranges = graded_series_range_derivatives(procedure, chart, global_bound, spatial_degree, temporal_degree);
+        std::optional<SeriesAssemblyEvidence> graded_evidence;
         const auto graded_model = assemble_graded_series(chart, graded_centre, graded_ranges, sweeper,
-                                                         spatial_degree, temporal_degree);
+                                                         spatial_degree, temporal_degree, &graded_evidence);
+        ARIADNE_TESTING_REQUIRE(graded_evidence.has_value());
         const GradedTaylorSeriesIntegrator graded(StepMaximumError(1.0), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
             MinimumSpacialOrder(spatial_degree), MinimumTemporalOrder(temporal_degree),
             MaximumSpacialOrder(spatial_degree), MaximumTemporalOrder(temporal_degree));
@@ -205,6 +209,29 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(UpperBoxType(graded_model.range()), UpperBoxType(ordinary_graded.range())));
         ARIADNE_TESTING_PROVE(refines(UpperBoxType(ordinary_graded.range()), UpperBoxType(graded_model.range())));
 
+        // The native assembly's optional observer sees exactly the
+        // coefficient evidence before cleanup and uniformization.
+        const auto check_evidence = [&](const SeriesAssemblyEvidence& captured,
+                                        const SeriesCoefficientEvidence& reevaluated) {
+            ARIADNE_TESTING_EXPECT_EQUAL(captured.point.domain(), reevaluated.reference_domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(captured.coefficients.reference_domain, reevaluated.reference_domain);
+            ARIADNE_TESTING_REQUIRE(captured.coefficients.coefficients.size() == reevaluated.coefficients.size());
+            for (SizeType i = 0u; i != reevaluated.coefficients.size(); ++i) {
+                const auto& observed = captured.coefficients.coefficients[i];
+                const auto& expected = reevaluated.coefficients[i];
+                ARIADNE_TESTING_REQUIRE(observed.size() == expected.size());
+                for (SizeType j = 0u; j != expected.size(); ++j) {
+                    ARIADNE_TESTING_PROVE(observed[j].first == expected[j].first);
+                    ARIADNE_TESTING_PROVE(refines(observed[j].second, expected[j].second));
+                    ARIADNE_TESTING_PROVE(refines(expected[j].second, observed[j].second));
+                }
+                ARIADNE_TESTING_PROVE(captured.point.model(i).error().raw() == FloatDP(0u, dp));
+            }
+        };
+        check_evidence(*classical_evidence, classical_series_coefficients(chart, centre, ranges));
+        check_evidence(*graded_evidence, graded_series_coefficients(chart, graded_centre, graded_ranges,
+            spatial_degree, temporal_degree));
+
         // Independently check the same forward flow at a nonzero endpoint.
         const X exact = X(0.125_x, dp) / (X(1u, dp) - X(0.125_x, dp) * X(duration, dp));
         const Vector<X> argument{X(0.125_x, dp), X(duration, dp)};
@@ -212,6 +239,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const X graded_value = graded_model(argument)[0u];
         ARIADNE_TESTING_PROVE(refines(exact, classical_value));
         ARIADNE_TESTING_PROVE(refines(exact, graded_value));
+        for (const auto* captured : {&*classical_evidence, &*graded_evidence}) {
+            const auto radii = series_polynomial_error(captured->point, captured->coefficients,
+                product(initial, chart.time, chart.parameters));
+            ARIADNE_TESTING_REQUIRE(radii.has_value());
+            ARIADNE_TESTING_REQUIRE(radii->size() == 1u);
+            const auto radius = (*radii)[0u];
+            const X enclosure = captured->point(argument)[0u] + X(-radius, radius);
+            ARIADNE_TESTING_PROVE(refines(exact, enclosure));
+        }
     }
 
     //! \brief Real classical SERIES coefficient errors at the requested h.

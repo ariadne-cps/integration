@@ -33,6 +33,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include "affine_step_profile.hpp"
 #include "bounding_search_context.hpp"
@@ -1018,18 +1019,89 @@ Vector<ValidatedDifferential>
     return differential(gdphi, dphic.size(), so, to);
 }
 
-FlowStepTaylorModelType make_taylor_function_model(const Vector<Differential<FloatBounds<DP>>>& df, const ExactBoxType& dom, Sweeper<FloatDP> swp) {
+namespace {
+
+// The native model builder and the pre-uniform error proof must consume
+// exactly the same scaled interval coefficients, in the same order.
+template<class Visit>
+void visit_series_terms(const Differential<FloatDPBounds>& scaled, Visit&& visit) {
+    for (const auto& term : scaled) visit(term.index(), term.coefficient());
+}
+
+template<class FLT, class Visit>
+void visit_classical_series_terms(const Differential<Bounds<FLT>>& centre,
+                                  const Differential<Bounds<FLT>>& ranges,
+                                  DegreeType degree, Visit&& visit) {
+    for (auto iter = centre.begin(); iter != centre.end() && iter->index().degree() < degree; ++iter) {
+        visit(iter->index(), iter->coefficient());
+    }
+    // Preserve the native selection rule and order, including explicit zeros.
+    if (ranges.expansion().back().index().degree() >= degree) {
+        auto iter = ranges.begin();
+        while (iter->index().degree() < degree) ++iter;
+        for (; iter != ranges.end(); ++iter) visit(iter->index(), iter->coefficient());
+    }
+}
+
+auto scaled_graded_series_derivatives(const Vector<Differential<FloatDPBounds>>& df,
+                                      const ExactBoxType& domain) {
+    const auto degree = df.degree();
+    const auto scaling = scale(Differential<FloatDPBounds>::variables(
+        degree, Vector<FloatDPBounds>(domain.dimension(), dp)), domain);
+    LOGGING_PRINTLN_AT(1, "ds=" << scaling << "\rs");
+    // Degree-zero differentials are constant under scaling.
+    return degree == 0u ? df : compose(df, scaling);
+}
+
+template<class FLT>
+auto scaled_classical_series_derivatives(const ExactBoxType& domain,
+    const Vector<Differential<Bounds<FLT>>>& centre,
+    const Vector<Differential<Bounds<FLT>>>& ranges) {
+    using X = Bounds<FLT>;
+    const auto degree = ranges.degree();
+    const X zero_coefficient = ranges.zero_element().zero_coefficient();
+    const auto scaling = Vector<Differential<X>>(ranges.argument_size(), [&](SizeType i) {
+        return Differential<X>::variable(ranges.argument_size(), degree, zero_coefficient, i) * rad(domain[i]);
+    });
+    auto scaled_centre = compose(centre, scaling);
+    auto scaled_ranges = compose(ranges, scaling);
+    return std::make_pair(std::move(scaled_centre), std::move(scaled_ranges));
+}
+
+struct IgnoreSeriesCoefficient {
+    template<class Index, class Coefficient>
+    void operator()(SizeType, const Index&, const Coefficient&) const {}
+};
+
+// Capture only on request, and only from the actual assembly stream.
+// The ordinary branch instantiates a no-op observer, with no evidence
+// allocation or second scaling/recurrence.
+template<class Make>
+FlowStepTaylorModelType assemble_series_observed(
+    const ExactBoxType& domain, SizeType result_size,
+    std::optional<IntegrationDetail::SeriesAssemblyEvidence>* output, Make&& make) {
+    if (output == nullptr) return make(IgnoreSeriesCoefficient{});
+    output->reset();
+    IntegrationDetail::SeriesCoefficientEvidence coefficients{domain, {}};
+    coefficients.coefficients.resize(result_size);
+    auto model = make([&](SizeType i, const auto& index, const FloatDPBounds& coefficient) {
+        coefficients.coefficients[i].emplace_back(MultiIndex(index), coefficient);
+    });
+    auto point = model;
+    for (SizeType i = 0u; i != point.result_size(); ++i) point.model(i).set_error(0u);
+    output->emplace(IntegrationDetail::SeriesAssemblyEvidence{std::move(coefficients), std::move(point)});
+    return model;
+}
+
+} // namespace
+
+template<class Observe = IgnoreSeriesCoefficient>
+FlowStepTaylorModelType make_taylor_function_model(const Vector<Differential<FloatBounds<DP>>>& df,
+    const ExactBoxType& dom, Sweeper<FloatDP> swp, Observe observe = {}) {
     // Flow differentials and their joined domain are constructed with the same arguments.
     const SizeType rs = df.size();
-    const SizeType as = dom.dimension();
-    const DegreeType deg = df.degree();
     FlowStepTaylorModelType tf(rs, dom, swp);
-
-    Vector<Differential<FloatBounds<DP>>> ds = scale(Differential<FloatBounds<DP>>::variables(deg, Vector<FloatBounds<DP>>(as, dp)), dom);
-    LOGGING_PRINTLN_AT(1, "ds=" << ds << "\rs");
-    // Degree-zero differentials are constant under scaling. Differential
-    // composition requires positive degree, so keep those constants directly.
-    Vector<Differential<FloatBounds<DP>>> dfs = deg == 0u ? df : compose(df, ds);
+    const auto dfs = scaled_graded_series_derivatives(df, dom);
 
     for (SizeType i = 0; i != rs; ++i) {
         ValidatedTaylorModelDP& model = tf.model(i);
@@ -1038,28 +1110,30 @@ FlowStepTaylorModelType make_taylor_function_model(const Vector<Differential<Flo
         error = 0u;
         expansion.reserve(dfs[i].expansion().number_of_nonzeros());
 
-        typename Differential<FloatDPBounds>::ConstIterator iter = dfs[i].begin();
-        while (iter != dfs[i].end()) {
-            const MultiIndex a = iter->index();
-            FloatDPBounds coef = iter->coefficient();
+        visit_series_terms(dfs[i], [&](const auto& index, const auto& coefficient) {
+            const MultiIndex a(index);
+            const FloatDPBounds coef(coefficient);
+            observe(i, a, coef);
             FloatDP x = coef.value();
             error += coef.error();
             expansion.append(a, x);
-            ++iter;
-        }
+        });
         model.cleanup();
     }
     return tf;
 }
 
-FlowStepTaylorModelType flow_function(const Vector<Differential<FloatBounds<DP>>>& dphi, const ExactBoxType& domx, const ExactIntervalType& domt, const ExactBoxType& doma, Sweeper<FloatDP> swp) {
+FlowStepTaylorModelType flow_function(const Vector<Differential<FloatBounds<DP>>>& dphi,
+    const ExactBoxType& domx, const ExactIntervalType& domt, const ExactBoxType& doma,
+    Sweeper<FloatDP> swp, std::optional<IntegrationDetail::SeriesAssemblyEvidence>* evidence = nullptr) {
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::FlowAssembly);
     StepSizeType t = static_cast<StepSizeType>(domt.lower_bound());
     StepSizeType h = static_cast<StepSizeType>(domt.upper_bound()) - t;
     ExactIntervalType wdt(t - h, t + h);
+    const auto domain = join(domx, wdt, doma);
 
-    FlowStepTaylorModelType wide_model =
-        make_taylor_function_model(dphi, join(domx, wdt, doma), swp);
+    FlowStepTaylorModelType wide_model = assemble_series_observed(domain, dphi.size(), evidence,
+        [&](const auto& observe) { return make_taylor_function_model(dphi, domain, swp, observe); });
 
     FlowStepTaylorModelType result =
         restriction(wide_model, join(domx, domt, doma));
@@ -1533,9 +1607,10 @@ IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_rang
 ValidatedVectorMultivariateTaylorFunctionModelDP IntegrationDetail::assemble_graded_series(
     const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
     const GradedSeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper,
-    DegreeType spatial_degree, DegreeType temporal_degree) {
+    DegreeType spatial_degree, DegreeType temporal_degree,
+    std::optional<SeriesAssemblyEvidence>* evidence) {
     const auto derivatives = flow_differential(centre, ranges, spatial_degree, temporal_degree);
-    return flow_function(derivatives, chart.initial, chart.time, chart.parameters, sweeper);
+    return flow_function(derivatives, chart.initial, chart.time, chart.parameters, sweeper, evidence);
 }
 
 // Flow step using graded differential with fixed degree
@@ -1639,24 +1714,18 @@ F med(const Bounds<F>& x, Error<FE>& e) {
 }
 } // namespace
 
-template<class FLT>
+template<class FLT, class Observe = IgnoreSeriesCoefficient>
 ValidatedVectorMultivariateTaylorFunctionModel<FLT>
-    make_taylor_function_model(ExactBoxType domain, Vector<Differential<Bounds<FLT>>> centre_derivatives, Vector<Differential<Bounds<FLT>>> derivative_ranges, Sweeper<FLT> swp) {
+    make_taylor_function_model(ExactBoxType domain, Vector<Differential<Bounds<FLT>>> centre_derivatives,
+        Vector<Differential<Bounds<FLT>>> derivative_ranges, Sweeper<FLT> swp, Observe observe = {}) {
     // Callers generate both flow differentials from the same field and order
     // on the same joined state/time/parameter domain.
 
     using PR = PrecisionType<FLT>;
-    using X = FloatBounds<PR>;
-    PR pr = swp.precision();
-
     const SizeType m = derivative_ranges.result_size();
-    const SizeType n = derivative_ranges.argument_size();
     const DegreeType deg = derivative_ranges.degree();
-    FloatBounds<PR> z = derivative_ranges.zero_element().zero_coefficient();
-
-    auto scalings = Vector<Differential<FloatBounds<PR>>>(n, [&](SizeType i) { return Differential<X>::variable(n, deg, z, i) * rad(domain[i]); });
-    auto scaled_centre_derivatives = compose(centre_derivatives, scalings);
-    auto scaled_derivative_ranges = compose(derivative_ranges, scalings);
+    const auto [scaled_centre_derivatives, scaled_derivative_ranges] =
+        scaled_classical_series_derivatives<FLT>(domain, centre_derivatives, derivative_ranges);
 
     // Make the models
     ValidatedVectorMultivariateTaylorFunctionModel<FLT> tf(m, domain, swp);
@@ -1671,25 +1740,10 @@ ValidatedVectorMultivariateTaylorFunctionModel<FLT>
         error = 0u;
         expansion.reserve(centre_derivatives[i].expansion().number_of_nonzeros());
 
-        auto riter = dr.begin();
-        FloatBounds<PR> coef(pr);
-
-        // Since coefficients are stored in increasing total degree, can first do centre and then ranges
-        for (auto centre_iter = dc.begin(); centre_iter != dc.end() && centre_iter->index().degree() < deg; ++centre_iter) {
-            expansion.append(centre_iter->index(), med(centre_iter->coefficient(), error));
-        }
-
-        // Flow differentials retain a constant term, including an explicit
-        // zero. Composition and coefficient arithmetic preserve that term.
-        if (dr.expansion().back().index().degree() >= deg) {
-            auto range_iter = dr.begin();
-            while (range_iter->index().degree() < deg) {
-                ++range_iter;
-            }
-            for (; range_iter != dr.end(); ++range_iter) {
-                expansion.append(range_iter->index(), med(range_iter->coefficient(), error));
-            }
-        }
+        visit_classical_series_terms<FLT>(dc, dr, deg, [&](const auto& index, const auto& coefficient) {
+            observe(i, index, coefficient);
+            expansion.append(index, med(coefficient, error));
+        });
 
         model.cleanup();
     }
@@ -1782,9 +1836,11 @@ IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_range_d
 
 ValidatedVectorMultivariateTaylorFunctionModelDP IntegrationDetail::assemble_classical_series(
     const SeriesFlowChart& chart, const SeriesDerivatives& centre,
-    const SeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper) {
+    const SeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper,
+    std::optional<SeriesAssemblyEvidence>* evidence) {
     auto wide_domain = product(chart.initial, forwards_backwards_time_domain(chart.time), chart.parameters);
-    auto model = make_taylor_function_model(wide_domain, centre, ranges, sweeper);
+    auto model = assemble_series_observed(wide_domain, ranges.result_size(), evidence,
+        [&](const auto& observe) { return make_taylor_function_model(wide_domain, centre, ranges, sweeper, observe); });
     wide_domain[chart.initial.dimension()] = chart.time;
     return restriction(model, wide_domain);
 }
@@ -1831,30 +1887,18 @@ IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::classical_series
         truncation_degree == 0u) {
         throw std::invalid_argument("Incompatible classical series derivative evidence");
     }
-    const auto zero_coefficient = ranges.zero_element().zero_coefficient();
-    // Exactly the same coefficient scaling and degree selection as the
-    // classical make_taylor_function_model overload above. Do not select
-    // midpoints or accumulate uniform errors at this stage.
-    auto scalings = Vector<Differential<X>>(argument_count, [&](SizeType axis_index) {
-        return Differential<X>::variable(argument_count, truncation_degree, zero_coefficient, axis_index)
-            * rad(reference_domain[axis_index]);
-    });
-    const auto scaled_centre = compose(centre, scalings);
-    const auto scaled_ranges = compose(ranges, scalings);
+    // Use the actual native scaling and degree selection, without choosing
+    // midpoints or accumulating uniform errors.
+    const auto [scaled_centre, scaled_ranges] =
+        scaled_classical_series_derivatives<FloatDP>(reference_domain, centre, ranges);
     SeriesCoefficientEvidence evidence{reference_domain, {}};
     evidence.coefficients.resize(ranges.result_size());
     for (SizeType component_index = 0u; component_index != ranges.result_size(); ++component_index) {
         auto& coefficients = evidence.coefficients[component_index];
-        for (const auto& term : scaled_centre[component_index]) {
-            if (term.index().degree() < truncation_degree) {
-                coefficients.emplace_back(MultiIndex(term.index()), X(term.coefficient()));
-            }
-        }
-        for (const auto& term : scaled_ranges[component_index]) {
-            if (term.index().degree() >= truncation_degree) {
-                coefficients.emplace_back(MultiIndex(term.index()), X(term.coefficient()));
-            }
-        }
+        visit_classical_series_terms<FloatDP>(scaled_centre[component_index], scaled_ranges[component_index],
+            truncation_degree, [&](const auto& index, const auto& coefficient) {
+                coefficients.emplace_back(MultiIndex(index), X(coefficient));
+            });
     }
     return evidence;
 }
@@ -1869,19 +1913,15 @@ IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::graded_series_co
     if (derivatives.argument_size() != argument_count) {
         throw std::invalid_argument("Incompatible graded series derivative evidence");
     }
-    const auto truncation_degree = derivatives.degree();
-    // Match the native graded make_taylor_function_model overload, including
-    // its degree-zero special case. Neither branch materializes a model.
-    auto scalings = scale(Differential<X>::variables(
-        truncation_degree, Vector<X>(argument_count, dp)), reference_domain);
-    const auto scaled = truncation_degree == 0u ? derivatives : compose(derivatives, scalings);
+    // Use the actual native coefficient scaling, including degree zero.
+    const auto scaled = scaled_graded_series_derivatives(derivatives, reference_domain);
     SeriesCoefficientEvidence evidence{reference_domain, {}};
     evidence.coefficients.resize(derivatives.result_size());
     for (SizeType component_index = 0u; component_index != derivatives.result_size(); ++component_index) {
         auto& coefficients = evidence.coefficients[component_index];
-        for (const auto& term : scaled[component_index]) {
-            coefficients.emplace_back(MultiIndex(term.index()), X(term.coefficient()));
-        }
+        visit_series_terms(scaled[component_index], [&](const auto& index, const auto& coefficient) {
+            coefficients.emplace_back(MultiIndex(index), X(coefficient));
+        });
     }
     return evidence;
 }

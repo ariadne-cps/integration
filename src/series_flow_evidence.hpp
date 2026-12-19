@@ -91,19 +91,6 @@ GradedSeriesDerivatives graded_series_range_derivatives(
     const Vector<Procedure<ValidatedNumber>>& procedure, const SeriesFlowChart& chart,
     const UpperBoxType& bound, DegreeType spatial_degree, DegreeType temporal_degree);
 
-//! \brief Original classical model assembly, for globally valid derivative evidence only.
-//! \details Do not use partial leaf evidence to construct a validated flow on
-//! the whole native chart. The existing public flow_step retains this assembly.
-ValidatedVectorMultivariateTaylorFunctionModelDP assemble_classical_series(
-    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
-    const SeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper);
-
-//! \brief Original graded model assembly, for globally valid derivative evidence only.
-ValidatedVectorMultivariateTaylorFunctionModelDP assemble_graded_series(
-    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
-    const GradedSeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper,
-    DegreeType spatial_degree, DegreeType temporal_degree);
-
 //! \brief Interval coefficients in the original normalized symmetric chart.
 //! \details The coefficients include the actual Taylor remainder terms,
 //! not just the centre jet. They enclose the series representation only
@@ -114,6 +101,32 @@ struct SeriesCoefficientEvidence {
     ExactBoxType reference_domain;
     std::vector<std::vector<std::pair<MultiIndex, FloatDPBounds>>> coefficients;
 };
+
+//! \brief Evidence captured by the actual native coefficient assembly.
+//! \details The retained point is on the original symmetric scaling, BEFORE
+//! forward-time restriction. Its zero stored error is not a flow certificate.
+//! The coefficient intervals include all terms before native uniformization
+//! and sweeping; use only on an observation covered by the numerical proof.
+struct SeriesAssemblyEvidence {
+    SeriesCoefficientEvidence coefficients;
+    ValidatedVectorMultivariateTaylorFunctionModelDP point;
+};
+
+//! \brief Original classical model assembly, for globally valid derivative evidence only.
+//! \details Do not use partial leaf evidence to construct a validated flow on
+//! the whole native chart. The optional output captures the actual coefficient
+//! stream and retained point without a second assembly or recurrence.
+ValidatedVectorMultivariateTaylorFunctionModelDP assemble_classical_series(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
+    const SeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper,
+    std::optional<SeriesAssemblyEvidence>* evidence = nullptr);
+
+//! \brief Original graded model assembly, for globally valid derivative evidence only.
+ValidatedVectorMultivariateTaylorFunctionModelDP assemble_graded_series(
+    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
+    const GradedSeriesDerivatives& ranges, const Sweeper<FloatDP>& sweeper,
+    DegreeType spatial_degree, DegreeType temporal_degree,
+    std::optional<SeriesAssemblyEvidence>* evidence = nullptr);
 
 //! \brief Coefficient evidence from the original classical SERIES formula.
 SeriesCoefficientEvidence classical_series_coefficients(

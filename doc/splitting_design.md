@@ -1760,3 +1760,31 @@ Ariadne::two declared in numeric/twoexp.hpp. Rename the requested
 blow-up duration to `blowup_cap` at its declaration and both uses.
 Preserve its value, both exception checks and all profiling assertions.
 No production code changes. Windows CI compilation remains to be verified.
+
+
+## 2026-12-19 — Observe the actual native coefficient-reduction boundary
+
+Parent 854b3d7. Ubuntu, macOS and Sanitizers passed at inspection; Windows
+and Coverage were still in progress. Resume local-error work without changing
+Function or the other dependency pins: the pinned Function main's Numeric
+revision still includes Ariadne::two; the dependency update was not published.
+The earlier interface exists, but no concrete solver has exposed the
+pre-uniform numerical evidence through it. The shared coefficient assembly
+is an actual reduction site, used by the ordinary classical and graded
+series operations. Factor its scaling and coefficient selection into common
+operations also used by the existing subdomain proof. Allow the existing
+native assembly to optionally return the exact interval coefficient stream
+before uniformization/cleanup and the retained zero-error point on the
+original symmetric chart before restriction. No second recurrence or model
+selection. The default observer is a no-op and allocates no evidence.
+Keep the native midpoint selection, outward error accumulation, sweeper,
+term ordering, forward restriction and tolerances unchanged. No concrete
+integrator class or policy changes, no new proof theorem or splitter.
+Extend the existing real-kernel regression to compare captured and
+reevaluated coefficients and check the analytic flow using the captured
+point and error proof for both classical and graded paths. This establishes
+a production coefficient-evidence seam, not a universal proof operation:
+Picard and residual methods still reduce different native evidence, and
+ordinary dispatch does not yet invoke the error-driven partition transaction.
+Do not claim production splitting or request benchmarks on this increment.
+No local build/run; CI required.
