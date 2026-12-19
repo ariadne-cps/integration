@@ -10,7 +10,7 @@
 
 **THE SPLITTING/RECOMBINATION MECHANISM MUST BE COMPLETELY INDEPENDENT OF HOW THE GLOBAL FUNCTION IS PRODUCED AND HOW ITS NUMERICAL VALIDITY IS CERTIFIED.** This is the maintainer's explicit clarification of 2026-12-19.
 
-**HARD SCOPE LIMIT: DO NOT MODIFY ANY CONCRETE INTEGRATOR. IMPLEMENT THE REFACTORING IN THE COMMON BASE ONLY.** The maintainer explicitly reaffirmed this on 2026-12-19. No overrides, wrappers, new calls, optional branches, or proof adapters in individual integrator classes, even when used only to demonstrate two proof families. A regression may instantiate different existing integrators, but the mechanism under test must be installed by the common base, not by altering those integrators or by injecting test-only proof providers. A missing operation at the common base interface is a design constraint to identify precisely, not permission to change individual methods. Do not silently relax the fixed-duration, one-global-function or numerical-validity obligations to satisfy this scope. If they cannot be satisfied through the existing common interface, report that incompatibility explicitly before proposing any change outside the base.
+**HARD SCOPE LIMIT: DO NOT MODIFY ANY CONCRETE INTEGRATOR. IMPLEMENT THE REFACTORING IN THE COMMON BASE ONLY.** **The maintainer authorizes arbitrary necessary changes to the common IntegratorBase interface and implementation, explicitly NOT to BoundedIntegratorBase (nor to any other derived base or concrete solver).** The maintainer explicitly reaffirmed this on 2026-12-19. No overrides, wrappers, new calls, optional branches, or proof adapters in individual integrator classes, even when used only to demonstrate two proof families. A regression may instantiate different existing integrators, but the mechanism under test must be installed by the common base, not by altering those integrators or by injecting test-only proof providers. A missing operation at the common base interface is a design constraint to identify precisely, not permission to change individual methods. Do not silently relax the fixed-duration, one-global-function or numerical-validity obligations to satisfy this scope. If they cannot be satisfied through the existing common interface, report that incompatibility explicitly before proposing any change outside the base.
 
 
 The common layer receives one fixed-duration function candidate (or an opaque handle to it), its original parameter chart, and an operation that establishes the required numerical certificate on a supplied subdomain. It reasons only about successful/inconclusive certification and the covering domains; it does not select, inspect, reconstruct or specialize the mathematical proof. The result must cover the entire forward reach and independent endpoint. Successful certification of a covering partition permits the ordinary global result to be accepted; successful certification of a parent permits recombination. A new duration needs a new candidate and new certificates.
@@ -997,3 +997,52 @@ an already validated map or throwing can expose a failed candidate's
 lost numerical evidence without a sound common mechanism. No benchmark.
 The preceding experiment's CI was still running when withdrawn. No
 local compilation; verify the restored baseline and new CI separately.
+
+## 2026-12-19 — Explicit authorization to refactor the common base interface
+
+The maintainer authorizes necessary changes to IntegratorBase, including
+its interface, not to BoundedIntegratorBase or individual integrators.
+This clarifies the permitted location of the refactoring; it does not
+relax the one-candidate, fixed-duration or native-certification contract.
+At remote parent 1348222 all five workflows passed. The previous
+documentation-only audit commit 7729620 was not published.
+
+Rechecked the source of the precise interface limitation. The current
+IntegratorBase::_unconditioned_step (integrator_base.hpp:180) returns
+ValidatedIntegrationStep. Its caller (validated_step_integrator.cpp:
+2131–2183) cannot observe native candidate construction or its failed
+numerical evidence. FlowTimeStepException (integrator_interface.hpp:
+72–74) carries a diagnostic, not a candidate or certification operation.
+For example, the fixed-h SERIES implementation (integrator.cpp:
+1835–1843) discards its model on tolerance failure; the posterior
+implementation (posterior_taylor_integrator.cpp:305–369) holds its
+candidate and proof data locally, and may shorten the duration before
+returning. These are counterexamples establishing the common-interface
+limitation, not a list of concrete classes to migrate.
+
+A changed signature alone cannot create a usable operation: making a
+new candidate-preparation virtual function pure would leave existing
+derived classes abstract; a default virtual implementation wrapping
+_unconditioned_step still cannot recover the unreturned evidence.
+The existing _certify_native_function already implements the common
+partition transaction given the requisite native operations. Adding
+another unused interface or callback is not progress.
+
+The historical Evolution SPRE operation (c644381,
+benchmark_spre22.cpp:415–445) certifies an a priori bound over a
+covering subdivision of the native rectangle. It is not a universal
+function-proof operation. It can be moved into a common implementation
+for an explicitly supplied bound proof, but this alone would not meet
+the maintainer's universal, non-bounded-base requirement. The other
+historical shared-map observations occur after numerical acceptance.
+
+A genuine solution must expose the existing domain-dependent numerical
+proof at a point already shared by the producers, or revisit one of the
+other constraints explicitly. No such common operation has been found
+in the current IntegratorBase interface or implementation. Do not
+substitute separate solves on the leaves, additional mandatory proof
+methods, an altered tolerance, post-validation range checks or
+individual-solver branches. No functional change is claimed by this
+entry. The next code change must demonstrate the actual shared
+operation and be confined to IntegratorBase/common infrastructure;
+do not publish speculative implementation scaffolding.
