@@ -2184,3 +2184,15 @@ policy or tolerance defaults changed, no dependency updates, no local
 build/test or benchmark; CI must verify this increment. Same-duration
 candidate alternatives, the remaining proof families and other dispatch
 configurations remain open.
+
+
+## 2026-12-19 — Complete override annotations on the self-bounding integrator
+
+Parent b5ed0dc. The supplied macOS Release build reports three
+-Werror=inconsistent-missing-override diagnostics in
+TaylorSeriesBounderIntegrator after adding its numerical producer override.
+Mark the existing clone, _write and adaptive flow_step declarations override
+and remove their redundant virtual specifiers. All three signatures already
+override base virtual functions. No implementation, proof, tolerance, test,
+configuration or dependency changes. No local build/run; CI must verify
+compilation and the classical SERIES producer regression.

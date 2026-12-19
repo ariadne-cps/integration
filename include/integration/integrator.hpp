@@ -439,14 +439,14 @@ class TaylorSeriesBounderIntegrator
     TaylorSeriesBounderIntegrator(StepMaximumError err, const Sweeper<FloatDP>& sweeper, LipschitzTolerance lip,
                                   Order order);
 
-    virtual TaylorSeriesBounderIntegrator* clone() const;
+    TaylorSeriesBounderIntegrator* clone() const override;
     /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
+    OutputStream& _write(OutputStream& os) const override;
 
-    virtual FlowStepModelType
+    FlowStepModelType
         flow_step(const ValidatedVectorMultivariateFunction& vector_field,
                   const ExactBoxType& state_domain,
-                  const Suggestion<StepSizeType>& suggested_time_step) const;
+                  const Suggestion<StepSizeType>& suggested_time_step) const override;
 
     using TaylorSeriesIntegrator::flow_step;
 };
