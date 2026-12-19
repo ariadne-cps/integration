@@ -74,6 +74,207 @@ accumulated trajectory error. For additive radii on the same global map,
 the componentwise maximum over a complete covering is sound; other native
 representations must supply their sound assembly semantics.
 
+### Proposed four-phase API (maintainer-approved direction, 2026-12-19)
+
+Keep the public `IntegratorInterface::step(const ValidatedIntegrationRequest&)`
+contract unchanged. Introduce a uniform protected producer interface at
+`IntegratorBase` and a private, non-virtual acceptance operation. The
+following is the proposed C++ interface, not a declaration of types already
+implemented or a compilation-ready header. Names and the type-erasure
+implementation may be refined without changing the four responsibilities.
+
+```cpp
+class NumericalCandidate {
+public:
+    virtual ~NumericalCandidate() = default;
+    virtual StepSizeType time_step() const = 0;
+    virtual const ValidatedVectorMultivariateFunctionPatch&
+        splitting_map() const = 0;
+};
+
+struct NumericalCertificate {
+    NativeParameterErrorEnvelope errors;
+    std::any evidence;
+};
+
+struct LeafCertificate {
+    ExactBoxType domain;
+    NumericalCertificate certificate;
+};
+
+struct CoveringCertificate {
+    std::vector<LeafCertificate> leaves;
+};
+
+struct AcceptedNumericalCandidate {
+    std::unique_ptr<const NumericalCandidate> candidate;
+    CoveringCertificate certificate;
+    ParameterPartition partition;
+};
+
+class IntegratorBase : public IntegratorInterface {
+public:
+    ValidatedIntegrationStep step(
+        const ValidatedIntegrationRequest& request) const final;
+
+protected:
+    virtual std::unique_ptr<const NumericalCandidate> _generate(
+        const FixedNumericalRequest& request) const = 0;
+
+    virtual std::optional<NumericalCertificate> _certify(
+        const NumericalCandidate& candidate,
+        const ExactBoxType& domain) const = 0;
+
+    virtual NativeParameterStepMaps _assemble(
+        const NumericalCandidate& candidate,
+        const CoveringCertificate& certificate) const = 0;
+
+private:
+    AcceptedNumericalCandidate _accept(
+        const ValidatedIntegrationRequest& request) const;
+};
+```
+
+This is a non-virtual orchestration interface with three mandatory native
+operations: **Generate, Certify and Assemble are uniformly exposed by
+every integrator; Accept is both uniformly exposed internally and
+implemented exactly once in the common infrastructure.** Derived
+integrators do not override Accept. The four phases describe logical
+responsibilities, not four consecutive one-shot calls: acceptance invokes
+generation and certification as needed and assembly follows a complete
+accepted covering.
+
+```text
+step(request)
+    |
+    v
+Accept (common transaction)
+    |-- Generate(fixed request)       [native, once per candidate]
+    |-- Certify(candidate, leaf)      [native, repeated observations]
+    |-- compare with existing accuracy budget
+    |-- refine / certify parent / retry duration
+    |
+    v
+Assemble(candidate, final certificates)  [native representation]
+    |
+    v
+common validation and atomic publication
+    |
+    v
+ValidatedIntegrationStep
+```
+
+**Phase 1 — Generate.** A FixedNumericalRequest is the proposed
+policy-free view of the numerical request, with an exact duration, field,
+time and constant parameters, the required native coordinate context
+and its relation to the original carried chart, any existing supplied
+bound, and the numerical settings needed by the method. It must not
+expose inherited partition geometry, the refinement budget or temporal
+retry decisions. Preserve the existing accuracy configuration; the
+tolerance may be an input to a mathematical proof. Reuse existing request
+and chart machinery rather than duplicate it unnecessarily. A null
+candidate means a genuinely duration-wide inability to construct a
+candidate; a failed leaf-dependent bound or proof is not such a failure.
+One immutable candidate is shared by all leaf observations. The
+splitting_map is the existing common geometric input on the carried
+chart, not necessarily the candidate flow or an already certified
+solution. The candidate may contain private native data and multiple
+time slabs; no common layer assumes a particular polynomial theorem.
+
+**Phase 2 — Certify.** The domain argument identifies one subdomain of
+the original carried chart. The proof must cover its complete native
+argument image and every required forward slab and independent endpoint,
+including all independent input coordinates introduced by the method.
+Return a NumericalCertificate only when the mathematical validity
+conditions have been established. Its error envelope is the complete
+certified local numerical error, with the same meaning and coordinates
+as the existing native accuracy budget, not an estimate of actual error
+or an accumulated trajectory error. Retain the native evidence needed
+for assembly. A certificate may exceed the tolerance; nullopt means
+inconclusive. Use existing NativeParameterErrorEnvelope,
+NativeParameterErrorProof and NativeParameterProofStatus semantics.
+Reach radii are indexed by slab then component, and endpoint radii by
+component. Arithmetic contributions to the local budget, including
+independent endpoint evaluation, must be included. If an integrator
+has no configured error target, do not invent one; its native
+mathematical proof obligations still apply. The proof must not decide
+the partition or shorten the duration.
+
+**Phase 3 — Accept.** Reuse certify_native_parameter_step,
+ParameterPartition and the existing common covering transaction, rather
+than introducing a second implementation. The common layer supplies the
+fixed request, reads the native tolerance and minimum duration, preserves
+the distinction between fixed and adaptive requests, and owns inherited
+geometry, comparison, refinement, recombination and temporal retry.
+A finite certified error above the target and an inconclusive proof
+are distinct rejection reasons. Apply the agreed requested-duration-first
+contract and policy-specific recombination rules below. Only current
+final-leaf certificates may reach assembly. A rejected candidate must
+not publish history or certificates. Keep diagnostics of numerical
+failure distinct from programming/configuration errors.
+
+**Phase 4 — Assemble.** The native operation returns the existing
+NativeParameterStepMaps (or an equivalent common representation contract)
+using the immutable candidate and complete accepted covering. For additive
+radii referring to the same global map, reuse covering_parameter_errors
+to take componentwise maxima separately for each reach slab and endpoint.
+Non-additive representations retain their sound native assembly
+operations. No new leaf integration, duration selection or partition
+policy belongs here. Any domain-dependent numerical rejection condition
+must be evaluated before acceptance; assembly roundoff required by
+the local budget must be certified as well. The common layer validates
+the resulting maps, time metadata and chart provenance, constructs
+the ValidatedIntegrationStep, and publishes accepted geometry and
+continuation atomically only after the whole result is valid.
+
+#### Independence from a bounder
+
+A bounder is an optional mathematical primitive used by some native
+certifiers, not an API prerequisite or the mechanism that selects
+splitting. A priori coefficient bounds, Picard inclusion, posterior
+defect/contraction and exponential correction can all feed the same
+Certify/Accept boundary. In particular PosteriorTaylorIntegrator does
+not need an a priori bounder: retain its candidate, residual and initial
+defect once, evaluate the native proof on each carried observation, and
+apply the unchanged correction-ball conditions. Splitting can improve
+the defect and Jacobian bounds without regenerating the reference.
+There is no guarantee that a subdivision improves every proof or its
+cost. Do not equate this general carried-chart mechanism with the
+already implemented auxiliary bounding subdivision on the native
+rectangular state domain.
+
+#### Implementation details to settle without weakening the contract
+
+- Prefer a checked typed adapter over pervasive dynamic casts and
+  unchecked std::any access: candidate and evidence types remain
+  specific to the producer, erased only at the common transaction
+  boundary. The sketch illustrates the virtual contract; the concrete
+  adapter design and ownership details are not yet fixed.
+- Preserve native order/iteration adaptation and candidate selection
+  (including exponential reference alternatives). The contract must
+  allow a new global candidate at the same duration where the existing
+  numerical method requires it. Common acceptance owns the decision to
+  proceed/retry and invalidates all certificates of the old candidate.
+  The exact same-duration proposal protocol and its ordering relative
+  to spatial refinement remain to be designed; do not silently remove
+  the native alternatives or switch candidates on individual leaves.
+- Preserve method-specific numerical constraints used during proof,
+  including the existing posterior trial radius. AboveTolerance is not
+  a mathematical counterexample; Inconclusive is not a finite certified
+  radius. Do not substitute residuals or estimates for certificates.
+- Reconcile this contract with the existing affine, symbolic, directional,
+  inclusion and coordinated-accuracy dispatch boundaries, which may
+  change charts or compose maps. Do not bypass these semantics by
+  accepting a certificate in the wrong coordinates. Existing default
+  behavior remains until the corresponding common path is qualified.
+- The intended final mandatory contract applies to every applicable
+  validated IntegratorBase implementation, not approximate solvers
+  outside that hierarchy. Retain the legacy native entry points during
+  the transition as needed; do not count a legacy completed-step wrapper
+  as a genuine implementation of Generate/Certify. No new public
+  partition switch or independent generator/certifier hierarchy is
+  required at this stage.
+
 ### Implementation and qualification
 
 Reuse the existing common fixed-duration transaction in
@@ -1902,3 +2103,14 @@ restriction while retaining structural orthogonality. Potential independent
 selection of compatible generators and certifiers is a future design goal,
 not an immediate change of algorithms. Documentation only; no implementation,
 configuration, test, or dependency changes in this increment.
+
+
+## 2026-12-19 — Record the proposed four-phase producer API
+
+Parent 1fce880. The maintainer agreed to the proposed uniform interface
+with native Generate, Certify and Assemble operations and a single common
+non-virtual Accept operation. Recorded the C++ sketch, candidate and
+certificate types, responsibilities, bounder independence and remaining
+same-duration candidate/coordinate/type-erasure design questions in the
+active scope. This is a documentation increment only; no source, test,
+configuration or dependency changes, and no new production qualification.
