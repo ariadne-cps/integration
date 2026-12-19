@@ -258,7 +258,8 @@ class PartitionedFlowBounder final : public BounderInterface {
     //! \brief Start with the actual native unsplit certificate, then grow h.
     //! \details Never discard a valid shorter certificate because a larger
     //! trial is inconclusive. The budget is the maximum leaf depth, not the
-    //! number of calls. Each trial builds a fresh partition and bound.
+    //! number of calls. Reaching it in a successful proof does not stop
+    //! the ascent: every larger trial builds a fresh partition and bound.
     Pair<StepSizeType, UpperBoxType> ascend(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A, bool timed,
@@ -286,8 +287,10 @@ class PartitionedFlowBounder final : public BounderInterface {
             record_affine_profile_event(AffineProfileEvent::CoveringAscentAccepted);
             if (proof->depth == _depth) {
                 record_affine_profile_event(AffineProfileEvent::CoveringBudgetReached);
-                break;
             }
+            // A successful maximum-depth covering is still within budget.
+            // Another duration may admit a different covering, or refine
+            // other branches without increasing the maximum leaf depth.
         }
         return best;
     }

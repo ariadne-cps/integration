@@ -27,11 +27,13 @@ No local solves, no extra tolerance, no solver-specific logic, no guard
 criterion. Latest maintainer decision: **first descend with the native
 unsplit bounder until a certified duration is obtained; then ascend
 with covering certification.** Keep the last fully certified bound
-and duration. Continue increasing duration only while the current
-covering is certified and its actual maximum leaf depth is strictly
-below the configured budget. Accept and stop when the budget is met
-exactly, when the caller's cap is reached, or return the preceding
-certificate when a larger trial cannot be certified within the budget.
+and duration. Continue increasing duration whenever the current
+covering is certified within the configured budget, including when
+its actual maximum leaf depth equals that budget. Reaching maximum
+depth in a successful covering does NOT terminate the ascent. Stop at
+the caller's cap, when no larger representable proposal exists, or
+return the preceding certificate at the first larger trial that cannot
+be certified within the budget.
 Do not start a second descending covering search. A failed native
 baseline propagates its original failure; without it there is no
 ascent. This supersedes both the one-shot fallback and the exhaustive
@@ -1577,3 +1579,28 @@ the previous CI failure is reproduced or fixed until tested. No local
 build or benchmark run. Repeat the same SPRE profiles after new CI,
 compare the four new counters, total failed coverings, work and
 accepted step distribution against the previous descending search.
+
+
+## 2026-12-19 — Continue ascent after a successful full-depth covering
+
+The maintainer supersedes the exact-budget stopping rule from bcacc3f.
+The depth limit constrains each covering transaction, not the number of
+ascent trials or the growth of every branch. A successful covering with
+one maximum-depth leaf may still allow larger durations with additional
+refinement elsewhere, or a different covering. Keep proposing larger
+durations (same 3/2 proposal policy, same cap), irrespective of the depth
+of the last successful proof. Stop at the first inconclusive covering,
+retaining the last fully certified pair, or at the cap/representability
+limit. Each duration still has a fresh proof and partition; this does not
+introduce a search over alternative splitting axes or guarantee a maximal
+certifiable duration. The historical covering-budget-reached event counts
+successful ascent trials at maximum depth, not termination events; multiple
+such events per baseline are now allowed.
+
+Regression: with depth one, the triangular field certifies h=3/8 and
+then h=1/2 (when the latter is the request cap), both at maximum depth.
+With request 3/4, after success at 3/8 it must try and reject 9/16 and
+return the previous certified hull. Keep the corresponding depth-two
+success and failure checks. No bounder, numerical proof, split-axis
+policy, tolerance, or concrete-integrator changes. No local build/run;
+CI required. The previous benchmark commands remain applicable.

@@ -705,9 +705,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(expected, timed_split.second));
         ARIADNE_TESTING_PROVE(refines(timed_split.second, expected));
 
-        // Ascend from the native root's accepted duration. Do NOT waste
-        // any covering proof at 3/4. The first upward proposal is 3/8
-        // and its successful depth-one covering exhausts the budget.
+        // Ascend from the native root's accepted duration. The first
+        // proposal 3/8 certifies at depth one, exactly the budget. This
+        // success must not stop the next trial at 9/16, which fails:
+        // the leftmost leaf contains x=0 with derivative magnitude one.
         const StepSizeType excessive(0.75_x);
         ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, initial, start, parameters, false, excessive));
         ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, halves.first, start, parameters, false, excessive));
@@ -719,13 +720,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(retried.first, requested);
         ARIADNE_TESTING_PROVE(refines(expected, retried.second));
         ARIADNE_TESTING_PROVE(refines(retried.second, expected));
-        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRootRejected), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRejected), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRootRejected), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRejected), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringTemporalRetry), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringAccepted), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringFallback), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::EulerAdaptiveCalls), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringAscentAttempt), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringAscentAttempt), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringAscentAccepted), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringBudgetReached), 1u);
         const auto unsplit_excessive = native.compute(field, initial, suggest(excessive));
         ARIADNE_TESTING_PROVE(unsplit_excessive.first < retried.first);
@@ -746,12 +748,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(refines(y + X(requested, dp) * sample * sqr(X(1u, dp) - sample), endpoint[1u]));
         }
 
-        // With a larger budget, the first covering leaves unused depth.
-        // Ascend again. The exact cap h=1/2 is certifiable on both halves;
-        // h=9/16 is not, because the leftmost leaf contains x=0, where
-        // the actual derivative has magnitude one. Never discard the
-        // accepted 3/8 bound when that larger trial fails.
-        solver.set_bounding_partition_depth(2u);
+        // At budget one, two successive increases can both use exactly
+        // the maximum depth. The second proposal is clipped to h=1/2
+        // and both halves certify it. A larger budget must not be needed
+        // merely to permit this second ascent.
         const StepSizeType half_cap(0.5_x);
         const auto half_left = native.try_compute_fixed(field, halves.first, start, parameters, false, half_cap);
         const auto half_right = native.try_compute_fixed(field, halves.second, start, parameters, false, half_cap);
@@ -768,7 +768,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(half_expected, grown.second));
         ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringAscentAttempt), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringAscentAccepted), 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringBudgetReached), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringBudgetReached), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringRejected), 0u);
+
+        // A larger budget permits the same successful ascent. When the
+        // next trial fails, preserve the complete prior certificate.
+        solver.set_bounding_partition_depth(2u);
+        AffineStepProfile roomy_profile;
+        const auto roomy = [&] {
+            const ScopedAffineStepProfile scope(&roomy_profile);
+            return solver.flow_bounds(field, initial, suggest(half_cap));
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(roomy.first, half_cap);
+        ARIADNE_TESTING_PROVE(refines(roomy.second, half_expected));
+        ARIADNE_TESTING_PROVE(refines(half_expected, roomy.second));
+        ARIADNE_TESTING_EXPECT_EQUAL(count(roomy_profile, AffineProfileEvent::CoveringAscentAttempt), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(roomy_profile, AffineProfileEvent::CoveringAscentAccepted), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(roomy_profile, AffineProfileEvent::CoveringBudgetReached), 0u);
 
         AffineStepProfile stopped_profile;
         const auto stopped = [&] {
