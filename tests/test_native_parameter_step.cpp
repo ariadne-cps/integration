@@ -70,19 +70,27 @@ class NativeProofFixture final : public IntegratorBase {
     Prepare _prepare;
     Certify _certify;
     Assemble _assemble;
+    std::optional<ExactDouble> _maximum_error;
 
   public:
     NativeProofFixture(const StepSizeType& minimum, SizeType depth,
                        ParameterPartitionPolicy policy, Prepare prepare,
-                       Certify certify, Assemble assemble)
+                       Certify certify, Assemble assemble,
+                       std::optional<ExactDouble> maximum_error = std::nullopt)
         : _minimum(minimum), _prepare(std::move(prepare)),
-          _certify(std::move(certify)), _assemble(std::move(assemble)) {
+          _certify(std::move(certify)), _assemble(std::move(assemble)),
+          _maximum_error(maximum_error) {
         this->_set_numerical_partition_policy(depth, policy);
     }
     NativeProofFixture* clone() const override { return new NativeProofFixture(*this); }
     OutputStream& _write(OutputStream& os) const override { return os << "NativeProofFixture"; }
 
   protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override {
+        if (!_maximum_error.has_value()) return std::nullopt;
+        return LocalAccuracySettings{_maximum_error, TrivialSweeper<FloatDP>(dp)};
+    }
+
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override {
         const auto chart = request.has_initial_mapping()
             ? request.initial_mapping().domain()
@@ -271,12 +279,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 product(initial_box, candidate.reference_chart.time, ExactBoxType(0u)));
         };
         const auto prove = [&](const ClassicalSeriesCandidate& candidate, const ExactBoxType& leaf_domain)
-                -> std::optional<std::vector<FloatDP>> {
+                -> std::optional<NativeParameterErrorProof<std::vector<FloatDP>>> {
             auto radii = numerical_radii(candidate, leaf_domain);
-            if (!radii || (*radii)[0u] > tolerance) return std::nullopt;
-            if (!native_additive_errors_fit(candidate.composed, NativeParameterErrorEnvelope{{*radii}, *radii}, tolerance))
-                return std::nullopt;
-            return radii;
+            if (!radii.has_value()) return std::nullopt;
+            auto errors = native_additive_error_envelope(candidate.composed,
+                NativeParameterErrorEnvelope{{*radii}, *radii});
+            if (!errors.has_value()) return std::nullopt;
+            return NativeParameterErrorProof<std::vector<FloatDP>>{std::move(*radii), std::move(*errors)};
         };
 
         // Establish the discriminating numerical conditions separately
@@ -309,20 +318,24 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
         preparations = 0u;
         const auto root_only = certify_native_parameter_step(chart, std::nullopt,
-            NativeParameterStepTrial{requested, floor_duration, true, 0u}, prepare, prove);
+            NativeParameterStepTrial{requested, floor_duration, true, 0u, DEFAULT_PARAMETER_PARTITION_POLICY, tolerance}, prepare, prove);
         ARIADNE_TESTING_EXPECT_EQUAL(root_only.duration, smaller);
         ARIADNE_TESTING_EXPECT_EQUAL(root_only.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.proof_counts.above_tolerance, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(root_only.proof_counts.inconclusive, 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(preparations, 2u);
         preparations = 0u;
         const auto partitioned = certify_native_parameter_step(chart, std::nullopt,
-            NativeParameterStepTrial{requested, floor_duration, true, 1u}, prepare, prove);
+            NativeParameterStepTrial{requested, floor_duration, true, 1u, DEFAULT_PARAMETER_PARTITION_POLICY, tolerance}, prepare, prove);
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.duration, requested);
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.temporal_retries, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.proof_counts.above_tolerance, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(partitioned.proof_counts.inconclusive, 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(preparations, 1u);
         ARIADNE_TESTING_REQUIRE(partitioned.certificates.size() == 2u);
         const auto envelope = covering_parameter_errors(partitioned.certificates,
-            [](const std::vector<FloatDP>& radii) {
-                return NativeParameterErrorEnvelope{{radii}, radii};
+            [](const NativeParameterErrorProof<std::vector<FloatDP>>& proof) {
+                return NativeParameterErrorEnvelope{{proof.native}, proof.native};
             });
         ARIADNE_TESTING_REQUIRE(envelope.endpoint.size() == 1u);
         const auto radius = envelope.reach[0u][0u];
@@ -350,12 +363,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     return prepare(fixed.time_step());
                 }, prove, [&](const ClassicalSeriesCandidate& candidate, const auto& certificates) {
                     const auto errors = covering_parameter_errors(certificates,
-                        [](const std::vector<FloatDP>& radii) {
-                            return NativeParameterErrorEnvelope{{radii}, radii};
+                        [](const NativeParameterErrorProof<std::vector<FloatDP>>& proof) {
+                            return NativeParameterErrorEnvelope{{proof.native}, proof.native};
                         });
                     return assemble_native_additive_maps(candidate.composed, errors,
                         StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
-                });
+                }, ExactDouble(tolerance.get_d()));
         const auto public_step = producer.step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(public_step.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(public_step.parameter_partition().has_value());
@@ -1590,6 +1603,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief No implicit adaptive backend call or exhausted retry can publish a partition.
+    void test_native_error_proof_status() {
+        using namespace IntegrationDetail;
+        using Proof = NativeParameterErrorProof<int>;
+        const FloatDP limit(0.125_x, dp);
+        const std::optional<Proof> absent;
+        const std::optional<Proof> at_limit(Proof{0, {{{limit}, {limit}}, {limit}}});
+        const std::optional<Proof> endpoint_above(Proof{0, {{{limit}, {limit}}, {FloatDP(0.25_x, dp)}}});
+        const std::optional<Proof> reach_above(Proof{0, {{{limit}, {FloatDP(0.25_x, dp)}}, {limit}}});
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(absent, limit) == NativeParameterProofStatus::Inconclusive);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(at_limit, limit) == NativeParameterProofStatus::Certified);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(endpoint_above, limit) == NativeParameterProofStatus::AboveTolerance);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(reach_above, limit) == NativeParameterProofStatus::AboveTolerance);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(endpoint_above, std::nullopt) == NativeParameterProofStatus::Certified);
+        const std::optional<Proof> malformed(Proof{0, {{{limit}}, {FloatDP(-0.125_x, dp)}}});
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, native_parameter_proof_status(malformed, limit));
+    }
+
     void test_failure_contract() {
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const StepSizeType requested(0.5_x), smaller(0.25_x);
@@ -1637,6 +1667,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_carried_argument_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_error_proof_status);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

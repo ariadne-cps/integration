@@ -192,6 +192,9 @@ class IntegratorBase : public IntegratorInterface {
     //! chart and the existing candidate construction, domain certificate and
     //! result assembly operations. The producer does not receive or choose
     //! the partition policy. No solver type or representation is inspected.
+    //! A producer may return an explicit complete local error envelope
+    //! independently of its tolerance. The common driver then uses the
+    //! existing local_accuracy_settings() budget (if configured).
     //! The complete covering certificate and result are committed together.
     //! Definition in the internal native_parameter_step.hpp.
     template<class Prepare, class Certify, class Assemble>

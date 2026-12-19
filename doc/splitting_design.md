@@ -4,7 +4,18 @@
 
 **READ THIS FIRST, IN EVERY NEW SESSION, BEFORE PLANNING OR IMPLEMENTING ANY CHANGE IN THIS CAMPAIGN. THIS IS A BINDING MAINTAINER REQUIREMENT, NOT A SUGGESTION OR A FUTURE EXTENSION.**
 
-## ACTIVE IMPLEMENTATION SCOPE — transfer historical bounding first (2026-12-19)
+## ACTIVE IMPLEMENTATION SCOPE — common error-evidence interface (2026-12-19)
+
+Latest maintainer direction after the bounding experiments: drive numerical
+refinement by the existing local maximum-error specification, distinguishing a
+finite certified error above the target from an inconclusive mathematical
+proof. Minimize any changes to numerical integrators. This increment extends
+the common fixed-duration transaction and the already extracted proof
+operations, not the concrete integrator classes. The earlier historical
+bounding phase below remains a record of the implemented bounding path;
+do not infer that the new error contract is connected to that path.
+
+## Previous implementation scope — transfer historical bounding first (2026-12-19)
 
 **LATEST MAINTAINER DECISION: implement the historical Evolution numerical
 bound subdivision in BoundedIntegratorBase for now; defer identification
@@ -1694,3 +1705,38 @@ accepted, oversized and shortened durations. Retain all existing
 numerical tests, including the actual warm-start continuation test.
 No mathematical proof, splitting policy or dependency changes. No local
 full build; the reported sanitizer suites must be rerun in CI.
+
+
+## 2026-12-19 — Structured local error evidence in the common transaction
+
+Parent 15aacca: Ubuntu, macOS, Coverage and Sanitizers passed; Windows
+failed at inspection. The maintainer directed the minimum common interface
+refactoring to exploit the native local step error budget. Extend the existing
+native_parameter_step.hpp driver, without any concrete solver modification.
+NativeParameterErrorProof carries opaque native assembly evidence and finite
+componentwise full local error bounds for every reach slab and independent
+endpoint; a returned value can exceed the target. An absent proof means
+inconclusive. The common driver uses the native local_accuracy_settings()
+step_maximum_error where present; no additional splitting tolerance. Legacy
+optional evidence is still accepted only under its existing contract of having
+already discharged all native numerical obligations. Preserve the same tree,
+recombination, fixed-duration and retry semantics. Count inconclusive and
+above-target proof calls separately, including rejected durations. Keep only
+successful current final-leaf evidence for assembly. Reuse common envelope
+validation and provide outward augmented-error reporting using the same
+arithmetic as existing additive attachment. The error coordinates and any
+non-error proof conditions remain the responsibility of the numerical proof.
+Extract evaluate_classical_series_leaf from the existing shared SERIES proof
+helper to return evidence before its tolerance check; keep the old wrapper
+and its behavior. This is not a new SERIES proof or a concrete class change.
+Adapt the existing discriminating SERIES proof regression to return complete
+error evidence and let the common transaction test the same budget, including
+through the public fixture's local accuracy settings. Check the distinct
+statuses, independent endpoint and reach slabs, equality with the limit,
+malformed evidence, and absent tolerance. No production solver has yet been
+connected to this contract; existing native adaptive paths still own their
+internal proof reduction and rejection. No benchmark or public enabling knob,
+no changes to bounding, default behavior, or mathematical proof. No local
+build/run; CI required. The next necessary seam is the actual common
+production pre-uniform error evidence boundary, not a per-solver splitting
+adapter or a smaller error inferred from a completed uniform remainder.

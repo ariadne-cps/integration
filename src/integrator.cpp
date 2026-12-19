@@ -1926,7 +1926,7 @@ IntegrationDetail::ClassicalSeriesStepCandidate IntegrationDetail::prepare_class
             std::move(centre), std::move(global_bound), std::move(point)};
 }
 
-std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::certify_classical_series_leaf(
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_classical_series_leaf(
     const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain) {
     const auto observation = cast_exact_box(UpperBoxType(
@@ -1946,12 +1946,20 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     auto radii = series_polynomial_error(candidate.point, evidence,
         product(observation, chart.time, chart.parameters));
     if (!radii) return std::nullopt;
-    if (candidate.maximum_error) {
-        for (const auto& radius : *radii) {
+    return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
+}
+
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::certify_classical_series_leaf(
+    const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
+    const ExactBoxType& leaf_domain) {
+    auto evidence = evaluate_classical_series_leaf(bounder, candidate, leaf_domain);
+    if (!evidence.has_value()) return std::nullopt;
+    if (candidate.maximum_error.has_value()) {
+        for (const auto& radius : evidence->radii) {
             if (radius > *candidate.maximum_error) return std::nullopt;
         }
     }
-    return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
+    return evidence;
 }
 
 std::optional<std::vector<FloatDP>> IntegrationDetail::series_polynomial_error(

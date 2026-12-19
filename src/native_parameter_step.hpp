@@ -58,7 +58,85 @@ struct NativeParameterStepTrial {
     bool adaptive;
     SizeType maximum_partition_depth;
     ParameterPartitionPolicy policy = DEFAULT_PARAMETER_PARTITION_POLICY;
+    // Existing native accuracy limit, in the coordinates and norm of the
+    // producer's local certificate. Not an additional splitting tolerance.
+    std::optional<FloatDP> maximum_error = std::nullopt;
 };
+
+//! \brief Optional assembly primitive for proofs expressed as additive errors.
+//! \details Radii refer to the SAME global map per slab and component;
+//! the endpoint is an independent branch, not necessarily a slab section.
+//! Set-valued proofs and other native evidence need not use this representation.
+struct NativeParameterErrorEnvelope {
+    std::vector<std::vector<FloatDP>> reach;
+    std::vector<FloatDP> endpoint;
+};
+
+//! \brief A finite numerical certificate, irrespective of the accuracy target.
+//! \details The errors bound the complete local numerical error of the SAME
+//! candidate, including all applicable arithmetic and independent branches.
+//! The native evidence is retained for assembly, not interpreted by the driver.
+//! A value above the budget is still a valid error upper bound. An empty
+//! optional instead means the numerical theorem could not establish a bound.
+template<class Evidence>
+struct NativeParameterErrorProof {
+    Evidence native;
+    NativeParameterErrorEnvelope errors;
+};
+
+enum class NativeParameterProofStatus { Certified, AboveTolerance, Inconclusive };
+
+//! \brief Diagnostics for actual leaf proof calls, including rejected trials.
+struct NativeParameterProofCounts {
+    SizeType above_tolerance = 0u;
+    SizeType inconclusive = 0u;
+};
+
+//! \brief Validate and compare the reported complete local error radii.
+//! \details Invalid evidence is a programming error, not a refinement trigger.
+inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& errors,
+                                        const std::optional<FloatDP>& limit) {
+    if (limit.has_value()) {
+        if (!is_finite(*limit) || *limit < FloatDP(0u, dp))
+            throw std::invalid_argument("Invalid native local error budget");
+    }
+    if (errors.reach.empty() || errors.endpoint.empty())
+        throw std::logic_error("Missing native reach or endpoint radii");
+    bool accepted = true;
+    const auto check = [&](const std::vector<FloatDP>& radii) {
+        if (radii.size() != errors.endpoint.size())
+            throw std::logic_error("Incompatible native component radii");
+        for (const auto& radius : radii) {
+            if (!is_finite(radius) || radius < FloatDP(0u, dp))
+                throw std::logic_error("Invalid certified native radius");
+            if (limit.has_value()) {
+                if (radius > *limit) accepted = false;
+            }
+        }
+    };
+    check(errors.endpoint);
+    for (const auto& slab : errors.reach) check(slab);
+    return accepted;
+}
+
+//! \brief Legacy proof values have already discharged all native tolerances.
+//! \details Retain the old contract for numerical evidence that cannot yet
+//! expose a complete error envelope. Never infer zero error from its type.
+template<class Evidence>
+NativeParameterProofStatus native_parameter_proof_status(
+    const std::optional<Evidence>& proof, const std::optional<FloatDP>&) {
+    return proof.has_value() ? NativeParameterProofStatus::Certified : NativeParameterProofStatus::Inconclusive;
+}
+
+//! \brief The common driver, not the proof producer, applies the accuracy limit.
+template<class Evidence>
+NativeParameterProofStatus native_parameter_proof_status(
+    const std::optional<NativeParameterErrorProof<Evidence>>& proof,
+    const std::optional<FloatDP>& limit) {
+    if (!proof.has_value()) return NativeParameterProofStatus::Inconclusive;
+    return native_parameter_errors_fit(proof->errors, limit)
+        ? NativeParameterProofStatus::Certified : NativeParameterProofStatus::AboveTolerance;
+}
 
 //! \brief Proof of the fixed candidate on exactly one parameter subdomain.
 //! \details Evidence is method-specific numerical data, not a local flow map.
@@ -81,6 +159,7 @@ struct CertifiedNativeParameterStep {
     ParameterPartition partition;
     std::vector<NativeParameterLeafCertificate<Evidence>> certificates;
     SizeType temporal_retries;
+    NativeParameterProofCounts proof_counts;
 };
 
 namespace NativeParameterStepDetail {
@@ -129,11 +208,14 @@ struct BoxLess {
  *  preceding adaptive solve.
  *
  *  The proof callable takes (const Candidate&, const ExactBoxType&) and returns
- *  std::optional<Evidence>. A value establishes the required fixed-duration
- *  numerical proof on the complete leaf and full time slab(s); nullopt means
- *  inconclusive. The evidence must suffice for a common global assembly on a
- *  covering partition, including the independent endpoint and all applicable
- *  numerical tolerances. An observation/guard condition on an already
+ *  std::optional<NativeParameterErrorProof<Evidence>> when a complete local
+ *  error envelope can be reported, or the legacy std::optional<Evidence>.
+ *  In the first case a value establishes the numerical error bound on the
+ *  complete leaf and full time slab(s), regardless of the accuracy target;
+ *  the driver applies trial.maximum_error. In the legacy case a value has
+ *  already discharged all native numerical tolerances. In both cases
+ *  nullopt means inconclusive. Evidence must suffice for global assembly,
+ *  including the independent endpoint and all other native obligations. An observation/guard condition on an already
  *  validated flow, or an already uniform error radius, is not that proof.
  *  Preparation and proof exceptions propagate; only explicit inconclusive
  *  numerical results cause refinement or temporal retry. Neither callable owns tree
@@ -180,6 +262,11 @@ auto certify_native_parameter_step(
 
     auto duration = trial.requested_duration;
     SizeType temporal_retries = 0u;
+    NativeParameterProofCounts proof_counts;
+    if (trial.maximum_error.has_value()) {
+        if (!is_finite(*trial.maximum_error) || *trial.maximum_error < FloatDP(0u, dp))
+            throw std::invalid_argument("Invalid native local error budget");
+    }
     for (;;) {
         std::optional<Candidate> prepared(std::invoke(prepare, std::as_const(duration)));
         if (prepared) {
@@ -195,7 +282,16 @@ auto certify_native_parameter_step(
                 [&](const ExactBoxType& leaf_domain) {
                     if (proven.find(leaf_domain) != proven.end()) return true;
                     auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
-                    if (!evidence) return false;
+                    switch (native_parameter_proof_status(evidence, trial.maximum_error)) {
+                        case NativeParameterProofStatus::Inconclusive:
+                            ++proof_counts.inconclusive;
+                            return false;
+                        case NativeParameterProofStatus::AboveTolerance:
+                            ++proof_counts.above_tolerance;
+                            return false;
+                        case NativeParameterProofStatus::Certified:
+                            break;
+                    }
                     proven.emplace(leaf_domain, std::move(*evidence));
                     return true;
                 }, trial.policy);
@@ -211,7 +307,7 @@ auto certify_native_parameter_step(
                     certificates.push_back({leaf_domain, std::move(proof->second)});
                 }
                 return Result{duration, std::move(candidate), std::move(*partition),
-                              std::move(certificates), temporal_retries};
+                              std::move(certificates), temporal_retries, proof_counts};
             }
         }
         if (!trial.adaptive) {
@@ -232,15 +328,6 @@ auto certify_native_parameter_step(
     }
 }
 
-//! \brief Optional assembly primitive for proofs expressed as additive errors.
-//! \details Radii refer to the SAME global map per slab and component;
-//! the endpoint is an independent branch, not necessarily a slab section.
-//! Set-valued proofs and other native evidence need not use this representation.
-struct NativeParameterErrorEnvelope {
-    std::vector<std::vector<FloatDP>> reach;
-    std::vector<FloatDP> endpoint;
-};
-
 //! \brief Cover all final leaves by componentwise maxima, separately per branch.
 //! \details The projection belongs to the method, the reduction does not.
 //! Only current final-leaf certificates may be passed. No radii from pruned
@@ -253,21 +340,7 @@ NativeParameterErrorEnvelope covering_parameter_errors(
     Project&& project) {
     if (certificates.empty()) throw std::logic_error("Missing native covering certificates");
     const auto validate = [](const NativeParameterErrorEnvelope& value) {
-        if (value.reach.empty() || value.endpoint.empty()) {
-            throw std::logic_error("Missing native reach or endpoint radii");
-        }
-        const auto check = [&](const std::vector<FloatDP>& radii) {
-            if (radii.size() != value.endpoint.size()) {
-                throw std::logic_error("Incompatible native component radii");
-            }
-            for (const auto& radius : radii) {
-                if (!is_finite(radius) || radius < FloatDP(0u, dp)) {
-                    throw std::logic_error("Invalid certified native radius");
-                }
-            }
-        };
-        check(value.endpoint);
-        for (const auto& slab : value.reach) check(slab);
+        (void)native_parameter_errors_fit(value, std::nullopt);
     };
     auto result = std::invoke(project, certificates.front().evidence);
     validate(result);
@@ -416,6 +489,25 @@ void visit_native_additive_errors(const NativeParameterAdditiveMaps& maps,
 
 } // namespace NativeParameterStepDetail
 
+//! \brief Report complete augmented local errors without testing a tolerance.
+//! \details A nonfinite arithmetic radius is inconclusive; all shape and
+//! sign checks are shared with the existing attachment operation. The
+//! producer must select the maps corresponding to the actual local budget,
+//! not charge inherited uncertainty as newly introduced numerical error.
+inline std::optional<NativeParameterErrorEnvelope> native_additive_error_envelope(
+    const NativeParameterAdditiveMaps& maps, const NativeParameterErrorEnvelope& errors) {
+    auto result = errors;
+    bool finite = true;
+    NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
+        [&](std::optional<SizeType> slab, SizeType j, const FloatDPError& error) {
+            if (!is_finite(error.raw())) finite = false;
+            if (slab) result.reach[*slab][j] = error.raw();
+            else result.endpoint[j] = error.raw();
+        });
+    if (!finite) return std::nullopt;
+    return result;
+}
+
 //! \brief Check finite augmented errors against a caller-supplied budget.
 //! \details The caller chooses whether this budget applies in these
 //! coordinates; it is not a new universal tolerance or a replacement for
@@ -466,6 +558,7 @@ struct CompletedNativeParameterStep {
     ValidatedIntegrationStep step;
     ParameterPartition partition;
     SizeType temporal_retries;
+    NativeParameterProofCounts proof_counts;
 };
 
 //! \brief Assemble the covering proof through one method-independent boundary.
@@ -509,7 +602,7 @@ CompletedNativeParameterStep assemble_certified_native_step(
     for (SizeType i = 0u; i != step.reach_models().size(); ++i) {
         (void)step.reach_added_parameter_domain(i, chart);
     }
-    return {std::move(step), certified.partition, certified.temporal_retries};
+    return {std::move(step), certified.partition, certified.temporal_retries, certified.proof_counts};
 }
 
 //! \brief Uniform three-stage transaction: prepare, prove, assemble.
@@ -546,9 +639,14 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         fixed.validate();
         return std::invoke(prepare, std::as_const(fixed));
     };
+    std::optional<FloatDP> maximum_error;
+    if (const auto settings = local_accuracy_settings()) {
+        if (settings->step_maximum_error.has_value())
+            maximum_error = FloatDP(*settings->step_maximum_error, dp);
+    }
     const IntegrationDetail::NativeParameterStepTrial trial{
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
-        _numerical_partition_depth, _numerical_partition_policy};
+        _numerical_partition_depth, _numerical_partition_policy, maximum_error};
     auto completed = IntegrationDetail::certify_and_assemble_native_step(
         chart, request.inherited_parameter_partition(), trial, prepare_fixed,
         std::forward<Certify>(certify), std::forward<Assemble>(assemble));

@@ -192,6 +192,14 @@ struct ClassicalSeriesLeafEvidence {
     std::vector<FloatDP> radii;
 };
 
+//! \brief Evaluate a finite native error certificate without a tolerance test.
+//! \details A result may exceed the configured budget; nullopt indicates
+//! numerical inconclusiveness. The same point, bound and recurrence are
+//! used as in the legacy tolerance-checking wrapper below.
+std::optional<ClassicalSeriesLeafEvidence> evaluate_classical_series_leaf(
+    const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
+    const ExactBoxType& leaf_domain);
+
 //! \brief Certify the full forward slab, including its endpoint.
 //! \details Bound the interpolation region, use the existing range
 //! recurrence and check the numerical error budget before adding any
