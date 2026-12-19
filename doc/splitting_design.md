@@ -1210,3 +1210,61 @@ also limit the accepted step. Do not introduce a property-driven
 splitting criterion or claim that static range improvements establish a
 numerical integration benefit. Keep the raw local data; no new run or
 local build in this increment.
+
+
+## 2026-12-19 — Identify the actual unsplit SPRE bottleneck
+
+Parent 19ea4336: all five functional workflows passed (Ubuntu, macOS,
+Windows, Coverage, Sanitizers). The local unsplit SPRE T=100 CSV (16
+threads, symbolic capacity 32, depth zero for both partitions) completed
+100 windows with 1064 native calls/steps, no possible guard violations,
+44378 ms numerical step work versus 44416 ms total, and maximum physical
+endpoint remainder 0.01377179415. This certifies the benchmark guard,
+not equal geometric resolution, a fixed-duration h=1 numerical proof,
+or a bound on global error of 8e-5. Native adaptive retries are internal
+and the reported calls alone cannot establish their cause. The local
+static shared 16-domain result has the same 1064 steps and remainder;
+observing subdomains does not modify the global integration.
+
+Reuse the existing thread-local affine profiler; add observational
+counters in the native Euler bounder, common bounded base and covering
+adapter, and common autonomous affine retry. Do not change any numerical
+condition, duration policy, bound or concrete integrator. Distinguish the
+Euler adaptive call's accepted original cap, Lipschitz cap reductions,
+failed contraction attempts, and fixed-duration proof failures. Count
+covering root outcomes, non-root region calls/failures (including refined
+intermediate regions), complete coverings, rejected coverings and adaptive
+fallback. Count native bounded flow attempts and FlowTimeStepException
+rejections, independently of affine reconstruction reach/endpoint
+rejections and outer retries. Counters are nested, not mutually exclusive;
+Euler events are specific to that bounder, not every possible proof.
+Time common bounded calls using the existing Bounds stage. Existing
+LocalAttempt includes this and other nested stages: do not sum stage
+measurements to obtain a total or equate summed worker work with CPU time.
+
+Add opt-in --profile-csv PATH to the existing comparison benchmark, without
+changing the ordinary CSV schema. Each measured sample/mode has one row
+per attempted observation window, not per evaluator or individual native
+trial. The profiler is installed in each worker around the actual step
+call; merge only after join. Requested and returned durations are summed
+over model requests (not elapsed physical time); steps include structurally
+valid results even if a subsequent guard fails. Minimum/maximum durations
+are blank without a returned step. Include inclusive phase times and calls,
+events, per-window maximum endpoint error and end-of-window per-component
+error and width from the first range plan (apply for SPRE). Failed windows
+retain partial counters; their common final fields are blank. A missing
+completed step does not make its profiling counters zero. Timings with
+profiling enabled are diagnostic, not replacement unprofiled performance
+samples. Add checks in the green bounded-base regression for the ordinary
+reduction, recovered covering and unsuccessful covering/fallback, without
+removing existing mathematical assertions. No local build/run; new CI
+required, including benchmark compilation.
+
+First compare no initial splitting with bounded depth 0 against depth 2,
+then static shared/autonomous with 16 initial domains and depth 0, keeping
+all other settings equal. Start at T=10 and extend to T=100 after validation.
+If covering failures dominate, distinguish Lipschitz vs contraction; if
+covering recovers duration but accepted step remains unchanged, inspect
+subsequent native and affine error rejection. If neither limits precision,
+inspect carried remainder growth separately from enclosure width. A guard
+or observation threshold is not a native numerical splitting trigger.

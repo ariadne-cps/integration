@@ -53,6 +53,7 @@
 #include "threading/threading_command_line_interface.hpp"
 #include "threading/workload.hpp"
 #include "ariadne-benchmarking.hpp"
+#include "../src/affine_step_profile.hpp"
 
 namespace Ariadne::SplittingBenchmark {
 namespace Bench = Ariadne::Benchmarking;
@@ -65,6 +66,7 @@ struct Options {
     unsigned samples = 1u, bernstein_depth = 2u, bounding_partition_depth = 0u;
     std::string mode = "both", range_evaluation = "apply", csv = "cvdp23.csv";
     bool parallel_patches = true, require_safe = false;
+    std::optional<std::string> profile_csv;
 };
 
 template<std::size_t N>
@@ -145,6 +147,12 @@ inline List<ArgumentParser> argument_parsers(Options& options) {
             if (filename.empty()) throw std::invalid_argument("Expected a CSV filename");
             return [&options, filename] { options.csv = filename; };
         }));
+    parsers.append(make_valued_argument_parser("", "profile-csv", "Optional per-window numerical diagnostic CSV",
+        [&options](const String& value) -> VoidFunction {
+            const std::string filename(value);
+            if (filename.empty()) throw std::invalid_argument("Expected a profile CSV filename");
+            return [&options, filename] { options.profile_csv = filename; };
+        }));
     return parsers;
 }
 
@@ -203,13 +211,51 @@ struct RangeWork {
     bool safe = true;
 };
 
+// Each worker owns its own collection; merge only after the workers join.
+struct StepDiagnostics {
+    IntegrationDetail::AffineStepProfile numerical;
+    double requested_sum = 0.0, accepted_sum = 0.0, maximum_accepted = 0.0;
+    std::optional<double> minimum_accepted;
+
+    void accept(double duration) {
+        accepted_sum += duration;
+        maximum_accepted = std::max(maximum_accepted, duration);
+        if (!minimum_accepted || duration < *minimum_accepted) minimum_accepted = duration;
+    }
+    void merge(const StepDiagnostics& other) {
+        requested_sum += other.requested_sum;
+        accepted_sum += other.accepted_sum;
+        maximum_accepted = std::max(maximum_accepted, other.maximum_accepted);
+        if (other.minimum_accepted && (!minimum_accepted || *other.minimum_accepted < *minimum_accepted))
+            minimum_accepted = other.minimum_accepted;
+        for (std::size_t i = 0u; i < numerical.measurements.size(); ++i) {
+            numerical.measurements[i].calls += other.numerical.measurements[i].calls;
+            numerical.measurements[i].seconds += other.numerical.measurements[i].seconds;
+        }
+        for (std::size_t i = 0u; i < numerical.events.size(); ++i)
+            numerical.events[i] += other.numerical.events[i];
+    }
+};
+
+template<std::size_t N>
+struct WindowDiagnostics {
+    double start = 0.0, end = 0.0, integration_ms = 0.0;
+    SizeType calls = 0u, steps = 0u;
+    bool completed = false;
+    StepDiagnostics step;
+    Widths<N> errors{}, final_errors{}, final_widths{};
+};
+
 template<std::size_t N>
 struct Work {
-    explicit Work(std::size_t count) : ranges(count) {}
+    explicit Work(std::size_t count, bool profile = false) : ranges(count) {
+        if (profile) diagnostics.emplace();
+    }
     SizeType calls = 0u, steps = 0u, slabs = 0u;
     double integration_ms = 0.0;
     Widths<N> errors{}, last_errors{};
     std::vector<RangeWork<N>> ranges;
+    std::optional<StepDiagnostics> diagnostics;
 };
 
 struct Group {
@@ -224,6 +270,7 @@ struct Measurement {
     explicit Measurement(std::size_t count) : work(count), final_widths(count) {}
     Work<N> work;
     std::vector<Widths<N>> final_widths;
+    std::vector<WindowDiagnostics<N>> profiles;
     Widths<N> final_errors{};
     std::size_t models = 0u, materializations = 0u;
     SizeType windows = 0u;
@@ -349,7 +396,12 @@ void integrate_window(const Problem<N>& problem, const Options& options, const s
             std::cerr << problem.name << " native request " << work.calls + 1u << " at t=" << time.get_d() << std::endl;
         const auto step_started = Bench::Clock::now();
         ++work.calls;
-        auto certificate = solver.step(request);
+        if (work.diagnostics) work.diagnostics->requested_sum += maximum_step.get_d();
+        auto certificate = [&] {
+            IntegrationDetail::ScopedAffineStepProfile profile(
+                work.diagnostics ? &work.diagnostics->numerical : nullptr);
+            return solver.step(request);
+        }();
         work.integration_ms += Bench::elapsed_ns(step_started, Bench::Clock::now()) / 1e6;
         const auto h = certificate.time_step();
         if (!(h > StepSizeType(0u)) || h > maximum_step || h > remaining || certificate.initial_time() != time ||
@@ -366,6 +418,7 @@ void integrate_window(const Problem<N>& problem, const Options& options, const s
                 throw std::runtime_error("Native reach changed the original chart");
         }
         ++work.steps;
+        if (work.diagnostics) work.diagnostics->accept(h.get_d());
         work.slabs += certificate.reach_models().size();
         for (std::size_t i = 0u; i < plans.size(); ++i)
             observe_ranges(problem, group, certificate, plans[i], parallel_patches, work.ranges[i]);
@@ -418,7 +471,7 @@ Measurement<N> measure(const Problem<N>& problem, const Options& options,
             const auto h = remaining < window ? remaining : window;
             std::vector<Work<N>> work;
             work.reserve(groups.size());
-            for (std::size_t i = 0u; i < groups.size(); ++i) work.emplace_back(plans.size());
+            for (std::size_t i = 0u; i < groups.size(); ++i) work.emplace_back(plans.size(), options.profile_csv.has_value());
             std::vector<std::exception_ptr> failures(groups.size());
             const int rounding_mode = std::fegetround();
             const auto run_group = [&](const SizeType& i) {
@@ -440,7 +493,22 @@ Measurement<N> measure(const Problem<N>& problem, const Options& options,
             }
             Widths<N> final_errors{};
             std::vector<Widths<N>> final_widths(plans.size());
+            std::optional<WindowDiagnostics<N>> diagnostic;
+            if (options.profile_csv) {
+                diagnostic.emplace();
+                diagnostic->start = time.get_d();
+                diagnostic->end = (time + h).get_d();
+                diagnostic->completed = std::none_of(failures.begin(), failures.end(),
+                    [](const auto& failure) { return static_cast<bool>(failure); });
+            }
             for (const auto& local: work) {
+                if (diagnostic) {
+                    diagnostic->calls += local.calls;
+                    diagnostic->steps += local.steps;
+                    diagnostic->integration_ms += local.integration_ms;
+                    diagnostic->step.merge(*local.diagnostics);
+                    merge_widths(diagnostic->errors, local.errors);
+                }
                 result.work.calls += local.calls;
                 result.work.steps += local.steps;
                 result.work.slabs += local.slabs;
@@ -460,6 +528,11 @@ Measurement<N> measure(const Problem<N>& problem, const Options& options,
                     aggregate.safe = aggregate.safe && observed.safe;
                 }
             }
+            if (diagnostic) {
+                diagnostic->final_errors = final_errors;
+                diagnostic->final_widths = final_widths.front();
+                result.profiles.push_back(std::move(*diagnostic));
+            }
             for (const auto& failure: failures)
                 if (failure) std::rethrow_exception(failure);
             time = time + h;
@@ -477,6 +550,57 @@ Measurement<N> measure(const Problem<N>& problem, const Options& options,
               << ": completed=" << result.completed << ", accepted time=" << result.accepted_time
               << ", campaign ms=" << result.total_ms << ", " << result.failure << std::endl;
     return result;
+}
+
+inline std::string profile_column(const char* label) {
+    std::string result(label);
+    std::replace(result.begin(), result.end(), '-', '_');
+    return result;
+}
+
+template<std::size_t N>
+void write_profile_header(std::ostream& out, const Problem<N>& problem) {
+    using namespace IntegrationDetail;
+    out << std::setprecision(17)
+        << "sample,mode,partition_depth,bounding_partition_depth,concurrency,range_evaluation,"
+           "window_start,window_end,completed,native_calls,native_steps,native_work_ms,"
+           "requested_duration_sum,accepted_duration_sum,min_accepted_duration,max_accepted_duration";
+    for (std::size_t i = 0u; i < AffineStepProfile::stage_count; ++i) {
+        const auto label = profile_column(affine_profile_stage_name(static_cast<AffineProfileStage>(i)));
+        out << ",stage_" << label << "_calls,stage_" << label << "_ms";
+    }
+    for (std::size_t i = 0u; i < AffineStepProfile::event_count; ++i)
+        out << ",event_" << profile_column(affine_profile_event_name(static_cast<AffineProfileEvent>(i)));
+    for (const char* prefix: {"max_error", "final_error", "final_width"})
+        for (const auto* component: problem.components) out << ',' << prefix << '_' << component;
+    out << '\n';
+}
+
+template<std::size_t N>
+void write_profiles(std::ostream& out, unsigned sample, const char* mode, const Options& options,
+                    bool cvdp, const RangePlan& plan, const Measurement<N>& measurement) {
+    for (const auto& window: measurement.profiles) {
+        const auto& step = window.step;
+        out << sample << ',' << mode << ','
+            << (options.partition_depth ? std::to_string(*options.partition_depth) : (cvdp ? "arch-radius" : "2")) << ','
+            << options.bounding_partition_depth << ',' << ThreadManager::instance().concurrency() << ',' << plan.label << ','
+            << window.start << ',' << window.end << ',' << window.completed << ',' << window.calls << ',' << window.steps << ','
+            << window.integration_ms << ',' << step.requested_sum << ',' << step.accepted_sum << ',';
+        if (step.minimum_accepted) out << *step.minimum_accepted;
+        out << ',';
+        if (step.minimum_accepted) out << step.maximum_accepted;
+        for (const auto& stage: step.numerical.measurements)
+            out << ',' << stage.calls << ',' << stage.seconds * 1000.0;
+        for (const auto count: step.numerical.events) out << ',' << count;
+        for (const auto error: window.errors) out << ',' << error;
+        for (const auto& widths: {window.final_errors, window.final_widths}) {
+            for (const auto value: widths) {
+                out << ',';
+                if (window.completed) out << value;
+            }
+        }
+        out << '\n';
+    }
 }
 
 template<std::size_t N>
@@ -509,8 +633,16 @@ int run(const Problem<N>& problem, int argc, const char* argv[]) {
         solver.set_affine_preconditioning(AffinePreconditioningStrategy::QR, ExactDouble(options.qr_tolerance));
         const auto domains = partition(problem, options);
         const auto plans = range_plans(options, problem.cvdp);
+        if (options.profile_csv && *options.profile_csv == options.csv)
+            throw std::invalid_argument("Profile and comparison CSV paths must differ");
         std::ofstream csv(options.csv, std::ios::out | std::ios::trunc);
         if (!csv) throw std::runtime_error("Cannot open comparison CSV");
+        std::ofstream profile_output;
+        if (options.profile_csv) {
+            profile_output.open(*options.profile_csv, std::ios::out | std::ios::trunc);
+            if (!profile_output) throw std::runtime_error("Cannot open profile CSV");
+            write_profile_header(profile_output, problem);
+        }
         csv << std::setprecision(17);
         csv << "sample,mode,range_evaluation,bernstein_depth,duration,fixed_step,maximum_step,partition_depth,bounding_partition_depth,concurrency,parallel_patches,"
                "completed,accepted_time,accepted_windows,domains,models,materializations,setup_ms,campaign_total_ms,"
@@ -536,6 +668,8 @@ int run(const Problem<N>& problem, int argc, const char* argv[]) {
             if (round >= cli.warmups()) {
                 const auto write = [&](const char* mode, const Measurement<N>& m) {
                     complete = complete && m.completed;
+                    if (options.profile_csv)
+                        write_profiles(profile_output, round - cli.warmups() + 1u, mode, options, problem.cvdp, plans.front(), m);
                     for (std::size_t i = 0u; i < plans.size(); ++i) {
                         const auto& plan = plans[i];
                         const auto& observed = m.work.ranges[i];
@@ -562,6 +696,10 @@ int run(const Problem<N>& problem, int argc, const char* argv[]) {
                 if (shared) write("shared", *shared);
                 csv.flush();
                 if (!csv) throw std::runtime_error("Failed to write comparison CSV");
+                if (options.profile_csv) {
+                    profile_output.flush();
+                    if (!profile_output) throw std::runtime_error("Failed to write profile CSV");
+                }
             }
             ++round;
         });

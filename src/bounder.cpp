@@ -27,6 +27,7 @@
  */
 
 #include "bounder.hpp"
+#include "affine_step_profile.hpp"
 
 #include <stdexcept>
 
@@ -159,26 +160,38 @@ std::optional<UpperBoxType> EulerBounder::try_compute_fixed(
         !is_finite(duration) || !(duration > StepSizeType(0u))) {
         throw std::invalid_argument("Invalid fixed-duration Euler bounder domain or step");
     }
+    using IntegrationDetail::AffineProfileEvent;
+    using IntegrationDetail::record_affine_profile_event;
+    record_affine_profile_event(AffineProfileEvent::EulerFixedCalls);
     // Preserve the existing numerical step limit. A failed limit is a
     // failed proof of this requested duration, not a smaller duration.
     if (!(duration <= _lipschitz_step(f, state_domain, initial_time, parameter_domain, duration))) {
+        record_affine_profile_event(AffineProfileEvent::EulerFixedLipschitzRejected);
         return std::nullopt;
     }
-    return _certify_duration(f, state_domain, initial_time, parameter_domain, duration);
+    auto bound = _certify_duration(f, state_domain, initial_time, parameter_domain, duration);
+    if (!bound) record_affine_profile_event(AffineProfileEvent::EulerFixedContractionRejected);
+    return bound;
 }
 
 Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
     LOGGING_SCOPE_CREATE;
+    using IntegrationDetail::AffineProfileEvent;
+    using IntegrationDetail::record_affine_profile_event;
+    record_affine_profile_event(AffineProfileEvent::EulerAdaptiveCalls);
     StepSizeType h = hsug.suggestion();
     h = min(_lipschitz_step(f, D, t, A, h), h);
+    if (h < hsug.suggestion()) record_affine_profile_event(AffineProfileEvent::EulerAdaptiveLipschitzReduced);
     LOGGING_PRINTLN("min(hlip,h)=" << h);
     StepSizeType hprev = h * 1.5_dy;
     // Keep the historical adaptive proposal/retry sequence unchanged.
     for (;;) {
         if (auto bound = _certify_duration(f, D, t, A, h)) {
             LOGGING_PRINTLN("Found B=" << *bound << " using h=" << h);
+            if (h == hsug.suggestion()) record_affine_profile_event(AffineProfileEvent::EulerAdaptiveRootAccepted);
             return std::make_pair(h, *bound);
         }
+        record_affine_profile_event(AffineProfileEvent::EulerAdaptiveContractionRejected);
         StepSizeType hnew = hlf(hprev);
         LOGGING_PRINTLN_AT(1, "Reduced h to " << h);
         hprev = h;

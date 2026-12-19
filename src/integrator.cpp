@@ -207,8 +207,14 @@ class PartitionedFlowBounder final : public BounderInterface {
         const StepSizeType& h) const override {
         // Fast path: do not even construct a partition when the original
         // proof can certify the full rectangle at the requested duration.
+        using IntegrationDetail::AffineProfileEvent;
+        using IntegrationDetail::record_affine_profile_event;
         auto root = _native.try_compute_fixed(f, D, t, A, timed, h);
-        if (root) return root;
+        if (root) {
+            record_affine_profile_event(AffineProfileEvent::CoveringRootAccepted);
+            return root;
+        }
+        record_affine_profile_event(AffineProfileEvent::CoveringRootRejected);
 
         // Unlike a carried state's image, the identity chart covers
         // EVERY point of the native rectangle used by the global solver.
@@ -220,8 +226,12 @@ class PartitionedFlowBounder final : public BounderInterface {
                 // The root was already tested. Only a genuinely failed
                 // numerical proof triggers refinement of that region.
                 if (definitely(leaf == D)) return false;
+                record_affine_profile_event(AffineProfileEvent::CoveringRegionCalls);
                 const auto proof = _native.try_compute_fixed(f, leaf, t, A, timed, h);
-                if (!proof) return false;
+                if (!proof) {
+                    record_affine_profile_event(AffineProfileEvent::CoveringRegionRejected);
+                    return false;
+                }
                 covering_bound = covering_bound
                     ? hull(*covering_bound, *proof) : *proof;
                 return true;
@@ -229,8 +239,12 @@ class PartitionedFlowBounder final : public BounderInterface {
         // From a fresh root with refinement-only, successful regions are
         // exactly the final leaves if and only if the partition succeeds.
         // Discard the partial hull on any failed covering transaction.
-        if (!certified) return std::nullopt;
+        if (!certified) {
+            record_affine_profile_event(AffineProfileEvent::CoveringRejected);
+            return std::nullopt;
+        }
         if (!covering_bound) throw std::logic_error("Missing covering flow bound");
+        record_affine_profile_event(AffineProfileEvent::CoveringAccepted);
         return covering_bound;
     }
 
@@ -253,6 +267,7 @@ class PartitionedFlowBounder final : public BounderInterface {
             return std::make_pair(hsug.suggestion(), std::move(*bound));
         // Preserve the native adaptive fallback (including its configured
         // minimum duration and numerical failure semantics).
+        IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::CoveringFallback);
         return _native.compute(f, D, A, hsug);
     }
 
@@ -262,9 +277,21 @@ class PartitionedFlowBounder final : public BounderInterface {
         const Suggestion<StepSizeType>& hsug) const override {
         if (auto bound = try_compute_fixed(f, D, t, A, true, hsug.suggestion()))
             return std::make_pair(hsug.suggestion(), std::move(*bound));
+        IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::CoveringFallback);
         return _native.compute(f, D, t, A, hsug);
     }
 };
+
+//! \brief Observe the original bound call without repeating or altering its proof.
+template<class Compute>
+auto profile_bounded_flow_bound(const Suggestion<StepSizeType>& suggestion, const Compute& compute) {
+    using namespace IntegrationDetail;
+    AffineProfileTimer timer(AffineProfileStage::Bounds);
+    record_affine_profile_event(AffineProfileEvent::BoundedBoundCalls);
+    auto result = compute();
+    if (result.first < suggestion.suggestion()) record_affine_profile_event(AffineProfileEvent::BoundedBoundReduced);
+    return result;
+}
 
 } // namespace
 
@@ -293,17 +320,17 @@ Void BoundedIntegratorBase::set_bounding_partition_depth(SizeType depth) {
 
 Pair<StepSizeType, UpperBoxType>
     BoundedIntegratorBase::flow_bounds(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const Suggestion<StepSizeType>& hsug) const {
-    return this->bounder().compute(vf, D, hsug);
+    return profile_bounded_flow_bound(hsug, [&] { return this->bounder().compute(vf, D, hsug); });
 }
 
 Pair<StepSizeType, UpperBoxType>
     BoundedIntegratorBase::flow_bounds(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const ExactBoxType& A, const Suggestion<StepSizeType>& hsug) const {
-    return this->bounder().compute(vf, D, A, hsug);
+    return profile_bounded_flow_bound(hsug, [&] { return this->bounder().compute(vf, D, A, hsug); });
 }
 
 Pair<StepSizeType, UpperBoxType>
     BoundedIntegratorBase::flow_bounds(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const StepSizeType& t, const ExactBoxType& A, const Suggestion<StepSizeType>& hsug) const {
-    return this->bounder().compute(vf, D, t, A, hsug);
+    return profile_bounded_flow_bound(hsug, [&] { return this->bounder().compute(vf, D, t, A, hsug); });
 }
 
 FlowStepModelType
@@ -383,10 +410,14 @@ FlowStepModelType
     make_lpair(h, bx) = this->flow_bounds(vf, dx, hsug);
     StepSizeType hprev = h * 1.5_dy;
     Nat reductions = 0u;
+    using IntegrationDetail::AffineProfileEvent;
+    using IntegrationDetail::record_affine_profile_event;
     for (;;) {
+        record_affine_profile_event(AffineProfileEvent::BoundedFlowAttempts);
         try {
             return this->flow_step(vf, dx, h, bx);
         } catch (const FlowTimeStepException&) {
+            record_affine_profile_event(AffineProfileEvent::BoundedFlowRejected);
             const StepSizeType smaller(hlf(hprev).get_d());
             if (++reductions >= 64u || !(smaller > StepSizeType(0u)) || !(smaller < h)) {
                 throw;

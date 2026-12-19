@@ -1547,6 +1547,7 @@ PreconditionedFlowStep native_preconditioned_flow_step(
             if (!adaptive || !(duration > StepSizeType(0u)) || duration < minimum) {
                 throw;
             }
+            IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::AffineAutonomousRetry);
         }
     }
 }

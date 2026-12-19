@@ -45,6 +45,25 @@ enum class AffineProfileEvent : std::size_t {
     TimedClockRounded,
     TimedNativeStepRejected,
     TimedAttemptHalved,
+    EulerAdaptiveCalls,
+    EulerAdaptiveRootAccepted,
+    EulerAdaptiveLipschitzReduced,
+    EulerAdaptiveContractionRejected,
+    EulerFixedCalls,
+    EulerFixedLipschitzRejected,
+    EulerFixedContractionRejected,
+    CoveringRootAccepted,
+    CoveringRootRejected,
+    CoveringRegionCalls,
+    CoveringRegionRejected,
+    CoveringAccepted,
+    CoveringRejected,
+    CoveringFallback,
+    BoundedBoundCalls,
+    BoundedBoundReduced,
+    BoundedFlowAttempts,
+    BoundedFlowRejected,
+    AffineAutonomousRetry,
     Count
 };
 
@@ -188,6 +207,44 @@ inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept 
             return "timed-native-step-rejected";
         case AffineProfileEvent::TimedAttemptHalved:
             return "timed-attempt-halved";
+        case AffineProfileEvent::EulerAdaptiveCalls:
+            return "euler-adaptive-calls";
+        case AffineProfileEvent::EulerAdaptiveRootAccepted:
+            return "euler-adaptive-root-accepted";
+        case AffineProfileEvent::EulerAdaptiveLipschitzReduced:
+            return "euler-adaptive-lipschitz-reduced";
+        case AffineProfileEvent::EulerAdaptiveContractionRejected:
+            return "euler-adaptive-contraction-rejected";
+        case AffineProfileEvent::EulerFixedCalls:
+            return "euler-fixed-calls";
+        case AffineProfileEvent::EulerFixedLipschitzRejected:
+            return "euler-fixed-lipschitz-rejected";
+        case AffineProfileEvent::EulerFixedContractionRejected:
+            return "euler-fixed-contraction-rejected";
+        case AffineProfileEvent::CoveringRootAccepted:
+            return "covering-root-accepted";
+        case AffineProfileEvent::CoveringRootRejected:
+            return "covering-root-rejected";
+        case AffineProfileEvent::CoveringRegionCalls:
+            return "covering-region-calls";
+        case AffineProfileEvent::CoveringRegionRejected:
+            return "covering-region-rejected";
+        case AffineProfileEvent::CoveringAccepted:
+            return "covering-accepted";
+        case AffineProfileEvent::CoveringRejected:
+            return "covering-rejected";
+        case AffineProfileEvent::CoveringFallback:
+            return "covering-fallback";
+        case AffineProfileEvent::BoundedBoundCalls:
+            return "bounded-bound-calls";
+        case AffineProfileEvent::BoundedBoundReduced:
+            return "bounded-bound-reduced";
+        case AffineProfileEvent::BoundedFlowAttempts:
+            return "bounded-flow-attempts";
+        case AffineProfileEvent::BoundedFlowRejected:
+            return "bounded-flow-rejected";
+        case AffineProfileEvent::AffineAutonomousRetry:
+            return "affine-autonomous-retry";
         case AffineProfileEvent::Count:
             break;
         default:

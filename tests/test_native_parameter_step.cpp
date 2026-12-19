@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "../src/native_parameter_step.hpp"
+#include "../src/affine_step_profile.hpp"
 #include "../src/posterior_flow_evidence.hpp"
 #include "../src/series_flow_evidence.hpp"
 #include "function/formula.hpp"
@@ -635,12 +636,34 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // bounding condition from the independent native SERIES remainder.
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         TaylorSeriesIntegrator solver(sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(3u));
-        const auto ordinary = solver.flow_bounds(field, initial, suggest(requested));
+        using IntegrationDetail::AffineProfileEvent;
+        using IntegrationDetail::AffineStepProfile;
+        using IntegrationDetail::ScopedAffineStepProfile;
+        const auto count = [](const AffineStepProfile& profile, AffineProfileEvent event) {
+            return profile.events[static_cast<std::size_t>(event)];
+        };
+        AffineStepProfile ordinary_profile;
+        const auto ordinary = [&] {
+            const ScopedAffineStepProfile scope(&ordinary_profile);
+            return solver.flow_bounds(field, initial, suggest(requested));
+        }();
         ARIADNE_TESTING_PROVE(ordinary.first < requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(ordinary_profile, AffineProfileEvent::BoundedBoundCalls), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(ordinary_profile, AffineProfileEvent::BoundedBoundReduced), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(ordinary_profile, AffineProfileEvent::EulerAdaptiveLipschitzReduced), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(solver.bounding_partition_depth(), 0u);
         solver.set_bounding_partition_depth(1u);
-        const auto split = solver.flow_bounds(field, initial, suggest(requested));
+        AffineStepProfile split_profile;
+        const auto split = [&] {
+            const ScopedAffineStepProfile scope(&split_profile);
+            return solver.flow_bounds(field, initial, suggest(requested));
+        }();
         ARIADNE_TESTING_EXPECT_EQUAL(split.first, requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringRootRejected), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringRegionCalls), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringFallback), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::BoundedBoundReduced), 0u);
         ARIADNE_TESTING_PROVE(refines(expected, split.second));
         ARIADNE_TESTING_PROVE(refines(split.second, expected));
         // The common timed/affine path obtains the same configured bounder.
@@ -680,7 +703,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // fallback. For x'=x the Lipschitz limit applies to every leaf.
         const ValidatedVectorMultivariateFunction linear(EffectiveVectorMultivariateFunction{x, zero});
         const StepSizeType large(1u);
-        const auto fallback = solver.flow_bounds(linear, initial, suggest(large));
+        AffineStepProfile fallback_profile;
+        const auto fallback = [&] {
+            const ScopedAffineStepProfile scope(&fallback_profile);
+            return solver.flow_bounds(linear, initial, suggest(large));
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringRejected), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringFallback), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::EulerAdaptiveCalls), 1u);
         const auto original = native.compute(linear, initial, suggest(large));
         ARIADNE_TESTING_EXPECT_EQUAL(fallback.first, original.first);
         ARIADNE_TESTING_PROVE(refines(fallback.second, original.second));
