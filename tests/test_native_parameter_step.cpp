@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "../src/native_parameter_step.hpp"
+#include "../src/numerical_producer.hpp"
 #include "../src/affine_step_profile.hpp"
 #include "../src/bounding_search_context.hpp"
 #include "../src/posterior_flow_evidence.hpp"
@@ -1289,6 +1290,38 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const NativeProofFixture producer(floor_duration, depth, policy, prepare_from_request, prove, assemble);
             return producer.step(input);
         };
+        // Exercise the real PosteriorTaylorIntegrator, not only the fixture.
+        // The internal qualification gate leaves the ordinary default intact.
+        PosteriorTaylorIntegrator native_producer(StepMaximumError(0.25), SpacialOrder(1u),
+            TemporalOrder(1u), MinimumStepSize(0.0625_x));
+        NumericalProducerTestAccess::enable(native_producer, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto native_unsplit = native_producer.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(native_unsplit.time_step(), smaller);
+        PosteriorTaylorIntegrator floor_producer(StepMaximumError(0.25), SpacialOrder(1u),
+            TemporalOrder(1u), MinimumStepSize(0.5_x));
+        NumericalProducerTestAccess::enable(floor_producer, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, floor_producer.step(request));
+        NumericalProducerTestAccess::enable(native_producer, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto native_split = native_producer.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(native_split.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(native_split.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(native_split.parameter_partition()->maximum_depth(), 1u);
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X initial = sample * (X(1u, dp) - sample);
+            for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
+                const auto actual = native_split.reach_models()[0u](Vector<X>{sample, elapsed});
+                ARIADNE_TESTING_PROVE(refines(initial * exp(elapsed), actual[0u]));
+            }
+            const auto actual = native_split.evolve_model()(Vector<X>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial * exp(X(requested, dp)), actual[0u]));
+        }
+        const ValidatedIntegrationRequest native_next(field, native_split, suggest(floor_duration));
+        const auto native_recombined = native_producer.step(native_next);
+        ARIADNE_TESTING_REQUIRE(native_recombined.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(native_recombined.time_step(), floor_duration);
+        ARIADNE_TESTING_EXPECT_EQUAL(native_recombined.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(native_recombined.initial_time(), native_split.final_time());
+
         const auto unsplit = run(request, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
         ARIADNE_TESTING_EXPECT_EQUAL(unsplit.time_step(), smaller);
         const auto first = run(request, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);

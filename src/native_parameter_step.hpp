@@ -61,6 +61,7 @@ struct NativeParameterStepTrial {
     // Existing native accuracy limit, in the coordinates and norm of the
     // producer's local certificate. Not an additional splitting tolerance.
     std::optional<FloatDP> maximum_error = std::nullopt;
+    std::optional<SizeType> maximum_temporal_retries = std::nullopt;
 };
 
 //! \brief Optional assembly primitive for proofs expressed as additive errors.
@@ -317,6 +318,9 @@ auto certify_native_parameter_step(
                 throw FlowTimeStepException("Cannot prepare a global candidate at the prescribed numerical duration");
             }
             throw FlowTimeStepException("Parameter partition cannot certify the prescribed numerical duration");
+        }
+        if (trial.maximum_temporal_retries && temporal_retries >= *trial.maximum_temporal_retries) {
+            throw FlowTimeStepException("Native parameter trial exhausted its temporal retry limit");
         }
         const StepSizeType smaller(hlf(duration));
         if (!(smaller > zero_duration) || !(smaller < duration) || smaller < trial.minimum_duration) {
@@ -629,7 +633,8 @@ template<class Prepare, class Certify, class Assemble>
 ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
     const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
-    Assemble&& assemble) const {
+    Assemble&& assemble, std::optional<FloatDP> native_limit,
+    std::optional<SizeType> maximum_temporal_retries) const {
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
@@ -641,14 +646,16 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         fixed.validate();
         return std::invoke(prepare, std::as_const(fixed));
     };
-    std::optional<FloatDP> maximum_error;
-    if (const auto settings = local_accuracy_settings()) {
-        if (settings->step_maximum_error.has_value())
-            maximum_error = FloatDP(*settings->step_maximum_error, dp);
+    auto maximum_error = native_limit;
+    if (!maximum_error.has_value()) {
+        if (const auto settings = local_accuracy_settings()) {
+            if (settings->step_maximum_error.has_value())
+                maximum_error = FloatDP(*settings->step_maximum_error, dp);
+        }
     }
     const IntegrationDetail::NativeParameterStepTrial trial{
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
-        _numerical_partition_depth, _numerical_partition_policy, maximum_error};
+        _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries};
     auto completed = IntegrationDetail::certify_and_assemble_native_step(
         chart, request.inherited_parameter_partition(), trial, prepare_fixed,
         std::forward<Certify>(certify), std::forward<Assemble>(assemble));

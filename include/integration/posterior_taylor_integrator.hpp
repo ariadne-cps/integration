@@ -94,6 +94,7 @@ class PosteriorTaylorIntegrator final : public IntegratorBase {
     OutputStream& _write(OutputStream& os) const override;
 
   private:
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
     //! \brief Shared local step, independent of carried-map propagation.
     ValidatedIntegrationStep _step(

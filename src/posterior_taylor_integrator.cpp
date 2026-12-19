@@ -36,6 +36,7 @@
 #include "graded_flow_candidate.hpp"
 #include "integration/posterior_correction.hpp"
 #include "posterior_flow_evidence.hpp"
+#include "numerical_producer.hpp"
 #include "state_jacobian_bound.hpp"
 
 namespace Ariadne {
@@ -323,6 +324,95 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
     return ValidatedIntegrationStep(duration, UpperBoxType(reach.range()), UpperBoxType(endpoint.range()),
                                     {}, std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint), initial_time,
                                     time_index, timed, parameters, initial_time);
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    struct Candidate {
+        PosteriorFlowEvidence native;
+        ValidatedVectorMultivariateFunctionPatch mapping;
+        NativeParameterAdditiveMaps local;
+        NativeParameterAdditiveMaps carried;
+        const StepSizeType& time_step() const { return native.duration; }
+        const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+    };
+    const FloatDP limit(cast_exact(_tolerance.value()), dp);
+    const auto generate = [this, limit](const FixedNumericalRequest& request) -> std::optional<Candidate> {
+        const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
+        if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
+            request.constant_parameter_domain().dimension() != 0u) {
+            throw std::invalid_argument("Posterior numerical producer currently supports ordinary autonomous equations without a supplied bound");
+        }
+        const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
+            ? request.initial_mapping()
+            : ValidatedVectorMultivariateFunctionPatch(P::identity(request.initial(), TrivialSweeper<FloatDP>(dp)));
+        const auto chart = mapping.domain();
+        const auto initial = request.has_initial_mapping()
+            ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
+            : request.initial();
+        try {
+            auto native = prepare_posterior_flow_evidence(*field, initial, request.time_step(),
+                request.initial_time(), ExactBoxType(0u), false, limit,
+                _spatial_degree.value(), _temporal_degree.value());
+            const SizeType time_index = initial.dimension();
+            NativeParameterAdditiveMaps local{{native.point},
+                partial_evaluate(native.point, time_index, request.time_step())};
+            // The local budget is measured BEFORE inherited-map composition.
+            auto carried = request.has_initial_mapping()
+                ? prepare_native_additive_maps(
+                    {native_additive_branch(native.point, mapping, ExactBoxType(0u), time_index,
+                        ExactIntervalType(0u, request.time_step()))},
+                    native_additive_branch(local.endpoint, mapping, ExactBoxType(0u), std::nullopt, std::nullopt))
+                : local;
+            return Candidate{std::move(native), mapping, std::move(local), std::move(carried)};
+        } catch (const FlowTimeStepException&) {
+            return std::nullopt;
+        }
+    };
+    const auto radii = [](const Candidate& candidate, const FloatDP& radius) {
+        const std::vector<FloatDP> components(candidate.native.point.result_size(), radius);
+        return NativeParameterErrorEnvelope{{components}, components};
+    };
+    const auto certify = [radii](const Candidate& candidate, const ExactBoxType& domain)
+        -> std::optional<NativeParameterErrorProof<FloatDP>> {
+        const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), domain);
+        const auto radius = posterior_flow_radius(candidate.native, observation);
+        if (!radius) return std::nullopt;
+        const auto correction = radii(candidate, *radius);
+        auto local_error = native_additive_error_envelope(candidate.local, correction);
+        if (!local_error) return std::nullopt;
+        // The carried map can include inherited uncertainty. It must remain
+        // finite, but its error is not charged to the native step budget.
+        const auto carried_error = native_additive_error_envelope(candidate.carried, correction);
+        if (!carried_error) return std::nullopt;
+        // The native solver also requires finite corrected patch ranges.
+        // Observe the same global maps with the proposed errors, without
+        // regenerating a candidate or applying the accuracy target here.
+        const auto check_range = [](P patch, const std::vector<FloatDP>& errors) {
+            for (SizeType i = 0u; i != patch.result_size(); ++i)
+                patch.model(i).set_error(FloatDPError(errors[i]));
+            (void)patch_radius(patch);
+        };
+        try {
+            check_range(candidate.local.reaches.front(), local_error->reach.front());
+            check_range(candidate.local.endpoint, local_error->endpoint);
+            check_range(candidate.carried.reaches.front(), carried_error->reach.front());
+            check_range(candidate.carried.endpoint, carried_error->endpoint);
+        } catch (const FlowTimeStepException&) {
+            return std::nullopt;
+        }
+        return NativeParameterErrorProof<FloatDP>{*radius, std::move(*local_error)};
+    };
+    const auto assemble = [radii](const Candidate& candidate, const auto& certificates) {
+        const auto correction = covering_parameter_errors(certificates, [&](const NativeParameterErrorProof<FloatDP>& proof) {
+            return radii(candidate, proof.native);
+        });
+        return assemble_native_additive_maps(candidate.carried, correction,
+            candidate.native.initial_time, candidate.mapping.domain().dimension(), false,
+            ExactBoxType(0u), candidate.native.initial_time);
+    };
+    return make_numerical_producer<Candidate, FloatDP>(StepSizeType(_minimum_step.value()),
+        limit, SizeType(64u), generate, certify, assemble);
 }
 
 ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {

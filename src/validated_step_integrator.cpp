@@ -24,6 +24,7 @@
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "local_step_metadata.hpp"
+#include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
 
 namespace Ariadne {
@@ -2131,6 +2132,32 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
     return result;
 }
 
+std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical_producer() const {
+    return nullptr;
+}
+
+ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const ValidatedIntegrationRequest& request) const {
+    using namespace IntegrationDetail;
+    const auto producer = _numerical_producer();
+    if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
+    const auto chart = request.has_initial_mapping()
+        ? request.initial_mapping().domain()
+        : product(request.initial(), request.constant_parameter_domain());
+    const auto generate = [&](const ValidatedIntegrationRequest& fixed) -> std::optional<NumericalCandidateHandle> {
+        auto candidate = producer->generate(FixedNumericalRequest(fixed));
+        if (!candidate) return std::nullopt;
+        return NumericalCandidateHandle{std::move(candidate)};
+    };
+    const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
+        return producer->certify(*candidate.value, domain);
+    };
+    const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
+        return producer->assemble(*candidate.value, covering);
+    };
+    return _certify_native_function(request, chart, producer->minimum_duration(),
+        generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries());
+}
+
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
     return this->_dispatch_step(request, nullptr);
 }
@@ -2146,6 +2173,14 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
         }
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+        if (_qualify_numerical_producer) {
+            if (_affine_configuration || symbolic_policy != nullptr || coordinated != nullptr ||
+                request.has_external_conditioning() || request.has_affine_local_bound() ||
+                directional_continuation_enabled() || request._symbolic_initial_mapping) {
+                throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
+            }
+            return this->_accept_numerical_producer(request);
+        }
         if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
             throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
         }

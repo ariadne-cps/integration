@@ -47,6 +47,8 @@ struct PreconditionedFlowStep;
 
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
+class NumericalProducer;
+struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
 } // namespace IntegrationDetail
 
@@ -176,6 +178,11 @@ class IntegratorBase : public IntegratorInterface {
     virtual Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
                                        const std::optional<Sweeper<FloatDP>>& sweeper);
 
+    //! \brief Native candidate/certificate/assembly operations during migration.
+    //! \details An absent producer denotes a legacy implementation, not a
+    //! certified numerical failure. The common dispatch owns all acceptance.
+    virtual std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const;
+
     //! \brief Native numerical step without the common affine orchestration.
     virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
 
@@ -201,7 +208,8 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _certify_native_function(
         const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
         const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
-        Assemble&& assemble) const;
+        Assemble&& assemble, std::optional<FloatDP> native_limit = std::nullopt,
+        std::optional<SizeType> maximum_temporal_retries = std::nullopt) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.
@@ -321,6 +329,11 @@ class IntegratorBase : public IntegratorInterface {
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
         const SymbolicTaylorState* symbolic_initial = nullptr) const;
+
+    //! \brief Transitional internal qualification gate; not a public policy.
+    friend struct IntegrationDetail::NumericalProducerTestAccess;
+    bool _qualify_numerical_producer = false;
+    ValidatedIntegrationStep _accept_numerical_producer(const ValidatedIntegrationRequest& request) const;
 
     SizeType _numerical_partition_depth = 0u;
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;

@@ -2114,3 +2114,36 @@ certificate types, responsibilities, bounder independence and remaining
 same-duration candidate/coordinate/type-erasure design questions in the
 active scope. This is a documentation increment only; no source, test,
 configuration or dependency changes, and no new production qualification.
+
+
+## 2026-12-19 — First typed numerical producer boundary and posterior qualification
+
+Parent 1cd4af5. Introduce an internal checked typed producer adapter exposing
+Generate, Certify and Assemble. FixedNumericalRequest is a read-only view
+with no partition or adaptive-policy access. A single common dispatch
+operation delegates acceptance to the existing certify_native_parameter_step
+transaction and publishes via the existing assembly/metadata validation.
+Native tolerance and optional native retry cap are inputs, independent of
+accuracy-retuning capability. The adapter checks candidate and evidence types
+at the erased boundary; no solver-specific policy in the common layer.
+
+Connect PosteriorTaylorIntegrator's real native candidate, initial defect,
+residual and contractive correction proof for ordinary autonomous equations
+without supplied bounds, including an ordinary carried Taylor map. Preserve
+the three-quarter correction trial radius and native 64-retry cap. Evaluate
+observations on the carried leaf using the existing helper. Keep independent
+endpoint arithmetic in the local budget before carried composition; inherited
+map uncertainty is not charged. Attach maxima of the accepted correction
+radii to the same global composed maps. No independent leaf integration.
+The candidate's native rectangle encloses both the ordinary map range and
+the root observation. The common path is accessible only through an internal
+qualification gate; default native behavior is unchanged. The new regression
+uses the actual posterior solver through public step, checking temporal retry,
+refinement at unchanged duration, retry-floor exhaustion, analytic
+reach/endpoint enclosures and continuation recombination. Preserve the
+native finite corrected-range check on the global maps before acceptance;
+this check does not compare the error with the tolerance. Timed/supplied-bound/affine/symbolic/directional/
+coordinated paths and all other concrete integrators are not yet migrated;
+explicit qualification rejects unsupported dispatch, not silently falls back.
+Same-duration alternative candidate protocol remains open. No build/test run
+locally; CI must qualify this increment before enabling production splitting.

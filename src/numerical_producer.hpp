@@ -1,0 +1,163 @@
+/***************************************************************************
+ *            src/numerical_producer.hpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file src/numerical_producer.hpp
+ *  @brief Uniform, typed native numerical producer boundary.
+ */
+#ifndef ARIADNE_NUMERICAL_PRODUCER_HPP
+#define ARIADNE_NUMERICAL_PRODUCER_HPP
+
+#include "native_parameter_step.hpp"
+
+namespace Ariadne::IntegrationDetail {
+
+//! \brief Read-only numerical view at one exact duration.
+//! \details No access to inherited geometry, refinement policy or retry budget.
+class FixedNumericalRequest {
+    const ValidatedIntegrationRequest& _request;
+  public:
+    explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request) : _request(request) {
+        if (request.step_size_is_maximum())
+            throw std::logic_error("Numerical producer requires an exact duration");
+    }
+    template<class Field>
+    const Field* field_as() const { return _request.field_as<Field>(); }
+    const ExactBoxType& initial() const { return _request.initial(); }
+    const StepSizeType& time_step() const { return _request.time_step(); }
+    const StepSizeType& initial_time() const { return _request.initial_time(); }
+    bool has_explicit_time() const { return _request.has_explicit_time(); }
+    const ExactBoxType& constant_parameter_domain() const { return _request.constant_parameter_domain(); }
+    bool has_initial_mapping() const { return _request.has_initial_mapping(); }
+    const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const { return _request.initial_mapping(); }
+    bool has_bounding_box() const { return _request.has_bounding_box(); }
+    const UpperBoxType& bounding_box() const { return _request.bounding_box(); }
+};
+
+//! \brief Immutable, method-specific global candidate through a checked handle.
+class NumericalCandidate {
+  public:
+    virtual ~NumericalCandidate() = default;
+    virtual const StepSizeType& time_step() const = 0;
+    virtual const ValidatedVectorMultivariateFunctionPatch& splitting_map() const = 0;
+};
+
+using NumericalCertificate = NativeParameterErrorProof<std::any>;
+using NumericalCovering = std::vector<NativeParameterLeafCertificate<NumericalCertificate>>;
+
+//! \brief Generate, certify and assemble; never accept or select geometry.
+class NumericalProducer {
+  public:
+    virtual ~NumericalProducer() = default;
+    virtual StepSizeType minimum_duration() const = 0;
+    virtual std::optional<FloatDP> maximum_error() const = 0;
+    virtual std::optional<SizeType> maximum_temporal_retries() const = 0;
+    virtual std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest&) const = 0;
+    virtual std::optional<NumericalCertificate> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
+    virtual NativeParameterStepMaps assemble(const NumericalCandidate&, const NumericalCovering&) const = 0;
+};
+
+//! \brief Own the immutable erased candidate in the existing covering transaction.
+struct NumericalCandidateHandle {
+    std::unique_ptr<const NumericalCandidate> value;
+    const StepSizeType& time_step() const { return value->time_step(); }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return value->splitting_map(); }
+};
+
+//! \brief Keep native candidate and evidence types checked at the erasure boundary.
+//! \details A producer supplies typed operations; no solver tags or casts
+//! occur in the common acceptance driver. Evidence must be copyable.
+template<class Candidate, class Evidence, class Generate, class Certify, class Assemble>
+class TypedNumericalProducer final : public NumericalProducer {
+    struct StoredCandidate final : NumericalCandidate {
+        const Candidate native;
+        explicit StoredCandidate(Candidate value) : native(std::move(value)) {}
+        const StepSizeType& time_step() const override { return native.time_step(); }
+        const ValidatedVectorMultivariateFunctionPatch& splitting_map() const override { return native.splitting_map(); }
+    };
+    StepSizeType _minimum;
+    std::optional<FloatDP> _limit;
+    std::optional<SizeType> _retries;
+    Generate _generate;
+    Certify _certify;
+    Assemble _assemble;
+
+    static const Candidate& checked(const NumericalCandidate& value) {
+        const auto* typed = dynamic_cast<const StoredCandidate*>(&value);
+        if (typed == nullptr) throw std::logic_error("Mismatched numerical candidate type");
+        return typed->native;
+    }
+
+  public:
+    TypedNumericalProducer(StepSizeType minimum, std::optional<FloatDP> limit,
+                           std::optional<SizeType> retries, Generate generate,
+                           Certify certify, Assemble assemble)
+        : _minimum(std::move(minimum)), _limit(std::move(limit)), _retries(retries),
+          _generate(std::move(generate)), _certify(std::move(certify)), _assemble(std::move(assemble)) {}
+    StepSizeType minimum_duration() const override { return _minimum; }
+    std::optional<FloatDP> maximum_error() const override { return _limit; }
+    std::optional<SizeType> maximum_temporal_retries() const override { return _retries; }
+    std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest& request) const override {
+        auto result = _generate(request);
+        if (!result) return nullptr;
+        return std::make_unique<StoredCandidate>(std::move(*result));
+    }
+    std::optional<NumericalCertificate> certify(const NumericalCandidate& candidate,
+                                                const ExactBoxType& domain) const override {
+        auto result = _certify(checked(candidate), domain);
+        if (!result) return std::nullopt;
+        return NumericalCertificate{std::any(std::move(result->native)), std::move(result->errors)};
+    }
+    NativeParameterStepMaps assemble(const NumericalCandidate& candidate,
+                                     const NumericalCovering& covering) const override {
+        const auto& native = checked(candidate);
+        std::vector<NativeParameterLeafCertificate<NativeParameterErrorProof<Evidence>>> typed;
+        typed.reserve(covering.size());
+        for (const auto& leaf : covering) {
+            const auto* evidence = std::any_cast<Evidence>(&leaf.evidence.native);
+            if (evidence == nullptr) throw std::logic_error("Mismatched numerical certificate type");
+            typed.push_back({leaf.domain, {*evidence, leaf.evidence.errors}});
+        }
+        return _assemble(native, typed);
+    }
+};
+
+template<class Candidate, class Evidence, class Generate, class Certify, class Assemble>
+std::unique_ptr<NumericalProducer> make_numerical_producer(
+    const StepSizeType& minimum, const std::optional<FloatDP>& limit,
+    const std::optional<SizeType>& retries, Generate generate, Certify certify, Assemble assemble) {
+    return std::make_unique<TypedNumericalProducer<Candidate, Evidence, Generate, Certify, Assemble>>(
+        minimum, limit, retries, std::move(generate), std::move(certify), std::move(assemble));
+}
+
+//! \brief Internal regression access; not installed as a public policy API.
+struct NumericalProducerTestAccess {
+    static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
+        integrator._qualify_numerical_producer = true;
+        integrator._set_numerical_partition_policy(depth, policy);
+    }
+};
+
+} // namespace Ariadne::IntegrationDetail
+
+#endif
