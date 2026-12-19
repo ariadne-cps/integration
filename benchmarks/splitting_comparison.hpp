@@ -62,7 +62,7 @@ struct Options {
     double duration = 7.0, fixed_step = 1.0, step_error = 1e-7, qr_tolerance = 1e-7;
     unsigned spatial_order = 5u, temporal_order = 5u, symbolic_remainder = 0u;
     std::optional<unsigned> partition_depth;
-    unsigned samples = 1u, bernstein_depth = 2u;
+    unsigned samples = 1u, bernstein_depth = 2u, bounding_partition_depth = 0u;
     std::string mode = "both", range_evaluation = "apply", csv = "cvdp23.csv";
     bool parallel_patches = true, require_safe = false;
 };
@@ -109,6 +109,7 @@ inline List<ArgumentParser> argument_parsers(Options& options) {
     count("spatial-order", "Fixed spatial order (0: default; otherwise 5-16)", options.spatial_order, 0u, 16u);
     count("temporal-order", "Fixed temporal order (0: default; otherwise 5-16)", options.temporal_order, 0u, 16u);
     count("bernstein-depth", "Binary subdivision depth for one selected method", options.bernstein_depth, 0u, 8u);
+    count("bounding-partition-depth", "Numerical bounding subdivision depth (0: disabled)", options.bounding_partition_depth, 0u, 16u);
     parsers.append(make_valued_argument_parser("", "partition-depth", "Initial partition bisection depth",
         [&options](const String& value) -> VoidFunction {
             const auto n = Bench::parse_unsigned<unsigned>(value);
@@ -493,6 +494,7 @@ int run(const Problem<N>& problem, int argc, const char* argv[]) {
             (options.temporal_order != 0u && options.temporal_order < 5u))
             throw std::invalid_argument("Invalid observation window, horizon, partition depth or order");
         GradedTaylorSeriesIntegrator solver{StepMaximumError(options.step_error)};
+        solver.set_bounding_partition_depth(options.bounding_partition_depth);
         if (options.spatial_order != 0u) {
             solver.set_maximum_spacial_order(static_cast<DegreeType>(options.spatial_order));
             solver.set_minimum_spacial_order(static_cast<DegreeType>(options.spatial_order));
@@ -510,7 +512,7 @@ int run(const Problem<N>& problem, int argc, const char* argv[]) {
         std::ofstream csv(options.csv, std::ios::out | std::ios::trunc);
         if (!csv) throw std::runtime_error("Cannot open comparison CSV");
         csv << std::setprecision(17);
-        csv << "sample,mode,range_evaluation,bernstein_depth,duration,fixed_step,maximum_step,partition_depth,concurrency,parallel_patches,"
+        csv << "sample,mode,range_evaluation,bernstein_depth,duration,fixed_step,maximum_step,partition_depth,bounding_partition_depth,concurrency,parallel_patches,"
                "completed,accepted_time,accepted_windows,domains,models,materializations,setup_ms,campaign_total_ms,"
                "native_step_calls,native_steps,native_reach_slabs,native_step_work_ms,range_work_ms,parallel_patch_batches,parallel_patch_tasks,"
                "steps_with_possible_violations,safe,step_maximum_error,qr_tolerance,spatial_order,temporal_order,symbolic_remainder,max_endpoint_error";
@@ -541,6 +543,7 @@ int run(const Problem<N>& problem, int argc, const char* argv[]) {
                         csv << round - cli.warmups() + 1u << ',' << mode << ',' << plan.label << ',' << plan.depth << ','
                             << options.duration << ',' << options.fixed_step << ',' << (problem.cvdp ? 0.02 : options.fixed_step) << ','
                             << (options.partition_depth ? std::to_string(*options.partition_depth) : (problem.cvdp ? "arch-radius" : "2")) << ','
+                            << options.bounding_partition_depth << ','
                             << ThreadManager::instance().concurrency() << ',' << options.parallel_patches << ','
                             << m.completed << ',' << m.accepted_time << ',' << m.windows << ',' << domains.size() << ','
                             << m.models << ',' << m.materializations << ',' << std::llround(m.setup_ms) << ',' << std::llround(m.total_ms) << ','

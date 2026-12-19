@@ -194,6 +194,16 @@ class BoundedIntegratorBase : public SingleFlowIntegratorBase {
     //! \brief Set the class that computes bounds.
     Void set_bounder(const BounderInterface& bounder);
 
+    //! \brief Enable covering subdivision for the configured native bounder.
+    //! \details Zero (default) retains the original bounding operation.
+    //! Positive depth tries the requested duration on the entire native
+    //! rectangular state domain, refining failed regions before allowing
+    //! ordinary adaptive bounding. All constant parameters and the complete
+    //! time interval are retained. The bounder must support try_compute_fixed.
+    //! No change to native integration, error tolerances or carried charts.
+    Void set_bounding_partition_depth(SizeType depth);
+    SizeType bounding_partition_depth() const { return _bounding_partition_depth; }
+
     virtual Pair<StepSizeType, UpperBoxType>
         flow_bounds(const ValidatedVectorMultivariateFunction& vector_field,
                     const ExactBoxType& state_domain,
@@ -226,6 +236,8 @@ class BoundedIntegratorBase : public SingleFlowIntegratorBase {
 
   private:
     BounderPointer _bounder_ptr;
+    SizeType _bounding_partition_depth = 0u;
+    std::shared_ptr<const BounderInterface> _partitioned_bounder;
 };
 
 //! \ingroup DifferentialEquationSubModule

@@ -608,6 +608,86 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Transfer the original Evolution bound subdivision into the
+    //! actual bounded base, with no numerical proof supplied by the test.
+    void test_bounded_base_partition() {
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x * (1 - x)});
+        const ExactBoxType initial{{0.0_x, 1.0_x}}, parameters(0u);
+        const StepSizeType requested(0.34375_x), start(0u);
+        const EulerBounder native;
+        const auto halves = initial.split(0u);
+        // The global interval Euler contraction fails, not a safety/width
+        // threshold. Both halves must establish the same original proof.
+        ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, initial, start, parameters, false, requested));
+        const auto left = native.try_compute_fixed(field, halves.first, start, parameters, false, requested);
+        const auto right = native.try_compute_fixed(field, halves.second, start, parameters, false, requested);
+        ARIADNE_TESTING_REQUIRE(left.has_value());
+        ARIADNE_TESTING_REQUIRE(right.has_value());
+        const auto expected = hull(*left, *right);
+
+        // Use the ordinary no-local-tolerance constructor to isolate the
+        // bounding condition from the independent native SERIES remainder.
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator solver(sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(3u));
+        const auto ordinary = solver.flow_bounds(field, initial, suggest(requested));
+        ARIADNE_TESTING_PROVE(ordinary.first < requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(solver.bounding_partition_depth(), 0u);
+        solver.set_bounding_partition_depth(1u);
+        const auto split = solver.flow_bounds(field, initial, suggest(requested));
+        ARIADNE_TESTING_EXPECT_EQUAL(split.first, requested);
+        ARIADNE_TESTING_PROVE(refines(expected, split.second));
+        ARIADNE_TESTING_PROVE(refines(split.second, expected));
+        // The common timed/affine path obtains the same configured bounder.
+        const auto configured = solver.affine_bounder().try_compute_fixed(
+            field, initial, start, parameters, false, requested);
+        ARIADNE_TESTING_REQUIRE(configured.has_value());
+        ARIADNE_TESTING_PROVE(refines(expected, *configured));
+        ARIADNE_TESTING_PROVE(refines(*configured, expected));
+
+        // Actual native step() uses the transferred operation and returns
+        // one global flow, not two local integrations.
+        const auto step = solver.step(ValidatedIntegrationRequest(field, initial, suggest(requested)));
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().size(), 1u);
+        const X e = exp(X(requested, dp));
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X exact = sample * e / (X(1u, dp) + sample * (e - X(1u, dp)));
+            ARIADNE_TESTING_PROVE(refines(exact, step.evolve_model()(Vector<X>{sample})[0u]));
+        }
+
+        // Full fixed parameter and time domains survive subdivision.
+        const auto xt = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
+        const ValidatedVectorMultivariateFunction timed(EffectiveVectorMultivariateFunction{xt * (1 - xt)});
+        const ExactBoxType A{{-0.125_x, 0.125_x}};
+        const StepSizeType clock(0.25_x);
+        const auto timed_split = solver.flow_bounds(timed, initial, clock, A, suggest(requested));
+        ARIADNE_TESTING_EXPECT_EQUAL(timed_split.first, requested);
+        ARIADNE_TESTING_PROVE(refines(expected, timed_split.second));
+        ARIADNE_TESTING_PROVE(refines(timed_split.second, expected));
+
+        // A genuine failed partition cannot replace the original adaptive
+        // fallback. For x'=x the Lipschitz limit applies to every leaf.
+        const ValidatedVectorMultivariateFunction linear(EffectiveVectorMultivariateFunction{x});
+        const StepSizeType large(1u);
+        const auto fallback = solver.flow_bounds(linear, initial, suggest(large));
+        const auto original = native.compute(linear, initial, suggest(large));
+        ARIADNE_TESTING_EXPECT_EQUAL(fallback.first, original.first);
+        ARIADNE_TESTING_PROVE(refines(fallback.second, original.second));
+        ARIADNE_TESTING_PROVE(refines(original.second, fallback.second));
+
+        // Clone and bounder replacement retain policy; disabling restores
+        // the original operation without changing the configured bounder.
+        std::unique_ptr<TaylorSeriesIntegrator> copy(solver.clone());
+        ARIADNE_TESTING_EXPECT_EQUAL(copy->bounding_partition_depth(), 1u);
+        copy->set_bounder(native);
+        ARIADNE_TESTING_EXPECT_EQUAL(copy->flow_bounds(field, initial, suggest(requested)).first, requested);
+        solver.set_bounding_partition_depth(0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(solver.flow_bounds(field, initial, suggest(requested)).first, ordinary.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(copy->flow_bounds(field, initial, suggest(requested)).first, requested);
+    }
+
     //! \brief Root proof fails at h=1/2, but both halves certify that SAME h.
     void test_refine_before_halving() {
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -1257,6 +1337,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounded_base_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);

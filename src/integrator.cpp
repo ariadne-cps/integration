@@ -177,32 +177,133 @@ const ValidatedFunctionPatchFactory&
     return this->_function_factory;
 }
 
+namespace {
+
+//! \brief The Evolution covering-bound proof, on the full native rectangle.
+//! \details Reuse the common partition tree and the selected bounder's
+//! numerical proof. This adapter does not construct or restrict flow maps.
+//! It is immutable, including when a configured integrator is cloned.
+class PartitionedFlowBounder final : public BounderInterface {
+    BounderHandle _native;
+    SizeType _depth;
+
+  public:
+    PartitionedFlowBounder(const BounderInterface& native, SizeType depth)
+        : _native(native), _depth(depth) {}
+
+    PartitionedFlowBounder* clone() const override {
+        return new PartitionedFlowBounder(*this);
+    }
+
+    Void _write(OutputStream& os) const override {
+        os << "PartitionedFlowBounder(depth=" << _depth << ", native=";
+        _native._write(os);
+        os << ")";
+    }
+
+    std::optional<UpperBoxType> try_compute_fixed(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const BoxDomainType& A, bool timed,
+        const StepSizeType& h) const override {
+        // Fast path: do not even construct a partition when the original
+        // proof can certify the full rectangle at the requested duration.
+        auto root = _native.try_compute_fixed(f, D, t, A, timed, h);
+        if (root) return root;
+
+        // Unlike a carried state's image, the identity chart covers
+        // EVERY point of the native rectangle used by the global solver.
+        const ValidatedVectorMultivariateFunctionPatch identity(
+            FlowStepTaylorModelType::identity(D, TrivialSweeper<FloatDP>(dp)));
+        std::optional<UpperBoxType> covering_bound;
+        const auto certified = ParameterPartition(D).certify(identity, _depth,
+            [&](const ExactBoxType& leaf) {
+                // The root was already tested. Only a genuinely failed
+                // numerical proof triggers refinement of that region.
+                if (definitely(leaf == D)) return false;
+                const auto proof = _native.try_compute_fixed(f, leaf, t, A, timed, h);
+                if (!proof) return false;
+                covering_bound = covering_bound
+                    ? hull(*covering_bound, *proof) : *proof;
+                return true;
+            }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        // From a fresh root with refinement-only, successful regions are
+        // exactly the final leaves if and only if the partition succeeds.
+        // Discard the partial hull on any failed covering transaction.
+        if (!certified) return std::nullopt;
+        if (!covering_bound) throw std::logic_error("Missing covering flow bound");
+        return covering_bound;
+    }
+
+    Pair<StepSizeType, UpperBoxType> compute(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const Suggestion<StepSizeType>& hsug) const override {
+        return compute(f, D, BoxDomainType(0u), hsug);
+    }
+
+    Pair<StepSizeType, UpperBoxType> compute(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const Suggestion<StepSizeType>& hsug) const override {
+        return compute(f, D, t, BoxDomainType(0u), hsug);
+    }
+
+    Pair<StepSizeType, UpperBoxType> compute(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const override {
+        if (auto bound = try_compute_fixed(f, D, StepSizeType(0u), A, false, hsug.suggestion()))
+            return std::make_pair(hsug.suggestion(), std::move(*bound));
+        // Preserve the native adaptive fallback (including its configured
+        // minimum duration and numerical failure semantics).
+        return _native.compute(f, D, A, hsug);
+    }
+
+    Pair<StepSizeType, UpperBoxType> compute(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const BoxDomainType& A,
+        const Suggestion<StepSizeType>& hsug) const override {
+        if (auto bound = try_compute_fixed(f, D, t, A, true, hsug.suggestion()))
+            return std::make_pair(hsug.suggestion(), std::move(*bound));
+        return _native.compute(f, D, t, A, hsug);
+    }
+};
+
+} // namespace
+
 BoundedIntegratorBase::BoundedIntegratorBase(Sweeper<FloatDP> sweeper, LipschitzTolerance lipschitz) : SingleFlowIntegratorBase(sweeper), _bounder_ptr(new EulerBounder(lipschitz)) {
     ARIADNE_PRECONDITION(lipschitz > 0.0_x)
 }
 
 const BounderInterface&
     BoundedIntegratorBase::bounder() const {
-    return *this->_bounder_ptr;
+    return _partitioned_bounder ? *_partitioned_bounder : *this->_bounder_ptr;
 }
 
 Void BoundedIntegratorBase::set_bounder(const BounderInterface& bounder) {
     this->_bounder_ptr = BounderPointer(bounder.clone());
+    this->set_bounding_partition_depth(_bounding_partition_depth);
+}
+
+Void BoundedIntegratorBase::set_bounding_partition_depth(SizeType depth) {
+    std::shared_ptr<const BounderInterface> configured;
+    if (depth != 0u) {
+        configured = std::make_shared<PartitionedFlowBounder>(*_bounder_ptr, depth);
+    }
+    _partitioned_bounder = std::move(configured);
+    _bounding_partition_depth = depth;
 }
 
 Pair<StepSizeType, UpperBoxType>
     BoundedIntegratorBase::flow_bounds(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const Suggestion<StepSizeType>& hsug) const {
-    return this->_bounder_ptr->compute(vf, D, hsug);
+    return this->bounder().compute(vf, D, hsug);
 }
 
 Pair<StepSizeType, UpperBoxType>
     BoundedIntegratorBase::flow_bounds(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const ExactBoxType& A, const Suggestion<StepSizeType>& hsug) const {
-    return this->_bounder_ptr->compute(vf, D, A, hsug);
+    return this->bounder().compute(vf, D, A, hsug);
 }
 
 Pair<StepSizeType, UpperBoxType>
     BoundedIntegratorBase::flow_bounds(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& D, const StepSizeType& t, const ExactBoxType& A, const Suggestion<StepSizeType>& hsug) const {
-    return this->_bounder_ptr->compute(vf, D, t, A, hsug);
+    return this->bounder().compute(vf, D, t, A, hsug);
 }
 
 FlowStepModelType

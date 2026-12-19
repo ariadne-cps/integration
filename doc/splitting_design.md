@@ -4,6 +4,34 @@
 
 **READ THIS FIRST, IN EVERY NEW SESSION, BEFORE PLANNING OR IMPLEMENTING ANY CHANGE IN THIS CAMPAIGN. THIS IS A BINDING MAINTAINER REQUIREMENT, NOT A SUGGESTION OR A FUTURE EXTENSION.**
 
+## ACTIVE IMPLEMENTATION SCOPE — transfer historical bounding first (2026-12-19)
+
+**LATEST MAINTAINER DECISION: implement the historical Evolution numerical
+bound subdivision in BoundedIntegratorBase for now; defer identification
+of opportunities for other integrators until after that refactoring.**
+This explicitly supersedes the earlier prohibition on modifying
+BoundedIntegratorBase and the requirement that all proof families be
+qualified before this first transfer. It does NOT authorize changes to
+any concrete integrator or its numerical proof. The general
+IntegratorBase-only objective remains the later direction, not a gate
+for this bounded transfer.
+
+The historical operation covers the entire native rectangular initial
+state box, not merely the image of the carried parameter chart. This
+auxiliary proof subdivision is explicitly distinct from a persistent
+partition of the original carried chart. Retain all independent constant
+parameters and the entire requested time interval. Reuse ParameterPartition
+for failed-region refinement, take the hull of certified swept bounds
+only if every leaf succeeds, then run the ordinary global flow construction.
+No local solves, no extra tolerance, no solver-specific logic, no guard
+criterion. If the covering proof is inconclusive, retain the native
+adaptive fallback and its configured minimum duration. Keep default
+behavior unchanged unless explicitly enabled. Do not equate this with
+a general pre-uniform error certificate or imply it transfers persistent
+carried-chart recombination, which the historical bound routine did not
+perform. No further work on non-bounded numerical methods in this phase.
+
+
 **SPLITTING AND RECOMBINATION BELONG TO THE COMMON INTEGRATION INFRASTRUCTURE, NEVER TO AN INDIVIDUAL INTEGRATOR OR NUMERICAL FAMILY. SERIES IS NOT THE TARGET ARCHITECTURE, THE DEFAULT PROOF METHOD, OR A PRIVILEGED FIRST-CLASS CASE.**
 
 ## BINDING ABSTRACTION: CERTIFY THE FUNCTION, NOT THE IMPLEMENTATION
@@ -1046,3 +1074,61 @@ individual-solver branches. No functional change is claimed by this
 entry. The next code change must demonstrate the actual shared
 operation and be confined to IntegratorBase/common infrastructure;
 do not publish speculative implementation scaffolding.
+
+## 2026-12-19 — Transfer the historical covering bound into BoundedIntegratorBase
+
+Parent cc39b35: four workflows passed, Windows in progress at initial
+inspection; restored functional code 1348222 passed all five. Reread
+the opening and recorded the maintainer's explicit revision of scope
+at the top. All concrete integrators remain unchanged.
+
+Reuse the native bounder selected by BoundedIntegratorBase. Its opt-in
+set_bounding_partition_depth (zero by default) installs an immutable
+covering-bound adapter that is visible through the existing bounder()
+and default affine bounder accessors. All three flow_bounds overloads
+now use that accessor. No QR, remainder, or controller-specific branch.
+An independently overridden affine bounder is not changed. The wrapper
+uses the built-in fixed-duration proof (Euler and Exponential) instead
+of the older SPRE adaptive call on each leaf, avoiding wasted shorter
+bound computations. Custom bounders must implement the fixed proof
+before enabling this option.
+
+First try the full native rectangle at h. On failure, use the existing
+ParameterPartition failed-leaf refinement with an identity state map,
+which covers the complete native initial rectangle as required by the
+ordinary flow theorem. Do not recertify the root. Aggregate swept bounds
+only on successful covering refinement, otherwise discard the partial
+hull. This is not a partition of the carried chart, and no geometry is
+retained between different native rectangles. The adaptive fallback
+is the original bounder.compute, preserving its own step-selection and
+minimum-duration settings; later native numerical error checks are
+unchanged. No independent local integrations or additional flow proof.
+
+Regression uses the actual Euler bounder and TaylorSeriesIntegrator
+on x'=x(1-x), D=[0,1], h=11/32; root contraction must fail and both
+halves must certify at that same h. Check aggregate equality to the
+native hull, ordinary flow_bounds and step, analytic logistic endpoint,
+timed/parameter bounding, default affine accessor, failed-partition
+fallback, clone, bounder replacement and disabling. This new regression
+isolates bounding with the existing no-local-tolerance solver constructor.
+The discriminating duration is based on the Euler interval contraction
+formula, not a measured CI result yet. No benchmark or local build.
+The historic bounding-only refactoring does not implement persistent
+recombination or guarantee recovery from truncation/residual failure.
+
+### Benchmark switch (same bounded transfer)
+
+The existing CVDP23/SPRE22 comparison executable already shares one
+configuration path in benchmarks/splitting_comparison.hpp. Add
+--bounding-partition-depth (default 0, accepted 0–16) to configure the
+bounded base, and record its actual value in the CSV. This option is
+independent of --partition-depth, which defines the initial diagnostic
+domains. Do not change any workload, order, tolerance, range method,
+QR/remainder policy or controller. The base is inherited by the
+GradedTaylorSeriesIntegrator already used by both benchmarks.
+Compare shared mode with depth 0 against depth 1, 2, etc., holding
+the other options fixed. Only after the new real numerical regression
+passes should either campaign be run. The comparison can quantify
+the accepted duration, step count, integration cost, error and
+safety; it cannot yet quantify persistent carried-chart recombination.
+No benchmark was run in this increment.
