@@ -1750,3 +1750,13 @@ Add an explicit default that throws logic_error on an unknown status,
 rather than allowing unrecognized evidence to enter the accepted cache.
 No numerical semantics, tolerances, tests or solver changes. No local
 full build; CI must confirm compilation and the new regressions.
+
+
+## 2026-12-19 — Avoid shadowing Ariadne::two in bounding regression
+
+Parent b110323. MSVC /W4 /WX rejects the local variable `two` in
+`test_native_parameter_step.cpp` (C4459), because it hides the global
+Ariadne::two declared in numeric/twoexp.hpp. Rename the requested
+blow-up duration to `blowup_cap` at its declaration and both uses.
+Preserve its value, both exception checks and all profiling assertions.
+No production code changes. Windows CI compilation remains to be verified.

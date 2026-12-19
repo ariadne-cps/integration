@@ -888,16 +888,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto scalar = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction blowup(EffectiveVectorMultivariateFunction{sqr(scalar)});
         const ExactBoxType blowup_initial{{1.0_x, 1.125_x}};
-        const StepSizeType two(2u);
+        const StepSizeType blowup_cap(2u);
         const ExponentialBounder exp_limited(DEFAULT_LIPSCHITZ_TOLERANCE, MinimumStepSize(1.0_x));
         ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
-            exp_limited.compute(blowup, blowup_initial, suggest(two)));
+            exp_limited.compute(blowup, blowup_initial, suggest(blowup_cap)));
         solver.set_bounder(exp_limited);
         AffineStepProfile exhausted_profile;
         {
             const ScopedAffineStepProfile scope(&exhausted_profile);
             ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
-                solver.flow_bounds(blowup, blowup_initial, suggest(two)));
+                solver.flow_bounds(blowup, blowup_initial, suggest(blowup_cap)));
         }
         ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringTemporalRetry), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringBaselineAccepted), 0u);
