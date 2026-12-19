@@ -35,6 +35,7 @@
 #include "algebra/algebra.hpp"
 #include "algebra/differential.hpp"
 #include "algebra/graded.hpp"
+#include "function/procedure.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
 #include "integration/integrator.hpp"

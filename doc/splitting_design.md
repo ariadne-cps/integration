@@ -2261,3 +2261,19 @@ and its interaction with the common spatial search, is the next required
 protocol extension. Timed/supplied-bound/affine/symbolic/directional/
 coordinated paths are not migrated here. No local build/run, benchmarks
 or dependency changes; CI must qualify this increment.
+
+
+## 2026-12-19 — Include the vector Procedure specialization before instantiation
+
+Parent adac835. The new by-value Vector<Procedure<ValidatedNumber>> member
+in GradedSeriesStepCandidate requires the complete partial specialization
+from function/procedure.hpp, not merely the forward declaration of Procedure
+and the primary algebra Vector template. The integrator.cpp include of
+procedure.hpp occurred later, after the evidence header. The supplied macOS
+log therefore reports missing result_size, argument_size, temporaries_size
+and vector-function constructors throughout existing graded code. The
+pinned function dependency defines all of these in its specialization.
+Include procedure.hpp directly in series_flow_evidence.hpp before its use;
+no change to native procedures, numerical proofs, tests or gitlinks.
+All five workflows of d2c34ec succeeded; all five of adac835 failed.
+No local compile/run; new CI must verify the include-order fix and tests.
