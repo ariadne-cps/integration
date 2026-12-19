@@ -648,6 +648,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             return solver.flow_bounds(field, initial, suggest(requested));
         }();
         ARIADNE_TESTING_PROVE(ordinary.first < requested);
+        // This triangular field has native Lipschitz cap 1/4.
+        ARIADNE_TESTING_EXPECT_EQUAL(ordinary.first, StepSizeType(0.25_x));
         ARIADNE_TESTING_EXPECT_EQUAL(count(ordinary_profile, AffineProfileEvent::BoundedBoundCalls), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(ordinary_profile, AffineProfileEvent::BoundedBoundReduced), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(ordinary_profile, AffineProfileEvent::EulerAdaptiveLipschitzReduced), 1u);
@@ -663,6 +665,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringRegionCalls), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringAccepted), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringFallback), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringBaselineAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringAscentAttempt), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringAscentAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::CoveringBudgetReached), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(split_profile, AffineProfileEvent::BoundedBoundReduced), 0u);
         ARIADNE_TESTING_PROVE(refines(expected, split.second));
         ARIADNE_TESTING_PROVE(refines(split.second, expected));
@@ -699,9 +705,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(expected, timed_split.second));
         ARIADNE_TESTING_PROVE(refines(timed_split.second, expected));
 
-        // A first failed covering must not bypass the partition on the
-        // next duration. The same triangular field fails even on the
-        // halves at 3/4, but at 3/8 the halves succeed and the root fails.
+        // Ascend from the native root's accepted duration. Do NOT waste
+        // any covering proof at 3/4. The first upward proposal is 3/8
+        // and its successful depth-one covering exhausts the budget.
         const StepSizeType excessive(0.75_x);
         ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, initial, start, parameters, false, excessive));
         ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, halves.first, start, parameters, false, excessive));
@@ -713,12 +719,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(retried.first, requested);
         ARIADNE_TESTING_PROVE(refines(expected, retried.second));
         ARIADNE_TESTING_PROVE(refines(retried.second, expected));
-        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRootRejected), 2u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRejected), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRootRejected), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRejected), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringTemporalRetry), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringAccepted), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringFallback), 0u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::EulerAdaptiveCalls), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::EulerAdaptiveCalls), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringAscentAttempt), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringBudgetReached), 1u);
         const auto unsplit_excessive = native.compute(field, initial, suggest(excessive));
         ARIADNE_TESTING_PROVE(unsplit_excessive.first < retried.first);
 
@@ -738,8 +746,46 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(refines(y + X(requested, dp) * sample * sqr(X(1u, dp) - sample), endpoint[1u]));
         }
 
-        // If subdivision cannot improve the certificate, the native root
-        // at the shorter duration is still valid. No opaque fallback call.
+        // With a larger budget, the first covering leaves unused depth.
+        // Ascend again. The exact cap h=1/2 is certifiable on both halves;
+        // h=9/16 is not, because the leftmost leaf contains x=0, where
+        // the actual derivative has magnitude one. Never discard the
+        // accepted 3/8 bound when that larger trial fails.
+        solver.set_bounding_partition_depth(2u);
+        const StepSizeType half_cap(0.5_x);
+        const auto half_left = native.try_compute_fixed(field, halves.first, start, parameters, false, half_cap);
+        const auto half_right = native.try_compute_fixed(field, halves.second, start, parameters, false, half_cap);
+        ARIADNE_TESTING_REQUIRE(half_left.has_value());
+        ARIADNE_TESTING_REQUIRE(half_right.has_value());
+        AffineStepProfile growing_profile;
+        const auto grown = [&] {
+            const ScopedAffineStepProfile scope(&growing_profile);
+            return solver.flow_bounds(field, initial, suggest(half_cap));
+        }();
+        const auto half_expected = hull(*half_left, *half_right);
+        ARIADNE_TESTING_EXPECT_EQUAL(grown.first, half_cap);
+        ARIADNE_TESTING_PROVE(refines(grown.second, half_expected));
+        ARIADNE_TESTING_PROVE(refines(half_expected, grown.second));
+        ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringAscentAttempt), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringAscentAccepted), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(growing_profile, AffineProfileEvent::CoveringBudgetReached), 0u);
+
+        AffineStepProfile stopped_profile;
+        const auto stopped = [&] {
+            const ScopedAffineStepProfile scope(&stopped_profile);
+            return solver.flow_bounds(field, initial, suggest(excessive));
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(stopped.first, requested);
+        ARIADNE_TESTING_PROVE(refines(stopped.second, expected));
+        ARIADNE_TESTING_PROVE(refines(expected, stopped.second));
+        ARIADNE_TESTING_EXPECT_EQUAL(count(stopped_profile, AffineProfileEvent::CoveringAscentAttempt), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(stopped_profile, AffineProfileEvent::CoveringAscentAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(stopped_profile, AffineProfileEvent::CoveringRejected), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(stopped_profile, AffineProfileEvent::CoveringBudgetReached), 0u);
+        solver.set_bounding_partition_depth(1u);
+
+        // If subdivision cannot improve the certificate, retain the
+        // certified native baseline. No second descent or opaque fallback.
         // For x'=x the Lipschitz limit applies to every leaf.
         const ValidatedVectorMultivariateFunction linear(EffectiveVectorMultivariateFunction{x, zero});
         const StepSizeType large(1u);
@@ -749,10 +795,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             return solver.flow_bounds(linear, initial, suggest(large));
         }();
         ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringRejected), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringRootAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringTemporalRetry), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringRootAccepted), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringFallback), 0u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::EulerAdaptiveCalls), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::EulerAdaptiveCalls), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringBaselineAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringAscentAttempt), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringAscentAccepted), 0u);
         const auto original = native.compute(linear, initial, suggest(large));
         ARIADNE_TESTING_EXPECT_EQUAL(fallback.first, original.first);
         ARIADNE_TESTING_PROVE(refines(fallback.second, original.second));
@@ -780,33 +829,32 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 solver.flow_bounds(linear, initial, suggest(large)));
         }
 
-        // Independent positive test of the native first-cap exception.
-        // For x'=0, y'=x the Jacobian has norm one and the exact swept
-        // box is certified by the Euler formula at h=1/2. The initial
-        // request fails even on the halves. The floor is above that cap.
+        // A below-floor initial request is still valid if certified by
+        // the native bounder. No covering is needed at an accepted cap.
         const ValidatedVectorMultivariateFunction shear(EffectiveVectorMultivariateFunction{zero, x});
-        const StepSizeType half(0.5_x);
-        ARIADNE_TESTING_PROVE(!limited.try_compute_fixed(shear, initial, start, parameters, false, large));
-        const auto half_proof = limited.try_compute_fixed(shear, initial, start, parameters, false, half);
-        ARIADNE_TESTING_REQUIRE(half_proof.has_value());
-        const auto native_half = limited.compute(shear, initial, suggest(large));
-        ARIADNE_TESTING_EXPECT_EQUAL(native_half.first, half);
+        const StepSizeType short_cap(0.125_x);
+        const auto native_short = limited.compute(shear, initial, suggest(short_cap));
+        ARIADNE_TESTING_EXPECT_EQUAL(native_short.first, short_cap);
+        const auto short_proof = limited.try_compute_fixed(shear, initial, start, parameters, false, short_cap);
+        ARIADNE_TESTING_REQUIRE(short_proof.has_value());
         AffineStepProfile limited_profile;
-        const auto covered_half = [&] {
+        const auto covered_short = [&] {
             const ScopedAffineStepProfile scope(&limited_profile);
-            return solver.flow_bounds(shear, initial, suggest(large));
+            return solver.flow_bounds(shear, initial, suggest(short_cap));
         }();
-        ARIADNE_TESTING_EXPECT_EQUAL(covered_half.first, half);
-        ARIADNE_TESTING_PROVE(refines(covered_half.second, *half_proof));
-        ARIADNE_TESTING_PROVE(refines(*half_proof, covered_half.second));
-        ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringRootAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(covered_short.first, native_short.first);
+        ARIADNE_TESTING_PROVE(refines(covered_short.second, native_short.second));
+        ARIADNE_TESTING_PROVE(refines(native_short.second, covered_short.second));
+        ARIADNE_TESTING_PROVE(refines(covered_short.second, *short_proof));
+        ARIADNE_TESTING_PROVE(refines(*short_proof, covered_short.second));
+        ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringBaselineAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringAscentAttempt), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringFallback), 0u);
         solver.set_bounder(native);
 
         // Independent negative test: x'=x^2 on [1,9/8] has finite-time
-        // blow-up before h=1 for part of the domain. No covering can
-        // certify h=2 or h=1, and the configured floor forbids h=1/2.
+        // blow-up before h=1 for part of the domain. The native search
+        // cannot find a baseline before the floor; there must be no ascent.
         const auto scalar = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction blowup(EffectiveVectorMultivariateFunction{sqr(scalar)});
         const ExactBoxType blowup_initial{{1.0_x, 1.125_x}};
@@ -821,8 +869,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
                 solver.flow_bounds(blowup, blowup_initial, suggest(two)));
         }
-        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringRejected), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringTemporalRetry), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringBaselineAccepted), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringAscentAttempt), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringFallback), 0u);
 
         const ExponentialBounder exponential;

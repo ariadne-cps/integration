@@ -201,10 +201,17 @@ class PartitionedFlowBounder final : public BounderInterface {
         os << ")";
     }
 
-    std::optional<UpperBoxType> try_compute_fixed(
+  private:
+    struct CoveringProof {
+        UpperBoxType bound;
+        SizeType depth;
+    };
+
+    //! \brief Certify exactly h and report the depth of the successful covering.
+    std::optional<CoveringProof> try_covering(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A, bool timed,
-        const StepSizeType& h) const override {
+        const StepSizeType& h) const {
         // Fast path: do not even construct a partition when the original
         // proof can certify the full rectangle at the requested duration.
         using IntegrationDetail::AffineProfileEvent;
@@ -212,7 +219,7 @@ class PartitionedFlowBounder final : public BounderInterface {
         auto root = _native.try_compute_fixed(f, D, t, A, timed, h);
         if (root) {
             record_affine_profile_event(AffineProfileEvent::CoveringRootAccepted);
-            return root;
+            return CoveringProof{std::move(*root), 0u};
         }
         record_affine_profile_event(AffineProfileEvent::CoveringRootRejected);
 
@@ -245,7 +252,54 @@ class PartitionedFlowBounder final : public BounderInterface {
         }
         if (!covering_bound) throw std::logic_error("Missing covering flow bound");
         record_affine_profile_event(AffineProfileEvent::CoveringAccepted);
-        return covering_bound;
+        return CoveringProof{std::move(*covering_bound), certified->maximum_depth()};
+    }
+
+    //! \brief Start with the actual native unsplit certificate, then grow h.
+    //! \details Never discard a valid shorter certificate because a larger
+    //! trial is inconclusive. The budget is the maximum leaf depth, not the
+    //! number of calls. Each trial builds a fresh partition and bound.
+    Pair<StepSizeType, UpperBoxType> ascend(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const BoxDomainType& A, bool timed,
+        const Suggestion<StepSizeType>& hsug, Pair<StepSizeType, UpperBoxType> best) const {
+        using IntegrationDetail::AffineProfileEvent;
+        using IntegrationDetail::record_affine_profile_event;
+        const auto cap = hsug.suggestion();
+        if (!is_finite(cap) || !(cap > StepSizeType(0u)) ||
+            !is_finite(best.first) || !(best.first > StepSizeType(0u)) || best.first > cap)
+            throw std::invalid_argument("Invalid native baseline for covering ascent");
+
+        record_affine_profile_event(AffineProfileEvent::CoveringBaselineAccepted);
+        while (best.first < cap) {
+            // A 50% increase is a search policy, not a certificate. Keep
+            // intermediate durations representable in the native DP
+            // clock and never step beyond the caller's cap.
+            const StepSizeType expanded = min(cap, StepSizeType(best.first * 1.5_dy));
+            const StepSizeType next = expanded == cap ? cap
+                : StepSizeType(FloatDP(expanded, FloatDP::ROUND_DOWNWARD, dp));
+            if (!(next > best.first)) break;
+            record_affine_profile_event(AffineProfileEvent::CoveringAscentAttempt);
+            auto proof = try_covering(f, D, t, A, timed, next);
+            if (!proof) break;
+            best = std::make_pair(next, std::move(proof->bound));
+            record_affine_profile_event(AffineProfileEvent::CoveringAscentAccepted);
+            if (proof->depth == _depth) {
+                record_affine_profile_event(AffineProfileEvent::CoveringBudgetReached);
+                break;
+            }
+        }
+        return best;
+    }
+
+  public:
+    std::optional<UpperBoxType> try_compute_fixed(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const BoxDomainType& A, bool timed,
+        const StepSizeType& h) const override {
+        auto proof = try_covering(f, D, t, A, timed, h);
+        if (!proof) return std::nullopt;
+        return std::move(proof->bound);
     }
 
     Pair<StepSizeType, UpperBoxType> compute(
@@ -263,20 +317,16 @@ class PartitionedFlowBounder final : public BounderInterface {
     Pair<StepSizeType, UpperBoxType> compute(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const override {
-        return static_cast<const BounderInterface&>(_native).compute_with_proof(
-            f, D, StepSizeType(0u), A, false, hsug, [&](const StepSizeType& h) {
-                return try_compute_fixed(f, D, StepSizeType(0u), A, false, h);
-            });
+        return ascend(f, D, StepSizeType(0u), A, false, hsug,
+                      _native.compute(f, D, A, hsug));
     }
 
     Pair<StepSizeType, UpperBoxType> compute(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A,
         const Suggestion<StepSizeType>& hsug) const override {
-        return static_cast<const BounderInterface&>(_native).compute_with_proof(
-            f, D, t, A, true, hsug, [&](const StepSizeType& h) {
-                return try_compute_fixed(f, D, t, A, true, h);
-            });
+        return ascend(f, D, t, A, true, hsug,
+                      _native.compute(f, D, t, A, hsug));
     }
 };
 

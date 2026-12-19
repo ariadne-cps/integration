@@ -24,13 +24,19 @@ parameters and the entire requested time interval. Reuse ParameterPartition
 for failed-region refinement, take the hull of certified swept bounds
 only if every leaf succeeds, then run the ordinary global flow construction.
 No local solves, no extra tolerance, no solver-specific logic, no guard
-criterion. Latest maintainer correction: if a covering proof is
-inconclusive, reduce the duration and REPEAT the complete root/covering
-transaction. Never bypass splitting through an opaque native adaptive
-fallback. Keep the configured native retry floor and native duration
-proposals available; do not treat a full-domain Lipschitz cap as a
-universal limit for covering proofs. Keep default behavior unchanged
-unless explicitly enabled. Do not equate this with
+criterion. Latest maintainer decision: **first descend with the native
+unsplit bounder until a certified duration is obtained; then ascend
+with covering certification.** Keep the last fully certified bound
+and duration. Continue increasing duration only while the current
+covering is certified and its actual maximum leaf depth is strictly
+below the configured budget. Accept and stop when the budget is met
+exactly, when the caller's cap is reached, or return the preceding
+certificate when a larger trial cannot be certified within the budget.
+Do not start a second descending covering search. A failed native
+baseline propagates its original failure; without it there is no
+ascent. This supersedes both the one-shot fallback and the exhaustive
+descending covering policy. Keep default behavior unchanged unless
+explicitly enabled. Do not equate this with
 a general pre-uniform error certificate or imply it transfers persistent
 carried-chart recombination, which the historical bound routine did not
 perform. No further work on non-bounded numerical methods in this phase.
@@ -1510,3 +1516,64 @@ A better duration-proposal mechanism using numerical cap evidence,
 without bypassing the covering proof, is the next optimization to
 investigate after validation. No tolerance, solver or benchmark
 configuration change in this correction.
+
+
+## 2026-12-19 — Native descent followed by budget-limited covering ascent
+
+The maintainer requests a different search direction after the T100
+results (3323 failed roots, ten successful covering proofs and 24.13%
+wall-time overhead): first use the original unsplit adaptive bounder
+to obtain an actually certified baseline, and only then increase its
+duration with splitting. The baseline precedes the first covering
+attempt; it is retained with its complete swept bound, never re-proved
+or discarded when a larger candidate fails. If the baseline equals the
+caller cap, no covering is attempted. If the native bounder cannot
+certify any duration under its configured retry semantics, propagate
+that failure; this policy does not search for a split-only baseline.
+
+Use a 3/2 geometric ascent, clipped to the original request, rounding
+intermediate durations down to the native binary64 clock. This is an
+initial proposal-policy choice, not a numerical theorem or an estimate
+of the optimal factor. Stop at the first inconclusive covering and
+keep the last certified pair, without bisecting the remaining gap;
+stop immediately on successful covering whose maximum leaf depth equals
+the budget; also stop at the request cap or if no larger representable
+proposal exists. While a larger trial succeeds strictly below the
+budget, ascend again, each time starting a fresh proof transaction
+over the full native rectangle. No stale certificates, no local flow
+solves, no extra tolerance, no changes to concrete integrators. This
+is a greedy search, not a proof of maximal certifiable h.
+The depth budget is per covering, not a cumulative trial count.
+
+The original native compute operation supplies the certified baseline
+and retains the native minimum semantics, including the Euler initial
+Lipschitz cap exception. Remove the short-lived compute_with_proof and
+retry-proposal hooks from BounderInterface/BounderBase/EulerBounder;
+their native mathematical proofs and adaptive algorithms revert exactly
+to f27975d's versions. PartitionedFlowBounder now owns only the ascent
+and uses ParameterPartition::maximum_depth() from the accepted tree.
+Its fixed-duration interface still certifies the exact requested
+duration, without ascent or descent. Depth zero remains the original
+native path. Append baseline accepted, ascent attempt, ascent accepted
+and budget reached profiler events. Historical fallback and temporal
+retry fields remain zero. Native Euler counters again include descent.
+
+Keep the real triangular polynomial regression: native baseline 1/4,
+first ascent to 3/8 with depth one (stop at exact budget even if the
+request is 3/4), depth two permits a second ascent to cap 1/2, or a
+failed ascent to 9/16 with cap 3/4 (retain the 3/8 certificate). Verify
+certified leaf hulls, native versus split duration, timed/parameter
+and one global flow with analytic endpoint checks. Preserve linear
+no-improvement, floor exhaustion, clone, disabled and Exponential
+comparisons. For the limited positive case, test an initially requested
+duration below the retry floor; compare the limited native baseline
+directly rather than infer the result from a different configuration.
+
+At inspection of b4f2b10, macOS Debug and some Ubuntu Debug jobs still
+failed; the connector did not expose their logs or annotations, so the
+exact remaining assertion could not be identified. The new policy
+removes the intervening minimum-retry implementation; no claim that
+the previous CI failure is reproduced or fixed until tested. No local
+build or benchmark run. Repeat the same SPRE profiles after new CI,
+compare the four new counters, total failed coverings, work and
+accepted step distribution against the previous descending search.

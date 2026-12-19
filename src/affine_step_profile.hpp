@@ -64,7 +64,11 @@ enum class AffineProfileEvent : std::size_t {
     BoundedFlowAttempts,
     BoundedFlowRejected,
     AffineAutonomousRetry,
-    CoveringTemporalRetry,
+    CoveringTemporalRetry, // Historical descending-search event; no longer emitted.
+    CoveringBaselineAccepted,
+    CoveringAscentAttempt,
+    CoveringAscentAccepted,
+    CoveringBudgetReached,
     Count
 };
 
@@ -248,6 +252,14 @@ inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept 
             return "affine-autonomous-retry";
         case AffineProfileEvent::CoveringTemporalRetry:
             return "covering-temporal-retry";
+        case AffineProfileEvent::CoveringBaselineAccepted:
+            return "covering-baseline-accepted";
+        case AffineProfileEvent::CoveringAscentAttempt:
+            return "covering-ascent-attempt";
+        case AffineProfileEvent::CoveringAscentAccepted:
+            return "covering-ascent-accepted";
+        case AffineProfileEvent::CoveringBudgetReached:
+            return "covering-budget-reached";
         case AffineProfileEvent::Count:
             break;
         default:
