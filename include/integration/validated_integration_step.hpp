@@ -43,6 +43,16 @@ namespace Ariadne {
 
 class SymbolicTaylorFlowStep;
 
+//! \brief Geometry and temporal search hint for the next native bounding call.
+//! \details Not the persistent original parameter chart, and not a proof.
+//! All boxes and numerical certificates are checked/rebuilt as appropriate.
+struct BoundingPartitionHistory {
+    ParameterPartition partition;
+    SizeType ascent_level;
+    StepSizeType baseline_duration;
+    StepSizeType bounded_duration;
+};
+
 //! \brief Certified scalar maps for one physical linear observable.
 //! \details Each map encloses the same trajectory and uses the same arguments
 //! as the corresponding physical map. Reach patches follow the physical
@@ -86,6 +96,7 @@ class ValidatedIntegrationStep {
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
     std::optional<ParameterPartition> _parameter_partition;
+    std::optional<BoundingPartitionHistory> _bounding_partition_history;
     //! \brief Checked access to an existing structured reach slab.
     const ValidatedVectorMultivariateFunctionPatch& checked_reach_model(SizeType slab) const;
 
@@ -202,6 +213,11 @@ class ValidatedIntegrationStep {
     //! geometry does not itself describe or replace the numerical proof.
     const std::optional<ParameterPartition>& parameter_partition() const {
         return _parameter_partition;
+    }
+
+    //! \brief Optional native bounding search hint from this accepted step.
+    const std::optional<BoundingPartitionHistory>& bounding_partition_history() const {
+        return _bounding_partition_history;
     }
 
     /** @brief Try a supplemental domain-sensitive certificate on a fixed result.

@@ -69,6 +69,10 @@ enum class AffineProfileEvent : std::size_t {
     CoveringAscentAttempt,
     CoveringAscentAccepted,
     CoveringBudgetReached,
+    CoveringWarmStart,
+    CoveringBacktrack,
+    CoveringGeometryReused,
+    CoveringGeometryReplayed,
     Count
 };
 
@@ -260,6 +264,14 @@ inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept 
             return "covering-ascent-accepted";
         case AffineProfileEvent::CoveringBudgetReached:
             return "covering-budget-reached";
+        case AffineProfileEvent::CoveringWarmStart:
+            return "covering-warm-start";
+        case AffineProfileEvent::CoveringBacktrack:
+            return "covering-backtrack";
+        case AffineProfileEvent::CoveringGeometryReused:
+            return "covering-geometry-reused";
+        case AffineProfileEvent::CoveringGeometryReplayed:
+            return "covering-geometry-replayed";
         case AffineProfileEvent::Count:
             break;
         default:

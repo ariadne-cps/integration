@@ -912,6 +912,51 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(copy->flow_bounds(field, initial, suggest(requested)).first, requested);
     }
 
+    //! \brief Carry a successful search across actual integration steps.
+    void test_bounding_search_continuation() {
+        using namespace IntegrationDetail;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto zero = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{zero, x * sqr(1 - x)});
+        const ExactBoxType initial{{0.0_x, 1.0_x}, {-0.25_x, 0.25_x}};
+        TaylorSeriesIntegrator solver(TrivialSweeper<FloatDP>(dp), DEFAULT_LIPSCHITZ_TOLERANCE, Order(3u));
+        solver.set_bounding_partition_depth(1u);
+        const StepSizeType half(0.5_x), three_eighths(0.375_x), excessive(0.75_x);
+        const auto first = solver.step(ValidatedIntegrationRequest(field, initial, suggest(half)));
+        ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), half);
+        ARIADNE_TESTING_REQUIRE(first.bounding_partition_history().has_value());
+        const auto& hint = *first.bounding_partition_history();
+        ARIADNE_TESTING_EXPECT_EQUAL(hint.ascent_level, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(hint.partition.maximum_depth(), 1u);
+        const ValidatedIntegrationRequest continuation(field, first, suggest(excessive));
+        ARIADNE_TESTING_REQUIRE(continuation.inherited_bounding_partition_history().has_value());
+        AffineStepProfile profile;
+        const auto second = [&] {
+            const ScopedAffineStepProfile scope(&profile);
+            return solver.step(continuation);
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), three_eighths);
+        ARIADNE_TESTING_REQUIRE(second.bounding_partition_history().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.bounding_partition_history()->ascent_level, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.bounding_partition_history()->partition.maximum_depth(), 1u);
+        const auto count = [&](AffineProfileEvent event) { return profile.events[static_cast<std::size_t>(event)]; };
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::CoveringWarmStart), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::CoveringBacktrack), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::CoveringAscentAttempt), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::CoveringGeometryReplayed), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(hint.ascent_level, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(hint.partition.domain(), initial);
+        // A fresh request on the same solver cannot inherit the prior
+        // trajectory's predictor, even on the same thread.
+        AffineStepProfile fresh_profile;
+        {
+            const ScopedAffineStepProfile scope(&fresh_profile);
+            const auto fresh = solver.step(ValidatedIntegrationRequest(field, initial, suggest(half)));
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.time_step(), half);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(fresh_profile.events[static_cast<std::size_t>(AffineProfileEvent::CoveringWarmStart)], 0u);
+    }
+
     //! \brief Root proof fails at h=1/2, but both halves certify that SAME h.
     void test_refine_before_halving() {
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -1562,6 +1607,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounded_base_partition);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);

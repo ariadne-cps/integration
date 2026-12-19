@@ -90,6 +90,13 @@ class ParameterPartition {
     //! of the new axes; a chart replacement is not a suffix lift.
     ParameterPartition lift_independent_suffix(const ExactBoxType& suffix) const;
 
+    //! \brief Replay the stored binary split axes on a new root rectangle.
+    //! \details This is a geometry-only proposal, not a coordinate transform
+    //! or a certificate. Recompute every child by bisecting its new parent
+    //! along the recorded axis. Prune a subtree if its axis is degenerate.
+    //! Reset the certified-candidate marker; all numerical proofs are fresh.
+    ParameterPartition replay_splits(const ExactBoxType& new_domain) const;
+
     /** @brief Try to certify one fixed candidate on a partition of the chart.
      *  @param candidate_map Shared state map used for the original
      *         radius-weighted Jacobian column-norm splitting criterion.

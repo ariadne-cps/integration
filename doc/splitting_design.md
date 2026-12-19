@@ -34,9 +34,17 @@ depth in a successful covering does NOT terminate the ascent. Stop at
 the caller's cap, when no larger representable proposal exists, or
 return the preceding certificate at the first larger trial that cannot
 be certified within the budget.
-Do not start a second descending covering search. A failed native
-baseline propagates its original failure; without it there is no
-ascent. This supersedes both the one-shot fallback and the exhaustive
+Carry the accepted native bounding partition (boxes and binary
+split axes) and ascent level into the next numerical request. Always
+obtain a fresh unsplit baseline first. Warm-start at the inherited
+level on the new duration ladder. If that first trial fails, descend
+through untested intermediate levels until a proof succeeds or the
+baseline is reached. Otherwise ascend until the first failed trial
+or the cap. Reuse boxes only on an unchanged root without a change of
+coordinates; for ANY preconditioning, or a changed root, replay the
+split tree on the new rectangle. Every trial needs fresh proofs. A
+failed native baseline propagates its original failure; without it
+there is no ascent. This supersedes both the one-shot fallback and the exhaustive
 descending covering policy. Keep default behavior unchanged unless
 explicitly enabled. Do not equate this with
 a general pre-uniform error certificate or imply it transfers persistent
@@ -1604,3 +1612,54 @@ return the previous certified hull. Keep the corresponding depth-two
 success and failure checks. No bounder, numerical proof, split-axis
 policy, tolerance, or concrete-integrator changes. No local build/run;
 CI required. The previous benchmark commands remain applicable.
+
+
+## 2026-12-19 — Carry bounding-search geometry and ascent level
+
+Maintainer clarification: preconditioning in general, not just QR,
+requires replay of the tree of binary split operations on the new
+native rectangle. ParameterPartition already stores the boxes and
+axis at every internal node. Add replay_splits: recreate child boxes
+by the same bisections on the new root, prune degenerate subtrees,
+reset the certified marker. No coordinate transform of old leaves,
+no reuse of certificates. If unconditioned and the exact root is
+unchanged, share the immutable original geometry; even unconditioned
+roots can change during evolution and then require replay. Dimension
+or depth-budget incompatibility starts a fresh tree. Preserve the
+ordinary split axis heuristic for new refinements.
+
+BoundingPartitionHistory is separate from the carried parameter
+partition. It holds the immutable geometry, accepted ascent level,
+native baseline duration and bounding duration. Copy it through
+continuation constructors/factories. ScopedBoundingSearch bridges
+the synchronous common dispatch and its internal local solver
+calls; it is stack-owned, with a thread-local pointer only for the
+duration of the dispatch, never mutable solver/clone history. Each
+native bound search reads the inherited accepted hint and publishes
+its own candidate hint only after obtaining a full bound; the outer
+successful step alone retains the latest hint. If downstream flow
+or affine retry shortens the returned duration, lower the temporal
+hint to the largest ladder level not exceeding the returned
+duration; geometry is still only a search hint. An unsuccessful
+outer dispatch publishes nothing. Direct flow_bounds calls have
+no continuation context. An absent successful bounding call does
+not copy old history.
+
+Rebuild the duration ladder from the current unsplit certificate
+using the existing 3/2 proposal and cap. Jump to the inherited
+level (clipped to the available ladder). If this first trial fails,
+try each skipped lower level in descending order; stop at its first
+success or return the baseline. Otherwise keep ascending until
+failure/cap, even at full depth. Every trial re-certifies root or
+inherited leaves and refines failures transactionally; a failed trial
+does not overwrite geometry. Successful root proofs may reset the
+tree. No separate alternative-tree search or one-level coarsening
+introduced here. The budget remains per trial; the level is a
+prediction, not a certificate. Profile warm-start, backtrack, reused
+geometry and replayed geometry independently. Test actual native
+continuation with a warm-start failure and intermediate recovery,
+fresh-request isolation, asymmetric tree replay and degenerate-axis
+pruning. No mathematical proof or concrete integrator change.
+Parent 530f59c: Ubuntu, macOS and Coverage passed at inspection;
+Windows failed and Sanitizers was running. No local build/run of
+this increment; new CI required. Benchmark commands unchanged.

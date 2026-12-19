@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include "affine_step_profile.hpp"
+#include "bounding_search_context.hpp"
 #include "coordinated_accuracy_controller.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "function/symbolic_function.hpp"
@@ -204,6 +205,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuations(previous._directional_continuations),
                                                                                              _inherited_parameter_partition(previous._parameter_partition),
+                                                                                             _inherited_bounding_partition_history(previous._bounding_partition_history),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     if (previous._symbolic_continuation) {
@@ -227,6 +229,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuations(previous._directional_continuations),
                                                                                              _inherited_parameter_partition(previous._parameter_partition),
+                                                                                             _inherited_bounding_partition_history(previous._bounding_partition_history),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     if (previous._symbolic_continuation) {
@@ -250,6 +253,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _affine_continuation(previous._affine_continuation),
                                                                                              _directional_continuations(previous._directional_continuations),
                                                                                              _inherited_parameter_partition(previous._parameter_partition),
+                                                                                             _inherited_bounding_partition_history(previous._bounding_partition_history),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     if (previous._symbolic_continuation) {
@@ -312,6 +316,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     request._affine_continuation = previous._affine_continuation;
     request._directional_continuations = previous._directional_continuations;
     request._inherited_parameter_partition = previous._parameter_partition;
+    request._inherited_bounding_partition_history = previous._bounding_partition_history;
     if (previous._symbolic_continuation) {
         request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
@@ -339,6 +344,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     request._affine_continuation = previous._affine_continuation;
     request._directional_continuations = previous._directional_continuations;
     request._inherited_parameter_partition = previous._parameter_partition;
+    request._inherited_bounding_partition_history = previous._bounding_partition_history;
     if (previous._symbolic_continuation) {
         request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
             previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
@@ -2132,53 +2138,66 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
 ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     const ValidatedIntegrationRequest& request,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
-    if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
-        throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
-    }
-    const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
-    if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
-        throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
-    }
-    if (!_affine_configuration && request.has_external_conditioning() && !request.has_affine_local_bound()) {
-        if (request.field_as<ValidatedVectorMultivariateFunction>() != nullptr)
-            return this->_conditioned_equation_step(request, symbolic_policy, coordinated);
-        return this->_conditioned_inclusion_step(request, symbolic_policy, coordinated);
-    }
-    if (symbolic_policy != nullptr && !_affine_configuration) {
-        return this->_symbolic_step(request, *symbolic_policy, coordinated);
-    }
-    if (!_affine_configuration) {
-        if (request.has_external_conditioning() || request.has_affine_local_bound()) {
-            throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");
+    // All internal synchronous local solver calls belong to the same
+    // top-level numerical transaction. Only its returned result may
+    // publish a bounding hint. No mutable integrator/clone history.
+    auto dispatch = [&]() -> ValidatedIntegrationStep {
+        if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
+            throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
         }
-        if (coordinated != nullptr) {
-            auto numerical = request;
-            numerical._time_step = coordinated->attempt.dispatched_duration.value();
-            if (request.has_initial_mapping())
-                numerical._initial = cast_exact_box(UpperBoxType(request.initial_mapping().range()));
-            numerical._inherited_parameter_partition.reset();
-            numerical._initial_mapping.reset();
-            numerical._affine_continuation.reset();
-            numerical._symbolic_initial_mapping.reset();
-            numerical._directional_continuations.reset();
-            numerical.validate();
-            if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
-                const auto previous = request.has_initial_mapping()
-                                        ? request.initial_mapping()
-                                        : this->function_factory().create_projection(
-                                              product(request.initial(), request.constant_parameter_domain()),
-                                              range(0u, request.initial().dimension()));
-                return this->_interval_inclusion_step(numerical, previous, nullptr, coordinated);
+        const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+        if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
+            throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
+        }
+        if (!_affine_configuration && request.has_external_conditioning() && !request.has_affine_local_bound()) {
+            if (request.field_as<ValidatedVectorMultivariateFunction>() != nullptr)
+                return this->_conditioned_equation_step(request, symbolic_policy, coordinated);
+            return this->_conditioned_inclusion_step(request, symbolic_policy, coordinated);
+        }
+        if (symbolic_policy != nullptr && !_affine_configuration) {
+            return this->_symbolic_step(request, *symbolic_policy, coordinated);
+        }
+        if (!_affine_configuration) {
+            if (request.has_external_conditioning() || request.has_affine_local_bound()) {
+                throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");
             }
-            return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
+            if (coordinated != nullptr) {
+                auto numerical = request;
+                numerical._time_step = coordinated->attempt.dispatched_duration.value();
+                if (request.has_initial_mapping())
+                    numerical._initial = cast_exact_box(UpperBoxType(request.initial_mapping().range()));
+                numerical._inherited_parameter_partition.reset();
+                numerical._initial_mapping.reset();
+                numerical._affine_continuation.reset();
+                numerical._symbolic_initial_mapping.reset();
+                numerical._directional_continuations.reset();
+                numerical.validate();
+                if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
+                    const auto previous = request.has_initial_mapping()
+                                            ? request.initial_mapping()
+                                            : this->function_factory().create_projection(
+                                                  product(request.initial(), request.constant_parameter_domain()),
+                                                  range(0u, request.initial().dimension()));
+                    return this->_interval_inclusion_step(numerical, previous, nullptr, coordinated);
+                }
+                return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
+            }
+            auto result = this->_unconditioned_step(request);
+            if (this->directional_continuation_enabled()) {
+                this->_attach_directional_continuation(request, result);
+            }
+            return result;
         }
-        auto result = this->_unconditioned_step(request);
-        if (this->directional_continuation_enabled()) {
-            this->_attach_directional_continuation(request, result);
-        }
-        return result;
-    }
-    return this->_affine_step(request, symbolic_policy, coordinated);
+        return this->_affine_step(request, symbolic_policy, coordinated);
+    };
+    if (IntegrationDetail::ScopedBoundingSearch::current() != nullptr)
+        return dispatch();
+    IntegrationDetail::ScopedBoundingSearch search(request._inherited_bounding_partition_history,
+        _affine_configuration.has_value() || static_cast<bool>(request._affine_continuation) ||
+        request.has_external_conditioning());
+    auto result = dispatch();
+    result._bounding_partition_history = search.accepted(result.time_step());
+    return result;
 }
 
 ValidatedIntegrationStep IntegratorBase::_interval_inclusion_step(

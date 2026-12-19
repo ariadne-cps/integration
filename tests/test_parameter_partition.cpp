@@ -376,6 +376,44 @@ class TestParameterPartition : public Ariadne::Testing::ContextFixture {
             box_only.certify_parameter_partition(std::nullopt, 1u, certificate));
     }
 
+    void test_replay_split_topology() {
+        const ExactBoxType original{{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}};
+        const auto halves = original.split(1u);
+        const auto source = ParameterPartition(original).certify(weighted_map(original, true), 2u,
+            [&](const ExactBoxType& box) {
+                return !definitely(box == original) && !definitely(box == halves.first);
+            }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        ARIADNE_TESTING_REQUIRE(source.has_value());
+        const ExactBoxType replacement{{2.0_x, 10.0_x}, {-4.0_x, -2.0_x}};
+        const auto replayed = source->replay_splits(replacement);
+        const auto new_halves = replacement.split(1u);
+        const auto new_quarters = new_halves.first.split(0u);
+        const auto leaves = replayed.subdomains();
+        ARIADNE_TESTING_EXPECT_EQUAL(replayed.maximum_depth(), 2u);
+        ARIADNE_TESTING_REQUIRE(leaves.size() == 3u);
+        // Tree traversal need not order leaves by depth.
+        for (const auto& wanted : {new_halves.second, new_quarters.first, new_quarters.second}) {
+            bool found = false;
+            for (const auto& leaf : leaves) found = found || definitely(leaf == wanted);
+            ARIADNE_TESTING_PROVE(found);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(source->domain(), original);
+        ARIADNE_TESTING_EXPECT_EQUAL(source->maximum_depth(), 2u);
+        SizeType visits = 0u;
+        const auto fresh = replayed.certify(weighted_map(replacement, false), 2u, [&](const ExactBoxType&) {
+            ++visits;
+            return true;
+        }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        ARIADNE_TESTING_REQUIRE(fresh.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(visits, 3u);
+
+        const ExactBoxType degenerate{{2.0_x, 10.0_x}, {-4.0_x, -4.0_x}};
+        const auto pruned = source->replay_splits(degenerate);
+        ARIADNE_TESTING_EXPECT_EQUAL(pruned.maximum_depth(), 0u);
+        ARIADNE_TESTING_REQUIRE(pruned.subdomains().size() == 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(pruned.subdomains().front(), degenerate);
+    }
+
     void test_degenerate_parameter() {
         const ExactBoxType parameter_box{{0.0_x, 0.0_x}, {-1.0_x, 1.0_x}};
         const auto mapping = weighted_map(parameter_box, false);
@@ -402,6 +440,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_static_policy);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_failed_candidate_preserves_partition);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_shared_step_range_certificate);
+    ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_replay_split_topology);
     ARIADNE_TESTING_ADD_TEST(TestParameterPartition, test_degenerate_parameter);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

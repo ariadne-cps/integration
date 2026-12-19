@@ -153,6 +153,40 @@ ParameterPartition ParameterPartition::lift_independent_suffix(const ExactBoxTyp
     return lifted;
 }
 
+ParameterPartition ParameterPartition::replay_splits(const ExactBoxType& new_domain) const {
+    if (new_domain.dimension() != domain().dimension() ||
+        !definitely(new_domain.is_bounded()) || !definitely(!new_domain.is_empty())) {
+        throw std::invalid_argument("Invalid root for replaying partition splits");
+    }
+    const auto& original = _storage->partition_tree;
+    auto storage = std::make_shared<Storage>();
+    auto& tree = storage->partition_tree;
+    const auto old_root = original.root().value();
+    const auto new_root = tree.create_root(new_domain, PartitionMetadata{0u, std::nullopt});
+    std::vector<std::pair<PartitionNodeId, PartitionNodeId>> pending{{old_root, new_root}};
+    for (std::size_t i = 0u; i != pending.size(); ++i) {
+        const auto [old_node, new_node] = pending[i];
+        const auto children = original.children(old_node);
+        if (children.empty()) continue;
+        const auto axis = original.metadata(old_node).split_axis;
+        if (!axis || children.size() != 2u || *axis >= new_domain.dimension())
+            throw std::logic_error("Invalid stored binary partition topology");
+        const auto parent = tree.object(new_node);
+        const auto halves = parent.split(*axis);
+        if (definitely(halves.first == parent) || definitely(halves.second == parent))
+            continue;
+        const auto depth = tree.metadata(new_node).node_depth + 1u;
+        const auto left = tree.add_child(new_node, halves.first, PartitionMetadata{depth, std::nullopt});
+        const auto right = tree.add_child(new_node, halves.second, PartitionMetadata{depth, std::nullopt});
+        tree.metadata(new_node).split_axis = axis;
+        pending.emplace_back(children[0u], left);
+        pending.emplace_back(children[1u], right);
+    }
+    ParameterPartition result(std::move(storage));
+    result._has_certified_candidate = false;
+    return result;
+}
+
 std::optional<ParameterPartition> ParameterPartition::certify(
     const ValidatedVectorMultivariateFunctionPatch& candidate_map,
     SizeType maximum_partition_depth,

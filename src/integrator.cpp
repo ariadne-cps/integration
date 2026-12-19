@@ -34,6 +34,7 @@
 #include <stdexcept>
 
 #include "affine_step_profile.hpp"
+#include "bounding_search_context.hpp"
 #include "algebra/algebra.hpp"
 #include "algebra/differential.hpp"
 #include "algebra/expansion.inl.hpp"
@@ -204,14 +205,14 @@ class PartitionedFlowBounder final : public BounderInterface {
   private:
     struct CoveringProof {
         UpperBoxType bound;
-        SizeType depth;
+        ParameterPartition partition;
     };
 
-    //! \brief Certify exactly h and report the depth of the successful covering.
+    //! \brief Certify exactly h with optional previously accepted geometry.
     std::optional<CoveringProof> try_covering(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A, bool timed,
-        const StepSizeType& h) const {
+        const StepSizeType& h, const ParameterPartition* inherited = nullptr) const {
         // Fast path: do not even construct a partition when the original
         // proof can certify the full rectangle at the requested duration.
         using IntegrationDetail::AffineProfileEvent;
@@ -219,7 +220,7 @@ class PartitionedFlowBounder final : public BounderInterface {
         auto root = _native.try_compute_fixed(f, D, t, A, timed, h);
         if (root) {
             record_affine_profile_event(AffineProfileEvent::CoveringRootAccepted);
-            return CoveringProof{std::move(*root), 0u};
+            return CoveringProof{std::move(*root), ParameterPartition(D)};
         }
         record_affine_profile_event(AffineProfileEvent::CoveringRootRejected);
 
@@ -228,7 +229,8 @@ class PartitionedFlowBounder final : public BounderInterface {
         const ValidatedVectorMultivariateFunctionPatch identity(
             FlowStepTaylorModelType::identity(D, TrivialSweeper<FloatDP>(dp)));
         std::optional<UpperBoxType> covering_bound;
-        const auto certified = ParameterPartition(D).certify(identity, _depth,
+        const auto seed = inherited != nullptr ? *inherited : ParameterPartition(D);
+        const auto certified = seed.certify(identity, _depth,
             [&](const ExactBoxType& leaf) {
                 // The root was already tested. Only a genuinely failed
                 // numerical proof triggers refinement of that region.
@@ -243,8 +245,8 @@ class PartitionedFlowBounder final : public BounderInterface {
                     ? hull(*covering_bound, *proof) : *proof;
                 return true;
             }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
-        // From a fresh root with refinement-only, successful regions are
-        // exactly the final leaves if and only if the partition succeeds.
+        // With refinement-only, successful regions are exactly the final
+        // leaves if and only if the complete partition succeeds.
         // Discard the partial hull on any failed covering transaction.
         if (!certified) {
             record_affine_profile_event(AffineProfileEvent::CoveringRejected);
@@ -252,14 +254,14 @@ class PartitionedFlowBounder final : public BounderInterface {
         }
         if (!covering_bound) throw std::logic_error("Missing covering flow bound");
         record_affine_profile_event(AffineProfileEvent::CoveringAccepted);
-        return CoveringProof{std::move(*covering_bound), certified->maximum_depth()};
+        return CoveringProof{std::move(*covering_bound), *certified};
     }
 
     //! \brief Start with the actual native unsplit certificate, then grow h.
     //! \details Never discard a valid shorter certificate because a larger
     //! trial is inconclusive. The budget is the maximum leaf depth, not the
     //! number of calls. Reaching it in a successful proof does not stop
-    //! the ascent: every larger trial builds a fresh partition and bound.
+    //! the ascent: every trial re-certifies all leaves on current geometry.
     Pair<StepSizeType, UpperBoxType> ascend(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A, bool timed,
@@ -272,25 +274,75 @@ class PartitionedFlowBounder final : public BounderInterface {
             throw std::invalid_argument("Invalid native baseline for covering ascent");
 
         record_affine_profile_event(AffineProfileEvent::CoveringBaselineAccepted);
-        while (best.first < cap) {
-            // A 50% increase is a search policy, not a certificate. Keep
-            // intermediate durations representable in the native DP
-            // clock and never step beyond the caller's cap.
-            const StepSizeType expanded = min(cap, StepSizeType(best.first * 1.5_dy));
-            const StepSizeType next = expanded == cap ? cap
-                : StepSizeType(FloatDP(expanded, FloatDP::ROUND_DOWNWARD, dp));
-            if (!(next > best.first)) break;
-            record_affine_profile_event(AffineProfileEvent::CoveringAscentAttempt);
-            auto proof = try_covering(f, D, t, A, timed, next);
-            if (!proof) break;
-            best = std::make_pair(next, std::move(proof->bound));
-            record_affine_profile_event(AffineProfileEvent::CoveringAscentAccepted);
-            if (proof->depth == _depth) {
-                record_affine_profile_event(AffineProfileEvent::CoveringBudgetReached);
+        const auto baseline = best.first;
+        ParameterPartition geometry(D);
+        SizeType inherited_level = 0u;
+        auto* context = IntegrationDetail::ScopedBoundingSearch::current();
+        if (context != nullptr && context->inherited()) {
+            const auto& hint = *context->inherited();
+            inherited_level = hint.ascent_level;
+            if (hint.partition.domain().dimension() == D.dimension() &&
+                hint.partition.maximum_depth() <= _depth) {
+                if (!context->replay_geometry() && definitely(hint.partition.domain() == D)) {
+                    geometry = hint.partition;
+                    record_affine_profile_event(AffineProfileEvent::CoveringGeometryReused);
+                } else {
+                    geometry = hint.partition.replay_splits(D);
+                    record_affine_profile_event(AffineProfileEvent::CoveringGeometryReplayed);
+                }
             }
-            // A successful maximum-depth covering is still within budget.
-            // Another duration may admit a different covering, or refine
-            // other branches without increasing the maximum leaf depth.
+        }
+
+        // Recreate the same geometric ladder from THIS certified baseline.
+        // Clipping at the current cap never creates duplicate levels.
+        std::vector<StepSizeType> ladder{baseline};
+        while (ladder.back() < cap) {
+            const auto next = IntegrationDetail::next_bounding_duration(ladder.back(), cap);
+            if (!(next > ladder.back())) break;
+            ladder.push_back(next);
+        }
+        SizeType accepted_level = 0u;
+        if (ladder.size() > 1u) {
+            SizeType trial = min(static_cast<SizeType>(ladder.size() - 1u), max(SizeType(1u), inherited_level));
+            if (trial > 1u) record_affine_profile_event(AffineProfileEvent::CoveringWarmStart);
+            for (;;) {
+                record_affine_profile_event(AffineProfileEvent::CoveringAscentAttempt);
+                auto proof = try_covering(f, D, t, A, timed, ladder[trial], &geometry);
+                if (proof) {
+                    best = std::make_pair(ladder[trial], std::move(proof->bound));
+                    geometry = std::move(proof->partition);
+                    accepted_level = trial;
+                    record_affine_profile_event(AffineProfileEvent::CoveringAscentAccepted);
+                    if (geometry.maximum_depth() == _depth)
+                        record_affine_profile_event(AffineProfileEvent::CoveringBudgetReached);
+                    if (trial + 1u == ladder.size()) break;
+                    ++trial;
+                } else {
+                    // A warm-start failure may leave untested levels
+                    // above the baseline. Search only those holes, in
+                    // descending order, without retrying a failed level.
+                    if (accepted_level != 0u || trial == 1u) break;
+                    do {
+                        --trial;
+                        record_affine_profile_event(AffineProfileEvent::CoveringBacktrack);
+                        record_affine_profile_event(AffineProfileEvent::CoveringAscentAttempt);
+                        auto lower = try_covering(f, D, t, A, timed, ladder[trial], &geometry);
+                        if (lower) {
+                            best = std::make_pair(ladder[trial], std::move(lower->bound));
+                            geometry = std::move(lower->partition);
+                            accepted_level = trial;
+                            record_affine_profile_event(AffineProfileEvent::CoveringAscentAccepted);
+                            if (geometry.maximum_depth() == _depth)
+                                record_affine_profile_event(AffineProfileEvent::CoveringBudgetReached);
+                            break;
+                        }
+                    } while (trial > 1u);
+                    break;
+                }
+            }
+        }
+        if (context != nullptr) {
+            context->record(BoundingPartitionHistory{std::move(geometry), accepted_level, baseline, best.first});
         }
         return best;
     }

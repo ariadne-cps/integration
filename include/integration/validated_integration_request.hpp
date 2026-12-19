@@ -77,6 +77,7 @@ class ValidatedIntegrationRequest {
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorState> _symbolic_initial_mapping;
     std::optional<ParameterPartition> _inherited_parameter_partition;
+    std::optional<BoundingPartitionHistory> _inherited_bounding_partition_history;
     struct ExternalConditioning {
         ValidatedScalarMultivariateFunctionPatch clock;
         ValidatedVectorMultivariateFunctionPatch parameters;
@@ -297,6 +298,10 @@ class ValidatedIntegrationRequest {
     //! until a numerical certification path explicitly consumes it.
     const std::optional<ParameterPartition>& inherited_parameter_partition() const {
         return _inherited_parameter_partition;
+    }
+    //! \brief Geometry and ascent-level hint inherited from the accepted predecessor.
+    const std::optional<BoundingPartitionHistory>& inherited_bounding_partition_history() const {
+        return _inherited_bounding_partition_history;
     }
     bool has_initial_mapping() const;
     const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const;
