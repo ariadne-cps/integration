@@ -1031,26 +1031,26 @@ void visit_series_terms(const Differential<FloatDPBounds>& scaled, Visit&& visit
 template<class FLT, class Visit>
 void visit_classical_series_terms(const Differential<Bounds<FLT>>& centre,
                                   const Differential<Bounds<FLT>>& ranges,
-                                  DegreeType degree, Visit&& visit) {
-    for (auto iter = centre.begin(); iter != centre.end() && iter->index().degree() < degree; ++iter) {
+                                  DegreeType truncation_degree, Visit&& visit) {
+    for (auto iter = centre.begin(); iter != centre.end() && iter->index().degree() < truncation_degree; ++iter) {
         visit(iter->index(), iter->coefficient());
     }
     // Preserve the native selection rule and order, including explicit zeros.
-    if (ranges.expansion().back().index().degree() >= degree) {
+    if (ranges.expansion().back().index().degree() >= truncation_degree) {
         auto iter = ranges.begin();
-        while (iter->index().degree() < degree) ++iter;
+        while (iter->index().degree() < truncation_degree) ++iter;
         for (; iter != ranges.end(); ++iter) visit(iter->index(), iter->coefficient());
     }
 }
 
 auto scaled_graded_series_derivatives(const Vector<Differential<FloatDPBounds>>& df,
                                       const ExactBoxType& domain) {
-    const auto degree = df.degree();
+    const auto truncation_degree = df.degree();
     const auto scaling = scale(Differential<FloatDPBounds>::variables(
-        degree, Vector<FloatDPBounds>(domain.dimension(), dp)), domain);
+        truncation_degree, Vector<FloatDPBounds>(domain.dimension(), dp)), domain);
     LOGGING_PRINTLN_AT(1, "ds=" << scaling << "\rs");
     // Degree-zero differentials are constant under scaling.
-    return degree == 0u ? df : compose(df, scaling);
+    return truncation_degree == 0u ? df : compose(df, scaling);
 }
 
 template<class FLT>
@@ -1058,10 +1058,10 @@ auto scaled_classical_series_derivatives(const ExactBoxType& domain,
     const Vector<Differential<Bounds<FLT>>>& centre,
     const Vector<Differential<Bounds<FLT>>>& ranges) {
     using X = Bounds<FLT>;
-    const auto degree = ranges.degree();
+    const auto truncation_degree = ranges.degree();
     const X zero_coefficient = ranges.zero_element().zero_coefficient();
     const auto scaling = Vector<Differential<X>>(ranges.argument_size(), [&](SizeType i) {
-        return Differential<X>::variable(ranges.argument_size(), degree, zero_coefficient, i) * rad(domain[i]);
+        return Differential<X>::variable(ranges.argument_size(), truncation_degree, zero_coefficient, i) * rad(domain[i]);
     });
     auto scaled_centre = compose(centre, scaling);
     auto scaled_ranges = compose(ranges, scaling);

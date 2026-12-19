@@ -1788,3 +1788,13 @@ Picard and residual methods still reduce different native evidence, and
 ordinary dispatch does not yet invoke the error-driven partition transaction.
 Do not claim production splitting or request benchmarks on this increment.
 No local build/run; CI required.
+
+
+## 2026-12-19 — Avoid shadowing Ariadne::degree in shared coefficient helpers
+
+Parent e02e04d. MSVC Release /W4 /WX rejects the local variable `degree`
+in both new derivative scaling helpers (C4459); Utility declares a global
+Ariadne::degree attribute. Rename both locals and the related coefficient
+visitor parameter to `truncation_degree`, preserving every degree query,
+comparison and scaling operation. No numerical or test behavior changes.
+No local full build; CI must verify compilation.
