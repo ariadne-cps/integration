@@ -28,6 +28,7 @@
 
 #include "integration/integrator.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -303,7 +304,7 @@ class PartitionedFlowBounder final : public BounderInterface {
         }
         SizeType accepted_level = 0u;
         if (ladder.size() > 1u) {
-            SizeType trial = min(static_cast<SizeType>(ladder.size() - 1u), max(SizeType(1u), inherited_level));
+            SizeType trial = std::min(static_cast<SizeType>(ladder.size() - 1u), std::max(SizeType(1u), inherited_level));
             if (trial > 1u) record_affine_profile_event(AffineProfileEvent::CoveringWarmStart);
             for (;;) {
                 record_affine_profile_event(AffineProfileEvent::CoveringAscentAttempt);

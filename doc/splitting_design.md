@@ -1663,3 +1663,14 @@ pruning. No mathematical proof or concrete integrator change.
 Parent 530f59c: Ubuntu, macOS and Coverage passed at inspection;
 Windows failed and Sanitizers was running. No local build/run of
 this increment; new CI required. Benchmark commands unchanged.
+
+
+## 2026-12-19 — Qualify integer search-level comparisons
+
+Parent 68d0ca6. The supplied macOS Release build reports no matching
+max for two SizeType (unsigned long) arguments in the warm-start level
+clamp in src/integrator.cpp. These are ordinary integer indices, not
+Ariadne numerical quantities. Explicitly use std::min and std::max
+and include <algorithm>. Leave the validated duration arithmetic and
+all search, geometry and proof semantics unchanged. No local build;
+CI must confirm the fix and the continuation regressions.
