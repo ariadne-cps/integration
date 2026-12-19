@@ -1421,3 +1421,92 @@ successful coverings and temporal retry counts, native work and final
 errors. Do not compare the meanings of EulerAdaptiveCalls directly across
 the old and new positive-depth paths (the new path uses fixed proofs).
 No expected speedup is asserted before measurement.
+
+
+## 2026-12-19 — Explicit native first-cap trial and SPRE retry measurements
+
+Parent b6a7cbf. The maintainer reported bounded_base_partition raising
+"Flow bound not found above the configured minimum step" at the
+limited-Euler comparison on macOS Debug. The diagnostic does not show
+the candidate durations or the result of the same limited native
+bounder. The previous regression compared a restricted-minimum call
+with an unrestricted native result, which does not by itself prove
+that the native first cap is certifiable with that minimum. Separate
+optional probes strictly above the native anchor from the explicit
+anchor trial and from native retries below it. The floor restricts
+optional probes and subsequent retries, not the original requested
+duration or the native first cap. Every trial still calls the same
+covering proof; no native compute fallback. This removes the implicit
+anchor exception from the mixed retry loop. Compare the limited
+linear case against the same limited native bounder (including
+failure), and independently test a genuine certified below-floor
+first cap for the linear shear x'=0,y'=x and a floor-exhaustion case
+with Exponential and finite-time blow-up x'=x^2. Keep the prior
+unrestricted linear and successful-after-retry polynomial checks.
+The root cause of the platform exception is not fully established
+from the supplied trace alone; no local build or execution available.
+The correction and regression require CI verification.
+
+### Measured effect of repeated covering trials
+
+Read all eight supplied spre_retry_t{10,100}_b{0,2}[ _profile].csv
+files (suffix _profile without a space). One sample, shared, one
+observation domain, 16 threads, symbolic capacity 32, apply, duration
+cap/window 1, local and QR tolerances 8e-5. All four campaigns complete
+the requested horizon and certify safety.
+
+| Metric | T10 b0 | T10 b2 | T100 b0 | T100 b2 |
+| --- | ---: | ---: | ---: | ---: |
+| Accepted steps | 66 | 65 | 1064 | 1036 |
+| Bounded native attempts | 66 | 65 | 1367 | 1293 |
+| Bound reductions | 55 | 55 | 958 | 932 |
+| Euler adaptive Lipschitz reductions | 55 | 0 | 921 | 0 |
+| Euler adaptive contraction rejections | 18 | 0 | 1381 | 0 |
+| Euler fixed calls | 0 | 624 | 0 | 14607 |
+| Euler fixed Lipschitz rejections | 0 | 484 | 0 | 7956 |
+| Euler fixed contraction rejections | 0 | 71 | 0 | 5326 |
+| Covering root accepted | 0 | 64 | 0 | 1283 |
+| Covering root rejected | 0 | 139 | 0 | 3323 |
+| Covering region calls | 0 | 421 | 0 | 10001 |
+| Covering region rejected | 0 | 416 | 0 | 9959 |
+| Covering accepted | 0 | 1 | 0 | 10 |
+| Covering rejected / temporal retries | 0 | 138 | 0 | 3313 |
+| Covering fallback | 0 | 0 | 0 | 0 |
+| Native flow error rejections | 0 | 0 | 0 | 0 |
+| Physical reach rejections / affine retries | 0 | 0 | 303 | 257 |
+| Physical endpoint rejections | 0 | 0 | 0 | 0 |
+| Wall ms | 3571 | 3903 | 42683 | 52984 |
+| Native work ms | 3569 | 3901 | 42650 | 52947 |
+| Bounds stage ms | 73.49 | 419.50 | 1802.02 | 11311.14 |
+| Series recurrence ms | 3379.22 | 3370.25 | 38991.52 | 39759.62 |
+| Maximum endpoint error | 0.000832102808 | 0.000816805362 | 0.013771794152 | 0.012988732951 |
+| Final error x | 0.000788136582 | 0.000774514235 | 0.010801750962 | 0.009989285194 |
+| Final error y | 0.000832102808 | 0.000816805362 | 0.010007744942 | 0.009180117621 |
+| Final width x | 42.65257406 | 42.65254693 | 7.05880607 | 7.05718839 |
+| Final width y | 41.40556963 | 41.40553901 | 5.19990850 | 5.19825702 |
+
+All ten successful covering events at T100 occur in windows [0,1]
+(one), [24,25] (five), [25,26] (two), and [61,62] (two). They certify
+a duration the root failed to certify, but are bound-stage events,
+not necessarily ten individually accepted outer integration steps.
+The T10 event is the [0,1] event. No opaque fallback. The per-window
+profiles do not associate root/region rejection reasons with each
+individual successful covering, so they cannot prove whether all
+recoveries resolve contraction or Lipschitz. T100 accepted steps
+decrease 2.63%, maximum endpoint remainder 5.69%, physical reach
+rejections 15.18%, but wall time increases 24.13% and bounding
+work increases from 1.802 to 11.311 s (9.509 s of 10.301 s wall
+difference). Successful covering fraction among rejected roots
+is 0.30% (10/3323). Global final width changes are below 0.04%.
+T10 steps decrease 1.52%, maximum error 1.84%, wall time rises 9.30%.
+The physical reach rejection first appears in [58,59] in both T100
+campaigns. These counters establish that repeated subdivision can
+recover real bounding failures and that the current proposal search
+is expensive on SPRE; they do not prove causation of the downstream
+error or step-count changes, nor a statistical performance ratio.
+Fixed-proof rejection counters include root and descendant regions;
+the baseline adaptive counters have different aggregation semantics.
+A better duration-proposal mechanism using numerical cap evidence,
+without bypassing the covering proof, is the next optimization to
+investigate after validation. No tolerance, solver or benchmark
+configuration change in this correction.

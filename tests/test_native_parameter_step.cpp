@@ -758,15 +758,72 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(fallback.second, original.second));
         ARIADNE_TESTING_PROVE(refines(original.second, fallback.second));
 
-        // Both built-in proof families use the common adaptive loop. A
-        // configured retry floor must stop an inconclusive covering without
-        // silently calling the native adaptive path.
+        // Compare the limited configuration against the SAME native floor,
+        // not against the earlier unrestricted result. That result alone
+        // does not establish that the native first cap certifies.
         const EulerBounder limited(DEFAULT_LIPSCHITZ_TOLERANCE, MinimumStepSize(0.875_x));
         solver.set_bounder(limited);
-        // The native first cap is permitted below the retry floor, as in the
-        // original Euler algorithm; no subsequent shorter retry is allowed.
-        ARIADNE_TESTING_EXPECT_EQUAL(solver.flow_bounds(linear, initial, suggest(large)).first, original.first);
+        const auto limited_reference = [&]() -> std::optional<Pair<StepSizeType, UpperBoxType>> {
+            try {
+                return limited.compute(linear, initial, suggest(large));
+            } catch (const BoundingNotFoundException&) {
+                return std::nullopt;
+            }
+        }();
+        if (limited_reference) {
+            const auto limited_result = solver.flow_bounds(linear, initial, suggest(large));
+            ARIADNE_TESTING_EXPECT_EQUAL(limited_result.first, limited_reference->first);
+            ARIADNE_TESTING_PROVE(refines(limited_result.second, limited_reference->second));
+            ARIADNE_TESTING_PROVE(refines(limited_reference->second, limited_result.second));
+        } else {
+            ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                solver.flow_bounds(linear, initial, suggest(large)));
+        }
+
+        // Independent positive test of the native first-cap exception.
+        // For x'=0, y'=x the Jacobian has norm one and the exact swept
+        // box is certified by the Euler formula at h=1/2. The initial
+        // request fails even on the halves. The floor is above that cap.
+        const ValidatedVectorMultivariateFunction shear(EffectiveVectorMultivariateFunction{zero, x});
+        const StepSizeType half(0.5_x);
+        ARIADNE_TESTING_PROVE(!limited.try_compute_fixed(shear, initial, start, parameters, false, large));
+        const auto half_proof = limited.try_compute_fixed(shear, initial, start, parameters, false, half);
+        ARIADNE_TESTING_REQUIRE(half_proof.has_value());
+        const auto native_half = limited.compute(shear, initial, suggest(large));
+        ARIADNE_TESTING_EXPECT_EQUAL(native_half.first, half);
+        AffineStepProfile limited_profile;
+        const auto covered_half = [&] {
+            const ScopedAffineStepProfile scope(&limited_profile);
+            return solver.flow_bounds(shear, initial, suggest(large));
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(covered_half.first, half);
+        ARIADNE_TESTING_PROVE(refines(covered_half.second, *half_proof));
+        ARIADNE_TESTING_PROVE(refines(*half_proof, covered_half.second));
+        ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringRootAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(limited_profile, AffineProfileEvent::CoveringFallback), 0u);
         solver.set_bounder(native);
+
+        // Independent negative test: x'=x^2 on [1,9/8] has finite-time
+        // blow-up before h=1 for part of the domain. No covering can
+        // certify h=2 or h=1, and the configured floor forbids h=1/2.
+        const auto scalar = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction blowup(EffectiveVectorMultivariateFunction{sqr(scalar)});
+        const ExactBoxType blowup_initial{{1.0_x, 1.125_x}};
+        const StepSizeType two(2u);
+        const ExponentialBounder exp_limited(DEFAULT_LIPSCHITZ_TOLERANCE, MinimumStepSize(1.0_x));
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+            exp_limited.compute(blowup, blowup_initial, suggest(two)));
+        solver.set_bounder(exp_limited);
+        AffineStepProfile exhausted_profile;
+        {
+            const ScopedAffineStepProfile scope(&exhausted_profile);
+            ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                solver.flow_bounds(blowup, blowup_initial, suggest(two)));
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringRejected), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(exhausted_profile, AffineProfileEvent::CoveringFallback), 0u);
 
         const ExponentialBounder exponential;
         solver.set_bounder(exponential);

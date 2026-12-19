@@ -134,19 +134,33 @@ Pair<StepSizeType, UpperBoxType> BounderBase::compute_with_proof(
     if (!is_finite(anchor) || !(anchor > StepSizeType(0u)) || anchor > requested)
         throw BoundingNotFoundException("Invalid adaptive bounding retry anchor");
 
+    // Intermediate probes are optional retries, so the floor applies.
+    // The native first trial is not a retry in the original bounder:
+    // visit its anchor explicitly, even when it lies below the floor.
+    // In particular, do not infer that exception from equality of a
+    // computed intermediate proposal with the anchor.
+    if (anchor < h) {
+        for (;;) {
+            const StepSizeType probe = hlf(h);
+            if (!(anchor < probe) || probe < minimum) break;
+            h = probe;
+            record_affine_profile_event(AffineProfileEvent::CoveringTemporalRetry);
+            if (auto bound = proof(h)) return std::make_pair(h, std::move(*bound));
+        }
+        h = anchor;
+        record_affine_profile_event(AffineProfileEvent::CoveringTemporalRetry);
+        if (auto bound = proof(h)) return std::make_pair(h, std::move(*bound));
+    }
+
+    // Only after the native first trial has failed do native retries
+    // begin. A further trial below the configured floor is forbidden.
     std::optional<StepSizeType> previous;
     for (;;) {
-        const bool above_anchor = h > anchor;
-        StepSizeType next = above_anchor ? max(anchor, hlf(h)) : _retry_duration(h, previous);
-        // As in the original Euler loop, the native initial cap may lie
-        // below the retry floor; no further retries below it are allowed.
-        if (above_anchor && next < minimum && anchor < minimum) next = anchor;
-        const bool native_initial_cap = above_anchor && next == anchor;
-        if (!(next > StepSizeType(0u)) || !(next < h) ||
-            (!native_initial_cap && next < minimum)) {
+        const StepSizeType next = _retry_duration(h, previous);
+        if (!(next > StepSizeType(0u)) || !(next < h) || next < minimum) {
             throw BoundingNotFoundException("Flow bound not found above the configured minimum step");
         }
-        if (!above_anchor) previous = h;
+        previous = h;
         h = next;
         record_affine_profile_event(AffineProfileEvent::CoveringTemporalRetry);
         if (auto bound = proof(h)) return std::make_pair(h, std::move(*bound));
