@@ -2003,6 +2003,49 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     return evidence;
 }
 
+IntegrationDetail::GradedSeriesStepCandidate IntegrationDetail::prepare_graded_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatDP>& sweeper) {
+    if (mapping.result_size() != chart.initial.dimension() ||
+        spatial_degree == 0u || temporal_degree == 0u) {
+        throw std::invalid_argument("Invalid graded SERIES candidate configuration");
+    }
+    const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+    auto global_bound = try_series_interpolation_bound(bounder, field, chart, chart.initial);
+    Vector<Procedure<ValidatedNumber>> procedure(field);
+    auto centre = graded_series_centre_derivatives(procedure, chart, spatial_degree, temporal_degree);
+    auto point = global_bound
+        ? graded_series_reference(chart, centre,
+              graded_series_range_derivatives(procedure, chart, *global_bound, spatial_degree, temporal_degree),
+              sweeper, spatial_degree, temporal_degree)
+        : graded_series_reference(chart, centre, centre, sweeper, spatial_degree, temporal_degree);
+    return {duration, field, mapping, chart, spatial_degree, temporal_degree,
+            std::move(procedure), std::move(centre), std::move(global_bound), std::move(point)};
+}
+
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_graded_series_leaf(
+    const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
+    const ExactBoxType& leaf_domain) {
+    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf_domain);
+    const auto& chart = candidate.reference_chart;
+    if (!definitely(subset(observation, chart.initial))) {
+        throw std::invalid_argument("Graded SERIES observation outside the reference chart");
+    }
+    auto bound = definitely(observation == chart.initial)
+        ? candidate.global_bound
+        : try_series_interpolation_bound(bounder, candidate.field, chart, observation);
+    if (!bound) return std::nullopt;
+    const auto ranges = graded_series_range_derivatives(candidate.procedure, chart, *bound,
+        candidate.spatial_degree, candidate.temporal_degree);
+    const auto evidence = graded_series_coefficients(chart, candidate.centre, ranges,
+        candidate.spatial_degree, candidate.temporal_degree);
+    auto radii = series_polynomial_error(candidate.point, evidence,
+        product(observation, chart.time, chart.parameters));
+    if (!radii) return std::nullopt;
+    return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
+}
+
 std::optional<std::vector<FloatDP>> IntegrationDetail::series_polynomial_error(
     const FlowStepTaylorModelType& point, const SeriesCoefficientEvidence& evidence,
     const ExactBoxType& observation) {
@@ -2129,24 +2172,30 @@ FlowStepModelType
     return tphi;
 }
 
-std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_numerical_producer() const {
+namespace {
+
+//! \brief Shared ordinary SERIES composition and complete local error budget.
+//! \details The numerical recurrence and leaf proof remain native to each
+//! method; this adapter knows only the fixed point and additive evidence.
+template<class NativeCandidate, class PrepareNative, class EvaluateNative>
+std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_series_producer(
+    const BoundedIntegratorBase& solver, const std::optional<FloatDP>& limit,
+    PrepareNative prepare_native, EvaluateNative evaluate_native) {
     using namespace IntegrationDetail;
     using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
     struct SeriesCandidate {
-        ClassicalSeriesStepCandidate native;
+        NativeCandidate native;
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
         StepSizeType initial_time;
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
-    const auto limit = this->has_step_maximum_error()
-        ? std::optional<FloatDP>(FloatDP(this->step_maximum_error(), dp)) : std::nullopt;
-    const auto generate = [this, limit](const FixedNumericalRequest& request) -> std::optional<SeriesCandidate> {
+    const auto generate = [&solver, prepare_native](const FixedNumericalRequest& request) -> std::optional<SeriesCandidate> {
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
         if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
-            request.constant_parameter_domain().dimension() != 0u || this->bounding_partition_depth() != 0u) {
-            throw std::invalid_argument("Classical SERIES producer currently requires an ordinary autonomous equation without a supplied bound or auxiliary bounding subdivision");
+            request.constant_parameter_domain().dimension() != 0u || solver.bounding_partition_depth() != 0u) {
+            throw std::invalid_argument("Ordinary SERIES producer currently requires an ordinary autonomous equation without a supplied bound or auxiliary bounding subdivision");
         }
         const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
             ? request.initial_mapping()
@@ -2157,8 +2206,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
             : request.initial();
         const SeriesFlowChart reference_chart{initial, ExactIntervalType(0u, request.time_step()), ExactBoxType(0u)};
         try {
-            auto native = prepare_classical_series_candidate(this->bounder(), *field, mapping,
-                reference_chart, this->order(), this->sweeper(), limit);
+            auto native = prepare_native(*field, mapping, reference_chart);
             const SizeType time_index = initial.dimension();
             // The immutable point lives on the symmetric reference chart.
             // Account for native forward restriction and endpoint arithmetic
@@ -2180,9 +2228,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
             return std::nullopt;
         }
     };
-    const auto certify = [this](const SeriesCandidate& candidate, const ExactBoxType& domain)
+    const auto certify = [evaluate_native](const SeriesCandidate& candidate, const ExactBoxType& domain)
         -> std::optional<NativeParameterErrorProof<ClassicalSeriesLeafEvidence>> {
-        auto proof = evaluate_classical_series_leaf(this->bounder(), candidate.native, domain);
+        auto proof = evaluate_native(candidate.native, domain);
         if (!proof) return std::nullopt;
         const NativeParameterErrorEnvelope correction{{proof->radii}, proof->radii};
         auto local_error = native_additive_error_envelope(candidate.local, correction);
@@ -2204,6 +2252,44 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
     // the existing adaptive native flow_step remains unchanged.
     return make_numerical_producer<SeriesCandidate, ClassicalSeriesLeafEvidence>(
         StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), limit, SizeType(63u), generate, certify, assemble);
+}
+
+} // namespace
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    const auto limit = this->has_step_maximum_error()
+        ? std::optional<FloatDP>(FloatDP(this->step_maximum_error(), dp)) : std::nullopt;
+    const auto prepare = [this, limit](const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart) {
+        return prepare_classical_series_candidate(this->bounder(), field, mapping,
+            chart, this->order(), this->sweeper(), limit);
+    };
+    const auto evaluate = [this](const ClassicalSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
+        return evaluate_classical_series_leaf(this->bounder(), candidate, leaf);
+    };
+    return make_ordinary_series_producer<ClassicalSeriesStepCandidate>(*this, limit, prepare, evaluate);
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    if (this->correction() != GradedTaylorSeriesCorrection::SERIES ||
+        this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
+        this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION ||
+        this->minimum_spacial_order() != this->maximum_spacial_order() ||
+        this->minimum_temporal_order() != this->maximum_temporal_order()) {
+        throw std::invalid_argument("Graded SERIES producer currently requires fixed orders and direct SERIES correction");
+    }
+    const FloatDP limit(this->step_maximum_error(), dp);
+    const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart) {
+        return prepare_graded_series_candidate(this->bounder(), field, mapping, chart,
+            this->minimum_spacial_order(), this->minimum_temporal_order(), this->sweeper());
+    };
+    const auto evaluate = [this](const GradedSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
+        return evaluate_graded_series_leaf(this->bounder(), candidate, leaf);
+    };
+    return make_ordinary_series_producer<GradedSeriesStepCandidate>(*this, limit, prepare, evaluate);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegrator::_numerical_producer() const {

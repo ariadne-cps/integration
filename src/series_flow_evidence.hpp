@@ -221,6 +221,36 @@ std::optional<ClassicalSeriesLeafEvidence> certify_classical_series_leaf(
     const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain);
 
+//! \brief One fixed-order graded SERIES proposal, retaining the native jet.
+struct GradedSeriesStepCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    SeriesFlowChart reference_chart;
+    DegreeType spatial_degree;
+    DegreeType temporal_degree;
+    Vector<Procedure<ValidatedNumber>> procedure;
+    GradedSeriesDerivatives centre;
+    std::optional<UpperBoxType> global_bound;
+    ValidatedVectorMultivariateTaylorFunctionModelDP point;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+//! \brief Select a single global graded reference using the existing recurrence.
+//! \details A centre-only proposal is permitted if the global interpolation
+//! bound fails. It has no certified numerical remainder yet.
+GradedSeriesStepCandidate prepare_graded_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatDP>& sweeper);
+
+//! \brief Native interpolation and coefficient evidence, without testing tolerance.
+std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(
+    const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
+    const ExactBoxType& leaf_domain);
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif

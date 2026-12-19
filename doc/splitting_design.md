@@ -308,7 +308,8 @@ common path is connected and qualified.
 
 At this revision the common typed producer transaction is wired through
 public step under an internal qualification gate for ordinary autonomous
-PosteriorTaylorIntegrator and TaylorSeriesIntegrator. Their existing
+PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the fixed-order
+DIRECT/SERIES configuration of GradedTaylorSeriesIntegrator. Their existing
 native proofs are exposed, but the default dispatch remains unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
@@ -2228,3 +2229,35 @@ retry restarting at slot zero, and exact-duration failure. Existing native
 producers still have one slot. No new concrete solver migration or default
 configuration, proof, tolerance or dependency changes. No local build/run;
 CI must qualify the new regression.
+
+
+## 2026-12-19 — Fixed-order graded SERIES through the common producer
+
+Parent d2c34ec. macOS passed at inspection; the other workflows were
+still running. The native graded adaptive order search is NOT a simple
+ordered enumeration: after a rejected order, it compares current error
+with previous error (factor four), increases spatial order and resets
+temporal order if improvement is insufficient, otherwise increases temporal
+order. The finite-slot protocol alone cannot express this faithfully
+without introducing feedback or recomputing rejected candidates. Do not
+replace that numerical heuristic with a lexicographic enumeration.
+
+First connect fixed-order DIRECT/SERIES, using the existing graded
+Procedure recurrence, original coefficient assembly and interpolation
+proof. Keep a single immutable symmetric reference; retain a centre-only
+proposal if the global bound is unavailable, and evaluate the existing
+range jet on the hull of each observed state box with the global centre.
+Reuse the classical additive composition, local arithmetic accounting and
+covering assembly in one shared ordinary SERIES adapter. Neither the
+classical proof nor its policy changes. The common layer still owns all
+accuracy comparisons and partition/time decisions. No native defaults
+changed. The new real-solver test distinguishes finite above-tolerance
+root evidence from accepted leaf evidence, verifies unchanged duration
+with splitting, temporal reduction without it, continuation recombination
+and analytic reach/endpoint enclosures. Adaptive orders, Gronwall modes
+and original affine Procedure evaluation explicitly remain unqualified;
+ordinary legacy behavior is unchanged. Feedback from failed proposals,
+and its interaction with the common spatial search, is the next required
+protocol extension. Timed/supplied-bound/affine/symbolic/directional/
+coordinated paths are not migrated here. No local build/run, benchmarks
+or dependency changes; CI must qualify this increment.
