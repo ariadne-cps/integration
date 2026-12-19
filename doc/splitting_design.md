@@ -4,28 +4,118 @@
 
 **READ THIS FIRST, IN EVERY NEW SESSION, BEFORE PLANNING OR IMPLEMENTING ANY CHANGE IN THIS CAMPAIGN. THIS IS A BINDING MAINTAINER REQUIREMENT, NOT A SUGGESTION OR A FUTURE EXTENSION.**
 
-## ACTIVE IMPLEMENTATION SCOPE — common error-evidence interface (2026-12-19)
+## ACTIVE IMPLEMENTATION SCOPE — common candidate and certification architecture (2026-12-19)
 
-Latest maintainer direction after the bounding experiments: drive numerical
-refinement by the existing local maximum-error specification, distinguishing a
-finite certified error above the target from an inconclusive mathematical
-proof. Minimize any changes to numerical integrators. This increment extends
-the common fixed-duration transaction and the already extracted proof
-operations, not the concrete integrator classes. The earlier historical
-bounding phase below remains a record of the implemented bounding path;
-do not infer that the new error contract is connected to that path.
+**LATEST MAINTAINER DECISION: generalize the numerical interface to all
+applicable validated integrators, including a posteriori methods. Minimal
+changes to concrete integrators are explicitly authorized to expose their
+native numerical operations through the common contract.** This supersedes
+the previous absolute prohibition on editing concrete integrators. It does
+NOT authorize solver-specific splitting, recombination or temporal retry
+policies, replacement of native mathematical proofs or changes to tolerances.
+
+The architectural objective is broader than splitting: separate generation,
+certification, acceptance and assembly, and make intermediate numerical
+evidence observable. The common layer must not need to know whether a
+certificate is obtained a priori or a posteriori. Retain the current native
+pairings of generation and certification. Independent selection of compatible
+generators and certifiers is a future design opportunity, not a requirement
+to implement every combination or change the defaults now.
+
+### Responsibilities and numerical contract
+
+| Operation | Responsibility |
+| --- | --- |
+| Generate | Produce one global fixed-duration candidate and retain the evidence needed by its native numerical proof. |
+| Certify | Evaluate the existing mathematical proof on a supplied observation domain; return certified local errors and opaque evidence, or inconclusiveness. |
+| Accept | Common infrastructure compares against the existing native accuracy budget, selects refinement and recombination, manages the partition budget and decides temporal retries. |
+| Assemble | Use the accepted covering certificates and native representation operations to publish one sound global result and its continuation metadata. The common transaction owns aggregation and publication. |
+
+The candidate may be an opaque representation rather than an exact
+polynomial. Its identity, coordinates, duration, slabs and endpoint must
+remain consistent across every leaf of a trial. Generation and certification
+are logically distinct even if a native algorithm interleaves them (e.g.
+Picard iteration or adaptive order selection); retain the necessary
+dependencies and native numerical invariants. A new candidate invalidates
+all certificates belonging to the old one. Do not generate independently
+on leaves. Do not introduce a mandatory bounder or a universal residual
+theorem. The proof producer supplies the meaning and coordinates of its
+error certificate and all non-accuracy obligations; the common controller
+does not reconstruct the mathematical theorem.
+
+For a priori methods, expose domain-sensitive coefficient/remainder
+evidence before it is collapsed to a uniform radius. For a posteriori
+methods, retain the reference candidate, initial defect, residual and data
+needed for the native correction proof. Evaluate the relevant observations
+on the carried leaf and certify the whole forward interval. For example,
+the scalar contractive posterior proof uses bounds B_i = E0_i + h D_i
+and Q_i = h L_i. Given a valid correction ball of radius r with Q_i < 1
+and B_i + Q_i r < r, the error is bounded by the native contractive radius
+(in particular B_i/(1-Q_i), with validated arithmetic). A leaf can improve
+defect and Jacobian bounds without regenerating the reference. Exponential
+or componentwise comparison proofs may instead return independent radii
+per slab, component and endpoint. These are examples of native numerical
+evidence, not separate splitting algorithms.
+
+Reuse NativeParameterErrorProof and NativeParameterErrorEnvelope where
+applicable; retain the distinction between Certified, AboveTolerance and
+Inconclusive. A finite bound greater than the accuracy target is not a
+failed existence proof. Conversely, an unsuccessful contraction or
+inclusion test does not establish that the true error exceeds the target.
+A proof may depend on the target through its trial ball or other native
+conditions; retain those conditions rather than force it to return a
+finite radius. In particular PosteriorTaylorIntegrator currently uses a
+trial correction radius of three quarters of its tolerance. Exposing
+defect and contraction evidence must not silently enlarge that ball.
+Expose reach and independent endpoint errors, including applicable
+arithmetic contributions. Do not charge inherited composition uncertainty
+against a native local budget or claim a local step tolerance bounds
+accumulated trajectory error. For additive radii on the same global map,
+the componentwise maximum over a complete covering is sound; other native
+representations must supply their sound assembly semantics.
+
+### Implementation and qualification
+
+Reuse the existing common fixed-duration transaction in
+native_parameter_step.hpp and IntegratorBase::_certify_native_function
+rather than invent a new splitter. Concrete changes are limited to
+exposure of native candidate preparation, domain proof, assembly and
+accuracy configuration, and delegation of acceptance/retry to that
+transaction. Prefer shared numerical primitives and a uniform contract,
+not per-backend orchestration. Keep all existing default paths and proof
+semantics intact until the corresponding common path is qualified.
+No solver may choose or inspect a partition policy.
+
+The completion criterion is coverage of **all applicable validated
+integrators derived from IntegratorBase**, not only SERIES and POSTERIOR.
+Exercise real producers through the public step path with materially
+different proof methods, then verify every applicable integrator and
+supported configuration. Tests must distinguish accepted root, successful
+refinement at unchanged duration, exhausted budget, fixed-duration failure,
+temporal retry and certified recombination, with analytic or otherwise
+independent enclosure checks as applicable. Preserve existing tests and
+cross-platform CI. Record unsupported configurations or missing proof
+primitives explicitly; do not silently fall back to a different proof or
+claim that a fixture demonstrates production support. Do not enable
+general production splitting or request policy benchmarks before the
+common path is connected and qualified.
+
+At this revision the common transaction and optional native SERIES
+coefficient observation exist; ordinary integration does not yet invoke
+the error-driven covering transaction. The new direction is a binding
+design decision, not a claim of completed implementation.
 
 ## Previous implementation scope — transfer historical bounding first (2026-12-19)
 
-**LATEST MAINTAINER DECISION: implement the historical Evolution numerical
+**HISTORICAL MAINTAINER DECISION: implement the historical Evolution numerical
 bound subdivision in BoundedIntegratorBase for now; defer identification
 of opportunities for other integrators until after that refactoring.**
 This explicitly supersedes the earlier prohibition on modifying
 BoundedIntegratorBase and the requirement that all proof families be
 qualified before this first transfer. It does NOT authorize changes to
-any concrete integrator or its numerical proof. The general
-IntegratorBase-only objective remains the later direction, not a gate
-for this bounded transfer.
+any concrete integrator or its numerical proof. The then-current general
+IntegratorBase-only objective was not a gate for this bounded transfer;
+the current authorization is stated in the active scope above.
 
 The historical operation covers the entire native rectangular initial
 state box, not merely the image of the carried parameter chart. This
@@ -69,10 +159,10 @@ perform. No further work on non-bounded numerical methods in this phase.
 
 **THE SPLITTING/RECOMBINATION MECHANISM MUST BE COMPLETELY INDEPENDENT OF HOW THE GLOBAL FUNCTION IS PRODUCED AND HOW ITS NUMERICAL VALIDITY IS CERTIFIED.** This is the maintainer's explicit clarification of 2026-12-19.
 
-**HARD SCOPE LIMIT: DO NOT MODIFY ANY CONCRETE INTEGRATOR. IMPLEMENT THE REFACTORING IN THE COMMON BASE ONLY.** **The maintainer authorizes arbitrary necessary changes to the common IntegratorBase interface and implementation, explicitly NOT to BoundedIntegratorBase (nor to any other derived base or concrete solver).** The maintainer explicitly reaffirmed this on 2026-12-19. No overrides, wrappers, new calls, optional branches, or proof adapters in individual integrator classes, even when used only to demonstrate two proof families. A regression may instantiate different existing integrators, but the mechanism under test must be installed by the common base, not by altering those integrators or by injecting test-only proof providers. A missing operation at the common base interface is a design constraint to identify precisely, not permission to change individual methods. Do not silently relax the fixed-duration, one-global-function or numerical-validity obligations to satisfy this scope. If they cannot be satisfied through the existing common interface, report that incompatibility explicitly before proposing any change outside the base.
+**BINDING SCOPE LIMIT (updated 2026-12-19): SPLITTING POLICY AND ORCHESTRATION BELONG ONLY TO THE COMMON INFRASTRUCTURE.** Concrete integrators may receive the minimal numerical-interface changes authorized in the active scope above. They expose existing native operations without choosing a partition, splitting strategy or retry policy. This replaces the earlier base-only editing prohibition; its historical entries below remain a record, not current instructions.
 
 
-The common layer receives one fixed-duration function candidate (or an opaque handle to it), its original parameter chart, and an operation that establishes the required numerical certificate on a supplied subdomain. It reasons only about successful/inconclusive certification and the covering domains; it does not select, inspect, reconstruct or specialize the mathematical proof. The result must cover the entire forward reach and independent endpoint. Successful certification of a covering partition permits the ordinary global result to be accepted; successful certification of a parent permits recombination. A new duration needs a new candidate and new certificates.
+The common layer receives one fixed-duration function candidate (or an opaque handle to it), its original parameter chart, and an operation that establishes the required numerical certificate on a supplied subdomain. It reasons about the certified error relative to the native accuracy target, proof inconclusiveness and the covering domains; it does not select, inspect, reconstruct or specialize the mathematical proof. The result must cover the entire forward reach and independent endpoint. Successful certification of a covering partition permits the ordinary global result to be accepted; successful certification of a parent permits recombination. A new duration needs a new candidate and new certificates.
 
 **No splitting logic specialized to a bounder, a remainder formula, an integrator family, QR, a remainder representation, an accuracy controller or a dispatch branch.** These are not separate splitting work packages. They are implementation details behind the numerical certification contract and combinations to exercise in regressions. A bounder is neither a prerequisite for certification nor the universal certificate. Do not introduce a mandatory bounder, extra numerical proof or solver-specific split adapter. Do not move splitting to Evolution or perform independent integrations of leaves.
 
@@ -85,7 +175,7 @@ The historical Evolution SPRE22 code demonstrates that a covering-domain certifi
 - The final design MUST support every applicable existing integrator and numerical proof strategy, independently of bounder, affine preconditioning, remainder representation and optional accuracy controller. Do not equate integrator independence with using the same mathematical proof for all methods.
 - There MUST be one common fixed-duration transaction and one common implementation of splitting, recombination, temporal retry, covering-certificate association, global result assembly and atomic history/partition publication. Numerical backends supply only their native candidate construction and method-specific proof/assembly primitives through a uniform contract. They must not own or know the partition policy.
 - The ONLY trigger for splitting is inability to certify the requested numerical duration using the actual native numerical conditions. Test inherited leaves at that exact duration before any temporal reduction. Keep one immutable global candidate; no per-leaf integration, model materialization, artificial observation/guard/width condition, or replacement of a native proof by another method.
-- **NO BACKEND-BY-BACKEND MIGRATION CAMPAIGN. ORTHOGONALITY MUST BE STRUCTURAL.** Implement splitting and recombination once, at the common numerical certification level; integrators must not know whether partitioning exists or is enabled. Do not organize the work as a list of integrators to adapt, or make completion of such a list a prerequisite for benchmarks. The proof-site inventory and the SERIES/POSTERIOR experiments are evidence for locating the shared abstraction, not a migration roadmap. The next implementation increment must locate the actual shared pre-uniform certification operations and the common dispatch seam, and reuse them rather than create a separate splitting adapter for each integrator. If a necessary common hook is missing, establish this from the source and identify the minimal shared refactoring needed; do not assume that a universal hook already exists, silently substitute a different mathematical proof, or claim orthogonality without demonstrating it. Validate the shared mechanism through the public path with substantially different numerical methods. No solver-specific production splitting dispatch.
+- **NO BACKEND-BY-BACKEND MIGRATION CAMPAIGN. ORTHOGONALITY MUST BE STRUCTURAL.** Implement splitting and recombination once, at the common numerical certification level; integrators must not know whether partitioning exists or is enabled. Do not organize the work as separate backend-specific splitting implementations. All applicable validated integrators must implement the same numerical contract and be qualified before claiming completion. The proof-site inventory and the SERIES/POSTERIOR experiments are evidence for locating the shared abstraction, not a migration roadmap. Reuse the actual shared pre-uniform certification operations and common dispatch seam; add only the minimal producer-interface connections where the existing interface cannot expose the required evidence. If a necessary common hook is missing, establish this from the source and identify the minimal shared refactoring needed; do not assume that a universal hook already exists, silently substitute a different mathematical proof, or claim orthogonality without demonstrating it. Validate the shared mechanism through the public path with substantially different numerical methods. No solver-specific production splitting dispatch.
 - The existing SERIES experiments are useful proof primitives and regressions, NOT a mandate to finish a separate SERIES pipeline first. Retain them only insofar as they serve the common design. The previous revert of backend-specific PosteriorTaylorIntegrator splitting is a precedent that MUST NOT be repeated in another backend.
 - Preserve the native mathematical proof and error tolerances, the original carried parameter chart, all existing policies and default behavior. A numerical certificate must cover the entire forward reach and independent endpoint. Do not enable production partitioning or request CVDP23/SPRE22 benchmarks until the common numerical path is actually connected and tested.
 - At the start of each continuation, reread this section and the current binding contract below, inspect the remote HEAD and CI, and check the proposed increment against ALL these requirements. If an historical journal entry or previously proposed next step conflicts with this section, this section takes precedence. Do not treat historical experiments as approved architecture.
@@ -1798,3 +1888,17 @@ Ariadne::degree attribute. Rename both locals and the related coefficient
 visitor parameter to `truncation_degree`, preserving every degree query,
 comparison and scaling operation. No numerical or test behavior changes.
 No local full build; CI must verify compilation.
+
+
+## 2026-12-19 — Maintainer approves general candidate/certificate separation
+
+Parent 13f1d73. All five functional CI workflows passed at the preceding
+inspection. The maintainer explicitly authorizes minimal native producer
+interface changes, requires coverage of all applicable validated integrators,
+and approves the common generation / certification / acceptance / assembly
+architecture, including a posteriori proofs. Updated the binding scope at
+the head of this document to supersede the earlier absolute base-only edit
+restriction while retaining structural orthogonality. Potential independent
+selection of compatible generators and certifiers is a future design goal,
+not an immediate change of algorithms. Documentation only; no implementation,
+configuration, test, or dependency changes in this increment.
