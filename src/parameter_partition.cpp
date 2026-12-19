@@ -49,14 +49,18 @@ using PartitionTree = DerivationTree<ExactBoxType, PartitionMetadata>;
 using PartitionNodeId = PartitionTree::NodeId;
 
 // Copy only geometry and metadata; DerivationTree IDs are owner-specific.
-void copy_partition(const PartitionTree& original_tree, PartitionTree& trial_tree) {
+void copy_partition(const PartitionTree& original_tree, PartitionTree& trial_tree,
+                    const ExactBoxType* suffix = nullptr) {
+    const auto box = [&](PartitionNodeId node) {
+        return suffix == nullptr ? original_tree.object(node) : product(original_tree.object(node), *suffix);
+    };
     const auto old_root = original_tree.root().value();
-    const auto new_root = trial_tree.create_root(original_tree.object(old_root), original_tree.metadata(old_root));
+    const auto new_root = trial_tree.create_root(box(old_root), original_tree.metadata(old_root));
     std::vector<std::pair<PartitionNodeId, PartitionNodeId>> pending{{old_root, new_root}};
     for (std::size_t next_node = 0u; next_node != pending.size(); ++next_node) {
         const auto [old_node, new_node] = pending[next_node];
         for (const auto old_child : original_tree.children(old_node)) {
-            const auto new_child = trial_tree.add_child(new_node, original_tree.object(old_child), original_tree.metadata(old_child));
+            const auto new_child = trial_tree.add_child(new_node, box(old_child), original_tree.metadata(old_child));
             pending.emplace_back(old_child, new_child);
         }
     }
@@ -135,6 +139,18 @@ SizeType ParameterPartition::maximum_depth() const {
         }
     }
     return deepest_node;
+}
+
+ParameterPartition ParameterPartition::lift_independent_suffix(const ExactBoxType& suffix) const {
+    if (suffix.dimension() == 0u) return *this;
+    if (definitely(suffix.is_empty()) || !definitely(suffix.is_bounded())) {
+        throw std::invalid_argument("Parameter partition requires a nonempty finite independent suffix");
+    }
+    auto storage = std::make_shared<Storage>();
+    copy_partition(_storage->partition_tree, storage->partition_tree, &suffix);
+    ParameterPartition lifted(std::move(storage));
+    lifted._has_certified_candidate = _has_certified_candidate;
+    return lifted;
 }
 
 std::optional<ParameterPartition> ParameterPartition::certify(

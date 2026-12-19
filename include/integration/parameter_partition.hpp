@@ -83,6 +83,13 @@ class ParameterPartition {
     //! \brief Largest current leaf depth, with root depth zero.
     SizeType maximum_depth() const;
 
+    //! \brief Lift immutable geometry to an explicitly independent appended domain.
+    //! \details Extend every node by the full suffix, retaining split axes,
+    //! depth, and the static-freezing state. No previous numerical proof is
+    //! transferred. The caller establishes the provenance and independence
+    //! of the new axes; a chart replacement is not a suffix lift.
+    ParameterPartition lift_independent_suffix(const ExactBoxType& suffix) const;
+
     /** @brief Try to certify one fixed candidate on a partition of the chart.
      *  @param candidate_map Shared state map used for the original
      *         radius-weighted Jacobian column-norm splitting criterion.

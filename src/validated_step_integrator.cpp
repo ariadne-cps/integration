@@ -23,6 +23,7 @@
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "local_step_metadata.hpp"
+#include "native_parameter_step.hpp"
 #include "sweeping_step_profile.hpp"
 
 namespace Ariadne {
@@ -2135,6 +2136,44 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
     }
     const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+    if (request._native_parameter_dispatch) {
+        // The proof program belongs to the actual numerical/composition
+        // request. Never bypass conditioning, native accuracy allocation or
+        // representation-specific certification to enter this seam.
+        if (coordinated != nullptr || _affine_configuration || symbolic_policy != nullptr ||
+            request.has_external_conditioning() || request.has_affine_local_bound() ||
+            request._affine_continuation || request._symbolic_initial_mapping ||
+            request._directional_continuations || this->directional_continuation_enabled()) {
+            throw std::invalid_argument("Native numerical proof program requires the ordinary interval dispatch boundary");
+        }
+        const auto& proof = *request._native_parameter_dispatch;
+        const auto chart = request.has_initial_mapping()
+            ? request.initial_mapping().domain()
+            : product(request.initial(), request.constant_parameter_domain());
+        auto numerical = request;
+        numerical._native_parameter_dispatch.reset();
+        numerical._inherited_parameter_partition.reset();
+        const IntegrationDetail::NativeParameterStepTrial trial{
+            request.time_step(), proof.minimum_duration, request.step_size_is_maximum(),
+            proof.maximum_partition_depth, proof.policy};
+        auto completed = proof.run(numerical, chart, request.inherited_parameter_partition(), trial);
+        IntegrationDetail::validate_local_step_metadata(
+            completed.step, request.initial_time(), request.time_step(),
+            request.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
+                                         : IntegrationDetail::LocalDurationContract::Exact,
+            request.has_explicit_time(), request.constant_parameter_domain(),
+            "Native numerical proof returned incompatible request metadata");
+        if (completed.step.evolve().dimension() != request.initial().dimension() ||
+            !definitely(completed.partition.domain() == chart)) {
+            throw std::logic_error("Native numerical proof returned an incompatible carried result");
+        }
+        // Publish only after all numerical, composition and metadata checks
+        // succeed. New independent endpoint axes inherit the entire geometry,
+        // never the previous numerical certificates.
+        const auto suffix = completed.step.endpoint_added_parameter_domain(chart);
+        completed.step._parameter_partition = completed.partition.lift_independent_suffix(suffix);
+        return std::move(completed.step);
+    }
     if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
         throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
     }

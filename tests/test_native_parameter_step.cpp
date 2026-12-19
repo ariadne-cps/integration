@@ -303,6 +303,32 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(completed.partition.maximum_depth(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(completed.step.reach_parameter_domain(0u), chart);
         ARIADNE_TESTING_EXPECT_EQUAL(completed.step.evolve_model().domain(), chart);
+        // Exercise the same native coefficient proof through the actual
+        // public common dispatch, not through a SERIES-specific dispatcher.
+        const TaylorSeriesIntegrator ordinary(StepMaximumError(0.03125), Order(1u));
+        const ValidatedIntegrationRequest request(field, mapping, suggest(requested));
+        const auto public_step = static_cast<const IntegratorBase&>(ordinary).step(
+            NativeParameterDispatch::with_proof(request, floor_duration, 1u,
+                DEFAULT_PARAMETER_PARTITION_POLICY,
+                [&](const ValidatedIntegrationRequest& fixed) {
+                    ARIADNE_TESTING_PROVE(!fixed.step_size_is_maximum());
+                    ARIADNE_TESTING_PROVE(!fixed.inherited_parameter_partition().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(fixed.initial_mapping().domain(), chart);
+                    return prepare(fixed.time_step());
+                }, prove, [&](const ClassicalSeriesCandidate& candidate, const auto& certificates) {
+                    const auto errors = covering_parameter_errors(certificates,
+                        [](const std::vector<FloatDP>& radii) {
+                            return NativeParameterErrorEnvelope{{radii}, radii};
+                        });
+                    return assemble_native_additive_maps(candidate.composed, errors,
+                        StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+                }));
+        ARIADNE_TESTING_EXPECT_EQUAL(public_step.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(public_step.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(public_step.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(public_step.evolve_model().domain(), chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(public_step.reach_parameter_domain(0u), chart);
+
         const auto& reach = completed.step.reach_models()[0u];
         const auto& endpoint = completed.step.evolve_model();
         ARIADNE_TESTING_PROVE(native_test_error(reach) <= tolerance);
@@ -317,6 +343,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const X exact = initial / (X(1u, dp) + initial * X(requested, dp));
             const X value = endpoint(Vector<X>{sample_parameter})[0u];
             ARIADNE_TESTING_PROVE(refines(exact, value));
+            ARIADNE_TESTING_PROVE(refines(exact, public_step.evolve_model()(Vector<X>{sample_parameter})[0u]));
         }
     }
 
@@ -711,16 +738,22 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
         };
         SizeType preparations = 0u;
-        const auto prepare = [&](const StepSizeType& duration) {
+        const auto prepare_on = [&](const ValidatedVectorMultivariateFunction& equation,
+                                    const ExactBoxType& initial,
+                                    const ValidatedVectorMultivariateFunctionPatch& carried_mapping,
+                                    const StepSizeType& start, const StepSizeType& duration) {
             ++preparations;
-            auto native = prepare_posterior_flow_evidence(field, native_initial, duration,
-                StepSizeType(0u), ExactBoxType(0u), false, limit, 1u, 1u);
+            auto native = prepare_posterior_flow_evidence(equation, initial, duration,
+                start, ExactBoxType(0u), false, limit, 1u, 1u);
             auto composed = prepare_native_additive_maps(
-                {native_additive_branch(native.point, mapping, ExactBoxType(0u), 1u,
+                {native_additive_branch(native.point, carried_mapping, ExactBoxType(0u), 1u,
                     ExactIntervalType(0u, duration))},
                 native_additive_branch(partial_evaluate(native.point, 1u, duration),
-                    mapping, ExactBoxType(0u), std::nullopt, std::nullopt));
-            return KernelCandidate{std::move(native), mapping, std::move(composed)};
+                    carried_mapping, ExactBoxType(0u), std::nullopt, std::nullopt));
+            return KernelCandidate{std::move(native), carried_mapping, std::move(composed)};
+        };
+        const auto prepare = [&](const StepSizeType& duration) {
+            return prepare_on(field, native_initial, mapping, StepSizeType(0u), duration);
         };
         const auto prove = [&](const KernelCandidate& candidate, const ExactBoxType& leaf) -> std::optional<FloatDP> {
             const auto observation = carried_argument_observation(candidate.mapping, chart, leaf);
@@ -737,7 +770,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 return NativeParameterErrorEnvelope{{{radius}}, {radius}};
             });
             return assemble_native_additive_maps(candidate.composed, errors,
-                StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+                candidate.native.initial_time, 1u, false, ExactBoxType(0u), candidate.native.initial_time);
         };
 
         // For x'=x the actual order-one point is x0*(1+s).
@@ -778,6 +811,86 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             NativeParameterStepTrial{smaller, floor_duration, false, 1u}, prepare, prove, assemble);
         ARIADNE_TESTING_EXPECT_EQUAL(recombined.partition.maximum_depth(), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
+
+        // A genuine continuation consumes the accepted endpoint map (with
+        // its inherited arithmetic/error) and clock, not the original
+        // initial polynomial again. Only the common dispatch sees the tree.
+        const auto prepare_from_request = [&](const ValidatedIntegrationRequest& fixed) {
+            ARIADNE_TESTING_PROVE(!fixed.step_size_is_maximum());
+            ARIADNE_TESTING_PROVE(!fixed.inherited_parameter_partition().has_value());
+            ARIADNE_TESTING_REQUIRE(fixed.has_initial_mapping());
+            ARIADNE_TESTING_REQUIRE(fixed.field_as<ValidatedVectorMultivariateFunction>() != nullptr);
+            const auto& map = fixed.initial_mapping();
+            const auto initial = hull(cast_exact_box(UpperBoxType(map.range())),
+                                      carried_argument_observation(map, chart, chart));
+            return prepare_on(*fixed.field_as<ValidatedVectorMultivariateFunction>(), initial,
+                map, fixed.initial_time(), fixed.time_step());
+        };
+        const ValidatedIntegrationRequest request(field, mapping, suggest(requested));
+        const auto run = [&](const ValidatedIntegrationRequest& input, SizeType depth, ParameterPartitionPolicy policy) {
+            return ordinary.step(NativeParameterDispatch::with_proof(input, floor_duration, depth,
+                policy, prepare_from_request, prove, assemble));
+        };
+        const auto unsplit = run(request, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_EQUAL(unsplit.time_step(), smaller);
+        const auto first = run(request, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->maximum_depth(), 1u);
+        const ValidatedIntegrationRequest next(field, first, suggest(floor_duration));
+        ARIADNE_TESTING_REQUIRE(next.inherited_parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(next.inherited_parameter_partition()->maximum_depth(), 1u);
+        const auto second = run(next, 1u, ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), floor_duration);
+        ARIADNE_TESTING_REQUIRE(second.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), chart);
+        const auto retained = run(next, 1u, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        ARIADNE_TESTING_REQUIRE(retained.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.parameter_partition()->maximum_depth(), 1u);
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X initial = sample * (X(1u, dp) - sample);
+            const X exact = initial * exp(X(second.final_time(), dp));
+            ARIADNE_TESTING_PROVE(refines(exact, second.evolve_model()(Vector<X>{sample})[0u]));
+        }
+
+        // An independent endpoint suffix extends geometry, not certificates.
+        // Here the additional coordinate is redundant for this equation,
+        // so the original numerical proof covers its entire interval.
+        const ExactBoxType suffix{{-1.0_x, 1.0_x}};
+        const auto with_suffix = [&](const KernelCandidate& candidate, const auto& certificates) {
+            auto maps = assemble(candidate, certificates);
+            maps.endpoint = embed(maps.endpoint, suffix);
+            return maps;
+        };
+        const auto extended = ordinary.step(NativeParameterDispatch::with_proof(request, floor_duration, 1u,
+            DEFAULT_PARAMETER_PARTITION_POLICY, prepare_from_request, prove, with_suffix));
+        ARIADNE_TESTING_REQUIRE(extended.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(extended.parameter_partition()->domain(), product(chart, suffix));
+        ARIADNE_TESTING_EXPECT_EQUAL(extended.parameter_partition()->maximum_depth(), 1u);
+        const auto leaves = first.parameter_partition()->subdomains();
+        const auto lifted = extended.parameter_partition()->subdomains();
+        ARIADNE_TESTING_REQUIRE(lifted.size() == leaves.size());
+        for (SizeType i = 0u; i != leaves.size(); ++i)
+            ARIADNE_TESTING_EXPECT_EQUAL(lifted[i], product(leaves[i], suffix));
+        ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->domain(), chart);
+        const ValidatedIntegrationRequest extended_next(field, extended, suggest(floor_duration));
+        ARIADNE_TESTING_REQUIRE(extended_next.inherited_parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(extended_next.inherited_parameter_partition()->domain(), product(chart, suffix));
+        // A lifted accepted tree remains frozen under STATIC. The first
+        // failed proof must not refine even with spare depth; use a
+        // deliberately failing predicate to test geometry alone.
+        SizeType static_proofs = 0u;
+        const auto frozen_failure = extended.parameter_partition()->certify(
+            extended.evolve_model(), 2u, [&](const ExactBoxType&) {
+                ++static_proofs;
+                return false;
+            }, ParameterPartitionPolicy::STATIC);
+        ARIADNE_TESTING_PROVE(!frozen_failure.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(static_proofs, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(extended.parameter_partition()->maximum_depth(), 1u);
     }
 
     //! \brief Static freezing and reactive recombination use only current proofs.

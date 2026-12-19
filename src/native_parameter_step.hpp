@@ -31,6 +31,7 @@
 #include <any>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -42,6 +43,7 @@
 #include "integration/bounder.hpp"
 #include "integration/parameter_partition.hpp"
 #include "integration/validated_integration_step.hpp"
+#include "integration/validated_integration_request.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
@@ -512,7 +514,7 @@ CompletedNativeParameterStep assemble_certified_native_step(
 //! \brief Uniform three-stage transaction: prepare, prove, assemble.
 //! \details No method tag, concrete integrator type or common error theorem.
 //! Only the existing driver controls duration and geometry; assembly is
-//! invoked once, after a complete covering proof. No public dispatch yet.
+//! invoked once, after a complete covering proof.
 template<class Prepare, class Certify, class Assemble>
 CompletedNativeParameterStep certify_and_assemble_native_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
@@ -522,6 +524,58 @@ CompletedNativeParameterStep certify_and_assemble_native_step(
         std::forward<Prepare>(prepare), std::forward<Certify>(certify_domain));
     return assemble_certified_native_step(certified, std::forward<Assemble>(assemble));
 }
+
+//! \brief Type-erased bridge from a numerical proof program to common dispatch.
+//! \details Erase the entire typed transaction, not the native evidence.
+//! The numerical producer supplies preparation at a fixed request, proof
+//! and assembly; it receives no inherited tree, depth, policy or adaptive
+//! duration. The common driver alone decides when to invoke those operations.
+//! Binding is internal, request-local and never copied into continuation
+//! history. The supplied proof must be for the actual request and configured
+//! numerical method, not for an already certified map. No solver type test
+//! or solver-specific adapter is needed at dispatch.
+struct NativeParameterDispatch {
+    using Run = std::function<CompletedNativeParameterStep(
+        const ValidatedIntegrationRequest&, const ExactBoxType&,
+        const std::optional<ParameterPartition>&, const NativeParameterStepTrial&)>;
+
+    StepSizeType minimum_duration;
+    SizeType maximum_partition_depth;
+    ParameterPartitionPolicy policy;
+    Run run;
+
+    //! \brief Bind native numerical callbacks to a single internal request.
+    //! \details No public opt-in or default solver behavior changes here.
+    //! Bound callbacks must own their state or keep it alive for this request.
+    //! The common dispatcher currently accepts the ordinary interval seam;
+    //! conditioning, symbolic, affine and coordinated paths must supply
+    //! their native proof programs at their actual composition boundary.
+    template<class Prepare, class Certify, class Assemble>
+    static ValidatedIntegrationRequest with_proof(
+        ValidatedIntegrationRequest request, const StepSizeType& minimum,
+        SizeType depth, ParameterPartitionPolicy policy,
+        Prepare prepare, Certify certify, Assemble assemble) {
+        if (request._native_parameter_dispatch) {
+            throw std::invalid_argument("Numerical proof program is already bound to this request");
+        }
+        request._native_parameter_dispatch = std::make_shared<const NativeParameterDispatch>(
+            NativeParameterDispatch{minimum, depth, policy,
+                [prepare = std::move(prepare), certify = std::move(certify), assemble = std::move(assemble)](
+                    const ValidatedIntegrationRequest& numerical, const ExactBoxType& chart,
+                    const std::optional<ParameterPartition>& inherited, const NativeParameterStepTrial& trial) {
+                    const auto prepare_fixed = [&](const StepSizeType& duration) {
+                        auto fixed = numerical;
+                        fixed._time_step = duration;
+                        fixed._maximum_step = false;
+                        fixed.validate();
+                        return std::invoke(prepare, std::as_const(fixed));
+                    };
+                    return certify_and_assemble_native_step(chart, inherited, trial,
+                        prepare_fixed, certify, assemble);
+                }});
+        return request;
+    }
+};
 
 } // namespace Ariadne::IntegrationDetail
 

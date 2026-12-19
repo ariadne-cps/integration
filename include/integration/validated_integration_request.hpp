@@ -42,6 +42,7 @@ namespace Ariadne {
 
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
+struct NativeParameterDispatch;
 }
 
 /** @brief Validated step request, independent of the algorithm.
@@ -77,6 +78,9 @@ class ValidatedIntegrationRequest {
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
     std::shared_ptr<const SymbolicTaylorState> _symbolic_initial_mapping;
     std::optional<ParameterPartition> _inherited_parameter_partition;
+    // Internal fixed-duration proof program for the common numerical dispatch.
+    // It is request-local, not continuation history or a user configuration.
+    std::shared_ptr<const IntegrationDetail::NativeParameterDispatch> _native_parameter_dispatch;
     struct ExternalConditioning {
         ValidatedScalarMultivariateFunctionPatch clock;
         ValidatedVectorMultivariateFunctionPatch parameters;
@@ -85,6 +89,7 @@ class ValidatedIntegrationRequest {
     std::optional<UpperBoxType> _affine_local_bound;
     friend class IntegratorBase;
     friend class IntegrationDetail::CoordinatedAccuracyController;
+    friend struct IntegrationDetail::NativeParameterDispatch;
     bool _maximum_step = false;
     bool _has_explicit_time = false;
     ExactBoxType _constant_parameter_domain = ExactBoxType(0u);

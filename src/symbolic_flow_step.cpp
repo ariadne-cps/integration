@@ -922,6 +922,11 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
+    // Even duration-only coordination may call _dispatch_step with no
+    // accuracy candidate. Do not silently skip its proof/history contract.
+    if (request._native_parameter_dispatch) {
+        throw std::invalid_argument("Native numerical proof program is not yet bound to coordinated dispatch");
+    }
     if (integrator._directional_directions &&
         integrator._directional_directions->column_size() != request.initial().dimension()) {
         throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
@@ -1120,6 +1125,9 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
     const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
     const std::vector<bool>& protected_axes,
     const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
+    if (request._native_parameter_dispatch) {
+        throw std::invalid_argument("Prepare the numerical proof program on the reconditioned chart");
+    }
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool inclusion = !equation &&

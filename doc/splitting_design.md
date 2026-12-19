@@ -742,3 +742,56 @@ native numerical evidence, tolerances, policies or expected acceptance.
 Do not weaken ValidatedIntegrationStep's full time coverage checks.
 No benchmark or production splitting enablement. Static verification only;
 CI required. The common pre-uniform certification boundary remains open.
+
+## 2026-12-19 — Common fixed-duration proof program at public dispatch
+
+Parent f959528: all five functional workflows passed (Ubuntu, macOS,
+Windows, Coverage, Sanitizers). Reread the binding orthogonality contract.
+There is no universal native pre-uniform proof operation in the current
+solver sources; the earlier source audit established this explicitly.
+Do not invent a universal mathematical theorem or initiate a migration
+of integrator classes. The missing common boundary is between the native
+numerical proof program and the transaction that consumes it. Erase the
+whole typed transaction at that boundary, keeping its native evidence
+typed. A proof program is a fixed-request preparation callable, a native
+proof callable and an assembly callable, with no numerical method tag.
+The shared driver owns the entire geometry and retry decision; preparation
+receives neither the inherited partition nor the policy and receives an
+exact duration, even on adaptive requests. No provider-specific dispatch.
+
+Bind the proof program internally to one request and enter it via the
+existing IntegratorBase::step/_dispatch_step. Do not expose a public
+switch, configure any existing numerical class to enable partitioning
+by default, or preserve the program in continuation metadata. The
+ordinary interval path is connected for explicitly supplied programs;
+reject attempts to bypass affine, symbolic, correlated conditioning,
+directional or coordinated accuracy semantics until those common paths
+can submit a proof program at their correct numerical/composition
+boundary. Also reject request-bound programs before reconditioning or
+duration-only coordination can change the numerical chart or dispatch
+contract without rebuilding the program. This is not a claim that those
+configurations work already.
+Check the assembled result against the request metadata before publishing
+the accepted partition in the result. Extend geometry across explicitly
+independent new endpoint axes by extending every tree node by the full
+suffix, retaining its original split metadata and static-freeze state;
+no certificate from the previous candidate is inherited. A chart
+replacement is not an independent suffix lift.
+
+Extend the existing real SERIES coefficient and POSTERIOR defect/kernel
+regressions to invoke the same public IntegratorBase::step seam, supplying
+their native callbacks internally. This exercises the common dispatch
+and publication rather than a direct call to the test-only transaction.
+For POSTERIOR also construct a genuine subsequent numerical request from
+the accepted result, use its actual uncertain endpoint map and clock as
+the initial data of a new native proof at h=1/16, verify recombination vs
+refinement-only and analytic inclusion, and verify independent endpoint
+suffix geometry propagation and STATIC freezing on the lifted chart.
+These are native proof fixtures, not a
+production provider installed on either integrator class. No numerical
+kernel, tolerance, bounder, default policy, dependency or existing public
+API behavior changed. The actual shared numerical proof producers still
+need to supply the common program automatically at the pre-uniform
+boundary, and all existing configuration paths must participate without
+bypassing their numerical checks. Do not start per-backend migrations or
+run benchmarks yet. Static review only; functional CI required.
