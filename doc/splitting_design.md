@@ -1268,3 +1268,98 @@ covering recovers duration but accepted step remains unchanged, inspect
 subsequent native and affine error rejection. If neither limits precision,
 inspect carried remainder growth separately from enclosure width. A guard
 or observation threshold is not a native numerical splitting trigger.
+
+
+## 2026-12-19 — SPRE diagnostic evidence and profile-label regression
+
+Parent aeb96bd. The maintainer supplied the macOS failure in
+test_preconditioned_integrator::affine_profile_labels; Ubuntu, macOS and
+Coverage workflows failed at inspection, Windows and Sanitizers still
+running. The expanded event enum has 29 values, but the test's explicitly
+sized std::array retained only the original ten labels; the remaining
+string_views were default-initialized. The production label
+"euler-adaptive-calls" is correct. Extend the independent expected list
+with all nineteen new labels in enum order; deduce both array sizes from
+their initializers and statically assert their correspondence to the enum
+counts so future omissions fail at compile time. Keep all existing label
+and unknown-value checks. Verified both complete ordered lists against
+the source statically (12 stages, 29 events). No production or numerical
+change. Full CI still required.
+
+### Local diagnostic results (T=10)
+
+The six maintainer-supplied CSV files (spre_diag_unsplit, spre_diag_adaptive,
+spre_diag_static and the corresponding _profile files) record one sample
+per mode, 16 threads, observation window and cap 1, apply, symbolic
+capacity 32, local/QR tolerances 8e-5. Unsplit and adaptive both have
+observation depth 0; adaptive has bounding depth 2, the other modes
+bounding depth 0. Static shared/autonomous have 16 observation domains.
+All complete and certify the approaching guard. Aggregate events across
+all ten windows:
+
+| Metric | Unsplit | Adaptive | Static shared | Static autonomous |
+| --- | ---: | ---: | ---: | ---: |
+| Accepted native steps | 66 | 66 | 66 | 1372 |
+| Bounded flow attempts | 66 | 66 | 66 | 1914 |
+| Bound reductions | 55 | 55 | 55 | 1172 |
+| Euler adaptive calls | 66 | 55 | 66 | 1914 |
+| Euler adaptive root accepted | 11 | 0 | 11 | 742 |
+| Adaptive Lipschitz reductions | 55 | 55 | 55 | 1172 |
+| Adaptive contraction rejections | 18 | 18 | 18 | 362 |
+| Fixed Euler calls | 0 | 231 | 0 | 0 |
+| Fixed Lipschitz rejections | 0 | 220 | 0 | 0 |
+| Fixed contraction rejections | 0 | 0 | 0 | 0 |
+| Covering root rejections | 0 | 55 | 0 | 0 |
+| Covering region calls/rejections | 0 | 165/165 | 0 | 0 |
+| Successful coverings | 0 | 0 | 0 | 0 |
+| Failed coverings/fallbacks | 0 | 55/55 | 0 | 0 |
+| Bounded native flow rejections | 0 | 0 | 0 | 0 |
+| Physical reach rejections | 0 | 0 | 0 | 542 |
+| Physical endpoint rejections | 0 | 0 | 0 | 0 |
+| Affine autonomous retries | 0 | 0 | 0 | 542 |
+| Total wall ms | 3649 | 3845 | 3702 | 5327 |
+| Native work ms | 3646 | 3842 | 3673 | 81971 |
+| Bounds stage ms | 73.93 | 203.74 | 74.23 | 3173.69 |
+| Series recurrence stage ms | 3454.66 | 3517.51 | 3478.87 | 74481.01 |
+
+Unsplit/adaptive agree exactly at CSV precision on per-window native
+step counts, sums and extrema of durations, phase call counts,
+component error maxima and final errors/widths. Static shared has the
+same numerical counts. The 55 adaptive root failures and all 165
+attempted descendant regions fail the fixed-duration Lipschitz test.
+The covering traversal can stop early; these are attempted regions,
+not evidence that every depth-two leaf was tested. All 55 failed
+coverings invoke the original adaptive fallback. None of the 231
+fixed-duration calls fail the contraction proof after passing the
+Lipschitz gate. The original adaptive bounder does encounter 18
+contraction failures, all in the first two windows, after applying its
+duration limit. The current subdivision never reaches these contraction
+opportunities on the failed fixed-duration requests. No native SERIES
+flow or physical reconstruction error rejection for shared at T=10.
+Lipschitz limits the accepted time step, but series recurrence dominates
+work (94.76% of unsplit native step time; inclusive profiling stages).
+Adaptive wall time is 5.37% higher in this single diagnostic sample;
+do not infer a statistically stable overhead.
+
+In autonomous mode, 542 of 1914 attempts are rejected by the physical
+reach error tolerance (28.3%); each is followed by an affine retry,
+starting in window [6,7]. No native flow or physical endpoint rejection.
+Thus smaller initial boxes do not monotonically improve this carried
+QR numerical proof. The data do not establish which reconstruction
+terms cause these failures. Do not equate physical local rejection
+with the accumulated physical endpoint remainder. The latter is
+approximately 8.32e-4 shared versus 1.41e-3 autonomous at T=10.
+The maximum accepted shared duration is approximately 0.173089;
+tiny residual window-closing steps are included in the observed
+minimum and must not be interpreted as a stability requirement.
+
+Next obtain the same paired profiles at T=100 (and static depth 4),
+before changing a mathematical criterion. A nearly linear field may
+have a Lipschitz cap largely insensitive to spatial subdivision; this
+is consistent with, but not proven by, these counts. Examine the native
+affine Jacobian and its norm, actual Lipschitz cap and contraction
+attempt durations on failed root/leaf proofs, and the physical reach
+rejection margin if needed. Do not increase the tolerance or introduce
+a guard-driven splitting policy merely to obtain a positive result.
+No new benchmark run, local project build, concrete-integrator change,
+dependency update or numerical algorithm modification in this increment.

@@ -400,10 +400,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     //! \brief Affine benchmarks report stable timing and outcome labels.
     Void test_affine_profile_labels() {
         using namespace IntegrationDetail;
-        constexpr std::array<std::string_view, AffineStepProfile::stage_count> stages{
+        constexpr auto stages = std::to_array<std::string_view>({
             "bounds", "field-preparation", "local-attempt", "procedure-preparation",
             "series-recurrence", "centre-proposal", "gronwall-certificate", "flow-assembly",
-            "reconstruction", "composition", "transition", "proposal-preparation"};
+            "reconstruction", "composition", "transition", "proposal-preparation"});
+        static_assert(stages.size() == AffineStepProfile::stage_count);
         for (std::size_t i = 0u; i != stages.size(); ++i) {
             ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_stage_name(static_cast<AffineProfileStage>(i))), stages[i]);
         }
@@ -411,10 +412,17 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(
             std::string_view(affine_profile_stage_name(static_cast<AffineProfileStage>(stages.size() + 1u))), "unknown");
 
-        constexpr std::array<std::string_view, AffineStepProfile::event_count> events{
+        constexpr auto events = std::to_array<std::string_view>({
             "gronwall-uncertified", "gronwall-local-rejected", "gronwall-local-accepted", "physical-reach-rejected",
             "physical-endpoint-rejected", "timed-bound-call", "timed-bound-reduced", "timed-clock-rounded",
-            "timed-native-step-rejected", "timed-attempt-halved"};
+            "timed-native-step-rejected", "timed-attempt-halved",
+            "euler-adaptive-calls", "euler-adaptive-root-accepted", "euler-adaptive-lipschitz-reduced",
+            "euler-adaptive-contraction-rejected", "euler-fixed-calls", "euler-fixed-lipschitz-rejected",
+            "euler-fixed-contraction-rejected", "covering-root-accepted", "covering-root-rejected",
+            "covering-region-calls", "covering-region-rejected", "covering-accepted", "covering-rejected",
+            "covering-fallback", "bounded-bound-calls", "bounded-bound-reduced", "bounded-flow-attempts",
+            "bounded-flow-rejected", "affine-autonomous-retry"});
+        static_assert(events.size() == AffineStepProfile::event_count);
         for (std::size_t i = 0u; i != events.size(); ++i) {
             ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_event_name(static_cast<AffineProfileEvent>(i))), events[i]);
         }
