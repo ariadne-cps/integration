@@ -29,6 +29,7 @@
 #ifndef ARIADNE_BOUNDER_HPP
 #define ARIADNE_BOUNDER_HPP
 
+#include <functional>
 #include <optional>
 
 #include "algebra/algebra.hpp"
@@ -122,6 +123,20 @@ class BounderInterface {
         const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
         bool has_explicit_time, const StepSizeType& duration) const;
 
+    //! \brief Fixed-duration proof for the complete original rectangle (possibly a covering proof).
+    using FixedDurationProof = std::function<std::optional<UpperBoxType>(const StepSizeType&)>;
+
+    //! \brief Adapt the duration using only the supplied complete-domain proof.
+    //! \details Try the original suggestion first; after each failed proof,
+    //! try a strictly smaller duration with the SAME proof operation. Never
+    //! fall back to compute(), which could hide unchecked intermediate trials.
+    //! The default reports an unsupported adaptive-proof contract explicitly.
+    virtual Pair<StepSizeType, UpperBoxType> compute_with_proof(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+        const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+        bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step,
+        const FixedDurationProof& proof) const;
+
   public:
     /** @brief Perform the integration operation. */
     virtual Void _write(OutputStream& os) const = 0;
@@ -148,7 +163,23 @@ class BounderBase : public BounderInterface {
     /** @brief Compute the requested flow, enclosure, or integration step. */
     virtual Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const override = 0;
 
+    //! \brief Common adaptive proof loop, preserving the bounder's retry floor and proposals.
+    Pair<StepSizeType, UpperBoxType> compute_with_proof(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+        const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+        bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step,
+        const FixedDurationProof& proof) const override;
+
   protected:
+    //! \brief Native first-trial duration, used as an anchor, not a proof or a pruning threshold.
+    virtual StepSizeType _retry_anchor(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const BoxDomainType& A, const StepSizeType& requested) const;
+
+    //! \brief Native proposal sequence at and below the anchor; previous is absent on its first trial.
+    virtual StepSizeType _retry_duration(const StepSizeType& current,
+                                        const std::optional<StepSizeType>& previous) const;
+
     const LipschitzTolerance _lipschitz_tolerance;
     const MinimumStepSize _minimum_step_size;
 };
@@ -173,6 +204,12 @@ class EulerBounder final : public BounderBase {
         bool has_explicit_time, const StepSizeType& duration) const override;
 
   private:
+    StepSizeType _retry_anchor(
+        const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+        const StepSizeType& t, const BoxDomainType& A, const StepSizeType& requested) const override;
+    StepSizeType _retry_duration(const StepSizeType& current,
+                                const std::optional<StepSizeType>& previous) const override;
+
     //! \brief Original Lipschitz step cap, shared with the adaptive entry point.
     StepSizeType _lipschitz_step(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
                                 const StepSizeType& t, const BoxDomainType& A, const StepSizeType& h) const;

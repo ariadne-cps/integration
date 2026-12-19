@@ -24,9 +24,13 @@ parameters and the entire requested time interval. Reuse ParameterPartition
 for failed-region refinement, take the hull of certified swept bounds
 only if every leaf succeeds, then run the ordinary global flow construction.
 No local solves, no extra tolerance, no solver-specific logic, no guard
-criterion. If the covering proof is inconclusive, retain the native
-adaptive fallback and its configured minimum duration. Keep default
-behavior unchanged unless explicitly enabled. Do not equate this with
+criterion. Latest maintainer correction: if a covering proof is
+inconclusive, reduce the duration and REPEAT the complete root/covering
+transaction. Never bypass splitting through an opaque native adaptive
+fallback. Keep the configured native retry floor and native duration
+proposals available; do not treat a full-domain Lipschitz cap as a
+universal limit for covering proofs. Keep default behavior unchanged
+unless explicitly enabled. Do not equate this with
 a general pre-uniform error certificate or imply it transfers persistent
 carried-chart recombination, which the historical bound routine did not
 perform. No further work on non-bounded numerical methods in this phase.
@@ -1363,3 +1367,57 @@ rejection margin if needed. Do not increase the tolerance or introduce
 a guard-driven splitting policy merely to obtain a positive result.
 No new benchmark run, local project build, concrete-integrator change,
 dependency update or numerical algorithm modification in this increment.
+
+
+## 2026-12-19 — Retry the complete covering proof at every duration
+
+The maintainer explicitly rejects the previous one-shot covering followed
+by opaque native adaptive fallback. The T=10 diagnosis shows 55 failed
+initial coverings and 18 later contraction failures which were not offered
+splitting. Replace the fallback with a common BounderBase adaptive-proof
+loop accepting an opaque fixed-duration complete-domain proof callback.
+The BoundedIntegratorBase covering adapter supplies the existing root
+and ParameterPartition transaction, starting a fresh tree for each
+duration. No concrete integrator or mathematical proof is changed.
+Every trial, including the native first cap and all subsequent retries,
+must pass that same callback. Abort at the configured retry floor;
+retain the Euler native first-cap exception below the floor, followed
+by no further below-floor trials. The default unpartitioned path is
+untouched. Older standalone custom BounderInterface implementations
+must implement the adaptive-proof contract to opt into splitting;
+unsupported configurations fail explicitly rather than hiding retries.
+
+Native duration selection remains available through two small proposal
+hooks: the first native duration (anchor), and the native sequence at
+and below it. Euler supplies its original Lipschitz cap and alternating
+3/4, 2/3 DP-rounded proposals; Exponential uses the common dyadic sequence.
+Since a full-domain Lipschitz cap need not limit a covering proof, try
+dyadic probes between the original request and that anchor, then try
+the anchor itself. This avoids jumping directly past a recoverable
+duration while retaining the original proposal sequence at and below
+the anchor. Extra probes can increase bounding work and do not guarantee
+a strictly longer accepted duration. The split budget is per trial,
+not per evolution. No partition survives failed duration certification.
+Still one global native flow on the full rectangle, with complete
+constant-parameter and time coverage. This is the bounded proof stage,
+not the general pre-uniform error-certification refactoring. Subsequent
+native integration/affine error retries retain their existing semantics.
+
+Keep old covering-fallback CSV event label (zero in new runs); append
+covering-temporal-retry to count every strictly smaller candidate.
+Update the independent ordered profiler label test in the same commit.
+Add a real numerical regression using the existing triangular polynomial:
+3/4 fails on root and at least one half; 3/8 fails on root but both halves
+certify. A successful retry must recover 3/8, not the smaller unsplit
+native duration; verify the exact hull, no opaque fallback, timed/parameter
+path, actual single global step and analytic endpoints. Check a linear
+case where no splitting benefit exists, configured retry floor behavior,
+and Exponential root compatibility. Existing depth-zero and clone checks
+remain. No local build/run; new functional CI required.
+
+Repeat the SPRE diagnostic comparisons with depths 0 and 2 at T=10 and
+T=100. Compare accepted durations, contraction and Lipschitz rejections,
+successful coverings and temporal retry counts, native work and final
+errors. Do not compare the meanings of EulerAdaptiveCalls directly across
+the old and new positive-depth paths (the new path uses fixed proofs).
+No expected speedup is asserted before measurement.

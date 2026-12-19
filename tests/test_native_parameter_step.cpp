@@ -699,8 +699,48 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(refines(expected, timed_split.second));
         ARIADNE_TESTING_PROVE(refines(timed_split.second, expected));
 
-        // A genuine failed partition cannot replace the original adaptive
-        // fallback. For x'=x the Lipschitz limit applies to every leaf.
+        // A first failed covering must not bypass the partition on the
+        // next duration. The same triangular field fails even on the
+        // halves at 3/4, but at 3/8 the halves succeed and the root fails.
+        const StepSizeType excessive(0.75_x);
+        ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, initial, start, parameters, false, excessive));
+        ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, halves.first, start, parameters, false, excessive));
+        AffineStepProfile retry_profile;
+        const auto retried = [&] {
+            const ScopedAffineStepProfile scope(&retry_profile);
+            return solver.flow_bounds(field, initial, suggest(excessive));
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(retried.first, requested);
+        ARIADNE_TESTING_PROVE(refines(expected, retried.second));
+        ARIADNE_TESTING_PROVE(refines(retried.second, expected));
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRootRejected), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringRejected), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::CoveringFallback), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(retry_profile, AffineProfileEvent::EulerAdaptiveCalls), 0u);
+        const auto unsplit_excessive = native.compute(field, initial, suggest(excessive));
+        ARIADNE_TESTING_PROVE(unsplit_excessive.first < retried.first);
+
+        const auto timed_retried = solver.flow_bounds(timed, initial, clock, A, suggest(excessive));
+        ARIADNE_TESTING_EXPECT_EQUAL(timed_retried.first, requested);
+        ARIADNE_TESTING_PROVE(refines(expected, timed_retried.second));
+        ARIADNE_TESTING_PROVE(refines(timed_retried.second, expected));
+
+        const auto retried_step = solver.step(ValidatedIntegrationRequest(field, initial, suggest(excessive)));
+        ARIADNE_TESTING_EXPECT_EQUAL(retried_step.time_step(), requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(retried_step.evolve_model().domain(), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(retried_step.reach_models().size(), 1u);
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X y(0.125_x, dp);
+            const auto endpoint = retried_step.evolve_model()(Vector<X>{sample, y});
+            ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(y + X(requested, dp) * sample * sqr(X(1u, dp) - sample), endpoint[1u]));
+        }
+
+        // If subdivision cannot improve the certificate, the native root
+        // at the shorter duration is still valid. No opaque fallback call.
+        // For x'=x the Lipschitz limit applies to every leaf.
         const ValidatedVectorMultivariateFunction linear(EffectiveVectorMultivariateFunction{x, zero});
         const StepSizeType large(1u);
         AffineStepProfile fallback_profile;
@@ -709,12 +749,35 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             return solver.flow_bounds(linear, initial, suggest(large));
         }();
         ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringRejected), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringFallback), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::EulerAdaptiveCalls), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringTemporalRetry), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringRootAccepted), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::CoveringFallback), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(fallback_profile, AffineProfileEvent::EulerAdaptiveCalls), 0u);
         const auto original = native.compute(linear, initial, suggest(large));
         ARIADNE_TESTING_EXPECT_EQUAL(fallback.first, original.first);
         ARIADNE_TESTING_PROVE(refines(fallback.second, original.second));
         ARIADNE_TESTING_PROVE(refines(original.second, fallback.second));
+
+        // Both built-in proof families use the common adaptive loop. A
+        // configured retry floor must stop an inconclusive covering without
+        // silently calling the native adaptive path.
+        const EulerBounder limited(DEFAULT_LIPSCHITZ_TOLERANCE, MinimumStepSize(0.875_x));
+        solver.set_bounder(limited);
+        // The native first cap is permitted below the retry floor, as in the
+        // original Euler algorithm; no subsequent shorter retry is allowed.
+        ARIADNE_TESTING_EXPECT_EQUAL(solver.flow_bounds(linear, initial, suggest(large)).first, original.first);
+        solver.set_bounder(native);
+
+        const ExponentialBounder exponential;
+        solver.set_bounder(exponential);
+        const StepSizeType exponential_cap(0.125_x);
+        const auto exp_native = exponential.compute(linear, initial, suggest(exponential_cap));
+        const auto exp_split = solver.flow_bounds(linear, initial, suggest(exponential_cap));
+        ARIADNE_TESTING_EXPECT_EQUAL(exp_native.first, exponential_cap);
+        ARIADNE_TESTING_EXPECT_EQUAL(exp_split.first, exp_native.first);
+        ARIADNE_TESTING_PROVE(refines(exp_split.second, exp_native.second));
+        ARIADNE_TESTING_PROVE(refines(exp_native.second, exp_split.second));
+        solver.set_bounder(native);
 
         // Clone and bounder replacement retain policy; disabling restores
         // the original operation without changing the configured bounder.

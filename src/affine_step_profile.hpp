@@ -58,12 +58,13 @@ enum class AffineProfileEvent : std::size_t {
     CoveringRegionRejected,
     CoveringAccepted,
     CoveringRejected,
-    CoveringFallback,
+    CoveringFallback, // Retained for historical CSV compatibility; no longer emitted.
     BoundedBoundCalls,
     BoundedBoundReduced,
     BoundedFlowAttempts,
     BoundedFlowRejected,
     AffineAutonomousRetry,
+    CoveringTemporalRetry,
     Count
 };
 
@@ -245,6 +246,8 @@ inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept 
             return "bounded-flow-rejected";
         case AffineProfileEvent::AffineAutonomousRetry:
             return "affine-autonomous-retry";
+        case AffineProfileEvent::CoveringTemporalRetry:
+            return "covering-temporal-retry";
         case AffineProfileEvent::Count:
             break;
         default:

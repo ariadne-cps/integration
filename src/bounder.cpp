@@ -56,6 +56,12 @@ std::optional<UpperBoxType> BounderInterface::try_compute_fixed(
     const BoxDomainType&, bool, const StepSizeType&) const {
     throw std::logic_error("Fixed-duration numerical proof is not implemented by this bounder");
 }
+Pair<StepSizeType, UpperBoxType> BounderInterface::compute_with_proof(
+    const ValidatedVectorMultivariateFunction&, const BoxDomainType&, const StepSizeType&,
+    const BoxDomainType&, bool, const Suggestion<StepSizeType>&, const FixedDurationProof&) const {
+    throw std::logic_error("Adaptive fixed-duration proof is not implemented by this bounder");
+}
+
 std::optional<UpperBoxType> BounderHandle::try_compute_fixed(
     const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
     const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
@@ -93,7 +99,74 @@ Pair<StepSizeType, UpperBoxType> BounderBase::compute(const ValidatedVectorMulti
     return this->compute(f, D, t, BoxDomainType(0u), hsug);
 }
 
+StepSizeType BounderBase::_retry_anchor(
+    const ValidatedVectorMultivariateFunction&, const BoxDomainType&, const StepSizeType&,
+    const BoxDomainType&, const StepSizeType& requested) const {
+    return requested;
+}
+
+StepSizeType BounderBase::_retry_duration(
+    const StepSizeType& current, const std::optional<StepSizeType>&) const {
+    return hlf(current);
+}
+
+Pair<StepSizeType, UpperBoxType> BounderBase::compute_with_proof(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+    const StepSizeType& t, const BoxDomainType& A, bool timed,
+    const Suggestion<StepSizeType>& hsug, const FixedDurationProof& proof) const {
+    using IntegrationDetail::AffineProfileEvent;
+    using IntegrationDetail::record_affine_profile_event;
+    const auto requested = hsug.suggestion();
+    const StepSizeType minimum(_minimum_step_size.value());
+    if (!proof || !is_finite(requested) || !(requested > StepSizeType(0u)) ||
+        !is_finite(minimum) || !(minimum > StepSizeType(0u)) ||
+        f.result_size() != D.dimension() ||
+        f.argument_size() != D.dimension() + A.dimension() + (timed ? 1u : 0u)) {
+        throw std::invalid_argument("Invalid adaptive fixed-duration bounding request");
+    }
+    auto h = requested;
+    if (auto bound = proof(h)) return std::make_pair(h, std::move(*bound));
+
+    // The full-domain native cap is not a bound on what a covering proof
+    // can achieve. Probe shorter durations above it, without skipping the
+    // cap itself (or the original native sequence below it).
+    const auto anchor = _retry_anchor(f, D, t, A, requested);
+    if (!is_finite(anchor) || !(anchor > StepSizeType(0u)) || anchor > requested)
+        throw BoundingNotFoundException("Invalid adaptive bounding retry anchor");
+
+    std::optional<StepSizeType> previous;
+    for (;;) {
+        const bool above_anchor = h > anchor;
+        StepSizeType next = above_anchor ? max(anchor, hlf(h)) : _retry_duration(h, previous);
+        // As in the original Euler loop, the native initial cap may lie
+        // below the retry floor; no further retries below it are allowed.
+        if (above_anchor && next < minimum && anchor < minimum) next = anchor;
+        const bool native_initial_cap = above_anchor && next == anchor;
+        if (!(next > StepSizeType(0u)) || !(next < h) ||
+            (!native_initial_cap && next < minimum)) {
+            throw BoundingNotFoundException("Flow bound not found above the configured minimum step");
+        }
+        if (!above_anchor) previous = h;
+        h = next;
+        record_affine_profile_event(AffineProfileEvent::CoveringTemporalRetry);
+        if (auto bound = proof(h)) return std::make_pair(h, std::move(*bound));
+    }
+}
+
 EulerBounder::EulerBounder(LipschitzTolerance lipschitz, MinimumStepSize minimum_step) : BounderBase(lipschitz, minimum_step) {}
+
+StepSizeType EulerBounder::_retry_anchor(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+    const StepSizeType& t, const BoxDomainType& A, const StepSizeType& requested) const {
+    return min(_lipschitz_step(f, D, t, A, requested), requested);
+}
+
+StepSizeType EulerBounder::_retry_duration(
+    const StepSizeType& current, const std::optional<StepSizeType>& previous) const {
+    // Preserve the native alternating 3/4, 2/3 sequence and DP rounding.
+    const StepSizeType predecessor = previous ? *previous : StepSizeType(current * 1.5_dy);
+    return StepSizeType(hlf(predecessor).get_d());
+}
 
 Pair<StepSizeType, UpperBoxType> EulerBounder::compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
     ARIADNE_PRECONDITION(f.result_size() == D.dimension());

@@ -263,22 +263,20 @@ class PartitionedFlowBounder final : public BounderInterface {
     Pair<StepSizeType, UpperBoxType> compute(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const override {
-        if (auto bound = try_compute_fixed(f, D, StepSizeType(0u), A, false, hsug.suggestion()))
-            return std::make_pair(hsug.suggestion(), std::move(*bound));
-        // Preserve the native adaptive fallback (including its configured
-        // minimum duration and numerical failure semantics).
-        IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::CoveringFallback);
-        return _native.compute(f, D, A, hsug);
+        return static_cast<const BounderInterface&>(_native).compute_with_proof(
+            f, D, StepSizeType(0u), A, false, hsug, [&](const StepSizeType& h) {
+                return try_compute_fixed(f, D, StepSizeType(0u), A, false, h);
+            });
     }
 
     Pair<StepSizeType, UpperBoxType> compute(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A,
         const Suggestion<StepSizeType>& hsug) const override {
-        if (auto bound = try_compute_fixed(f, D, t, A, true, hsug.suggestion()))
-            return std::make_pair(hsug.suggestion(), std::move(*bound));
-        IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::CoveringFallback);
-        return _native.compute(f, D, t, A, hsug);
+        return static_cast<const BounderInterface&>(_native).compute_with_proof(
+            f, D, t, A, true, hsug, [&](const StepSizeType& h) {
+                return try_compute_fixed(f, D, t, A, true, h);
+            });
     }
 };
 
