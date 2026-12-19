@@ -43,7 +43,11 @@ class ScopedBoundingSearch {
     void record(BoundingPartitionHistory hint) { _candidate = std::move(hint); }
 
     std::optional<BoundingPartitionHistory> accepted(const StepSizeType& actual) const {
-        if (!_candidate || actual > _candidate->bounded_duration) return std::nullopt;
+        // Dyadic comparisons return Ariadne::Boolean, whose overloaded
+        // logical operators do not short-circuit. Check engagement before
+        // accessing any member of the optional candidate.
+        if (!_candidate.has_value()) return std::nullopt;
+        if (actual > _candidate->bounded_duration) return std::nullopt;
         auto result = *_candidate;
         if (actual < result.bounded_duration) {
             SizeType level = 0u;

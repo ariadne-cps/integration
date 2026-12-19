@@ -1674,3 +1674,23 @@ Ariadne numerical quantities. Explicitly use std::min and std::max
 and include <algorithm>. Leave the validated duration arithmetic and
 all search, geometry and proof semantics unchanged. No local build;
 CI must confirm the fix and the continuation regressions.
+
+
+## 2026-12-19 — Short-circuit the empty bounding-search candidate guard
+
+Parent 593f5c6. The supplied ASan/UBSan log reports invalid bool loads
+in Integer::negative via Dyadic comparison, all through
+ScopedBoundingSearch::accepted at line 46, in six test executables.
+The pinned Numeric dyadic.hpp returns Ariadne::Boolean from operator>,
+and pinned Foundation logical.hpp defines operator||(Bool, Boolean).
+Thus the mixed expression !_candidate || actual > _candidate->bounded_duration
+invokes an overloaded logical operator and evaluates the right operand
+also when the optional is disengaged. Split the engagement guard from
+the duration comparison. This is a defect in Integration, not evidence
+of a broken Integer implementation. Check the other newly introduced
+optional/pointer guards for the same mixed logical-type pattern. Add a
+direct regression for an empty search and for recorded candidates with
+accepted, oversized and shortened durations. Retain all existing
+numerical tests, including the actual warm-start continuation test.
+No mathematical proof, splitting policy or dependency changes. No local
+full build; the reported sanitizer suites must be rerun in CI.

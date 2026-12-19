@@ -31,6 +31,7 @@
 
 #include "../src/native_parameter_step.hpp"
 #include "../src/affine_step_profile.hpp"
+#include "../src/bounding_search_context.hpp"
 #include "../src/posterior_flow_evidence.hpp"
 #include "../src/series_flow_evidence.hpp"
 #include "function/formula.hpp"
@@ -913,6 +914,26 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Carry a successful search across actual integration steps.
+    void test_bounding_search_optional_candidate() {
+        using IntegrationDetail::ScopedBoundingSearch;
+        const std::optional<BoundingPartitionHistory> inherited;
+        const ExactBoxType domain{{0.0_x, 1.0_x}};
+        const StepSizeType baseline(0.25_x), bounded(0.375_x), larger(0.5_x);
+        ScopedBoundingSearch search(inherited, false);
+        // No bound search has run: the ordinary disabled-splitting path
+        // must never read a disengaged optional's Dyadic members.
+        ARIADNE_TESTING_PROVE(!search.accepted(baseline).has_value());
+        search.record(BoundingPartitionHistory{ParameterPartition(domain), 1u, baseline, bounded});
+        ARIADNE_TESTING_PROVE(!search.accepted(larger).has_value());
+        const auto accepted = search.accepted(bounded);
+        ARIADNE_TESTING_REQUIRE(accepted.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted->ascent_level, 1u);
+        const auto shortened = search.accepted(baseline);
+        ARIADNE_TESTING_REQUIRE(shortened.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(shortened->ascent_level, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted->ascent_level, 1u);
+    }
+
     void test_bounding_search_continuation() {
         using namespace IntegrationDetail;
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
@@ -1607,6 +1628,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounded_base_partition);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_optional_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
