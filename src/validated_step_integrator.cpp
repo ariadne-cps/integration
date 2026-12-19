@@ -2143,8 +2143,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Valida
     const auto chart = request.has_initial_mapping()
         ? request.initial_mapping().domain()
         : product(request.initial(), request.constant_parameter_domain());
-    const auto generate = [&](const ValidatedIntegrationRequest& fixed) -> std::optional<NumericalCandidateHandle> {
-        auto candidate = producer->generate(FixedNumericalRequest(fixed));
+    const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index) -> std::optional<NumericalCandidateHandle> {
+        auto candidate = producer->generate(FixedNumericalRequest(fixed), proposal_index);
         if (!candidate) return std::nullopt;
         return NumericalCandidateHandle{std::move(candidate)};
     };
@@ -2155,7 +2155,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Valida
         return producer->assemble(*candidate.value, covering);
     };
     return _certify_native_function(request, chart, producer->minimum_duration(),
-        generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries());
+        generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
+        producer->candidate_count());
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {

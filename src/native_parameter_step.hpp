@@ -62,6 +62,7 @@ struct NativeParameterStepTrial {
     // producer's local certificate. Not an additional splitting tolerance.
     std::optional<FloatDP> maximum_error = std::nullopt;
     std::optional<SizeType> maximum_temporal_retries = std::nullopt;
+    SizeType candidate_count = 1u; //!< Finite ordered native proposal slots per duration.
 };
 
 //! \brief Optional assembly primitive for proofs expressed as additive errors.
@@ -165,7 +166,18 @@ struct CertifiedNativeParameterStep {
 
 namespace NativeParameterStepDetail {
 
-//! \brief Accept a definite candidate or explicit duration-wide inconclusiveness.
+//! \brief Invoke a native proposal slot, retaining the single-candidate contract.
+template<class Prepare, class Request>
+decltype(auto) prepare_candidate(Prepare& prepare, const Request& request, SizeType proposal_index) {
+    if constexpr (std::is_invocable_v<Prepare&, const Request&, SizeType>) {
+        return std::invoke(prepare, request, proposal_index);
+    } else {
+        if (proposal_index != 0u) throw std::logic_error("Single-candidate preparation has no alternative");
+        return std::invoke(prepare, request);
+    }
+}
+
+//! \brief Accept a definite candidate or explicit numerical inconclusiveness.
 template<class Preparation>
 struct PreparedCandidate { using Type = Preparation; };
 
@@ -198,8 +210,10 @@ struct BoxLess {
  *  @param certify_domain Establish the method's actual numerical proof on a leaf.
  *  @details Preparation returns a Candidate value with time_step() and
  *  splitting_map() (a shared state patch on chart), or optional<Candidate>.
- *  An empty optional means a genuinely duration-wide numerical failure:
- *  no usable single global candidate can be constructed at this h.
+ *  An indexed preparation callable may expose a finite ordered sequence of
+ *  candidate_count proposal slots via (h, proposal_index). An empty optional
+ *  means that slot cannot construct a usable global candidate at this h.
+ *  For a single-slot preparation it is a duration-wide failure.
  *  It must NEVER encode a failed root bound or any leaf-dependent proof
  *  that splitting might discharge. Preparation must not silently shorten h,
  *  assign an unproved remainder, or independently integrate each leaf. A
@@ -222,12 +236,12 @@ struct BoxLess {
  *  numerical results cause refinement or temporal retry. Neither callable owns tree
  *  geometry, temporal adaptation, or accepted history.
  *
- *  For each h with a candidate the existing ParameterPartition performs
- *  the entire agreed refinement/recombination policy on that candidate.
- *  Only an explicitly unavailable global candidate or a failed partition
- *  permits h/2. No leaf can be tested without a candidate. Every retry
- *  starts with the last published
- *  partition, not a failed refinement or stale certificate. No local
+ *  For each h the common driver tries the native proposals in order.
+ *  For each available candidate the existing ParameterPartition performs
+ *  the entire agreed refinement/recombination policy before another proposal.
+ *  Only exhaustion of all slots permits h/2. No leaf can be tested without
+ *  a candidate. Every candidate starts with the last published partition,
+ *  not a failed refinement or stale certificate. No local
  *  numerical substeps or local model materialization.
  *
  *  This is an internal orchestration contract. It does not assume that
@@ -238,7 +252,8 @@ template<class Prepare, class Certify>
 auto certify_native_parameter_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
     const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain) {
-    using Preparation = std::invoke_result_t<Prepare&, const StepSizeType&>;
+    using Preparation = decltype(NativeParameterStepDetail::prepare_candidate(
+        prepare, std::declval<const StepSizeType&>(), SizeType(0u)));
     static_assert(!std::is_reference_v<Preparation>);
     using Candidate = typename NativeParameterStepDetail::PreparedCandidate<Preparation>::Type;
     using Proof = std::invoke_result_t<Certify&, const Candidate&, const ExactBoxType&>;
@@ -247,6 +262,12 @@ auto certify_native_parameter_step(
     const StepSizeType zero_duration(0u);
     if (!(trial.requested_duration > zero_duration) || !(trial.minimum_duration > zero_duration)) {
         throw std::invalid_argument("Native parameter trial requires positive durations");
+    }
+    if (trial.candidate_count == 0u)
+        throw std::invalid_argument("Native numerical trial requires at least one proposal slot");
+    if constexpr (!std::is_invocable_v<Prepare&, const StepSizeType&, SizeType>) {
+        if (trial.candidate_count != 1u)
+            throw std::invalid_argument("Alternative proposals require indexed preparation");
     }
     const ParameterPartition input = inherited ? *inherited : ParameterPartition(chart);
     if (!definitely(input.domain() == chart) || input.maximum_depth() > trial.maximum_partition_depth) {
@@ -269,8 +290,12 @@ auto certify_native_parameter_step(
             throw std::invalid_argument("Invalid native local error budget");
     }
     for (;;) {
-        std::optional<Candidate> prepared(std::invoke(prepare, std::as_const(duration)));
-        if (prepared) {
+        bool prepared_any = false;
+        for (SizeType proposal_index = 0u; proposal_index != trial.candidate_count; ++proposal_index) {
+            std::optional<Candidate> prepared(NativeParameterStepDetail::prepare_candidate(
+                prepare, std::as_const(duration), proposal_index));
+            if (!prepared) continue;
+            prepared_any = true;
             auto& candidate = *prepared;
             if (candidate.time_step() != duration) {
                 throw std::logic_error("Native candidate changed its requested duration before partition certification");
@@ -314,7 +339,7 @@ auto certify_native_parameter_step(
             }
         }
         if (!trial.adaptive) {
-            if (!prepared) {
+            if (!prepared_any) {
                 throw FlowTimeStepException("Cannot prepare a global candidate at the prescribed numerical duration");
             }
             throw FlowTimeStepException("Parameter partition cannot certify the prescribed numerical duration");
@@ -324,7 +349,7 @@ auto certify_native_parameter_step(
         }
         const StepSizeType smaller(hlf(duration));
         if (!(smaller > zero_duration) || !(smaller < duration) || smaller < trial.minimum_duration) {
-            if (!prepared) {
+            if (!prepared_any) {
                 throw FlowTimeStepException("Global candidate preparation exhausted the minimum numerical duration");
             }
             throw FlowTimeStepException("Parameter partition exhausted the minimum numerical duration");
@@ -634,17 +659,18 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
     const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
     Assemble&& assemble, std::optional<FloatDP> native_limit,
-    std::optional<SizeType> maximum_temporal_retries) const {
+    std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count) const {
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
-    const auto prepare_fixed = [&](const StepSizeType& duration) {
+    const auto prepare_fixed = [&](const StepSizeType& duration, SizeType proposal_index) {
         auto fixed = request;
         fixed._time_step = duration;
         fixed._maximum_step = false;
         fixed._inherited_parameter_partition.reset();
         fixed.validate();
-        return std::invoke(prepare, std::as_const(fixed));
+        return IntegrationDetail::NativeParameterStepDetail::prepare_candidate(
+            prepare, std::as_const(fixed), proposal_index);
     };
     auto maximum_error = native_limit;
     if (!maximum_error.has_value()) {
@@ -655,7 +681,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     }
     const IntegrationDetail::NativeParameterStepTrial trial{
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
-        _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries};
+        _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries, candidate_count};
     auto completed = IntegrationDetail::certify_and_assemble_native_step(
         chart, request.inherited_parameter_partition(), trial, prepare_fixed,
         std::forward<Certify>(certify), std::forward<Assemble>(assemble));

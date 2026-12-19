@@ -255,9 +255,14 @@ rectangular state domain.
   allow a new global candidate at the same duration where the existing
   numerical method requires it. Common acceptance owns the decision to
   proceed/retry and invalidates all certificates of the old candidate.
-  The exact same-duration proposal protocol and its ordering relative
-  to spatial refinement remain to be designed; do not silently remove
-  the native alternatives or switch candidates on individual leaves.
+  The first implementation uses a finite ordered sequence of native
+  proposal slots at each duration. Common acceptance tries each candidate's
+  complete configured covering transaction before moving to the next slot.
+  An unavailable slot does not exclude other slots. All proofs and failed
+  refinement geometry are discarded between candidates. Only exhaustion
+  permits temporal retry. More complex feedback-driven or incremental
+  native proposal generation remains to be qualified; do not silently
+  remove the native alternatives or switch candidates on individual leaves.
 - Preserve method-specific numerical constraints used during proof,
   including the existing posterior trial radius. AboveTolerance is not
   a mathematical counterexample; Inconclusive is not a finite certified
@@ -2196,3 +2201,30 @@ and remove their redundant virtual specifiers. All three signatures already
 override base virtual functions. No implementation, proof, tolerance, test,
 configuration or dependency changes. No local build/run; CI must verify
 compilation and the classical SERIES producer regression.
+
+
+## 2026-12-19 — Ordered same-duration numerical alternatives
+
+Parent b898a08. Ubuntu and macOS passed at inspection; Windows, Coverage
+and Sanitizers were still running. Generalize the existing common covering
+transaction to a finite ordered sequence of native proposal slots. Native
+configuration supplies the number and order of slots; indexed generation
+may return an unavailable slot. The common layer performs the existing
+partition transaction for each available immutable candidate, then tries
+the next candidate at the SAME duration only if that covering fails.
+It restarts from the last published geometry and a fresh proof cache on
+each candidate. Only exhaustion allows temporal halving; fixed requests
+never shorten. First implementation decision: candidate-major ordering
+(full spatial budget for each proposal), not root-first across all proposals.
+This preserves the existing one-candidate behavior. No candidate receives
+partition policy, no leaf selects its own candidate. The finite sequence
+is an initial protocol for configured order ranges/reference alternatives;
+feedback-driven incremental generation remains to be designed where needed.
+The typed adapter and public qualification dispatch both use this protocol.
+Add an explicitly synthetic zero-field regression through the typed public
+step path and common driver: unavailable slot, partial proof failure,
+new candidate with fresh root/leaf proofs, single assembly, exhaustion,
+retry restarting at slot zero, and exact-duration failure. Existing native
+producers still have one slot. No new concrete solver migration or default
+configuration, proof, tolerance or dependency changes. No local build/run;
+CI must qualify the new regression.

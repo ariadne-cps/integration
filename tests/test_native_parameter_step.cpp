@@ -100,6 +100,33 @@ class NativeProofFixture final : public IntegratorBase {
     }
 };
 
+//! \brief A typed producer fixture that exercises the real common dispatch.
+//! \details Synthetic candidates isolate the orchestration; this is not
+//! qualification of an additional native numerical algorithm.
+template<class CandidateType, class Generate, class Certify, class Assemble>
+class AlternativeProducerFixture final : public IntegratorBase {
+    Generate _generate;
+    Certify _certify;
+    Assemble _assemble;
+    SizeType _count;
+  public:
+    AlternativeProducerFixture(Generate generate, Certify certify, Assemble assemble, SizeType count)
+        : _generate(std::move(generate)), _certify(std::move(certify)), _assemble(std::move(assemble)), _count(count) {
+        IntegrationDetail::NumericalProducerTestAccess::enable(*this, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+    }
+    AlternativeProducerFixture* clone() const override { return new AlternativeProducerFixture(*this); }
+    OutputStream& _write(OutputStream& os) const override { return os << "AlternativeProducerFixture"; }
+  protected:
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override {
+        return IntegrationDetail::make_numerical_producer<CandidateType, SizeType>(
+            StepSizeType(0.0625_x), FloatDP(0.125_x, dp), SizeType(1u),
+            _generate, _certify, _assemble, _count);
+    }
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest&) const override {
+        throw std::logic_error("Alternative producer test must use common acceptance");
+    }
+};
+
 //! \brief One global constant-in-time candidate p(a,t)=a for the exact
 //! equation x'=a(1-a), x(0)=a, a in [0,1].
 //! \details The polynomial is not declared to be the solution. The actual
@@ -1172,6 +1199,119 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 (NativeParameterStepTrial{requested, floor_duration, false, 0u}), prepare, certify_domain));
     }
 
+    //! \brief Every proposal has its own proofs, even at the same duration.
+    void test_same_duration_alternatives() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType requested(0.5_x), smaller(0.25_x), floor_duration(0.0625_x);
+        const auto halves = chart.split(0u);
+        struct Alternative {
+            BoundingCandidate native;
+            SizeType proposal_index;
+            const StepSizeType& time_step() const { return native.duration; }
+            const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.mapping; }
+        };
+        const auto mapping = ValidatedVectorMultivariateFunctionPatch(Model::identity(chart, TrivialSweeper<FloatDP>(dp)));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
+        std::vector<std::pair<StepSizeType, SizeType>> proposals;
+        std::vector<std::pair<SizeType, ExactBoxType>> observations;
+        SizeType assemblies = 0u;
+        bool allow_alternative = true;
+        const auto generate = [&](const StepSizeType& duration, SizeType proposal_index) -> std::optional<Alternative> {
+            proposals.emplace_back(duration, proposal_index);
+            if (proposal_index == 0u) return std::nullopt;
+            return Alternative{{duration, mapping}, proposal_index};
+        };
+        const auto certify = [&](const Alternative& candidate, const ExactBoxType& domain)
+            -> std::optional<NativeParameterErrorProof<SizeType>> {
+            observations.emplace_back(candidate.proposal_index, domain);
+            // The analytic field is zero. Every nonnegative radius is a
+            // sound bound for the identity flow; deliberately conservative
+            // bounds exercise AboveTolerance and stale-proof invalidation.
+            const bool small_duration = definitely(candidate.time_step() == smaller);
+            const bool left = definitely(domain == halves.first);
+            const bool root = definitely(domain == chart);
+            const bool fits = small_duration || (candidate.proposal_index == 1u && left) ||
+                (allow_alternative && candidate.proposal_index == 2u && !root);
+            const FloatDP radius(fits ? 0.0625_x : 0.25_x, dp);
+            return NativeParameterErrorProof<SizeType>{candidate.proposal_index, {{{radius}}, {radius}}};
+        };
+        const auto assemble = [&](const Alternative& candidate, const auto& certificates) {
+            ++assemblies;
+            for (const auto& certificate : certificates) {
+                if (certificate.evidence.native != candidate.proposal_index)
+                    throw std::logic_error("Certificate belongs to a rejected numerical proposal");
+            }
+            const auto errors = covering_parameter_errors(certificates, [](const auto& proof) { return proof.errors; });
+            const auto identity = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+            const NativeParameterAdditiveMaps maps{{embed(identity, ExactIntervalType(0u, candidate.time_step()))}, identity};
+            return assemble_native_additive_maps(maps, errors, StepSizeType(0u), 1u, false,
+                ExactBoxType(0u), StepSizeType(0u));
+        };
+        const auto fixed_generate = [&](const FixedNumericalRequest& request, SizeType proposal_index) {
+            return generate(request.time_step(), proposal_index);
+        };
+        const AlternativeProducerFixture<Alternative, decltype(fixed_generate), decltype(certify), decltype(assemble)>
+            solver(fixed_generate, certify, assemble, 4u);
+        const ValidatedIntegrationRequest request(field, mapping, suggest(requested));
+        const auto result = solver.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
+        ARIADNE_TESTING_REQUIRE(proposals.size() == 3u);
+        for (SizeType i = 0u; i != proposals.size(); ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(proposals[i].first, requested);
+            ARIADNE_TESTING_EXPECT_EQUAL(proposals[i].second, i);
+        }
+        // The rejected proposal certified the left leaf but not the right.
+        // The next proposal starts at the root and must prove both leaves.
+        ARIADNE_TESTING_REQUIRE(observations.size() == 6u);
+        for (SizeType i = 0u; i != 3u; ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(observations[i].first, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(observations[i + 3u].first, 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(observations[i].second, observations[i + 3u].second);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[3u].second, chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[4u].second, halves.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[5u].second, halves.second);
+        for (const X& sample : {X(0u, dp), X(0.5_x, dp), X(1u, dp)}) {
+            ARIADNE_TESTING_PROVE(refines(sample, result.evolve_model()(Vector<X>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(sample, result.reach_models()[0u](Vector<X>{sample, X(requested, dp)})[0u]));
+        }
+
+        // Exhaust every proposal before reducing h, then restart the
+        // proposal sequence at slot zero and the original published tree.
+        proposals.clear();
+        observations.clear();
+        allow_alternative = false;
+        const NativeParameterStepTrial adaptive{requested, floor_duration, true, 1u,
+            DEFAULT_PARAMETER_PARTITION_POLICY, FloatDP(0.125_x, dp), 1u, 4u};
+        const auto reduced = certify_native_parameter_step(chart, std::nullopt, adaptive, generate, certify);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.duration, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.candidate.proposal_index, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.partition.maximum_depth(), 0u);
+        ARIADNE_TESTING_REQUIRE(proposals.size() == 6u);
+        for (SizeType i = 0u; i != 4u; ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(proposals[i].first, requested);
+            ARIADNE_TESTING_EXPECT_EQUAL(proposals[i].second, i);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(proposals[4u].first, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(proposals[4u].second, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proposals[5u].first, smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(proposals[5u].second, 1u);
+
+        proposals.clear();
+        auto prescribed = adaptive;
+        prescribed.adaptive = false;
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, std::nullopt, prescribed, generate, certify));
+        ARIADNE_TESTING_EXPECT_EQUAL(proposals.size(), 4u);
+        ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
+    }
+
     //! \brief The same complete transaction consumes posterior proof data.
     //! \details Use the exact correction theorem, not a SERIES error
     //! estimate or a range guard on an already validated flow. This
@@ -1808,6 +1948,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_optional_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);

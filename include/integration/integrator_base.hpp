@@ -209,7 +209,8 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
         const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
         Assemble&& assemble, std::optional<FloatDP> native_limit = std::nullopt,
-        std::optional<SizeType> maximum_temporal_retries = std::nullopt) const;
+        std::optional<SizeType> maximum_temporal_retries = std::nullopt,
+        SizeType candidate_count = 1u) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.

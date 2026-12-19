@@ -72,7 +72,10 @@ class NumericalProducer {
     virtual StepSizeType minimum_duration() const = 0;
     virtual std::optional<FloatDP> maximum_error() const = 0;
     virtual std::optional<SizeType> maximum_temporal_retries() const = 0;
-    virtual std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest&) const = 0;
+    //! \brief Number of ordered native proposal slots at each duration.
+    virtual SizeType candidate_count() const = 0;
+    //! \brief A null candidate excludes only this slot, not its alternatives.
+    virtual std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest&, SizeType proposal_index) const = 0;
     virtual std::optional<NumericalCertificate> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
     virtual NativeParameterStepMaps assemble(const NumericalCandidate&, const NumericalCovering&) const = 0;
 };
@@ -98,6 +101,7 @@ class TypedNumericalProducer final : public NumericalProducer {
     StepSizeType _minimum;
     std::optional<FloatDP> _limit;
     std::optional<SizeType> _retries;
+    SizeType _candidate_count;
     Generate _generate;
     Certify _certify;
     Assemble _assemble;
@@ -111,14 +115,22 @@ class TypedNumericalProducer final : public NumericalProducer {
   public:
     TypedNumericalProducer(StepSizeType minimum, std::optional<FloatDP> limit,
                            std::optional<SizeType> retries, Generate generate,
-                           Certify certify, Assemble assemble)
+                           Certify certify, Assemble assemble, SizeType candidate_count)
         : _minimum(std::move(minimum)), _limit(std::move(limit)), _retries(retries),
-          _generate(std::move(generate)), _certify(std::move(certify)), _assemble(std::move(assemble)) {}
+          _candidate_count(candidate_count), _generate(std::move(generate)),
+          _certify(std::move(certify)), _assemble(std::move(assemble)) {
+        if (_candidate_count == 0u) throw std::invalid_argument("Empty numerical proposal sequence");
+        if constexpr (!std::is_invocable_v<const Generate&, const FixedNumericalRequest&, SizeType>) {
+            if (_candidate_count != 1u) throw std::invalid_argument("Alternatives require indexed generation");
+        }
+    }
     StepSizeType minimum_duration() const override { return _minimum; }
     std::optional<FloatDP> maximum_error() const override { return _limit; }
     std::optional<SizeType> maximum_temporal_retries() const override { return _retries; }
-    std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest& request) const override {
-        auto result = _generate(request);
+    SizeType candidate_count() const override { return _candidate_count; }
+    std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest& request, SizeType proposal_index) const override {
+        if (proposal_index >= _candidate_count) throw std::logic_error("Invalid numerical proposal index");
+        auto result = NativeParameterStepDetail::prepare_candidate(_generate, request, proposal_index);
         if (!result) return nullptr;
         return std::make_unique<StoredCandidate>(std::move(*result));
     }
@@ -145,9 +157,10 @@ class TypedNumericalProducer final : public NumericalProducer {
 template<class Candidate, class Evidence, class Generate, class Certify, class Assemble>
 std::unique_ptr<NumericalProducer> make_numerical_producer(
     const StepSizeType& minimum, const std::optional<FloatDP>& limit,
-    const std::optional<SizeType>& retries, Generate generate, Certify certify, Assemble assemble) {
+    const std::optional<SizeType>& retries, Generate generate, Certify certify, Assemble assemble,
+    SizeType candidate_count = 1u) {
     return std::make_unique<TypedNumericalProducer<Candidate, Evidence, Generate, Certify, Assemble>>(
-        minimum, limit, retries, std::move(generate), std::move(certify), std::move(assemble));
+        minimum, limit, retries, std::move(generate), std::move(certify), std::move(assemble), candidate_count);
 }
 
 //! \brief Internal regression access; not installed as a public policy API.
