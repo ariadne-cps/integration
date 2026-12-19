@@ -611,14 +611,19 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     //! \brief Transfer the original Evolution bound subdivision into the
     //! actual bounded base, with no numerical proof supplied by the test.
     void test_bounded_base_partition() {
-        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
-        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x * (1 - x)});
-        const ExactBoxType initial{{0.0_x, 1.0_x}}, parameters(0u);
-        const StepSizeType requested(0.34375_x), start(0u);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto zero = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{zero, x * sqr(1 - x)});
+        const ExactBoxType initial{{0.0_x, 1.0_x}, {-0.25_x, 0.25_x}}, parameters(0u);
+        const StepSizeType requested(0.375_x), start(0u);
         const EulerBounder native;
         const auto halves = initial.split(0u);
-        // The global interval Euler contraction fails, not a safety/width
-        // threshold. Both halves must establish the same original proof.
+        // A triangular polynomial field: x is constant and y is affine
+        // in time. Interval evaluation of (1-x)^2-2*x*(1-x) gives
+        // [-2,1] on the root and magnitude at most 1 on each half.
+        // Thus the native Lipschitz limit discriminates at h=3/8;
+        // the wider x axis is also the identity partition's split axis.
+        // Both half-boxes must still pass the actual Euler swept proof.
         ARIADNE_TESTING_PROVE(!native.try_compute_fixed(field, initial, start, parameters, false, requested));
         const auto left = native.try_compute_fixed(field, halves.first, start, parameters, false, requested);
         const auto right = native.try_compute_fixed(field, halves.second, start, parameters, false, requested);
@@ -651,15 +656,19 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), requested);
         ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), initial);
         ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().size(), 1u);
-        const X e = exp(X(requested, dp));
         for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X exact = sample * e / (X(1u, dp) + sample * (e - X(1u, dp)));
-            ARIADNE_TESTING_PROVE(refines(exact, step.evolve_model()(Vector<X>{sample})[0u]));
+            for (const X& y : {X(-0.25_x, dp), X(0u, dp), X(0.25_x, dp)}) {
+                const X exact = y + X(requested, dp) * sample * sqr(X(1u, dp) - sample);
+                const auto endpoint = step.evolve_model()(Vector<X>{sample, y});
+                ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
+                ARIADNE_TESTING_PROVE(refines(exact, endpoint[1u]));
+            }
         }
 
         // Full fixed parameter and time domains survive subdivision.
-        const auto xt = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
-        const ValidatedVectorMultivariateFunction timed(EffectiveVectorMultivariateFunction{xt * (1 - xt)});
+        const auto xt = EffectiveScalarMultivariateFunction::coordinate(4u, 0u);
+        const auto zt = EffectiveScalarMultivariateFunction::constant(4u, Real(0));
+        const ValidatedVectorMultivariateFunction timed(EffectiveVectorMultivariateFunction{zt, xt * sqr(1 - xt)});
         const ExactBoxType A{{-0.125_x, 0.125_x}};
         const StepSizeType clock(0.25_x);
         const auto timed_split = solver.flow_bounds(timed, initial, clock, A, suggest(requested));
@@ -669,7 +678,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
         // A genuine failed partition cannot replace the original adaptive
         // fallback. For x'=x the Lipschitz limit applies to every leaf.
-        const ValidatedVectorMultivariateFunction linear(EffectiveVectorMultivariateFunction{x});
+        const ValidatedVectorMultivariateFunction linear(EffectiveVectorMultivariateFunction{x, zero});
         const StepSizeType large(1u);
         const auto fallback = solver.flow_bounds(linear, initial, suggest(large));
         const auto original = native.compute(linear, initial, suggest(large));

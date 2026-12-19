@@ -1132,3 +1132,81 @@ passes should either campaign be run. The comparison can quantify
 the accepted duration, step count, integration cost, error and
 safety; it cannot yet quantify persistent carried-chart recombination.
 No benchmark was run in this increment.
+
+
+## 2026-12-19 — SPRE22 static comparison and discriminating bounded-base regression
+
+Parent 91c7b0c: all five functional workflows reported failure; Release
+jobs on Ubuntu, macOS and Windows passed, while Debug test jobs failed.
+The maintainer supplied the test_native_parameter_step diagnostic:
+bounded_base_partition fails at left.has_value() (line 625). The fixture's
+assumption that both logistic half-boxes certify h=11/32 is false. This
+failure occurs in the unwrapped native Euler proof, before the common
+adapter is exercised. Do not loosen a production tolerance or change the
+bounder to satisfy this expectation.
+
+Replace the analytic fixture with the triangular polynomial field
+x'=0, y'=x(1-x)^2, initial x in [0,1], y in [-1/4,1/4], h=3/8.
+Natural interval evaluation of its only nonzero Jacobian entry,
+(1-x)^2-2x(1-x), has magnitude 2 on the root and at most 1 on each
+x half, giving a predicted discriminating native Lipschitz cap of 1/4
+versus at least 1/2. The actual native fixed-duration swept proofs are
+still required on both halves. The identity partition selects x (larger
+radius); the exact solution is x(t)=x0, y(t)=y0+t*x0*(1-x0)^2.
+Retain all direct root/leaf, hull, ordinary adaptive fallback, one-global
+step, timed/parameter, affine accessor, clone and disabling checks;
+check both analytic endpoint components across the rectangle. No
+production implementation, default, tolerance or concrete solver
+changes. This fixture is statically reasoned, not yet executed.
+
+### Supplied local SPRE22 static evidence
+
+The two CSVs spre_unsplit(1).csv and spre_static(1).csv contain one
+sample per configuration: T=10, window/maximum step 1, apply range,
+24 threads, parallel patches enabled, local/QR tolerance 8e-5,
+default orders and symbolic remainder capacity 32. All three rows
+have bounding_partition_depth=0, completed=1, safe=1, ten accepted
+windows, and no possible violations. These data are NOT measurements
+of adaptive bounding or persistent parameter recombination.
+
+| Metric | Unsplit shared | Static shared | Static autonomous |
+| --- | ---: | ---: | ---: |
+| Initial observation depth | 0 | 2 | 2 |
+| Domains / models | 1 / 1 | 4 / 1 | 4 / 4 |
+| Native calls / steps | 66 / 66 | 66 / 66 | 276 / 276 |
+| Campaign wall ms | 3656 | 3670 | 4206 |
+| Native step work ms (sum) | 3653 | 3653 | 16628 |
+| Range work ms (sum) | 1 | 15 | 4 |
+| Max endpoint error | 8.32103e-4 | 8.32103e-4 | 5.44462e-4 |
+| Max endpoint x width | 51.10476 | 26.30734 | 26.30777 |
+| Max endpoint y width | 51.05499 | 26.26851 | 26.26738 |
+| Max reach x width | 53.76709 | 29.26439 | 28.86578 |
+| Max reach y width | 52.22236 | 27.73110 | 27.47024 |
+| Final x width | 42.65257 | 22.04481 | 22.04427 |
+| Final y width | 41.40557 | 21.40037 | 21.39980 |
+
+These widths are maxima over observation patches, not the width of
+their union hull. The shared static comparison keeps exactly the
+printed native error vector, call counts and native work of unsplit:
+the approximately 48% improvement in final per-patch widths comes from
+range observation on four smaller domains of the same global map.
+Autonomous uses 4.18 times as many native steps and 4.55 times as much
+summed numerical work as shared; wall time is 14.6% higher with parallel
+execution. Its maximum endpoint error is 34.6% smaller, but final
+position widths differ by less than 0.003% and maximum reach position
+widths improve only about 1%. Shared wall time is 0.38% above unsplit
+in this single sample; neither timing ratio is a statistical conclusion.
+
+The earlier reported lack of adaptive improvement is not evidenced by
+these CSVs: they contain no positive bounding partition depth. After
+functional CI passes, isolate numerical subdivision by comparing shared
+mode at the same observation depth and bounding depths 0, 1, 2, etc.
+Measure actual root failures, successful coverings and native fallback
+separately from accepted duration and range tightness before concluding
+whether the bounder is the limiting operation on SPRE. A successful root
+has no reason to split, and a failed covering may still fall back to the
+same duration selection. A subsequent global numerical error check can
+also limit the accepted step. Do not introduce a property-driven
+splitting criterion or claim that static range improvements establish a
+numerical integration benefit. Keep the raw local data; no new run or
+local build in this increment.
