@@ -1881,22 +1881,36 @@ std::optional<UpperBoxType> IntegrationDetail::try_series_interpolation_bound(
         const auto centre = chart.initial[i].midpoint();
         interpolation_initial[i] = hull(initial_observation[i], ExactIntervalType(centre, centre));
     }
-    if (field.argument_size() == n + 1u + np) {
-        return bounder.try_compute_fixed(field, interpolation_initial, start, chart.parameters, true, duration);
+    if (chart.supplied_bound) {
+        const auto supplied = cast_exact_box(*chart.supplied_bound);
+        if (supplied.dimension() != n || supplied.is_empty() || !supplied.is_bounded()) {
+            throw std::invalid_argument("Invalid supplied SERIES state tube");
+        }
+        if (!definitely(subset(interpolation_initial, supplied))) return std::nullopt;
     }
+    const auto certified = [&]() {
+        if (field.argument_size() == n + 1u + np) {
+            return bounder.try_compute_fixed(field, interpolation_initial, start, chart.parameters, true, duration);
+        }
 
-    // Express autonomous and parameter-only equations in the existing
-    // timed bounder convention by projection, without changing the ODE.
-    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 1u + np);
-    List<ValidatedScalarMultivariateFunction> arguments;
-    for (SizeType i = 0u; i != n; ++i) {
-        arguments.append(coordinates[i]);
+        // Express autonomous and parameter-only equations in the existing
+        // timed bounder convention by projection, without changing the ODE.
+        const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 1u + np);
+        List<ValidatedScalarMultivariateFunction> arguments;
+        for (SizeType i = 0u; i != n; ++i) {
+            arguments.append(coordinates[i]);
+        }
+        for (SizeType i = 0u; i != np; ++i) {
+            arguments.append(coordinates[n + 1u + i]);
+        }
+        const auto timed_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
+        return bounder.try_compute_fixed(timed_field, interpolation_initial, start, chart.parameters, true, duration);
+    }();
+    if (certified && chart.supplied_bound &&
+        !definitely(subset(*certified, cast_exact_box(*chart.supplied_bound)))) {
+        return std::nullopt;
     }
-    for (SizeType i = 0u; i != np; ++i) {
-        arguments.append(coordinates[n + 1u + i]);
-    }
-    const auto timed_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
-    return bounder.try_compute_fixed(timed_field, interpolation_initial, start, chart.parameters, true, duration);
+    return certified;
 }
 
 IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(
@@ -2743,7 +2757,7 @@ template<class NativeCandidate, class LeafEvidence = IntegrationDetail::Classica
 std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_producer(
     const std::optional<FloatDP>& limit,
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
-    bool strict_maximum_error = false) {
+    bool strict_maximum_error = false, bool extended_chart = false) {
     using namespace IntegrationDetail;
     using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
     struct SeriesCandidate {
@@ -2751,24 +2765,36 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
         StepSizeType initial_time;
+        SizeType time_index;
+        bool explicit_time;
+        ExactBoxType parameters;
+        StepSizeType time_offset;
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
-    auto generate = [prepare_native](const FixedNumericalRequest& request, SizeType proposal_index,
+    auto generate = [prepare_native, extended_chart](const FixedNumericalRequest& request, SizeType proposal_index,
                       const std::optional<NativeProposalFeedback>& previous) mutable -> std::optional<SeriesCandidate> {
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
-        if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
-            request.constant_parameter_domain().dimension() != 0u) {
-            throw std::invalid_argument("Ordinary additive producer currently requires an ordinary autonomous equation without a supplied bound");
+        if (field == nullptr || (!extended_chart && (request.has_explicit_time() || request.has_bounding_box() ||
+            request.constant_parameter_domain().dimension() != 0u))) {
+            throw std::invalid_argument("Unsupported additive numerical producer chart or supplied bound");
         }
+        const auto& native_parameters = request.constant_parameter_domain();
+        const auto parameters = request.has_independent_parameters() ? ExactBoxType(0u) : native_parameters;
         const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
             ? request.initial_mapping()
-            : ValidatedVectorMultivariateFunctionPatch(Model::identity(request.initial(), TrivialSweeper<FloatDP>(dp)));
+            : (parameters.dimension() == 0u
+                ? ValidatedVectorMultivariateFunctionPatch(Model::identity(request.initial(), TrivialSweeper<FloatDP>(dp)))
+                : ValidatedVectorMultivariateFunctionPatch(Model::projection(product(request.initial(), parameters),
+                      range(0u, request.initial().dimension()), TrivialSweeper<FloatDP>(dp))));
         const auto chart = mapping.domain();
         const auto initial = request.has_initial_mapping()
             ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
             : request.initial();
-        const SeriesFlowChart reference_chart{initial, ExactIntervalType(0u, request.time_step()), ExactBoxType(0u)};
+        const StepSizeType native_start = request.has_explicit_time() ? request.initial_time() : StepSizeType(0u);
+        const StepSizeType native_end = native_start + request.time_step();
+        const SeriesFlowChart reference_chart{initial, ExactIntervalType(native_start, native_end), native_parameters,
+            request.has_bounding_box() ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt};
         try {
             auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
             if (!native) return std::nullopt;
@@ -2781,15 +2807,16 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
             forward_domain[time_index] = reference_chart.time;
             auto forward_point = restriction(point, forward_domain);
             NativeParameterAdditiveMaps local{{forward_point},
-                partial_evaluate(forward_point, time_index, request.time_step())};
+                partial_evaluate(forward_point, time_index, native_end)};
             auto carried = request.has_initial_mapping()
                 ? prepare_native_additive_maps(
-                    {native_additive_branch(point, mapping, ExactBoxType(0u),
-                        time_index, reference_chart.time)},
-                    native_additive_branch(local.endpoint, mapping, ExactBoxType(0u),
-                        std::nullopt, std::nullopt))
+                    {native_additive_branch(point, mapping, parameters, time_index, reference_chart.time)},
+                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt))
                 : local;
-            return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), request.initial_time()};
+            const SizeType carried_time = request.has_initial_mapping() ? mapping.argument_size() : time_index;
+            const StepSizeType offset = request.has_explicit_time() ? StepSizeType(0u) : request.initial_time();
+            return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), request.initial_time(),
+                carried_time, request.has_explicit_time(), parameters, offset};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -2812,7 +2839,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
                 return NativeParameterErrorEnvelope{{radii}, radii};
             });
         auto maps = assemble_native_additive_maps(candidate.carried, correction, candidate.initial_time,
-            candidate.splitting_map().domain().dimension(), false, ExactBoxType(0u), candidate.initial_time);
+            candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         maps.representation = FlowStepModelType(maps.reaches[0u]);
         return maps;
     };
@@ -2881,7 +2908,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
     const auto evaluate = [this](const ClassicalSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
         return evaluate_classical_series_leaf(this->bounder(), candidate, leaf);
     };
-    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate>(limit, prepare, evaluate);
+    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate>(limit, prepare, evaluate, 1u, false, true);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrator::_numerical_producer() const {
@@ -3008,7 +3035,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
         return evaluate_graded_series_leaf(this->bounder(), candidate, leaf);
     };
     return make_ordinary_additive_producer<GradedSeriesStepCandidate>(limit,
-        std::move(prepare), evaluate, candidate_count);
+        std::move(prepare), evaluate, candidate_count, false, true);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegrator::_numerical_producer() const {

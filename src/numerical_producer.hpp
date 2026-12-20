@@ -36,10 +36,26 @@ namespace Ariadne::IntegrationDetail {
 //! \details No access to inherited geometry, refinement policy or retry budget.
 class FixedNumericalRequest {
     const ValidatedIntegrationRequest& _request;
+    const ValidatedVectorMultivariateFunctionPatch* _independent_mapping = nullptr;
   public:
     explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request) : _request(request) {
         if (request.step_size_is_maximum())
             throw std::logic_error("Numerical producer requires an exact duration");
+    }
+    //! \brief Numerical subproblem with fresh independent native parameter axes.
+    //! \details Borrow the outer carried state map, rather than treating the
+    //! surrogate's new parameters as coordinates of the inherited chart.
+    //! The request and map need only live through generate(); the candidate
+    //! owns any data it retains. No covering or acceptance is performed here.
+    FixedNumericalRequest(const ValidatedIntegrationRequest& request,
+                          const ValidatedVectorMultivariateFunctionPatch& mapping)
+        : FixedNumericalRequest(request) {
+        if (!request.has_explicit_time() || request.has_initial_mapping() ||
+            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            mapping.result_size() != request.initial().dimension()) {
+            throw std::invalid_argument("Invalid independent-parameter numerical subproblem");
+        }
+        _independent_mapping = &mapping;
     }
     template<class Field>
     const Field* field_as() const { return _request.field_as<Field>(); }
@@ -48,8 +64,11 @@ class FixedNumericalRequest {
     const StepSizeType& initial_time() const { return _request.initial_time(); }
     bool has_explicit_time() const { return _request.has_explicit_time(); }
     const ExactBoxType& constant_parameter_domain() const { return _request.constant_parameter_domain(); }
-    bool has_initial_mapping() const { return _request.has_initial_mapping(); }
-    const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const { return _request.initial_mapping(); }
+    bool has_independent_parameters() const { return _independent_mapping != nullptr; }
+    bool has_initial_mapping() const { return _independent_mapping != nullptr || _request.has_initial_mapping(); }
+    const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const {
+        return _independent_mapping != nullptr ? *_independent_mapping : _request.initial_mapping();
+    }
     bool has_bounding_box() const { return _request.has_bounding_box(); }
     const UpperBoxType& bounding_box() const { return _request.bounding_box(); }
 };

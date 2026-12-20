@@ -2746,3 +2746,40 @@ The selected-inclusion producer is still the next numerical task.
 A dedicated affine exponential integrator remains a separate design
 opportunity, not part of this removal. No dependency change or local
 build; functional CI must qualify this increment.
+
+## 2026-12-20 — Native timed SERIES subproblems for selected inclusion
+
+Parent 084981a: Ubuntu, macOS and Coverage passed at preparation;
+Windows and Sanitizers remained in progress. The selected inclusion
+surrogate is a timed equation with independent input parameters. The
+existing ordinary additive producer rejected both explicit time and a
+supplied bound, so it could not expose the native surrogate proof.
+Extend its chart adapter for classical and DIRECT graded SERIES,
+including the existing graded proposal cursor. Preserve the native
+absolute time chart, fixed parameter domain, forward restriction and
+independent endpoint. Other additive proof families retain their existing
+qualification gate. No solver type inspection or new acceptance driver.
+
+A supplied state tube is an admissible envelope in this qualification
+path, not an automatic proof of surrogate existence. Use the existing
+fixed-duration interpolation bounder on the complete native parameter
+domain and the hull from the observed initial image to the fixed
+expansion centre; reject inconclusively if its certified box does not
+fit the supplied tube. This is conservative, not a claim that failure
+disproves the caller's tube. Legacy supplied-bound flow_step is unchanged.
+The future inclusion input-error theorem still needs a tube certified
+for the original inclusion; a surrogate bound alone is insufficient.
+
+The internal fixed request view can also borrow an outer state mapping
+while treating the numerical parameter axes as fresh independent axes.
+The native proof covers their entire domain on every leaf; the shared
+carried chart contains only the incoming map coordinates. Use the same
+native producer and additive composition, not a nested acceptance or
+leaf integration. The outer selected-inclusion producer will consume
+these native operations directly. Add an analytic nonzero-clock,
+fixed-parameter public two-step regression and prescribed insufficient
+tube rejection, plus direct native subproblem covering/assembly for both
+SERIES families with full independent input axes. This qualifies a
+prerequisite, not the selected-inclusion producer or all timed methods.
+No default dispatch, dependency, production tolerance or benchmark
+changes. No local full build; CI must qualify this increment.

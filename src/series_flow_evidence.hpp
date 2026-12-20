@@ -52,6 +52,8 @@ struct SeriesFlowChart {
     ExactBoxType initial;
     ExactIntervalType time;
     ExactBoxType parameters;
+    // Optional admissible state tube; still obtain a native interpolation proof.
+    std::optional<UpperBoxType> supplied_bound = std::nullopt;
 };
 
 //! \brief Certify the full forward interpolation region for a SERIES observation.
@@ -61,6 +63,8 @@ struct SeriesFlowChart {
 //! the original fixed duration. This also covers all straight spatial
 //! interpolation segments needed by the classical and graded remainder.
 //! A failure is inconclusive; no adaptive solve or local flow patch is used.
+//! A supplied tube restricts the independently certified interpolation bound;
+//! it is not evidence that an arbitrary surrogate trajectory stays in it.
 //! The returned bound is NOT a certificate on the whole reference chart.
 std::optional<UpperBoxType> try_series_interpolation_bound(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,

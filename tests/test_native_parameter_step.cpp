@@ -666,6 +666,87 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     }
 
+    //! \brief The same native producer can serve timed equations and surrogate subproblems.
+    void test_timed_series_producer() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType initial{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{{-0.25_x, 0.25_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const UpperBoxType insufficient{{-0.125_x, 0.125_x}};
+        const StepSizeType start(1u), h(0.125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto clock = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto input = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{clock + input});
+        TaylorSeriesIntegrator classical(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        const ValidatedIntegrationRequest request(field, initial, start, h, parameters, bound);
+        const auto chart = product(initial, parameters);
+        const auto expected = [](const X& x0, const X& a, const X& time) {
+            const X elapsed = time - X(1u, dp);
+            return x0 + a * elapsed + (sqr(time) - X(1u, dp)) / X(2u, dp);
+        };
+        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded)}) {
+            NumericalProducerTestAccess::enable(*solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            const auto first = solver->step(request);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.reach_time_offset(), StepSizeType(0u));
+            ARIADNE_TESTING_PROVE(first.has_explicit_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(first.constant_parameter_domain(), parameters);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.reach_parameter_domain(0u), chart);
+            const auto second = solver->step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start + h);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), chart);
+            for (const X& x0 : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                for (const X& a : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                    const auto sections = first.reach_sections(start + hlf(h));
+                    ARIADNE_TESTING_REQUIRE(sections.size() == 1u);
+                    const auto reach = sections[0u](Vector<X>{x0, a});
+                    const auto endpoint = first.evolve_model()(Vector<X>{x0, a});
+                    const auto continued = second.evolve_model()(Vector<X>{x0, a});
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + hlf(h), dp)), reach[0u]));
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h, dp)), endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h + h, dp)), continued[0u]));
+                }
+            }
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                solver->step(ValidatedIntegrationRequest(field, initial, start, h, parameters, insufficient)));
+
+            // In a nested numerical subproblem the native parameter axes
+            // are fresh inputs, not coordinates of the outer partition.
+            // Observe both state leaves on the SAME global candidate.
+            const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(initial, sweeper));
+            const auto producer = NumericalProducerTestAccess::producer(*solver);
+            const auto candidate = producer->generate(FixedNumericalRequest(request, mapping), 0u, std::nullopt);
+            ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(candidate->splitting_map().domain(), initial);
+            const auto halves = initial.split(0u);
+            const auto left = producer->certify(*candidate, halves.first);
+            const auto right = producer->certify(*candidate, halves.second);
+            ARIADNE_TESTING_REQUIRE(left.has_value() && right.has_value());
+            ARIADNE_TESTING_PROVE(native_parameter_errors_fit(left->errors, producer->maximum_error()));
+            ARIADNE_TESTING_PROVE(native_parameter_errors_fit(right->errors, producer->maximum_error()));
+            const NumericalCovering covering{{halves.first, *left}, {halves.second, *right}};
+            const auto maps = producer->assemble(*candidate, covering);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.time_index, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.constant_parameters.dimension(), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.endpoint.domain(), chart);
+            ARIADNE_TESTING_REQUIRE(maps.reaches.size() == 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.reaches[0u].domain()[2u], parameters[0u]);
+            for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& a : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                    const auto endpoint = maps.endpoint(Vector<X>{x0, a});
+                    const auto reach = maps.reaches[0u](Vector<X>{x0, X(start + hlf(h), dp), a});
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h, dp)), endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + hlf(h), dp)), reach[0u]));
+                }
+            }
+        }
+    }
+
     //! \brief Real self-bounding SERIES: existence and strict accuracy are independent.
     void test_self_bounding_series_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -2588,6 +2669,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_interpolation_bound);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_timed_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_adaptive_producer);
