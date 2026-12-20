@@ -22,6 +22,51 @@ pairings of generation and certification. Independent selection of compatible
 generators and certifiers is a future design opportunity, not a requirement
 to implement every combination or change the defaults now.
 
+### Deferred maintainer decision — duration-normalized accuracy (2026-12-20)
+
+After the current cross-integrator splitting migration and qualification,
+investigate a `maximum_error_per_second` accuracy setting. Do not implement
+it in this campaign increment or change the meaning, defaults, or existing
+values of `step_maximum_error`, examples, or regression tests.
+
+The motivation is that a fixed per-step error budget can be met simply
+by reducing the duration, without requiring the same accuracy per unit
+of physical time. With a configured error rate rho and a trial duration
+h > 0, the proposed acceptance constraint is
+
+    E(h) / h <= rho, equivalently E(h) <= rho * h.
+
+Here E(h) is the certified local numerical error (not inherited or
+accumulated trajectory uncertainty). For additive errors it is the
+maximum over the applicable components, reach slabs, endpoint and final
+covering leaves, with the existing native accuracy semantics. The
+effective error budget must be recomputed at every temporal retry,
+using validated arithmetic. A spatial split does not change h or the
+budget. Accept the first adequate candidate; do not minimize the error
+or split further solely to obtain a smaller error. The intended benefit
+is to make reducing the step less of a trivial escape from the requested
+accuracy and encourage spatial certification or other native numerical
+improvements when they are useful.
+
+This is not a guarantee that splitting will be necessary: for a local
+error of order O(h^(p+1)), p > 0, the normalized error still decreases
+as h decreases. Conversely, duration-independent arithmetic error can
+make an excessively short step harder to accept. A local error-rate
+bound does not by itself guarantee a global trajectory error bound,
+because earlier errors can be amplified by the dynamics.
+
+In the later design phase, specify the exact reach/endpoint and
+multi-slab budget semantics, compatibility with existing strict/non-strict
+comparisons, and the relationship between the new setting and the legacy
+per-step setting (including defaults and migration). Pass the effective
+duration-dependent budget consistently to both common Accept and any
+native proposal/proof that uses the tolerance internally (e.g. posterior
+and exponential correction balls and reference budgets). Do not merely
+change the final comparison while leaving these native budgets stale.
+Evaluate the effect on step lengths, splitting, recombination, candidate
+orders and accumulated error in controlled benchmarks. Preserve the
+current fixed-budget behavior as a baseline for that comparison.
+
 ### Responsibilities and numerical contract
 
 | Operation | Responsibility |
