@@ -2032,6 +2032,14 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 
 } // namespace
 
+ValidatedIntegrationStep IntegrationDetail::compose_prepared_interval_flow(
+    const ValidatedIntegrationStep& local, const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    if (conditioning != nullptr)
+        return compose_conditioned_flow(local, mapping, *conditioning);
+    return compose_validated_flow_step(local, mapping);
+}
+
 ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
     const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
@@ -2054,6 +2062,17 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
         if (symbolic)
             return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, coordinated);
         return this->_interval_equation_step(request, numerical, &conditioning, coordinated);
+    }
+    if (_qualify_numerical_producer) {
+        if (!request.step_size_is_maximum() || request.has_bounding_box() || symbolic)
+            throw std::invalid_argument("Qualified correlated equation requires an adaptive interval request");
+        const IntegrationDetail::PreparedNumericalStep prepared(numerical, request.initial_mapping().domain(),
+            request.inherited_parameter_partition(), request.initial_mapping(), &conditioning, &request);
+        return this->_accept_numerical_producer(prepared, [&](ValidatedIntegrationStep& tentative) {
+            if (this->directional_continuation_enabled())
+                this->_attach_directional_continuation(request, tentative);
+            return true;
+        });
     }
     const auto local = this->_unconditioned_step(numerical);
     IntegrationDetail::validate_local_step_metadata(
@@ -2146,7 +2165,10 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
         auto candidate = producer->generate(prepared.fixed(fixed), proposal_index, previous);
         if (!candidate) return std::nullopt;
-        return NumericalCandidateHandle{std::move(candidate)};
+        auto splitting = prepared.conditioning() != nullptr
+            ? std::optional<ValidatedVectorMultivariateFunctionPatch>(join(candidate->splitting_map(), *prepared.conditioning()))
+            : std::nullopt;
+        return NumericalCandidateHandle{std::move(candidate), std::move(splitting)};
     };
     const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
         return producer->certify(*candidate.value, domain);
@@ -2156,7 +2178,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     };
     return _certify_native_function(request, prepared.chart(), producer->minimum_duration(),
         generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
-        producer->candidate_count(), producer->strict_maximum_error(), complete, &prepared.inherited());
+        producer->candidate_count(), producer->strict_maximum_error(), complete, &prepared.inherited(),
+        prepared.result_request());
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
@@ -2176,7 +2199,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
         if (_qualify_numerical_producer &&
             (_affine_configuration || symbolic_policy != nullptr || coordinated != nullptr ||
-             request.has_external_conditioning() || request.has_affine_local_bound() || request._symbolic_initial_mapping)) {
+             (request.has_external_conditioning() && request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
+             request.has_affine_local_bound() || request._symbolic_initial_mapping)) {
             throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
         }
         if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {

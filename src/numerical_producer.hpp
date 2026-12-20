@@ -40,6 +40,7 @@ class FixedNumericalRequest {
     const ValidatedIntegrationRequest& _request;
     const ValidatedVectorMultivariateFunctionPatch* _independent_mapping = nullptr;
     SizeType _carried_parameter_count = 0u;
+    const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
   public:
     explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request) : _request(request) {
         if (request.step_size_is_maximum())
@@ -53,7 +54,8 @@ class FixedNumericalRequest {
     //! owns any data it retains. No covering or acceptance is performed here.
     FixedNumericalRequest(const ValidatedIntegrationRequest& request,
                           const ValidatedVectorMultivariateFunctionPatch& mapping,
-                          SizeType carried_parameter_count = 0u)
+                          SizeType carried_parameter_count = 0u,
+                          const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr)
         : FixedNumericalRequest(request) {
         if (request.has_initial_mapping() ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
@@ -61,6 +63,16 @@ class FixedNumericalRequest {
             carried_parameter_count > request.constant_parameter_domain().dimension()) {
             throw std::invalid_argument("Invalid prepared numerical subproblem");
         }
+        if (conditioning != nullptr) {
+            if (!request.has_explicit_time() ||
+                conditioning->result_size() != carried_parameter_count ||
+                !definitely(conditioning->domain() == mapping.domain()) ||
+                !definitely(subset(cast_exact_box(UpperBoxType(conditioning->range())),
+                    ExactBoxType(request.constant_parameter_domain()[range(0u, carried_parameter_count)])))) {
+                throw std::invalid_argument("Invalid prepared numerical conditioning");
+            }
+        }
+        _conditioning = conditioning;
         _independent_mapping = &mapping;
         _carried_parameter_count = carried_parameter_count;
     }
@@ -75,6 +87,14 @@ class FixedNumericalRequest {
         return _independent_mapping == nullptr ? _request.constant_parameter_domain()
             : ExactBoxType(_request.constant_parameter_domain()[range(0u, _carried_parameter_count)]);
     }
+    //! \brief Explicit maps replace the persistent native parameter prefix.
+    //! \details The native proof domain is unchanged; the output has no
+    //! independent parameter axes corresponding to these maps.
+    const ValidatedVectorMultivariateFunctionPatch* conditioning() const { return _conditioning; }
+    ExactBoxType result_parameter_domain() const {
+        return _conditioning != nullptr ? ExactBoxType(0u) : carried_parameter_domain();
+    }
+    bool result_has_explicit_time() const { return _conditioning == nullptr && has_explicit_time(); }
     bool has_initial_mapping() const { return _independent_mapping != nullptr || _request.has_initial_mapping(); }
     const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const {
         return _independent_mapping != nullptr ? *_independent_mapping : _request.initial_mapping();
@@ -95,6 +115,8 @@ class PreparedNumericalStep {
     ExactBoxType _chart;
     std::optional<ParameterPartition> _inherited;
     const ValidatedVectorMultivariateFunctionPatch* _mapping = nullptr;
+    const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
+    const ValidatedIntegrationRequest* _result_request = nullptr;
 
   public:
     explicit PreparedNumericalStep(const ValidatedIntegrationRequest& request)
@@ -104,15 +126,19 @@ class PreparedNumericalStep {
           _inherited(request.inherited_parameter_partition()) {}
 
     //! \brief Prepared equation state in numerical coordinates on the original chart.
-    //! \details Fixed native parameters must still be the original independent
-    //! coordinates. Correlated conditioning maps and symbolic composition
-    //! need their own existing coordinate operations at this boundary;
-    //! neither is replaced by an independent rectangular parameter domain.
+    //! \details Fixed native parameters are either original independent
+    //! coordinates or explicit conditioning maps on the same chart.
+    //! The latter retain the local elapsed-time equation's proof domain,
+    //! but publish metadata from the outer conditioned request. Symbolic
+    //! composition is not replaced by ordinary interval composition.
     PreparedNumericalStep(const ValidatedIntegrationRequest& numerical,
                           const ExactBoxType& original_chart,
                           const std::optional<ParameterPartition>& inherited,
-                          const ValidatedVectorMultivariateFunctionPatch& mapping)
-        : _numerical(numerical), _chart(original_chart), _inherited(inherited), _mapping(&mapping) {
+                          const ValidatedVectorMultivariateFunctionPatch& mapping,
+                          const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+                          const ValidatedIntegrationRequest* result_request = nullptr)
+        : _numerical(numerical), _chart(original_chart), _inherited(inherited), _mapping(&mapping),
+          _conditioning(conditioning), _result_request(result_request) {
         const SizeType n = numerical.initial().dimension();
         const auto& parameters = numerical.constant_parameter_domain();
         const SizeType np = parameters.dimension();
@@ -121,19 +147,34 @@ class PreparedNumericalStep {
             mapping.result_size() != n || !definitely(mapping.domain() == _chart)) {
             throw std::invalid_argument("Prepared numerical state must retain the original chart");
         }
-        if (np != 0u && (_chart.dimension() < n + np ||
-            !definitely(ExactBoxType(_chart[range(n, n + np)]) == parameters))) {
-            throw std::invalid_argument("Prepared numerical state must retain fixed parameter coordinates");
+        if (_conditioning != nullptr) {
+            if (_result_request == nullptr || !_result_request->has_external_conditioning() ||
+                !numerical.has_explicit_time() || numerical.initial_time() != StepSizeType(0u) ||
+                _conditioning->result_size() != np ||
+                !definitely(_conditioning->domain() == _chart) ||
+                _result_request->time_step() != numerical.time_step() ||
+                _result_request->step_size_is_maximum() != numerical.step_size_is_maximum()) {
+                throw std::invalid_argument("Prepared conditioning has incompatible numerical or result coordinates");
+            }
+        } else {
+            if (_result_request != nullptr)
+                throw std::invalid_argument("Unexpected separate result coordinates");
+            if (np != 0u && (_chart.dimension() < n + np ||
+                !definitely(ExactBoxType(_chart[range(n, n + np)]) == parameters))) {
+                throw std::invalid_argument("Prepared numerical state must retain fixed parameter coordinates");
+            }
         }
     }
 
     const ValidatedIntegrationRequest& numerical() const { return _numerical; }
     const ExactBoxType& chart() const { return _chart; }
     const std::optional<ParameterPartition>& inherited() const { return _inherited; }
+    const ValidatedVectorMultivariateFunctionPatch* conditioning() const { return _conditioning; }
+    const ValidatedIntegrationRequest* result_request() const { return _result_request; }
 
     FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request) const {
         if (_mapping != nullptr)
-            return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension());
+            return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(), _conditioning);
         return FixedNumericalRequest(request);
     }
 };
@@ -265,8 +306,13 @@ class PairedNumericalProposals {
 //! \brief Own the immutable erased candidate in the existing covering transaction.
 struct NumericalCandidateHandle {
     std::unique_ptr<const NumericalCandidate> value;
+    // The existing column norm observes all carried numerical arguments
+    // when the native parameter coordinates are explicit maps.
+    std::optional<ValidatedVectorMultivariateFunctionPatch> conditioned_splitting_map = std::nullopt;
     const StepSizeType& time_step() const { return value->time_step(); }
-    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return value->splitting_map(); }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const {
+        return conditioned_splitting_map ? *conditioned_splitting_map : value->splitting_map();
+    }
 };
 
 //! \brief Keep native candidate and evidence types checked at the erasure boundary.
@@ -350,6 +396,12 @@ std::unique_ptr<NumericalProducer> make_numerical_producer(
         minimum, limit, retries, std::move(generate), std::move(certify), std::move(assemble),
         candidate_count, strict_maximum_error);
 }
+
+//! \brief Compose an optional validated output representation on the prepared interval chart.
+//! \details Used by native output compression; shares existing dispatch composition.
+ValidatedIntegrationStep compose_prepared_interval_flow(
+    const ValidatedIntegrationStep& local, const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning);
 
 //! \brief Internal regression access; not installed as a public policy API.
 struct NumericalProducerTestAccess {

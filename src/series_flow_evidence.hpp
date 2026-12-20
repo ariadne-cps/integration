@@ -219,7 +219,7 @@ struct ClassicalSeriesLeafEvidence {
 //! used as in the legacy tolerance-checking wrapper below.
 std::optional<ClassicalSeriesLeafEvidence> evaluate_classical_series_leaf(
     const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
-    const ExactBoxType& leaf_domain);
+    const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters = nullptr);
 
 //! \brief Certify the full forward slab, including its endpoint.
 //! \details Bound the interpolation region, use the existing range
@@ -261,7 +261,7 @@ GradedSeriesStepCandidate prepare_graded_series_candidate(
 //! \brief Native interpolation and coefficient evidence, without testing tolerance.
 std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(
     const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
-    const ExactBoxType& leaf_domain);
+    const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters = nullptr);
 
 } // namespace Ariadne::IntegrationDetail
 

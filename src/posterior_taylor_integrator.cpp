@@ -334,6 +334,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
         std::optional<UpperBoxType> supplied_bound;
+        std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
         const StepSizeType& time_step() const { return native.duration; }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
     };
@@ -364,10 +365,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
             auto carried = request.has_initial_mapping()
                 ? prepare_native_additive_maps(
                     {native_additive_branch(native.point, mapping, parameters, time_index,
-                        ExactIntervalType(0u, request.time_step()))},
-                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt))
+                        ExactIntervalType(0u, request.time_step()), request.conditioning())},
+                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning()))
                 : local;
-            return Candidate{std::move(native), mapping, std::move(local), std::move(carried), supplied};
+            return Candidate{std::move(native), mapping, std::move(local), std::move(carried), supplied,
+                request.conditioning() != nullptr
+                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -378,7 +381,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
     };
     const auto certify = [radii](const Candidate& candidate, const ExactBoxType& domain)
         -> std::optional<NativeParameterErrorProof<FloatDP>> {
-        const auto observation = carried_state_parameter_observation(candidate.mapping, candidate.native.parameters, domain);
+        const auto observation = carried_state_parameter_observation(candidate.mapping, candidate.native.parameters, domain,
+            candidate.conditioning ? &*candidate.conditioning : nullptr);
         const auto radius = posterior_flow_radius(candidate.native, observation);
         if (!radius) return std::nullopt;
         const auto correction = radii(candidate, *radius);
@@ -417,8 +421,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
             return radii(candidate, proof.native);
         });
         return assemble_native_additive_maps(candidate.carried, correction,
-            candidate.native.initial_time, candidate.mapping.domain().dimension(), candidate.native.timed,
-            candidate.native.parameters, candidate.native.initial_time);
+            candidate.native.initial_time, candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.native.timed,
+            candidate.conditioning ? ExactBoxType(0u) : candidate.native.parameters, candidate.native.initial_time);
     };
     return make_numerical_producer<Candidate, FloatDP>(StepSizeType(_minimum_step.value()),
         limit, SizeType(64u), generate, certify, assemble);

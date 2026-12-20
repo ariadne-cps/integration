@@ -3307,3 +3307,37 @@ Do not replace symbolic correlations by a materialized interval map or
 introduce independent axes for correlated parameters. No default, native
 kernel, tolerance, dependency, benchmark or format change. No local build;
 CI must qualify this increment.
+
+
+## 2026-12-20 — Carry correlated numerical arguments through common Accept
+
+Extend the prepared context with the existing joined clock/parameter map.
+For qualified adaptive interval equations, the ordinary conditioning
+preparation now feeds the common transaction. The local request retains
+its elapsed-time field and full fixed parameter domain for native generation;
+the assembled output retains the original chart and outer metadata, with no
+new independent axes for clock or fixed parameters. The common partition
+criterion uses the joined state and conditioning maps when these are present,
+without changing the radius-weighted Jacobian column-norm algorithm.
+
+The native candidate owns its conditioning data. Reuse carried_flow_arguments
+in the existing additive composition and the existing interval composition
+for optional exponential compression. Observe the correlated parameters on
+original leaves with the shared range operation. Keep the complete native
+parameter domain for SERIES interpolation coefficients and continuation
+bounds; use the leaf observation only in the final polynomial error.
+Picard observes the same global iterates on the leaf tube; posterior and
+exponential use the existing observed defect and correction proofs. No local
+candidate is generated on a leaf, and no inherited uncertainty is charged
+to the local numerical error budget. The outer Jacobian and other native
+conservative full-domain obligations are not relaxed.
+
+Add a public two-step regression with correlated state, nonconstant clock
+and parameter maps across the four timed SERIES/Picard methods and the two
+a posteriori methods. Check observed parameter intervals, analytic reach and
+endpoint fibres, original chart, inherited geometry and elapsed-time metadata.
+No claim of forced splitting in this analytic fixture. Correlated inclusions,
+symbolic remainder composition, affine dispatch and coordinated retuning
+remain guarded. Existing unsupported timed numerical methods stay unsupported.
+No defaults, dependency, production tolerance, benchmark or format change.
+No local build; qualify via CI before further migration.

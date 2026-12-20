@@ -142,16 +142,38 @@ inline ExactBoxType carried_argument_observation(
     return cast_exact_box(UpperBoxType(arguments.range(domain, method, subdivision_depth)));
 }
 
+//! \brief Observe explicit conditioning maps on an original carried leaf.
+//! \details The full parameter box is already a certified enclosure of the
+//! map. If a different leaf range algorithm returns a wider enclosure,
+//! retain the known full interval for that component.
+inline ExactBoxType carried_conditioning_observation(
+    const ValidatedVectorMultivariateFunctionPatch& conditioning,
+    const ExactBoxType& parameters, const ExactBoxType& chart, const ExactBoxType& leaf) {
+    if (conditioning.result_size() != parameters.dimension() ||
+        !definitely(conditioning.domain() == chart) ||
+        !definitely(subset(cast_exact_box(UpperBoxType(conditioning.range())), parameters))) {
+        throw std::invalid_argument("Invalid carried conditioning observation");
+    }
+    auto observed = carried_argument_observation(conditioning, chart, leaf);
+    for (SizeType j = 0u; j != parameters.dimension(); ++j) {
+        if (!definitely(subset(observed[j], parameters[j]))) observed[j] = parameters[j];
+    }
+    return observed;
+}
+
 //! \brief Observe the native [state, fixed parameters] chart on a carried leaf.
 //! \details Fixed parameters are exact original chart coordinates, not
 //! state-map outputs. Do not lose their correlations by reintroducing them
 //! as fresh coordinates. The state image may depend on all carried axes.
 inline ExactBoxType carried_state_parameter_observation(
     const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const ExactBoxType& parameters, const ExactBoxType& leaf) {
+    const ExactBoxType& parameters, const ExactBoxType& leaf,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
     const auto chart = mapping.domain();
     const SizeType n = mapping.result_size(), np = parameters.dimension();
     const auto states = carried_argument_observation(mapping, chart, leaf);
+    if (conditioning != nullptr)
+        return product(states, carried_conditioning_observation(*conditioning, parameters, chart, leaf));
     if (np == 0u) return states;
     if (chart.dimension() < n + np)
         throw std::invalid_argument("Missing carried fixed parameter coordinates");

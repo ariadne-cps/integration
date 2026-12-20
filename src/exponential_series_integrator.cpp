@@ -916,6 +916,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         NativeParameterAdditiveMaps carried;
         std::optional<UpperBoxType> supplied_bound;
         bool has_carried_mapping;
+        std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
         const StepSizeType& time_step() const { return reference.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
     };
@@ -989,16 +990,17 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                 reaches.push_back(native);
                 if (request.has_initial_mapping())
                     branches.push_back(native_additive_branch(native, mapping, coordinates.parameters,
-                        argument_domain.dimension(), native.domain()[argument_domain.dimension()]));
+                        argument_domain.dimension(), native.domain()[argument_domain.dimension()], request.conditioning()));
             }
             NativeParameterAdditiveMaps local{std::move(reaches), native_reference(reference.evolve_model())};
             auto carried = request.has_initial_mapping()
                 ? prepare_native_additive_maps(branches, native_additive_branch(local.endpoint, mapping,
-                    coordinates.parameters, std::nullopt, std::nullopt))
+                    coordinates.parameters, std::nullopt, std::nullopt, request.conditioning()))
                 : local;
             return Candidate{*field, mapping, coordinates, std::move(linear), std::move(forcing),
                 std::move(reference), std::move(defects), std::move(local), std::move(carried), supplied,
-                request.has_initial_mapping()};
+                request.has_initial_mapping(), request.conditioning() != nullptr
+                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt};
         } catch (const FlowTimeStepException&) {
             // No interpolation from a stale predecessor after a failed
             // reference/forcing construction. Graded slots are independent.
@@ -1009,7 +1011,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
     };
     const auto certify = [trial_radius, evaluation_degree](const Candidate& candidate, const ExactBoxType& leaf)
         -> std::optional<NativeParameterErrorProof<NativeParameterErrorEnvelope>> {
-        const auto observation = carried_state_parameter_observation(candidate.mapping, candidate.coordinates.parameters, leaf);
+        const auto observation = carried_state_parameter_observation(candidate.mapping, candidate.coordinates.parameters, leaf,
+            candidate.conditioning ? &*candidate.conditioning : nullptr);
         try {
             const auto observed = definitely(observation == candidate.reference.evolve_model().domain())
                 ? std::optional<ExactBoxType>{} : std::optional<ExactBoxType>{observation};
@@ -1048,16 +1051,16 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         const auto correction = covering_parameter_errors(certificates,
             [](const NativeParameterErrorProof<NativeParameterErrorEnvelope>& proof) { return proof.native; });
         auto maps = assemble_native_additive_maps(candidate.carried, correction,
-            candidate.reference.initial_time(), candidate.mapping.domain().dimension(), candidate.coordinates.timed,
-            candidate.coordinates.parameters, candidate.reference.reach_time_offset());
+            candidate.reference.initial_time(), candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.coordinates.timed,
+            candidate.conditioning ? ExactBoxType(0u) : candidate.coordinates.parameters, candidate.reference.reach_time_offset());
         if (!_compress_output) return maps;
 
         // Compression is optional validated arithmetic on the accepted
         // LOCAL output. Never spend the local budget on inherited error,
         // select another candidate, or turn compression into a split trigger.
         auto local = assemble_native_additive_maps(candidate.local, correction,
-            maps.initial_time, candidate.local.endpoint.argument_size(), maps.has_explicit_time,
-            maps.constant_parameters, maps.time_offset);
+            maps.initial_time, candidate.local.endpoint.argument_size(), candidate.coordinates.timed,
+            candidate.coordinates.parameters, maps.time_offset);
         std::optional<UpperBoxType> tube;
         for (const auto& reach : local.reaches) {
             const UpperBoxType box(reach.range());
@@ -1076,7 +1079,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         // ranges, retain the already proved uncompressed carried maps.
         try {
             if (candidate.has_carried_mapping)
-                compressed = compose_validated_flow_step(compressed, candidate.mapping);
+                compressed = compose_prepared_interval_flow(compressed, candidate.mapping,
+                    candidate.conditioning ? &*candidate.conditioning : nullptr);
             for (const auto& reach : compressed.reach_models())
                 (void)range_radius(native_reference(reach));
             (void)range_radius(native_reference(compressed.evolve_model()));

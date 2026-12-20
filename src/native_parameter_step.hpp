@@ -738,7 +738,8 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     Assemble&& assemble, std::optional<FloatDP> native_limit,
     std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count, bool strict_maximum_error,
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
-    const std::optional<ParameterPartition>* inherited_geometry) const {
+    const std::optional<ParameterPartition>* inherited_geometry,
+    const ValidatedIntegrationRequest* result_request) const {
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
@@ -763,12 +764,13 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
         _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
         candidate_count, strict_maximum_error};
+    const auto& output = result_request != nullptr ? *result_request : request;
     const auto finish = [&](IntegrationDetail::CompletedNativeParameterStep& tentative) {
         IntegrationDetail::validate_local_step_metadata(
-            tentative.step, request.initial_time(), request.time_step(),
+            tentative.step, output.initial_time(), request.time_step(),
             request.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
                                          : IntegrationDetail::LocalDurationContract::Exact,
-            request.has_explicit_time(), request.constant_parameter_domain(),
+            output.has_explicit_time(), output.constant_parameter_domain(),
             "Native numerical proof returned incompatible request metadata");
         if (tentative.step.evolve().dimension() != request.initial().dimension() ||
             !definitely(tentative.partition.domain() == chart)) {

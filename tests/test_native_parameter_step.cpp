@@ -2413,6 +2413,77 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(inherited->maximum_depth(), 1u);
     }
 
+    //! \brief Correlated clock and parameter maps share the original chart.
+    void test_prepared_correlated_equation() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const StepSizeType h(0.125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const auto q = coordinates.get(1u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p - q}));
+        const ValidatedScalarMultivariateFunctionPatch clock(p + X(1u, dp));
+        const ValidatedVectorMultivariateFunctionPatch parameters(Model({p + q}));
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto a = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + a});
+
+        const auto conditioning = join(clock, parameters);
+        const auto native_parameters = cast_exact_box(UpperBoxType(conditioning.range()));
+        const auto leaf = chart.split(0u).first;
+        const auto observed = carried_conditioning_observation(conditioning, native_parameters, chart, leaf);
+        ARIADNE_TESTING_PROVE(observed[0u] == ExactIntervalType(0.875_x, 1.0_x));
+        ARIADNE_TESTING_PROVE(observed[1u] == ExactIntervalType(-0.375_x, 0.25_x));
+
+        TaylorSeriesIntegrator classical(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        TaylorPicardIntegrator picard(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        GradedTaylorPicardIntegrator graded_picard(StepMaximumError(1e-8), Order(4u));
+        graded_picard.set_maximum_error_refinement_iterations(1u);
+        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded),
+                                      static_cast<IntegratorBase*>(&picard), static_cast<IntegratorBase*>(&graded_picard),
+                                      static_cast<IntegratorBase*>(&posterior), static_cast<IntegratorBase*>(&exponential)}) {
+            NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
+            const auto first = solver->step(ValidatedIntegrationRequest::with_conditioning(
+                field, mapping, clock, parameters, suggest(h)));
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+            const auto next_clock = first.endpoint_clock_map(clock);
+            const auto second = solver->step(ValidatedIntegrationRequest::with_conditioning(
+                field, first, next_clock, parameters, suggest(h)));
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+            for (const auto* result : {&first, &second}) {
+                ARIADNE_TESTING_PROVE(!result->has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->constant_parameter_domain().dimension(), 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                for (SizeType slab = 0u; slab != result->reach_models().size(); ++slab)
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->reach_parameter_domain(slab), chart);
+                const auto sections = result->reach_sections(hlf(h));
+                ARIADNE_TESTING_REQUIRE(sections.size() != 0u);
+                for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                    for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                        const auto exact = [&](const X& elapsed) {
+                            return u - v + (X(1u, dp) + u + u + v) * elapsed + sqr(elapsed) / X(2u, dp);
+                        };
+                        const StepSizeType offset = result == &first ? StepSizeType(0u) : h;
+                        ARIADNE_TESTING_PROVE(refines(exact(X(offset + h, dp)), result->evolve_model()(Vector<X>{u, v})[0u]));
+                        for (const auto& section : sections)
+                            ARIADNE_TESTING_PROVE(refines(exact(X(offset + hlf(h), dp)), section(Vector<X>{u, v})[0u]));
+                    }
+                }
+            }
+        }
+    }
+
     //! \brief The actual production posterior kernel supplies the native
     //! proposal and contraction proof, with the same common transaction.
     void test_native_posterior_kernel() {
@@ -2991,6 +3062,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);

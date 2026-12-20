@@ -2108,7 +2108,7 @@ IntegrationDetail::ClassicalSeriesStepCandidate IntegrationDetail::prepare_class
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_classical_series_leaf(
     const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
-    const ExactBoxType& leaf_domain) {
+    const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters) {
     const auto observation = cast_exact_box(UpperBoxType(
         candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u)));
     const auto& chart = candidate.reference_chart;
@@ -2123,8 +2123,9 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     const auto ranges = classical_series_range_derivatives(
         candidate.field, chart, *bound, candidate.field_jet_degree);
     const auto evidence = classical_series_coefficients(chart, candidate.centre, ranges);
+    // Interpolation coefficients retain the full native parameter domain.
     auto radii = series_polynomial_error(candidate.point, evidence,
-        product(observation, chart.time, chart.parameters));
+        product(observation, chart.time, observed_parameters ? *observed_parameters : chart.parameters));
     if (!radii) return std::nullopt;
     return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
 }
@@ -2179,7 +2180,7 @@ IntegrationDetail::GradedSeriesStepCandidate IntegrationDetail::prepare_graded_s
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_graded_series_leaf(
     const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
-    const ExactBoxType& leaf_domain) {
+    const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters) {
     const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf_domain);
     const auto& chart = candidate.reference_chart;
     if (!definitely(subset(observation, chart.initial))) {
@@ -2193,8 +2194,9 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
         candidate.spatial_degree, candidate.temporal_degree);
     const auto evidence = graded_series_coefficients(chart, candidate.centre, ranges,
         candidate.spatial_degree, candidate.temporal_degree);
+    // Interpolation coefficients retain the full native parameter domain.
     auto radii = series_polynomial_error(candidate.point, evidence,
-        product(observation, chart.time, chart.parameters));
+        product(observation, chart.time, observed_parameters ? *observed_parameters : chart.parameters));
     if (!radii) return std::nullopt;
     return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
 }
@@ -2484,7 +2486,7 @@ std::optional<std::vector<FloatDP>> picard_propagate(
 //! No contraction assumption, residual theorem or local flow recurrence.
 std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
     const BounderInterface& bounder, const TaylorPicardStepCandidate& candidate,
-    const ExactBoxType& leaf) {
+    const ExactBoxType& leaf, const ExactBoxType* observed_parameters) {
     using namespace IntegrationDetail;
     const auto& chart = candidate.reference_chart;
     const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
@@ -2497,7 +2499,8 @@ std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
     const auto exact_bound = cast_exact_box(*bound);
     if (exact_bound.is_empty() || !exact_bound.is_bounded() ||
         !definitely(subset(observation, exact_bound))) return std::nullopt;
-    const auto tube = product(observation, chart.time, chart.parameters);
+    const auto tube = product(observation, chart.time,
+        observed_parameters ? *observed_parameters : chart.parameters);
     const SizeType n = chart.initial.dimension();
     const FloatDP H = FloatDPBounds(candidate.duration, dp).upper_raw();
     const FloatDP zero(0u, dp);
@@ -2622,13 +2625,15 @@ GradedPicardStepCandidate prepare_graded_picard_candidate(
 //! component radii, as in the native validation phase. No external bounder
 //! and no independent local Picard recurrence.
 std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
-    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf) {
+    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters) {
     using namespace IntegrationDetail;
     const auto& chart = candidate.reference_chart;
     const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Graded Picard observation outside the reference chart");
-    const auto tube = product(observation, chart.time, chart.parameters);
+    const auto tube = product(observation, chart.time,
+        observed_parameters ? *observed_parameters : chart.parameters);
     const auto H = FloatDPBounds(candidate.duration, dp).upper_raw();
     const FloatDP zero(0u, dp);
     if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
@@ -2837,6 +2842,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         bool explicit_time;
         ExactBoxType parameters;
         StepSizeType time_offset;
+        ExactBoxType native_parameters;
+        std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
@@ -2873,20 +2880,33 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
                 partial_evaluate(forward_point, time_index, native_end)};
             auto carried = request.has_initial_mapping()
                 ? prepare_native_additive_maps(
-                    {native_additive_branch(point, mapping, parameters, time_index, reference_chart.time)},
-                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt))
+                    {native_additive_branch(point, mapping, parameters, time_index, reference_chart.time, request.conditioning())},
+                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning()))
                 : local;
             const SizeType carried_time = request.has_initial_mapping() ? mapping.argument_size() : time_index;
             const StepSizeType offset = request.has_explicit_time() ? StepSizeType(0u) : request.initial_time();
             return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), request.initial_time(),
-                carried_time, request.has_explicit_time(), parameters, offset};
+                carried_time, request.result_has_explicit_time(), request.result_parameter_domain(), offset,
+                native_parameters, request.conditioning() != nullptr
+                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
     };
     const auto certify = [evaluate_native](const SeriesCandidate& candidate, const ExactBoxType& domain)
         -> std::optional<NativeParameterErrorProof<LeafEvidence>> {
-        auto proof = evaluate_native(candidate.native, domain);
+        const auto observed = candidate.conditioning
+            ? std::optional<ExactBoxType>(carried_conditioning_observation(*candidate.conditioning,
+                  candidate.native_parameters, candidate.splitting_map().domain(), domain))
+            : std::nullopt;
+        auto proof = [&]() {
+            if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
+                return evaluate_native(candidate.native, domain, observed ? &*observed : nullptr);
+            } else {
+                if (observed) throw std::logic_error("Native proof does not support conditioned observations");
+                return evaluate_native(candidate.native, domain);
+            }
+        }();
         if (!proof) return std::nullopt;
         const auto& radii = ordinary_native_radii(*proof);
         const NativeParameterErrorEnvelope correction{{radii}, radii};
@@ -2933,8 +2953,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_n
             throw std::invalid_argument("Invalid Taylor Picard field dimension");
         return prepare_taylor_picard_candidate(*this, field, mapping, chart);
     };
-    const auto evaluate = [this](const TaylorPicardStepCandidate& candidate, const ExactBoxType& leaf) {
-        return evaluate_taylor_picard_leaf(this->bounder(), candidate, leaf);
+    const auto evaluate = [this](const TaylorPicardStepCandidate& candidate, const ExactBoxType& leaf,
+        const ExactBoxType* observed_parameters) {
+        return evaluate_taylor_picard_leaf(this->bounder(), candidate, leaf, observed_parameters);
     };
     return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate, 1u, false, true);
@@ -2968,8 +2989,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
         return prepare_classical_series_candidate(this->bounder(), field, mapping,
             chart, this->order(), this->sweeper(), limit);
     };
-    const auto evaluate = [this](const ClassicalSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
-        return evaluate_classical_series_leaf(this->bounder(), candidate, leaf);
+    const auto evaluate = [this](const ClassicalSeriesStepCandidate& candidate, const ExactBoxType& leaf,
+        const ExactBoxType* observed_parameters) {
+        return evaluate_classical_series_leaf(this->bounder(), candidate, leaf, observed_parameters);
     };
     return make_ordinary_additive_producer<ClassicalSeriesStepCandidate>(limit, prepare, evaluate, 1u, false, true);
 }
@@ -3112,8 +3134,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
         current_error = candidate.native_order_error;
         return candidate;
     };
-    const auto evaluate = [this](const GradedSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
-        return evaluate_graded_series_leaf(this->bounder(), candidate, leaf);
+    const auto evaluate = [this](const GradedSeriesStepCandidate& candidate, const ExactBoxType& leaf,
+        const ExactBoxType* observed_parameters) {
+        return evaluate_graded_series_leaf(this->bounder(), candidate, leaf, observed_parameters);
     };
     return make_ordinary_additive_producer<GradedSeriesStepCandidate>(limit,
         std::move(prepare), evaluate, candidate_count, false, true);
