@@ -835,9 +835,98 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         NumericalProducerTestAccess::enable(loose, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, loose.step(fixed));
 
-        // Do not silently flatten the native adaptive stopping rule.
+        // The adaptive configuration must also recover this duration by
+        // splitting, not merely support a loose early-stop example.
         solver.set_minimum_temporal_order(0u);
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(request));
+        NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(fixed));
+        NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto adaptive_split = solver.step(fixed);
+        ARIADNE_TESTING_EXPECT_EQUAL(adaptive_split.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(adaptive_split.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(adaptive_split.parameter_partition()->maximum_depth(), 1u);
+        for (const X& sample : {X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp)}) {
+            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
+                adaptive_split.evolve_model()(Vector<X>{sample})[0u]));
+        }
+    }
+
+    //! \brief Adaptive Picard selects the same global point as the legacy loop.
+    void test_taylor_picard_adaptive_producer() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType initial{{1.0_x, 1.015625_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const StepSizeType duration(0.125_x);
+        const auto request = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, initial, suggest(duration)));
+        const auto make_solver = [&](double tolerance, DegreeType minimum, DegreeType maximum) {
+            return TaylorPicardIntegrator(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+                MinimumTemporalOrder(minimum), MaximumTemporalOrder(maximum));
+        };
+        auto probe = make_solver(1.0, 0u, 4u);
+        const auto bound = probe.bounder().try_compute_fixed(field, initial,
+            StepSizeType(0u), ExactBoxType(0u), false, duration);
+        ARIADNE_TESTING_REQUIRE(bound.has_value());
+        const auto wide_domain = product(initial,
+            ExactIntervalType(StepSizeType(0u) - duration, duration), ExactBoxType(0u));
+        const auto seed = probe.function_factory().create_constants(wide_domain, cast_singleton(*bound));
+        const auto seed_error = native_test_error(seed);
+        ARIADNE_TESTING_PROVE(seed_error > FloatDP(0u, dp));
+        ARIADNE_TESTING_PROVE(seed_error < FloatDP(1u, dp));
+
+        // Inspect only the selected point, not its attached uniform error.
+        // This distinguishes iteration counts even when both validated
+        // enclosures contain the exact solution.
+        const auto point_value = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+            const auto* native = dynamic_cast<const Model*>(patch.raw_pointer());
+            if (native == nullptr) throw std::logic_error("Expected native Picard point");
+            auto point = *native;
+            point.model(0u).set_error(0u);
+            return point(Vector<X>{X(1.015625_x, dp), X(duration, dp)})[0u];
+        };
+        const auto check = [&](double tolerance, DegreeType minimum,
+                               DegreeType expected_count, DegreeType other_count) {
+            auto adaptive = make_solver(tolerance, minimum, 4u);
+            const auto legacy = adaptive.flow_step(field, initial, duration, *bound);
+            auto fixed = make_solver(tolerance, expected_count, expected_count);
+            const auto expected = fixed.flow_step(field, initial, duration, *bound);
+            auto other = make_solver(tolerance, other_count, other_count);
+            const auto different = other.flow_step(field, initial, duration, *bound);
+            const auto expected_point = point_value(expected);
+            const auto other_point = point_value(different);
+            ARIADNE_TESTING_PROVE(expected_point.upper_raw() < other_point.lower_raw() ||
+                                  other_point.upper_raw() < expected_point.lower_raw());
+            const auto legacy_point = point_value(legacy);
+            ARIADNE_TESTING_PROVE(refines(legacy_point, expected_point));
+            ARIADNE_TESTING_PROVE(refines(expected_point, legacy_point));
+
+            NumericalProducerTestAccess::enable(adaptive, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            const auto step = adaptive.step(request);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
+            ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 0u);
+            const auto selected_point = point_value(step.reach_models()[0u]);
+            ARIADNE_TESTING_PROVE(refines(selected_point, expected_point));
+            ARIADNE_TESTING_PROVE(refines(expected_point, selected_point));
+            for (const X& sample : {X(1u, dp), X(1.0078125_x, dp), X(1.015625_x, dp)}) {
+                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(duration, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(elapsed),
+                        step.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                }
+                ARIADNE_TESTING_PROVE(refines(sample * exp(X(duration, dp)),
+                    step.evolve_model()(Vector<X>{sample})[0u]));
+            }
+        };
+        // A seed already below tolerance still requires one update.
+        check(1.0, 0u, 1u, 2u);
+        // Equality does not trigger the strict previous-error stop.
+        // The first update improves the seed, then the second is required.
+        check(seed_error.get_d(), 0u, 2u, 1u);
+        // The minimum is a zero-based iteration index in the legacy loop.
+        check(1.0, 2u, 3u, 2u);
     }
 
     //! \brief Graded evidence retains swept terms and uses the same fixed reference.
@@ -2394,6 +2483,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_adaptive_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_producer);

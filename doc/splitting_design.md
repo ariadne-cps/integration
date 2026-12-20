@@ -312,9 +312,9 @@ public step under an internal qualification gate for ordinary autonomous
 PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the DIRECT/SERIES
 configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders),
 its fixed-order DIRECT Gronwall and Gronwall-with-SERIES-fallback
-configurations, TaylorSeriesBounderIntegrator, and the fixed-iteration
-configuration of TaylorPicardIntegrator. The native proof structure is
-retained, but the default dispatch remains unchanged.
+configurations, TaylorSeriesBounderIntegrator, and TaylorPicardIntegrator
+with positive fixed or adaptive iteration budgets. The native proof
+structure is retained, but the default dispatch remains unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
 
@@ -2430,3 +2430,39 @@ it with first acceptable candidate selection. Graded Picard validation
 and refinement are also not migrated. The additional global evaluation
 has not been benchmarked. No local compile/run, no dependency changes,
 no changes to default tolerances or dispatch. CI must qualify this step.
+
+
+## 2026-12-20 — Preserve adaptive Taylor Picard iteration selection
+
+Parent 5791d70; all five workflows passed. Share the original native
+iteration-selection predicate between the legacy loop and the retained
+Picard recurrence. It examines the PREVIOUS global validated enclosure
+on the symmetric auxiliary chart, using a strict error comparison and
+the zero-based minimum iteration index, and still performs one update
+before stopping. The configured maximum remains a hard iteration cap.
+This is a numerical proposal-selection criterion, not step acceptance.
+The final candidate is still certified and compared with the complete
+local reach/endpoint budget by common Accept, with the original
+non-strict final comparison. No additional candidate slots, no second
+adaptive driver, no change to the finite Picard leaf proof or assembly.
+
+When the global bound is unavailable, the seed and its uniform error
+are not validated solution enclosures. Do not use that error to stop
+early; run up to the configured maximum and let the existing leaf
+certifier prove existence and propagate error. This is a conservative
+choice for a situation not handled by the legacy recurrence. A zero
+maximum iteration count remains unqualified. The new path preserves
+the native global early-stop heuristic, not a new leaf-driven stopping
+heuristic. It does not yet exploit successful leaf certificates to
+reduce the number of global Picard iterations; that would require a
+covering-aware proposal-selection protocol and an explicit policy
+choice. Default dispatch and native tolerances unchanged.
+
+Keep the fixed-iteration splitting regression and exercise the same
+scenario with an adaptive minimum. Add a separate real-solver test
+comparing the selected point with the legacy flow_step and known fixed
+iteration counts, distinguishing the mandatory extra update, equality
+at the strict previous-error threshold and the minimum-order index.
+Check distinct adjacent-order points and analytic reach/endpoint
+inclusion. No dependency changes, no local build or benchmark; CI must
+qualify the new regression and numerical test separations.

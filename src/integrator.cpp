@@ -556,6 +556,18 @@ FlowStepModelType
 inline ExactDouble operator*(ExactDouble, TwoExp);
 inline ExactDouble operator/(ExactDouble, TwoExp);
 
+namespace {
+
+//! \brief Native Picard iteration selection, not final step acceptance.
+//! \details Test the PREVIOUS enclosure and still perform the next update.
+//! The strict comparison is distinct from the final non-strict budget.
+bool taylor_picard_stop_after_update(const FlowStepModelType& previous,
+    DegreeType iteration, DegreeType minimum_order, const ExactDouble& tolerance) {
+    return iteration >= minimum_order && definitely(previous.error() < tolerance);
+}
+
+} // namespace
+
 TaylorPicardIntegrator::TaylorPicardIntegrator(StepMaximumError err)
     : TaylorPicardIntegrator(err, ThresholdSweeper<FloatDP>(DP(), err.value() / 8), DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(0), MaximumTemporalOrder(12)) {}
 
@@ -612,7 +624,8 @@ FlowStepModelType
     LOGGING_PRINTLN_AT(1, "phi=" << phi);
     FlowStepModelType fphi = compose(f, join(phi0, ta));
     for (DegreeType k = 0; k != this->_maximum_temporal_order; ++k) {
-        Bool below_maximum_error = definitely(phi.error() < this->step_maximum_error());
+        const bool stop_after_update = taylor_picard_stop_after_update(
+            phi, k, this->_minimum_temporal_order, this->step_maximum_error());
         try {
             fphi = compose(f, join(std::move(phi), ta));
             LOGGING_PRINTLN_AT(2, "fphi=" << fphi);
@@ -624,7 +637,7 @@ FlowStepModelType
         // TODO: Change based antiderivative to be efficient when t is midpoint of domain
         phi = antiderivative(fphi, nx) + phi0;
         LOGGING_PRINTLN_AT(2, "phi=" << phi);
-        if (below_maximum_error && k >= this->_minimum_temporal_order) {
+        if (stop_after_update) {
             break;
         }
     }
@@ -2319,6 +2332,10 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
     std::vector<PicardUpdateEvidence> updates;
     updates.reserve(solver.maximum_temporal_order());
     for (DegreeType k = 0u; k != solver.maximum_temporal_order(); ++k) {
+        // Preserve the original native selection metric on the symmetric
+        // chart. An uncertified seed cannot justify early termination.
+        const bool stop_after_update = global_bound && taylor_picard_stop_after_update(
+            phi, k, solver.minimum_temporal_order(), solver.step_maximum_error());
         // Original global validated recurrence, factory and sweeper.
         FlowStepModelType fphi = compose(field, join(phi, ta));
         phi = antiderivative(fphi, n) + phi0;
@@ -2329,6 +2346,7 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
         auto defect = point_update - next;
         updates.push_back({std::move(point), std::move(defect)});
         point = std::move(next);
+        if (stop_after_update) break;
     }
     std::optional<std::vector<FloatDP>> global_errors;
     if (global_bound) {
@@ -2641,11 +2659,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
-    // Qualify configurations where the legacy previous-error early stop
-    // cannot change the number of iterations.
-    if (this->maximum_temporal_order() == 0u ||
-        this->minimum_temporal_order() < this->maximum_temporal_order() - 1u) {
-        throw std::invalid_argument("Taylor Picard producer currently requires a fixed iteration count");
+    // A positive iteration budget is required by the retained induction.
+    // The native early-stop rule selects the single global proposal; only
+    // common Accept may publish it or refine the covering/retry duration.
+    if (this->maximum_temporal_order() == 0u) {
+        throw std::invalid_argument("Taylor Picard producer requires a positive maximum iteration count");
     }
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
