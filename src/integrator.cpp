@@ -2755,6 +2755,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         if constexpr (std::is_base_of_v<BoundedIntegratorBase, Solver>) {
             if (solver.bounding_partition_depth() != 0u)
                 throw std::invalid_argument("Ordinary additive producer does not support auxiliary bounding subdivision");
+        } else {
+            // Non-bounded solvers have no auxiliary bounding configuration.
+            (void)solver;
         }
         const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
             ? request.initial_mapping()

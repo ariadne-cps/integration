@@ -2520,3 +2520,17 @@ inclusion hypotheses are not locally tested. Diagnostics, zero order,
 supplied bounds and nonordinary configurations remain unqualified.
 No dependencies or default tolerances changed. No local build/run or
 benchmark; CI must qualify this increment.
+
+
+## 2026-12-20 — Fix non-bounded producer lambda capture warning
+
+Parent 154f817. Clang 16 with -Werror,-Wunused-lambda-capture rejects
+make_ordinary_additive_producer for GradedTaylorPicardIntegrator because
+its non-bounded specialization discards the only use of the captured
+solver in the if constexpr branch. Explicitly mark the capture used in
+the non-bounded branch. Keep the existing runtime auxiliary bounding
+subdivision check for bounded solvers, and do not impose it on
+non-bounded solvers. No change to numerical generation, certification,
+acceptance, assembly, tests, configuration or dependencies. The supplied
+Sanitizers log establishes the compilation failure; no full local build
+or test run. CI must qualify this fix and the graded Picard regression.
