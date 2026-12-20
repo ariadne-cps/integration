@@ -57,6 +57,7 @@
 #include "graded_flow_candidate.hpp"
 #include "series_flow_evidence.hpp"
 #include "numerical_producer.hpp"
+#include "inclusion_tube_evidence.hpp"
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
@@ -1906,11 +1907,32 @@ std::optional<UpperBoxType> IntegrationDetail::try_series_interpolation_bound(
         const auto timed_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
         return bounder.try_compute_fixed(timed_field, interpolation_initial, start, chart.parameters, true, duration);
     }();
-    if (certified && chart.supplied_bound &&
-        !definitely(subset(*certified, cast_exact_box(*chart.supplied_bound)))) {
+    if (!chart.supplied_bound) return certified;
+
+    const auto& supplied = *chart.supplied_bound;
+    const auto exact_supplied = cast_exact_box(supplied);
+    if (certified && definitely(subset(*certified, exact_supplied))) return certified;
+
+    // Prescribed SERIES flow_step with an existing tube has no adaptive
+    // Euler duration proposal limit. In particular a surrogate may depend
+    // steeply on clock and independent parameters while remaining a
+    // perfectly regular ODE in its state. Certify the supplied tube by
+    // the same forward self-inclusion primitive used for multifunctions,
+    // with an observation including the fixed expansion centre and with
+    // the FULL native time and parameter domains. Do not waive existence
+    // or change the native coefficient proof or its accuracy budget.
+    const auto arguments = field.argument_size() == n + 1u + np
+        ? product(exact_supplied, chart.time, chart.parameters)
+        : product(exact_supplied, chart.parameters);
+    const auto values = field(Vector<FloatDPBounds>(cast_singleton(arguments)));
+    const UpperBoxType velocities(values.size(), [&](SizeType i) {
+        return UpperIntervalType(values[i].lower(), values[i].upper());
+    });
+    const auto exact_velocities = cast_exact_box(velocities);
+    if (exact_velocities.is_empty() || !exact_velocities.is_bounded()) return std::nullopt;
+    if (!first_order_inclusion_holds(interpolation_initial, duration, supplied, velocities))
         return std::nullopt;
-    }
-    return certified;
+    return supplied;
 }
 
 IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(

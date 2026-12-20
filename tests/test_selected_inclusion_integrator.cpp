@@ -527,6 +527,12 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         SelectedParametricMultifunctionIntegrator affine_endpoint(classical,
             InputApproximation(ZeroApproximation()), InputApproximation(AffineApproximation()));
         NumericalProducerTestAccess::enable(affine_endpoint, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto affine_producer = NumericalProducerTestAccess::producer(affine_endpoint);
+        const auto affine_candidate = affine_producer->generate(FixedNumericalRequest(request), 0u, std::nullopt);
+        ARIADNE_TESTING_REQUIRE(affine_candidate != nullptr);
+        const auto affine_certificate = affine_producer->certify(*affine_candidate, initial);
+        ARIADNE_TESTING_REQUIRE(affine_certificate.has_value());
+        ARIADNE_TESTING_PROVE(native_parameter_errors_fit(affine_certificate->errors, affine_producer->maximum_error()));
         const auto affine = affine_endpoint.step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(affine.reach_parameter_domain(0u), initial);
         ARIADNE_TESTING_EXPECT_EQUAL(affine.evolve_model().domain(), product(initial, inputs_box, inputs_box));

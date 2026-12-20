@@ -63,8 +63,11 @@ struct SeriesFlowChart {
 //! the original fixed duration. This also covers all straight spatial
 //! interpolation segments needed by the classical and graded remainder.
 //! A failure is inconclusive; no adaptive solve or local flow patch is used.
-//! A supplied tube restricts the independently certified interpolation bound;
-//! it is not evidence that an arbitrary surrogate trajectory stays in it.
+//! A supplied tube restricts the independently certified interpolation bound.
+//! If ordinary fixed-duration bounding cannot establish it, prove the
+//! supplied tube directly by forward self-inclusion, over the complete
+//! interpolation initial box, time interval and independent parameters.
+//! A supplied tube alone is not a certificate of existence.
 //! The returned bound is NOT a certificate on the whole reference chart.
 std::optional<UpperBoxType> try_series_interpolation_bound(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,

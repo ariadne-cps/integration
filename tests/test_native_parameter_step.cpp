@@ -747,6 +747,60 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Prescribed SERIES tubes do not impose an adaptive clock Lipschitz cap.
+    void test_prescribed_series_steep_clock() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType initial{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{{-1, 1}};
+        const UpperBoxType tube{{-1, 1}};
+        const UpperBoxType insufficient(initial);
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const auto clock = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto input = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            64 * (clock - 0.5_x) + input});
+        const EulerBounder euler;
+        const ExactIntervalType time(start, start + h);
+        const SeriesFlowChart ordinary{initial, time, parameters};
+        const SeriesFlowChart supplied{initial, time, parameters, tube};
+        const SeriesFlowChart too_small{initial, time, parameters, insufficient};
+
+        // Even though the physical state derivative is independent of x,
+        // the historical adaptive bounder uses the complete Jacobian.
+        // Its clock derivative 64 makes h*64 = 2 exceed 1/2.
+        ARIADNE_TESTING_PROVE(!euler.try_compute_fixed(field, initial, start, parameters, true, h).has_value());
+        ARIADNE_TESTING_PROVE(!try_series_interpolation_bound(euler, field, ordinary, initial).has_value());
+        const auto proof = try_series_interpolation_bound(euler, field, supplied, initial);
+        ARIADNE_TESTING_REQUIRE(proof.has_value());
+        ARIADNE_TESTING_PROVE(refines(*proof, tube));
+        ARIADNE_TESTING_PROVE(!try_series_interpolation_bound(euler, field, too_small, initial).has_value());
+
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator classical(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        const ValidatedIntegrationRequest request(field, initial, start, h, parameters, tube);
+        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded)}) {
+            NumericalProducerTestAccess::enable(*solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            const auto step = solver->step(request);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), product(initial, parameters));
+            for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& a : {X(-1, dp), X(1, dp)}) {
+                    for (const X& elapsed : {X(0u, dp), X(0.015625_x, dp), X(h, dp)}) {
+                        const auto exact = x0 + X(32u, dp) * sqr(elapsed) + a * elapsed;
+                        const auto value = step.reach_models()[0u](Vector<X>{x0, X(start, dp) + elapsed, a});
+                        ARIADNE_TESTING_PROVE(refines(exact, value[0u]));
+                    }
+                    const X exact = x0 + X(32u, dp) * sqr(X(h, dp)) + a * X(h, dp);
+                    ARIADNE_TESTING_PROVE(refines(exact, step.evolve_model()(Vector<X>{x0, a})[0u]));
+                }
+            }
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                solver->step(ValidatedIntegrationRequest(field, initial, start, h, parameters, insufficient)));
+        }
+    }
+
     //! \brief Real self-bounding SERIES: existence and strict accuracy are independent.
     void test_self_bounding_series_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -2670,6 +2724,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_timed_series_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prescribed_series_steep_clock);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_adaptive_producer);

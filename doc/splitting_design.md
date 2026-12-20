@@ -2825,3 +2825,37 @@ finite above-tolerance rejection. Successful real splitting and
 recombination, alternative selection, piecewise stages, timed lifting and
 remaining native backends still require qualification. No local full
 build, formatting, dependency or benchmark change; CI is required.
+
+## 2026-12-20 — Correct prescribed surrogate tube certification
+
+Parent 783450c: Ubuntu and macOS reported failure in
+native_selected_single_stage_producer. The last completed check 13.52
+is the intentional insufficient-tube exception after both zero/constant
+backend trials. The next unguarded step uses the affine endpoint
+surrogate. Source inspection identifies a spurious adaptive Euler
+Lipschitz restriction in the supplied-tube SERIES adapter: the affine
+input has clock derivative 3*(1-p0^2)*p1/h, which at p0=0, p1=1 and
+h=1/32 gives 96, so the complete Jacobian step limit rejects h even
+though the surrogate is state-independent in this test and a wide
+tube exists. The legacy prescribed SERIES flow_step does not impose
+that adaptive proposal limit on a supplied tube.
+
+Keep ordinary fixed-duration bounding and its tight evidence when
+successful. For a supplied tube only, if that evidence is unavailable
+or outside the tube, use the existing forward self-inclusion primitive
+on the state observation joined with the global expansion centre,
+evaluating the actual surrogate over the entire supplied tube,
+absolute time interval and full independent parameter domain. This
+independently proves existence on the supplied tube; it is not an
+unchecked bypass or a new numerical tolerance. If it fails, return
+inconclusiveness. The unchanged native SERIES coefficient proof follows.
+The unsupplied path, original inclusion tube proof, all acceptance
+policies and production settings remain unchanged.
+
+Retain the original failing scenario, all tolerances and expected
+enclosures. Add explicit affine candidate and proof assertions before
+public acceptance. Add an independent steep-clock analytic regression
+for both SERIES families, checking the historical bounder rejection,
+successful supplied-tube proof, full forward/endpoint maps and rejection
+of an insufficient supplied tube. This is a source-derived diagnosis;
+full execution and verification of the fix remain subject to CI.
