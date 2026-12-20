@@ -1359,10 +1359,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto actual = adapted.evolve_model()(Vector<X>{sample});
             ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), actual[0u]));
         }
-        // Do not substitute DIRECT for the distinct materialized proposal.
+        // A physical affine patch is not an ordinary local proposal.
         solver.set_maximum_temporal_order(1u);
         solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
-        solver.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+        solver.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(request));
     }
 
@@ -1482,6 +1482,64 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             }
             ARIADNE_TESTING_PROVE(refines(sample * exp(X(requested, dp)),
                 accepted.evolve_model()(Vector<X>{sample})[0u]));
+        }
+    }
+
+    //! \brief Ordinary materialized Gronwall proposals preserve the original-field proof.
+    void test_graded_gronwall_materialized_producer() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType initial{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-0.5_x, 0.5_x}}, insufficient{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.0625_x), start(0.5_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(x)});
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ValidatedIntegrationRequest request(field, initial, h, bound, start);
+        for (const auto construction : {GradedTaylorSeriesCandidate::DIRECT, GradedTaylorSeriesCandidate::TAYLOR_PATCH}) {
+            GradedTaylorSeriesIntegrator solver(StepMaximumError(1e-4), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+                MinimumSpacialOrder(4u), MinimumTemporalOrder(4u), MaximumSpacialOrder(4u), MaximumTemporalOrder(4u));
+            solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+            solver.set_candidate_construction(construction);
+            solver.set_gronwall_residual_evaluation_degree(8u);
+            NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            const auto producer = NumericalProducerTestAccess::producer(solver);
+            ARIADNE_TESTING_EXPECT_EQUAL(producer->candidate_count(), 1u);
+            const auto candidate = producer->generate(FixedNumericalRequest(request), 0u, std::nullopt);
+            ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+            const auto halves = initial.split(0u);
+            const auto left = producer->certify(*candidate, halves.first);
+            const auto right = producer->certify(*candidate, halves.second);
+            ARIADNE_TESTING_REQUIRE(left.has_value() && right.has_value());
+            ARIADNE_TESTING_PROVE(native_parameter_errors_fit(left->errors, producer->maximum_error()));
+            ARIADNE_TESTING_PROVE(native_parameter_errors_fit(right->errors, producer->maximum_error()));
+            const auto maps = producer->assemble(*candidate,
+                NumericalCovering{{halves.first, *left}, {halves.second, *right}});
+            const auto first = solver.step(request);
+            const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start + h);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), initial);
+            ARIADNE_TESTING_REQUIRE(second.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.parameter_partition()->domain(), initial);
+            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                const auto exact = [&](const StepSizeType& elapsed) {
+                    return sample / (X(1u, dp) - sample * X(elapsed, dp));
+                };
+                ARIADNE_TESTING_PROVE(refines(exact(h), maps.endpoint(Vector<X>{sample})[0u]));
+                ARIADNE_TESTING_PROVE(refines(exact(hlf(h)),
+                    maps.reaches[0u](Vector<X>{sample, X(hlf(h), dp)})[0u]));
+                ARIADNE_TESTING_PROVE(refines(exact(h), first.evolve_model()(Vector<X>{sample})[0u]));
+                ARIADNE_TESTING_PROVE(refines(exact(h + h), second.evolve_model()(Vector<X>{sample})[0u]));
+            }
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                solver.step(ValidatedIntegrationRequest(field, initial, h, insufficient, start)));
+            // Without a supplied tube the native global bound provides the
+            // materialization domain. No implicit switch to DIRECT.
+            const auto unbounded = solver.step(NumericalProducerTestAccess::fixed_request(
+                ValidatedIntegrationRequest(field, initial, suggest(h), start)));
+            ARIADNE_TESTING_EXPECT_EQUAL(unbounded.time_step(), h);
+            ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) / (X(1u, dp) - X(0.125_x, dp) * X(h, dp)),
+                unbounded.evolve_model()(Vector<X>{X(0.125_x, dp)})[0u]));
         }
     }
 
@@ -2782,6 +2840,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_materialized_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounded_base_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_optional_candidate);

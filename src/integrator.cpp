@@ -2379,7 +2379,7 @@ bool valid_picard_chart(const ValidatedVectorMultivariateFunction& field,
         (field.argument_size() == n + np || field.argument_size() == n + 1u + np);
 }
 
-std::optional<UpperBoxType> picard_solution_bound(
+std::optional<UpperBoxType> try_native_solution_bound(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation) {
     if (chart.supplied_bound) return try_fixed_flow_tube(bounder, field, chart, observation);
@@ -2396,7 +2396,7 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
     const SizeType n = chart.initial.dimension();
     const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     const auto start = StepSizeType(chart.time.lower_bound());
-    auto global_bound = picard_solution_bound(solver.bounder(), field, chart, chart.initial);
+    auto global_bound = try_native_solution_bound(solver.bounder(), field, chart, chart.initial);
     const auto wide_domain = product(chart.initial, ExactIntervalType(start - h, start + h), chart.parameters);
     const auto& factory = solver.function_factory();
     const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
@@ -2491,7 +2491,7 @@ std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Picard observation outside the reference chart");
     auto bound = definitely(observation == chart.initial) ? candidate.global_bound
-        : picard_solution_bound(bounder, candidate.field, chart, observation);
+        : try_native_solution_bound(bounder, candidate.field, chart, observation);
     if (!bound) bound = candidate.global_bound;
     if (!bound || candidate.updates.empty()) return std::nullopt;
     const auto exact_bound = cast_exact_box(*bound);
@@ -2982,26 +2982,45 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
         if (this->minimum_spacial_order() == 0u || this->minimum_temporal_order() == 0u ||
             this->minimum_spacial_order() != this->maximum_spacial_order() ||
             this->minimum_temporal_order() != this->maximum_temporal_order() ||
-            this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
+            (this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT &&
+             this->candidate_construction() != GradedTaylorSeriesCandidate::TAYLOR_PATCH) ||
             this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
-            throw std::invalid_argument("Graded Gronwall producer currently requires fixed orders and direct construction");
+            throw std::invalid_argument("Graded Gronwall producer requires fixed orders and ordinary proposal construction");
         }
         const SizeType slots = this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? 1u : 2u;
         const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
             const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
             SizeType proposal_index, const std::optional<NativeProposalFeedback>&)
             -> std::optional<GradedGronwallOrSeriesCandidate> {
+            // The existing native Gronwall theorem supports autonomous
+            // equations with fixed orders only, including supplied tubes.
+            if (chart.parameters.dimension() != 0u ||
+                field.argument_size() != chart.initial.dimension() ||
+                field.result_size() != chart.initial.dimension())
+                throw std::invalid_argument("Graded Gronwall correction requires an autonomous equation");
             if (proposal_index == 1u) {
                 return GradedGronwallOrSeriesCandidate{prepare_graded_series_candidate(
                     this->bounder(), field, mapping, chart, this->minimum_spacial_order(),
                     this->minimum_temporal_order(), this->sweeper())};
             }
-            // DIRECT does not need a global solution bound to generate
-            // the point. Keep a failed bound as a leaf proof obligation.
             const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
-            auto global_bound = this->bounder().try_compute_fixed(field, chart.initial,
-                StepSizeType(chart.time.lower_bound()), chart.parameters, false, duration);
-            const Vector<ValidatedProcedure> procedure(field);
+            auto global_bound = try_native_solution_bound(this->bounder(), field, chart, chart.initial);
+            // DIRECT needs no global solution bound to generate its point.
+            // TAYLOR_PATCH needs one global materialization domain. Use the
+            // prescribed admissible tube when present, as in flow_step;
+            // otherwise use the native global bound. A supplied domain is
+            // proposal data only until continuation has been proved.
+            const auto proposal_field = [&]() -> std::optional<ValidatedVectorMultivariateFunction> {
+                if (this->candidate_construction() == GradedTaylorSeriesCandidate::DIRECT)
+                    return field;
+                const auto& proposal_bound = chart.supplied_bound ? chart.supplied_bound : global_bound;
+                if (!proposal_bound ||
+                    !definitely(subset(chart.initial, cast_exact_box(*proposal_bound))))
+                    return std::nullopt;
+                return graded_gronwall_proposal_field(*this, field, *proposal_bound);
+            }();
+            if (!proposal_field) return std::nullopt;
+            const Vector<ValidatedProcedure> procedure(*proposal_field);
             auto recurrence = graded_series_centre_polynomial_step(procedure, chart.initial, chart.time,
                 this->sweeper(), this->minimum_spacial_order(), this->minimum_temporal_order());
             std::optional<Sweeper<FloatDP>> residual_sweeper;
@@ -3026,8 +3045,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
                     if (!definitely(subset(observation, chart.initial)))
                         throw std::invalid_argument("Graded Gronwall observation outside the reference chart");
                     auto bound = definitely(observation == chart.initial) ? native.global_bound
-                        : this->bounder().try_compute_fixed(native.field, observation,
-                              StepSizeType(chart.time.lower_bound()), chart.parameters, false, native.duration);
+                        : try_native_solution_bound(this->bounder(), native.field, chart, observation);
                     if (!bound) return std::nullopt;
                     auto radii = evaluate_graded_gronwall_radii(native.field, native.evidence,
                         chart.initial, chart.time, *bound, observation);
@@ -3038,7 +3056,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
             }, candidate.native);
         };
         return make_ordinary_additive_producer<GradedGronwallOrSeriesCandidate, GradedGronwallOrSeriesLeafEvidence>(
-            FloatDP(this->step_maximum_error(), dp), prepare, evaluate, slots);
+            FloatDP(this->step_maximum_error(), dp), prepare, evaluate, slots, false, true);
     }
     if (this->correction() != GradedTaylorSeriesCorrection::SERIES ||
         this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||

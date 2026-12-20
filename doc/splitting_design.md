@@ -3210,3 +3210,33 @@ sparse because the existing coefficient verification lambda declares a
 pointer with the same name. Rename only the outer solver and its uses
 to compressed_solver. Preserve every regression assertion and all
 production numerical code. No local build or format run.
+
+## 2026-12-20 — Expose existing materialized Gronwall proposals
+
+Parent 36adeff passed all five functional workflows. Reuse the native
+TAYLOR_PATCH proposal construction in the common Gronwall/optional
+SERIES fallback producer, keeping the exact original field in the
+residual and Jacobian proof. The ordinary DIRECT path remains unchanged.
+A materialized proposal requires a finite global domain: use the
+prescribed admissible tube or the existing native global solution bound.
+If no such domain is available, this proposal slot is unavailable;
+do not generate separate materializations on individual leaves or
+silently substitute DIRECT. With a prescribed domain, continuation
+still requires the shared solution-bound proof on each observation.
+Use the same solution-bound primitive as bounded Picard; no additional
+bounder or partition policy. SERIES fallback remains a separate native
+candidate at the same duration, certified on the original field.
+
+The legacy Gronwall theorem supports fixed orders and autonomous
+equations only. Do not invent timed or adaptive-order Gronwall support
+as part of the migration. PHYSICAL_AFFINE_PATCH and ORIGINAL_PROCEDURE
+depend on the existing affine preparation context and belong at the
+shared dispatch boundary; they are not new splitting variants.
+
+Keep all existing DIRECT refinement/fallback regressions. Replace the
+obsolete TAYLOR_PATCH qualification rejection with a genuine unsupported
+physical-affine proposal rejection. Add a nonlinear analytic regression
+for both ordinary proposal constructions, prescribed and unsupplied
+tubes, one global candidate and two leaf certificates, continuation
+and rejection of an insufficient prescribed tube. No default, tolerance,
+dependency, formatting or benchmark changes. No local build.
