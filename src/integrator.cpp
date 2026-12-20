@@ -2262,6 +2262,87 @@ FlowStepModelType
 
 namespace {
 
+//! \brief Native self-bounding proposal domain, independent of proof acceptance.
+ExactBoxType self_bounding_series_proposal_domain(const IntegrationDetail::SeriesFlowChart& chart) {
+    const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+    const auto start = StepSizeType(chart.time.lower_bound());
+    const auto widened = cast_exact_box(chart.initial + (cast_singleton(chart.initial) - chart.initial.midpoint()));
+    return product(widened, ExactIntervalType(start, start + h + hlf(h)), chart.parameters);
+}
+
+//! \brief One global centre-series bound proposal, not a validated flow.
+FlowStepTaylorModelType self_bounding_series_proposal(
+    const IntegrationDetail::SeriesFlowChart& chart, const IntegrationDetail::SeriesDerivatives& centre,
+    const Sweeper<FloatDP>& sweeper) {
+    return make_taylor_function_model(self_bounding_series_proposal_domain(chart), centre, centre, sweeper);
+}
+
+//! \brief Immutable self-bounding candidate and its separate bound proposal.
+struct SelfBoundingSeriesCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    IntegrationDetail::SeriesFlowChart reference_chart;
+    DegreeType degree;
+    IntegrationDetail::SeriesDerivatives centre;
+    FlowStepTaylorModelType proposal;
+    FlowStepTaylorModelType point;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+//! \brief The native inclusion test on the full interpolation region.
+//! \details A range jet on a proposed box is conditional evidence until
+//! self-inclusion is established. The hull with the fixed expansion centre
+//! is essential: a leaf-only existence test would not justify the Taylor
+//! remainder along the spatial interpolation segments.
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> evaluate_self_bounding_series_leaf(
+    const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf) {
+    using namespace IntegrationDetail;
+    const auto& chart = candidate.reference_chart;
+    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
+    if (!definitely(subset(observation, chart.initial)))
+        throw std::invalid_argument("Self-bounding SERIES observation outside reference chart");
+    auto interpolation = observation;
+    for (SizeType i = 0u; i != interpolation.dimension(); ++i) {
+        const auto centre = chart.initial[i].midpoint();
+        interpolation[i] = hull(interpolation[i], ExactIntervalType(centre, centre));
+    }
+    const SeriesFlowChart observed_chart{interpolation, chart.time, chart.parameters};
+    const auto proposal_domain = self_bounding_series_proposal_domain(observed_chart);
+    if (!definitely(subset(proposal_domain, candidate.proposal.domain()))) return std::nullopt;
+    // Observe the SAME widened centre-series proposal; no new recurrence,
+    // local integration, external bounder, or adaptive call is involved.
+    const UpperBoxType bound(definitely(interpolation == chart.initial)
+        ? candidate.proposal.range()
+        : candidate.proposal.range(proposal_domain, BoundingMethod::Bernstein, 0u));
+    const auto exact_bound = cast_exact_box(bound);
+    if (exact_bound.is_empty() || !exact_bound.is_bounded() ||
+        !definitely(subset(interpolation, exact_bound))) return std::nullopt;
+
+    const auto ranges = classical_series_range_derivatives(candidate.field, chart, bound, candidate.degree);
+    const auto coefficients = classical_series_coefficients(chart, candidate.centre, ranges);
+    const auto interpolation_tube = product(interpolation, chart.time, chart.parameters);
+    const auto inclusion_radii = series_polynomial_error(candidate.point, coefficients, interpolation_tube);
+    if (!inclusion_radii) return std::nullopt;
+    // Form only a range enclosure of the conditional Taylor series, not
+    // a local flow patch. The original refines(range, proposed_box)
+    // obligation must hold before any error certificate is returned.
+    UpperBoxType enclosure(candidate.point.range(interpolation_tube, BoundingMethod::Bernstein, 0u));
+    for (SizeType i = 0u; i != enclosure.dimension(); ++i) {
+        const auto& radius = (*inclusion_radii)[i];
+        enclosure[i] = enclosure[i] + UpperIntervalType(-radius, radius);
+    }
+    if (!refines(enclosure, bound)) return std::nullopt;
+    // Only now is the range jet certified for this interpolation region.
+    // The local accuracy certificate needs only the actual leaf image.
+    auto radii = series_polynomial_error(candidate.point, coefficients,
+        product(observation, chart.time, chart.parameters));
+    if (!radii) return std::nullopt;
+    return ClassicalSeriesLeafEvidence{bound, std::move(*radii)};
+}
+
 //! \brief Gronwall trial with its own flow-bound and residual evidence.
 struct GradedGronwallStepCandidate {
     StepSizeType duration;
@@ -2331,7 +2412,8 @@ template<class NativeCandidate, class LeafEvidence = IntegrationDetail::Classica
          class PrepareNative, class EvaluateNative>
 std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_series_producer(
     const BoundedIntegratorBase& solver, const std::optional<FloatDP>& limit,
-    PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u) {
+    PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
+    bool strict_maximum_error = false) {
     using namespace IntegrationDetail;
     using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
     struct SeriesCandidate {
@@ -2408,7 +2490,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_series_produ
     // the existing adaptive native flow_step remains unchanged.
     return make_numerical_producer<SeriesCandidate, LeafEvidence>(
         StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), limit, SizeType(63u),
-        std::move(generate), certify, assemble, candidate_count);
+        std::move(generate), certify, assemble, candidate_count, strict_maximum_error);
 }
 
 } // namespace
@@ -2556,9 +2638,30 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegrator::_numerical_producer() const {
-    // Its adaptive path proves existence with its own centre-series proposal.
-    // Inheriting the other producer would silently replace that proof.
-    return nullptr;
+    using namespace IntegrationDetail;
+    const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+        SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<SelfBoundingSeriesCandidate> {
+        if (this->order() == 0u || field.result_size() != chart.initial.dimension() ||
+            field.argument_size() != chart.initial.dimension())
+            throw std::invalid_argument("Invalid self-bounding SERIES configuration");
+        const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+        auto centre = classical_series_centre_derivatives(field, chart, this->order());
+        auto proposal = self_bounding_series_proposal(chart, centre, this->sweeper());
+        const UpperBoxType bound(proposal.range());
+        const auto exact_bound = cast_exact_box(bound);
+        // Keep the native global reference selection where possible. If
+        // the proposal is nonfinite, the centre still supplies a point;
+        // it does not assert existence or a certified remainder.
+        auto point = !exact_bound.is_empty() && exact_bound.is_bounded()
+            ? classical_series_reference(chart, centre,
+                classical_series_range_derivatives(field, chart, bound, this->order()), this->sweeper())
+            : classical_series_reference(chart, centre, centre, this->sweeper());
+        return SelfBoundingSeriesCandidate{duration, field, mapping, chart, this->order(),
+            std::move(centre), std::move(proposal), std::move(point)};
+    };
+    return make_ordinary_series_producer<SelfBoundingSeriesCandidate>(*this,
+        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_self_bounding_series_leaf, 1u, true);
 }
 
 OutputStream& TaylorSeriesIntegrator::_write(OutputStream& os) const {
@@ -2606,13 +2709,11 @@ FlowStepModelType
     // Use the centre series only to propose a bounding box. Recompute that
     // proposal at every smaller step: an unvalidated range must not be reused
     // as though it already certified a larger flow.
-    ExactBoxType wdomx = cast_exact_box(domx + (cast_singleton(domx) - domx.midpoint()));
     StepSizeType hprev = h * 1.5_dy;
     for (;;) {
         domt = ExactIntervalType(0, h);
-        ExactIntervalType wdomt(0, h + hlf(h));
-        ExactBoxType wdomxta = join(wdomx, wdomt, doma);
-        FlowStepModelType proposal = make_taylor_function_model(wdomxta, cdphi, cdphi, swp);
+        const IntegrationDetail::SeriesFlowChart chart{domx, domt, doma};
+        FlowStepModelType proposal = self_bounding_series_proposal(chart, cdphi, swp);
         UpperBoxType bndbx = proposal.range();
         FlowStepModelType phi = series_flow_step(f, domx, domt, doma, bndbx, cdphi, deg, swp);
         // Certify the range of this model, not a range saved before the

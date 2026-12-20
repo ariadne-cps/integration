@@ -63,6 +63,7 @@ struct NativeParameterStepTrial {
     std::optional<FloatDP> maximum_error = std::nullopt;
     std::optional<SizeType> maximum_temporal_retries = std::nullopt;
     SizeType candidate_count = 1u; //!< Finite ordered native proposal slots per duration.
+    bool strict_maximum_error = false; //!< Preserve the native strict error inequality when required.
 };
 
 //! \brief Optional assembly primitive for proofs expressed as additive errors.
@@ -109,7 +110,7 @@ struct NativeParameterProofCounts {
 //! \brief Validate and compare the reported complete local error radii.
 //! \details Invalid evidence is a programming error, not a refinement trigger.
 inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& errors,
-                                        const std::optional<FloatDP>& limit) {
+                                        const std::optional<FloatDP>& limit, bool strict = false) {
     if (limit.has_value()) {
         if (!is_finite(*limit) || *limit < FloatDP(0u, dp))
             throw std::invalid_argument("Invalid native local error budget");
@@ -124,7 +125,7 @@ inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& erro
             if (!is_finite(radius) || radius < FloatDP(0u, dp))
                 throw std::logic_error("Invalid certified native radius");
             if (limit.has_value()) {
-                if (radius > *limit) accepted = false;
+                if (strict ? radius >= *limit : radius > *limit) accepted = false;
             }
         }
     };
@@ -138,7 +139,7 @@ inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& erro
 //! expose a complete error envelope. Never infer zero error from its type.
 template<class Evidence>
 NativeParameterProofStatus native_parameter_proof_status(
-    const std::optional<Evidence>& proof, const std::optional<FloatDP>&) {
+    const std::optional<Evidence>& proof, const std::optional<FloatDP>&, bool = false) {
     return proof.has_value() ? NativeParameterProofStatus::Certified : NativeParameterProofStatus::Inconclusive;
 }
 
@@ -146,9 +147,9 @@ NativeParameterProofStatus native_parameter_proof_status(
 template<class Evidence>
 NativeParameterProofStatus native_parameter_proof_status(
     const std::optional<NativeParameterErrorProof<Evidence>>& proof,
-    const std::optional<FloatDP>& limit) {
+    const std::optional<FloatDP>& limit, bool strict = false) {
     if (!proof.has_value()) return NativeParameterProofStatus::Inconclusive;
-    return native_parameter_errors_fit(proof->errors, limit)
+    return native_parameter_errors_fit(proof->errors, limit, strict)
         ? NativeParameterProofStatus::Certified : NativeParameterProofStatus::AboveTolerance;
 }
 
@@ -348,7 +349,7 @@ auto certify_native_parameter_step(
                 [&](const ExactBoxType& leaf_domain) {
                     if (proven.find(leaf_domain) != proven.end()) return true;
                     auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
-                    const auto status = native_parameter_proof_status(evidence, trial.maximum_error);
+                    const auto status = native_parameter_proof_status(evidence, trial.maximum_error, trial.strict_maximum_error);
                     if (proposal_index + 1u < trial.candidate_count && definitely(leaf_domain == chart)) {
                         previous->root_status = status;
                         previous->root_errors = NativeParameterStepDetail::proposal_errors(evidence);
@@ -704,7 +705,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
     const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
     Assemble&& assemble, std::optional<FloatDP> native_limit,
-    std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count) const {
+    std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count, bool strict_maximum_error) const {
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
@@ -727,7 +728,8 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     }
     const IntegrationDetail::NativeParameterStepTrial trial{
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
-        _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries, candidate_count};
+        _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
+        candidate_count, strict_maximum_error};
     auto completed = IntegrationDetail::certify_and_assemble_native_step(
         chart, request.inherited_parameter_partition(), trial, prepare_fixed,
         std::forward<Certify>(certify), std::forward<Assemble>(assemble));

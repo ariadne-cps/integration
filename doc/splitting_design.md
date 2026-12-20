@@ -311,9 +311,9 @@ At this revision the common typed producer transaction is wired through
 public step under an internal qualification gate for ordinary autonomous
 PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the DIRECT/SERIES
 configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders),
-and its fixed-order DIRECT Gronwall and Gronwall-with-SERIES-fallback
-configurations. Their existing native proofs are exposed, but the default
-dispatch remains unchanged.
+its fixed-order DIRECT Gronwall and Gronwall-with-SERIES-fallback
+configurations, and TaylorSeriesBounderIntegrator. Their existing native
+proofs are exposed, but the default dispatch remains unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
 
@@ -2350,3 +2350,37 @@ constructs prescribed requests without a supplied bound exactly as the
 common driver constructs its private fixed requests; no public constructor
 or default dispatch is added. No local compilation/run or
 dependency changes; legacy default dispatch unchanged.
+
+
+## 2026-12-20 — Native self-bounding SERIES and strict accuracy
+
+Parent f5218c6; macOS, Ubuntu, Coverage and Sanitizers passed at inspection;
+Windows still running. Expose TaylorSeriesBounderIntegrator's native
+centre-series widened proposal and range self-inclusion, not Euler or
+another external existence theorem. Share the widened state/time proposal
+construction with the legacy adaptive path (state radius doubled, time
+extent 3h/2). One global bound proposal and one immutable point reference
+per duration. Observe the widened proposal on each leaf's interpolation
+hull with the fixed global centre. Evaluate the original conditional range
+jet on that proposed box; certify the whole interpolation hull and forward
+slab by the native refines(enclosure, proposed_box) test before returning
+any coefficient error proof. Only then evaluate the smaller leaf error.
+No independent leaf flow patch or local recurrence of the centre series;
+no external bounder invocation. The global point is selected using the
+native global proposed range jet where finite. A nonfinite proposal is not
+itself a certificate. No proof is inferred from a failed inclusion.
+
+Preserve the native strict error inequality (< rather than <=) as a
+numerical comparison property of the producer, applied by common Accept
+on every reach/endpoint component. The default comparison remains <=.
+The ordinary additive adapter and common covering/retry/assembly are
+unchanged apart from carrying this property. Legacy native retry sequence
+and public defaults unchanged. The new qualification test uses a deliberately
+restrictive external Euler bounder, requires finite root/leaf error
+separation, tests exact equality rejection, fixed-duration failure,
+refinement, retry, continuation recombination and analytic enclosures.
+A separate narrow positive state chart with a loose tolerance must reject
+an inadequate widened proposal on existence grounds. The numerical test
+separations and the new implementation are not locally compiled or run;
+CI must qualify them. Nonordinary configurations and historical auxiliary
+bounding subdivision remain unqualified. No dependency changes.

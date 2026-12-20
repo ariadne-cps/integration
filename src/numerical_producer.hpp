@@ -71,6 +71,8 @@ class NumericalProducer {
     virtual ~NumericalProducer() = default;
     virtual StepSizeType minimum_duration() const = 0;
     virtual std::optional<FloatDP> maximum_error() const = 0;
+    //! \brief Native accuracy relation, independent of geometry or retry policy.
+    virtual bool strict_maximum_error() const = 0;
     virtual std::optional<SizeType> maximum_temporal_retries() const = 0;
     //! \brief Number of ordered native proposal slots at each duration.
     virtual SizeType candidate_count() const = 0;
@@ -106,6 +108,7 @@ class TypedNumericalProducer final : public NumericalProducer {
     std::optional<FloatDP> _limit;
     std::optional<SizeType> _retries;
     SizeType _candidate_count;
+    bool _strict_maximum_error;
     Generate _generate;
     Certify _certify;
     Assemble _assemble;
@@ -119,9 +122,9 @@ class TypedNumericalProducer final : public NumericalProducer {
   public:
     TypedNumericalProducer(StepSizeType minimum, std::optional<FloatDP> limit,
                            std::optional<SizeType> retries, Generate generate,
-                           Certify certify, Assemble assemble, SizeType candidate_count)
+                           Certify certify, Assemble assemble, SizeType candidate_count, bool strict_maximum_error)
         : _minimum(std::move(minimum)), _limit(std::move(limit)), _retries(retries),
-          _candidate_count(candidate_count), _generate(std::move(generate)),
+          _candidate_count(candidate_count), _strict_maximum_error(strict_maximum_error), _generate(std::move(generate)),
           _certify(std::move(certify)), _assemble(std::move(assemble)) {
         if (_candidate_count == 0u) throw std::invalid_argument("Empty numerical proposal sequence");
         if constexpr (!NativeParameterStepDetail::indexed_preparation<Generate, FixedNumericalRequest>) {
@@ -130,6 +133,7 @@ class TypedNumericalProducer final : public NumericalProducer {
     }
     StepSizeType minimum_duration() const override { return _minimum; }
     std::optional<FloatDP> maximum_error() const override { return _limit; }
+    bool strict_maximum_error() const override { return _strict_maximum_error; }
     std::optional<SizeType> maximum_temporal_retries() const override { return _retries; }
     SizeType candidate_count() const override { return _candidate_count; }
     std::unique_ptr<const NumericalCandidate> generate(
@@ -164,9 +168,10 @@ template<class Candidate, class Evidence, class Generate, class Certify, class A
 std::unique_ptr<NumericalProducer> make_numerical_producer(
     const StepSizeType& minimum, const std::optional<FloatDP>& limit,
     const std::optional<SizeType>& retries, Generate generate, Certify certify, Assemble assemble,
-    SizeType candidate_count = 1u) {
+    SizeType candidate_count = 1u, bool strict_maximum_error = false) {
     return std::make_unique<TypedNumericalProducer<Candidate, Evidence, Generate, Certify, Assemble>>(
-        minimum, limit, retries, std::move(generate), std::move(certify), std::move(assemble), candidate_count);
+        minimum, limit, retries, std::move(generate), std::move(certify), std::move(assemble),
+        candidate_count, strict_maximum_error);
 }
 
 //! \brief Internal regression access; not installed as a public policy API.

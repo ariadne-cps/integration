@@ -658,11 +658,99 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), actual[0u]));
         }
 
-        // A self-bounding SERIES method has a different existence proof,
-        // and must not silently inherit this newly qualified producer.
-        TaylorSeriesBounderIntegrator self_bounding(StepMaximumError(tolerance), Order(1u));
-        NumericalProducerTestAccess::enable(self_bounding, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
-        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, self_bounding.step(request));
+    }
+
+    //! \brief Real self-bounding SERIES: existence and strict accuracy are independent.
+    void test_self_bounding_series_producer() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto p = Model::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const StepSizeType requested(0.125_x), start(0.5_x);
+        const ValidatedIntegrationRequest request(field, mapping, suggest(requested), start);
+        const auto fixed = NumericalProducerTestAccess::fixed_request(request);
+        const auto make_solver = [&](double tolerance) {
+            TaylorSeriesBounderIntegrator solver(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
+            // An external Euler proof would reject this duration even for
+            // x'=x. The native self-bounding method must not call it.
+            solver.set_bounder(EulerBounder(LipschitzTolerance(0.0009765625_x), DEFAULT_MINIMUM_STEP_SIZE));
+            return solver;
+        };
+        auto probe = make_solver(1.0);
+        auto producer = NumericalProducerTestAccess::producer(probe);
+        ARIADNE_TESTING_REQUIRE(producer != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(producer->strict_maximum_error(), true);
+        const auto candidate = producer->generate(FixedNumericalRequest(fixed), 0u, std::nullopt);
+        ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+        const auto halves = chart.split(0u);
+        const auto root = producer->certify(*candidate, chart);
+        const auto left = producer->certify(*candidate, halves.first);
+        const auto right = producer->certify(*candidate, halves.second);
+        ARIADNE_TESTING_REQUIRE(root.has_value());
+        ARIADNE_TESTING_REQUIRE(left.has_value());
+        ARIADNE_TESTING_REQUIRE(right.has_value());
+        const auto maximum = [](const NumericalCertificate& proof) {
+            return max(proof.errors.reach[0u][0u], proof.errors.endpoint[0u]);
+        };
+        const FloatDP root_error = maximum(*root);
+        const FloatDP leaf_error = max(maximum(*left), maximum(*right));
+        ARIADNE_TESTING_REQUIRE(leaf_error < root_error);
+        const double tolerance = (leaf_error.get_d() + root_error.get_d()) / 2.0;
+        const FloatDP limit(ExactDouble(tolerance), dp);
+        ARIADNE_TESTING_PROVE(leaf_error < limit);
+        ARIADNE_TESTING_PROVE(limit < root_error);
+
+        auto equality = make_solver(root_error.get_d());
+        NumericalProducerTestAccess::enable(equality, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, equality.step(fixed));
+        auto solver = make_solver(tolerance);
+        NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(fixed));
+        const auto reduced = solver.step(request);
+        ARIADNE_TESTING_PROVE(reduced.time_step() < requested);
+        NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto split = solver.step(fixed);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(split.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.initial_time(), start);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.evolve_model().domain(), chart);
+        const StepSizeType short_step(0.0009765625_x);
+        const auto next = solver.step(ValidatedIntegrationRequest(field, split, suggest(short_step)));
+        ARIADNE_TESTING_REQUIRE(next.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(next.time_step(), short_step);
+        ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), split.final_time());
+        ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+        for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
+            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed),
+                    split.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+            }
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
+                split.evolve_model()(Vector<X>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested + short_step, dp)),
+                next.evolve_model()(Vector<X>{sample})[0u]));
+        }
+
+        // On this narrow positive box the widened centre proposal does
+        // not enclose the true solution at h=1/2. Even a very loose
+        // accuracy target must not turn conditional coefficients into
+        // an existence certificate.
+        const ExactBoxType narrow{{1.0_x, 1.015625_x}};
+        const auto impossible = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, narrow, suggest(StepSizeType(0.5_x))));
+        auto loose = make_solver(100.0);
+        auto loose_producer = NumericalProducerTestAccess::producer(loose);
+        const auto invalid = loose_producer->generate(FixedNumericalRequest(impossible), 0u, std::nullopt);
+        ARIADNE_TESTING_REQUIRE(invalid != nullptr);
+        ARIADNE_TESTING_PROVE(!loose_producer->certify(*invalid, narrow).has_value());
+        NumericalProducerTestAccess::enable(loose, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, loose.step(impossible));
     }
 
     //! \brief Graded evidence retains swept terms and uses the same fixed reference.
@@ -2172,6 +2260,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const std::optional<Proof> reach_above(Proof{0, {{{limit}, {FloatDP(0.25_x, dp)}}, {limit}}});
         ARIADNE_TESTING_PROVE(native_parameter_proof_status(absent, limit) == NativeParameterProofStatus::Inconclusive);
         ARIADNE_TESTING_PROVE(native_parameter_proof_status(at_limit, limit) == NativeParameterProofStatus::Certified);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(at_limit, limit, true) == NativeParameterProofStatus::AboveTolerance);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(at_limit, std::nullopt, true) == NativeParameterProofStatus::Certified);
         ARIADNE_TESTING_PROVE(native_parameter_proof_status(endpoint_above, limit) == NativeParameterProofStatus::AboveTolerance);
         ARIADNE_TESTING_PROVE(native_parameter_proof_status(reach_above, limit) == NativeParameterProofStatus::AboveTolerance);
         ARIADNE_TESTING_PROVE(native_parameter_proof_status(endpoint_above, std::nullopt) == NativeParameterProofStatus::Certified);
@@ -2215,6 +2305,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_interpolation_bound);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_producer);

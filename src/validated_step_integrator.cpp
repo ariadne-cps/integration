@@ -2157,7 +2157,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Valida
     };
     return _certify_native_function(request, chart, producer->minimum_duration(),
         generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
-        producer->candidate_count());
+        producer->candidate_count(), producer->strict_maximum_error());
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {

@@ -428,7 +428,7 @@ class TaylorSeriesIntegrator
 class TaylorSeriesBounderIntegrator
     : public TaylorSeriesIntegrator {
   protected:
-    //! \brief Do not substitute the ordinary SERIES bounder for the native self-bounding proof.
+    //! \brief Expose the native centre-series proposal and self-inclusion proof.
     std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
 
   public:
