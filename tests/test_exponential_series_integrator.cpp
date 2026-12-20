@@ -1626,15 +1626,15 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         };
         for (bool qualified : {false, true}) {
             using namespace Ariadne::IntegrationDetail;
-            auto plain = solver(false), sparse = solver(true);
+            auto plain = solver(false), compressed_solver = solver(true);
             if (qualified) {
                 NumericalProducerTestAccess::enable(plain, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
-                NumericalProducerTestAccess::enable(sparse, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+                NumericalProducerTestAccess::enable(compressed_solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
             }
             const auto request = NumericalProducerTestAccess::fixed_request(
                 ValidatedIntegrationRequest(field, domain, suggest(duration), start));
             const auto ordinary = qualified ? plain.step(request) : plain.step(field, domain, duration, start);
-            const auto compressed = qualified ? sparse.step(request) : sparse.step(field, domain, duration, start);
+            const auto compressed = qualified ? compressed_solver.step(request) : compressed_solver.step(field, domain, duration, start);
             if (qualified) {
                 ARIADNE_TESTING_REQUIRE(ordinary.parameter_partition().has_value());
                 ARIADNE_TESTING_REQUIRE(compressed.parameter_partition().has_value());
@@ -1695,7 +1695,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
             }
             if (qualified) {
                 const UpperBoxType bound{{-1, 1}};
-                const auto next = sparse.step(ValidatedIntegrationRequest(field, compressed, duration, bound));
+                const auto next = compressed_solver.step(ValidatedIntegrationRequest(field, compressed, duration, bound));
                 ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), start + duration);
                 ARIADNE_TESTING_EXPECT_EQUAL(next.time_step(), duration);
                 ARIADNE_TESTING_EXPECT_EQUAL(next.evolve_model().domain(), domain);

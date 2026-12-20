@@ -3201,3 +3201,12 @@ error checks. Also check a prescribed continuation of the compressed
 endpoint, its chart, partition and analytic reach/endpoint enclosure.
 No new splitting mechanism, dependency, production tolerance, default
 dispatch or format change. No local build; qualify through CI.
+
+## 2026-12-20 — Fix compression regression variable shadowing
+
+Parent 7196162: macOS, Windows and Sanitizers succeeded; Ubuntu and
+Coverage failed. GCC with -Werror=shadow rejects the local solver name
+sparse because the existing coefficient verification lambda declares a
+pointer with the same name. Rename only the outer solver and its uses
+to compressed_solver. Preserve every regression assertion and all
+production numerical code. No local build or format run.
