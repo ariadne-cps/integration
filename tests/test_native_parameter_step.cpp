@@ -2255,6 +2255,43 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 (NativeParameterStepTrial{smaller, floor_duration, false, 1u}), prepare, certify_correction, broken_assembly));
         ARIADNE_TESTING_EXPECT_EQUAL(complete.partition.maximum_depth(), 1u);
 
+        // A downstream rejection is not a failed leaf proof. Discard
+        // the tentative covering and try the next duration from the
+        // original geometry, even under the STATIC policy.
+        std::vector<ExactBoxType> observations;
+        std::vector<StepSizeType> completions;
+        const auto observe = [&](const Candidate& candidate, const ExactBoxType& leaf) {
+            observations.push_back(leaf);
+            return certify_correction(candidate, leaf);
+        };
+        const auto finish = [&](CompletedNativeParameterStep& tentative) {
+            completions.push_back(tentative.step.time_step());
+            return tentative.step.time_step() == smaller;
+        };
+        const auto finished = certify_and_assemble_native_step(chart, std::nullopt,
+            NativeParameterStepTrial{requested, floor_duration, true, 1u, ParameterPartitionPolicy::STATIC},
+            prepare, observe, assemble, finish);
+        ARIADNE_TESTING_EXPECT_EQUAL(finished.step.time_step(), smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(finished.partition.maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(finished.temporal_retries, 1u);
+        ARIADNE_TESTING_REQUIRE(completions.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(completions[0u], requested);
+        ARIADNE_TESTING_EXPECT_EQUAL(completions[1u], smaller);
+        ARIADNE_TESTING_REQUIRE(observations.size() == 4u);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[0u], chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[1u], chart.split(0u).first);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[2u], chart.split(0u).second);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[3u], chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 4u);
+        completions.clear();
+        observations.clear();
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_and_assemble_native_step(chart, complete.partition,
+                (NativeParameterStepTrial{requested, floor_duration, false, 1u}),
+                prepare, observe, assemble, finish));
+        ARIADNE_TESTING_EXPECT_EQUAL(completions.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(complete.partition.maximum_depth(), 1u);
+
         // Independent endpoint and multiple reach branches are necessary
         // for exponential/slab methods. The reducer must not conflate them.
         const std::vector<NativeParameterLeafCertificate<NativeParameterErrorEnvelope>> separate{
@@ -2270,6 +2307,36 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         };
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
             covering_parameter_errors(invalid, [](const auto& proof) { return proof; }));
+    }
+
+    //! \brief Directional completion uses the same ordinary dispatch for native producers.
+    void test_native_directional_completion() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType initial{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-1, 1}};
+        const StepSizeType h(0.125_x), start(0.5_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
+        PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+        const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
+        const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+        for (const auto* step : {&first, &second}) {
+            ARIADNE_TESTING_REQUIRE(step->parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(step->parameter_partition()->domain(), initial);
+            const auto& rows = step->directional_continuations();
+            ARIADNE_TESTING_REQUIRE(rows.size() == 1u);
+            const auto& row = rows.front();
+            ARIADNE_TESTING_EXPECT_EQUAL(row.evolve_model.domain(), step->evolve_model().domain());
+            ARIADNE_TESTING_REQUIRE(row.reach_models.size() == step->reach_models().size());
+            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(sample, row.evolve_model(Vector<X>{sample})));
+                ARIADNE_TESTING_PROVE(refines(sample,
+                    row.reach_models[0u](Vector<X>{sample, X(hlf(h), dp)})));
+            }
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
     }
 
     //! \brief The actual production posterior kernel supplies the native
@@ -2848,6 +2915,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);

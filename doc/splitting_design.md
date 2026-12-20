@@ -3240,3 +3240,34 @@ for both ordinary proposal constructions, prescribed and unsupplied
 tubes, one global candidate and two leaf certificates, continuation
 and rejection of an insufficient prescribed tube. No default, tolerance,
 dependency, formatting or benchmark changes. No local build.
+
+## 2026-12-20 — Move completion inside the common numerical transaction
+
+Parent 82ebf4f passed all five functional workflows. Ordinary Gronwall
+and materialized proposals are qualified in the tested configurations.
+Start the structural dispatch migration without adding a second
+acceptance driver. The existing common covering transaction now
+supports an explicit downstream completion operation on a tentative,
+assembled step. A false result means a downstream numerical rejection,
+not a failed leaf proof. It can exhaust native alternatives and retry
+duration only through the existing driver; no further refinement of
+an already proved covering, no leaked geometry or certificates.
+Exceptions still propagate rather than being misclassified as numerical
+inconclusiveness. Prescribed duration stays exact. Validation and
+attachment of the lifted partition occur on tentative results before
+completion, with publication only after successful completion.
+
+Move the ordinary qualification call to the existing ordinary dispatch
+boundary, after request preparation and validation. Ordinary directional
+continuation now uses the same completion as the legacy ordinary path,
+not a producer-specific adapter. The directional operation is optional
+and never adds a new splitting condition. Retain the guards for affine,
+symbolic, correlated and coordinated requests until their existing
+preparation and composition operations are connected to the same
+transaction. This increment does not yet transport affine/symbolic
+charts or coordinate controller retuning; the next step is to expose the
+prepared chart and completion context instead of duplicating native
+proofs. No changes to the mathematical kernels, defaults, dependencies
+or tolerances. Regression covers explicit rejection after a complete
+covering, STATIC geometry rollback, exact-duration failure and ordinary
+directional continuation over two steps. No local build or format run.

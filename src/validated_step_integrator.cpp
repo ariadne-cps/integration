@@ -2136,7 +2136,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical
     return nullptr;
 }
 
-ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const ValidatedIntegrationRequest& request) const {
+ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const ValidatedIntegrationRequest& request,
+    const std::function<bool(ValidatedIntegrationStep&)>& complete) const {
     using namespace IntegrationDetail;
     const auto producer = _numerical_producer();
     if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
@@ -2157,7 +2158,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Valida
     };
     return _certify_native_function(request, chart, producer->minimum_duration(),
         generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
-        producer->candidate_count(), producer->strict_maximum_error());
+        producer->candidate_count(), producer->strict_maximum_error(), complete);
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
@@ -2175,13 +2176,10 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
         }
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
-        if (_qualify_numerical_producer) {
-            if (_affine_configuration || symbolic_policy != nullptr || coordinated != nullptr ||
-                request.has_external_conditioning() || request.has_affine_local_bound() ||
-                directional_continuation_enabled() || request._symbolic_initial_mapping) {
-                throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
-            }
-            return this->_accept_numerical_producer(request);
+        if (_qualify_numerical_producer &&
+            (_affine_configuration || symbolic_policy != nullptr || coordinated != nullptr ||
+             request.has_external_conditioning() || request.has_affine_local_bound() || request._symbolic_initial_mapping)) {
+            throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
         }
         if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
             throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
@@ -2219,10 +2217,17 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                 }
                 return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
             }
+            const auto finish = [&](ValidatedIntegrationStep& result) {
+                if (this->directional_continuation_enabled())
+                    this->_attach_directional_continuation(request, result);
+                return true;
+            };
+            // Both paths share the ordinary preparation and completion
+            // boundary. The qualified path owns the entire tentative step.
+            if (_qualify_numerical_producer)
+                return this->_accept_numerical_producer(request, finish);
             auto result = this->_unconditioned_step(request);
-            if (this->directional_continuation_enabled()) {
-                this->_attach_directional_continuation(request, result);
-            }
+            (void)finish(result);
             return result;
         }
         return this->_affine_step(request, symbolic_policy, coordinated);

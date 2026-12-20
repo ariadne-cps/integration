@@ -290,10 +290,11 @@ struct BoxLess {
  *  existing backend step() methods already implement the preparation/proof
  *  split. A caller must supply genuine pre-acceptance numerical evidence.
  */
-template<class Prepare, class Certify>
+template<class Prepare, class Certify, class Complete = std::nullptr_t>
 auto certify_native_parameter_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
-    const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain) {
+    const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain,
+    Complete&& complete = nullptr) {
     using Preparation = decltype(NativeParameterStepDetail::prepare_candidate(
         prepare, std::declval<const StepSizeType&>(), SizeType(0u)));
     static_assert(!std::is_reference_v<Preparation>);
@@ -333,6 +334,7 @@ auto certify_native_parameter_step(
     }
     for (;;) {
         bool prepared_any = false;
+        bool completion_rejected = false;
         std::optional<NativeProposalFeedback> previous;
         for (SizeType proposal_index = 0u; proposal_index != trial.candidate_count; ++proposal_index) {
             std::optional<Candidate> prepared(NativeParameterStepDetail::prepare_candidate(
@@ -384,14 +386,26 @@ auto certify_native_parameter_step(
                     }
                     certificates.push_back({leaf_domain, std::move(proof->second)});
                 }
-                return Result{duration, std::move(candidate), std::move(*partition),
-                              std::move(certificates), temporal_retries, proof_counts};
+                Result certified{duration, std::move(candidate), std::move(*partition),
+                                 std::move(certificates), temporal_retries, proof_counts};
+                if constexpr (!std::is_same_v<std::decay_t<Complete>, std::nullptr_t>) {
+                    // A complete numerical covering may still fail a
+                    // downstream obligation. Do not refine a proved leaf
+                    // or carry this unpublished geometry to another trial.
+                    if (!std::invoke(complete, std::as_const(certified))) {
+                        completion_rejected = true;
+                        continue;
+                    }
+                }
+                return certified;
             }
         }
         if (!trial.adaptive) {
             if (!prepared_any) {
                 throw FlowTimeStepException("Cannot prepare a global candidate at the prescribed numerical duration");
             }
+            if (completion_rejected)
+                throw FlowTimeStepException("Certified numerical covering failed prescribed step completion");
             throw FlowTimeStepException("Parameter partition cannot certify the prescribed numerical duration");
         }
         if (trial.maximum_temporal_retries && temporal_retries >= *trial.maximum_temporal_retries) {
@@ -402,6 +416,8 @@ auto certify_native_parameter_step(
             if (!prepared_any) {
                 throw FlowTimeStepException("Global candidate preparation exhausted the minimum numerical duration");
             }
+            if (completion_rejected)
+                throw FlowTimeStepException("Certified numerical covering failed completion at the minimum duration");
             throw FlowTimeStepException("Parameter partition exhausted the minimum numerical duration");
         }
         duration = smaller;
@@ -686,18 +702,29 @@ CompletedNativeParameterStep assemble_certified_native_step(
     return {std::move(step), certified.partition, certified.temporal_retries, certified.proof_counts};
 }
 
-//! \brief Uniform three-stage transaction: prepare, prove, assemble.
-//! \details No method tag, concrete integrator type or common error theorem.
-//! Only the existing driver controls duration and geometry; assembly is
-//! invoked once, after a complete covering proof.
-template<class Prepare, class Certify, class Assemble>
+//! \brief Uniform numerical transaction with optional downstream completion.
+//! \details Assembly runs once per complete covering. Completion may
+//! inspect or finish the tentative step, returning false for a downstream
+//! numerical rejection. Exceptions remain errors, never splitting triggers.
+//! Only the existing driver owns alternatives, duration and geometry.
+template<class Prepare, class Certify, class Assemble, class Complete = std::nullptr_t>
 CompletedNativeParameterStep certify_and_assemble_native_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
     const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain,
-    Assemble&& assemble) {
-    const auto certified = certify_native_parameter_step(chart, inherited, trial,
-        std::forward<Prepare>(prepare), std::forward<Certify>(certify_domain));
-    return assemble_certified_native_step(certified, std::forward<Assemble>(assemble));
+    Assemble&& assemble, Complete&& complete = nullptr) {
+    std::optional<CompletedNativeParameterStep> completed;
+    const auto finish = [&](const auto& certified) {
+        auto tentative = assemble_certified_native_step(certified, assemble);
+        if constexpr (!std::is_same_v<std::decay_t<Complete>, std::nullptr_t>) {
+            if (!std::invoke(complete, tentative)) return false;
+        }
+        completed.emplace(std::move(tentative));
+        return true;
+    };
+    (void)certify_native_parameter_step(chart, inherited, trial,
+        std::forward<Prepare>(prepare), std::forward<Certify>(certify_domain), finish);
+    if (!completed) throw std::logic_error("Missing completed numerical step");
+    return std::move(*completed);
 }
 
 } // namespace Ariadne::IntegrationDetail
@@ -709,7 +736,8 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
     const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
     Assemble&& assemble, std::optional<FloatDP> native_limit,
-    std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count, bool strict_maximum_error) const {
+    std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count, bool strict_maximum_error,
+    const std::function<bool(ValidatedIntegrationStep&)>& complete) const {
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
@@ -734,21 +762,24 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
         _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
         candidate_count, strict_maximum_error};
+    const auto finish = [&](IntegrationDetail::CompletedNativeParameterStep& tentative) {
+        IntegrationDetail::validate_local_step_metadata(
+            tentative.step, request.initial_time(), request.time_step(),
+            request.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
+                                         : IntegrationDetail::LocalDurationContract::Exact,
+            request.has_explicit_time(), request.constant_parameter_domain(),
+            "Native numerical proof returned incompatible request metadata");
+        if (tentative.step.evolve().dimension() != request.initial().dimension() ||
+            !definitely(tentative.partition.domain() == chart)) {
+            throw std::logic_error("Native numerical proof returned an incompatible carried result");
+        }
+        const auto suffix = tentative.step.endpoint_added_parameter_domain(chart);
+        tentative.step._parameter_partition = tentative.partition.lift_independent_suffix(suffix);
+        return !complete || complete(tentative.step);
+    };
     auto completed = IntegrationDetail::certify_and_assemble_native_step(
         chart, request.inherited_parameter_partition(), trial, prepare_fixed,
-        std::forward<Certify>(certify), std::forward<Assemble>(assemble));
-    IntegrationDetail::validate_local_step_metadata(
-        completed.step, request.initial_time(), request.time_step(),
-        request.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
-                                     : IntegrationDetail::LocalDurationContract::Exact,
-        request.has_explicit_time(), request.constant_parameter_domain(),
-        "Native numerical proof returned incompatible request metadata");
-    if (completed.step.evolve().dimension() != request.initial().dimension() ||
-        !definitely(completed.partition.domain() == chart)) {
-        throw std::logic_error("Native numerical proof returned an incompatible carried result");
-    }
-    const auto suffix = completed.step.endpoint_added_parameter_domain(chart);
-    completed.step._parameter_partition = completed.partition.lift_independent_suffix(suffix);
+        std::forward<Certify>(certify), std::forward<Assemble>(assemble), finish);
     return std::move(completed.step);
 }
 

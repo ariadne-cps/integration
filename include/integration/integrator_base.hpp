@@ -28,6 +28,7 @@
 #ifndef ARIADNE_INTEGRATOR_BASE_HPP
 #define ARIADNE_INTEGRATOR_BASE_HPP
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <variant>
@@ -210,7 +211,8 @@ class IntegratorBase : public IntegratorInterface {
         const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
         Assemble&& assemble, std::optional<FloatDP> native_limit = std::nullopt,
         std::optional<SizeType> maximum_temporal_retries = std::nullopt,
-        SizeType candidate_count = 1u, bool strict_maximum_error = false) const;
+        SizeType candidate_count = 1u, bool strict_maximum_error = false,
+        const std::function<bool(ValidatedIntegrationStep&)>& complete = {}) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.
@@ -335,7 +337,8 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Transitional internal qualification gate; not a public policy.
     friend struct IntegrationDetail::NumericalProducerTestAccess;
     bool _qualify_numerical_producer = false;
-    ValidatedIntegrationStep _accept_numerical_producer(const ValidatedIntegrationRequest& request) const;
+    ValidatedIntegrationStep _accept_numerical_producer(const ValidatedIntegrationRequest& request,
+        const std::function<bool(ValidatedIntegrationStep&)>& complete = {}) const;
 
     SizeType _numerical_partition_depth = 0u;
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;
