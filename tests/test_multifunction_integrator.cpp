@@ -705,7 +705,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
         for (const auto& reach: {InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation())}) {
-            for (const auto& endpoint: {InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()), InputApproximation(AffineApproximation()), InputApproximation(PiecewiseApproximation())}) {
+            for (const auto& endpoint: {InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()), InputApproximation(AffineApproximation())}) {
                 SelectedParametricMultifunctionIntegrator integrator(base, reach, endpoint);
                 integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
                 integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
@@ -879,7 +879,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(
             dp, 6u, GradedSweepMode::Threshold, FloatDP(0.000000000931322574615478515625_x, dp));
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
-        for (const auto& endpoint: {InputApproximation(ConstantApproximation()), InputApproximation(PiecewiseApproximation())}) {
+        for (const auto& endpoint: {InputApproximation(ConstantApproximation()), InputApproximation(AffineApproximation())}) {
             SelectedParametricMultifunctionIntegrator integrator(base, InputApproximation(ZeroApproximation()), endpoint);
             integrator.set_function_factory(ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(graded)));
             integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));
@@ -969,7 +969,7 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
-        for (const auto& endpoint: {InputApproximation(ConstantApproximation()), InputApproximation(PiecewiseApproximation())}) {
+        for (const auto& endpoint: {InputApproximation(ConstantApproximation()), InputApproximation(AffineApproximation())}) {
             SelectedParametricMultifunctionIntegrator integrator(base, InputApproximation(ZeroApproximation()), endpoint);
             integrator.set_function_factory(factory);
             integrator.set_remainder_policy(SymbolicRemainderPolicy(32u));

@@ -22,6 +22,15 @@ pairings of generation and certification. Independent selection of compatible
 generators and certifiers is a future design opportunity, not a requirement
 to implement every combination or change the defaults now.
 
+### Maintainer decision — retire piecewise input approximation (2026-12-20)
+
+Remove PiecewiseApproximation entirely rather than introduce dependent
+surrogate composition for it. The four remaining input approximations
+all expose one surrogate equation; no sequential producer framework is
+required for this campaign. This does not remove piecewise reach slabs,
+symbolic continuation, or other unrelated piecewise numerical features.
+Historical journal entries about the removed approximation are superseded.
+
 ### Deferred maintainer decision — duration-normalized accuracy (2026-12-20)
 
 After the current cross-integrator splitting migration and qualification,
@@ -2970,3 +2979,27 @@ already accepted legacy integrations into a covering certificate.
 
 No default dispatch, numerical tolerance, partition policy, dependency
 or benchmark change. No local full build or apply-format. CI pending.
+
+## 2026-12-20 — Retire PiecewiseApproximation
+
+Parent 7052b9a: Ubuntu, macOS, Coverage and Sanitizers passed at
+preparation; Windows was still in progress. Maintainer explicitly
+removed the piecewise input approximation to keep the architecture
+simple. It was endpoint-rigorous only, not a valid whole-tube reach
+strategy. Delete its C++ type, error-processor specializations,
+Python binding, factory dispatch, both legacy stage-composition paths
+and the recently introduced dependent proposal descriptor. Do not
+introduce a sequential producer abstraction. The four remaining
+strategies have a single mandatory surrogate equation; simplify the
+recent optional single_stage_surrogate interface to surrogate_equation.
+Preserve the indices, parameter domains, numerical and intrinsic
+error formulas, native limits and selection of the remaining methods.
+Remove only retired-strategy assertions. In timed and correlated
+coordinated regressions replace the retired two-coefficient endpoint
+with the supported affine endpoint to retain independent two-axis
+coverage, without changing fields, durations, targets or assertions.
+Keep switching-input enclosure tests and unrelated piecewise
+reach/symbolic/exponential features. External references in Evolution
+and Examples require separate maintainer authorization; no changes
+outside Integration. No dependency, default dispatch, benchmark or
+format change. No local build; CI must qualify this increment.

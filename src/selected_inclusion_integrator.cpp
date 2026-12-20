@@ -303,18 +303,16 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         const auto start = request.initial_time();
         const auto duration = request.time_step();
         const Interval<TimeStepType> time(start, start + duration);
-        const auto reach_equation = reach_method.single_stage_surrogate(time);
-        const auto endpoint_equation = same_method ? reach_equation : endpoint_method.single_stage_surrogate(time);
-        if (!reach_equation || !endpoint_equation)
-            throw std::invalid_argument("Piecewise selected inclusion surrogate is not yet qualified");
+        const auto reach_equation = reach_method.surrogate_equation(time);
+        const auto endpoint_equation = same_method ? reach_equation : endpoint_method.surrogate_equation(time);
         const auto subproblem = [&](const InclusionSurrogateEquation& equation) {
             return ValidatedIntegrationRequest(ValidatedVectorMultivariateFunction(equation.field),
                 current, start, duration, equation.parameters, bound);
         };
-        const auto reach_request = subproblem(*reach_equation);
+        const auto reach_request = subproblem(reach_equation);
         std::shared_ptr<const NumericalCandidate> reach, endpoint;
         if (paired) {
-            const auto endpoint_request = subproblem(*endpoint_equation);
+            const auto endpoint_request = subproblem(endpoint_equation);
             const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping),
                 FixedNumericalRequest(endpoint_request, mapping), proposal_index, previous);
             if (!pair) return std::nullopt;

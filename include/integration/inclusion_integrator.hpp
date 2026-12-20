@@ -29,8 +29,6 @@
 #ifndef ARIADNE_INCLUSION_INTEGRATOR_HPP
 #define ARIADNE_INCLUSION_INTEGRATOR_HPP
 
-#include <optional>
-
 #include "algebra/algebra.hpp"
 #include "algebra/sweeper.hpp"
 #include "algebra/vector.hpp"
@@ -250,14 +248,6 @@ struct SinusoidalApproximation : public InputApproximationInterface {
     virtual Nat index() const override;
     virtual SinusoidalApproximation* clone() const override;
 };
-/** @brief Piecewise-defined input approximation. */
-struct PiecewiseApproximation : public InputApproximationInterface {
-    virtual bool is_reach_rigorous() const override;
-    virtual Void write(OutputStream& os) const override;
-    virtual Nat index() const override;
-    virtual PiecewiseApproximation* clone() const override;
-};
-
 /** @brief Value-like handle for a chosen input approximation. */
 class InputApproximation : public Handle<const InputApproximationInterface> {
   public:
@@ -278,8 +268,6 @@ template<>
 constexpr Nat const_num_params_per_input<AffineApproximation>() { return 2u; }
 template<>
 constexpr Nat const_num_params_per_input<SinusoidalApproximation>() { return 2u; }
-template<>
-constexpr Nat const_num_params_per_input<PiecewiseApproximation>() { return 2u; }
 
 /** @brief Relationship between the differential inclusion inputs. */
 enum class InputsRelationKind : std::uint8_t { AFFINE,
@@ -337,19 +325,6 @@ class InclusionIntegratorInterface;
 struct InclusionSurrogateEquation {
     EffectiveVectorMultivariateFunction field;
     BoxDomainType parameters;
-};
-
-//! \brief Two consecutive surrogate equations with ONE shared input chart.
-//! \details Both fields use [state, absolute time, parameters]. The
-//! second stage starts at the first stage's endpoint, with the same
-//! parameter values, not independently resampled inputs. These are
-//! proposals only; neither trajectory nor numerical error is certified.
-struct InclusionPiecewiseSurrogate {
-    EffectiveVectorMultivariateFunction first_field;
-    EffectiveVectorMultivariateFunction second_field;
-    BoxDomainType parameters;
-    Interval<TimeStepType> first_time;
-    Interval<TimeStepType> second_time;
 };
 
 /** @brief Factory for differential-inclusion integration strategies. */
@@ -415,10 +390,6 @@ extern template class ApproximationErrorProcessor<SinusoidalApproximation, Affin
 extern template class ApproximationErrorProcessor<SinusoidalApproximation, SingularInput>;
 extern template class ApproximationErrorProcessor<SinusoidalApproximation, DualInputs>;
 extern template class ApproximationErrorProcessor<SinusoidalApproximation, AdditiveInputs>;
-extern template class ApproximationErrorProcessor<PiecewiseApproximation, AffineInputs>;
-extern template class ApproximationErrorProcessor<PiecewiseApproximation, SingularInput>;
-extern template class ApproximationErrorProcessor<PiecewiseApproximation, DualInputs>;
-extern template class ApproximationErrorProcessor<PiecewiseApproximation, AdditiveInputs>;
 
 template<class A>
 /** @brief Factory for approximation-error processors. */
@@ -475,18 +446,12 @@ class InclusionIntegratorInterface {
     /** @brief Compute the requested flow, enclosure, or integration step. */
     virtual List<ValidatedVectorMultivariateFunctionPatch> reach(const BoxDomainType& D, const ValidatedVectorMultivariateFunctionPatch& evolve_function, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const = 0;
     //! \brief Local surrogate with separate numerical and input errors.
-    //! \details Multiple numerical stages may be composed by the backend;
-    //! the final section is certified, and the whole tube only if reach_rigorous.
+    //! \details The final section is certified, and the whole tube only if reach_rigorous.
     virtual InclusionLocalApproximation local_approximation(
         const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const = 0;
-    //! \brief Expose a single-stage proposal without integrating or computing errors.
-    //! \details Piecewise methods require a sequence of dependent proposals instead.
-    virtual std::optional<InclusionSurrogateEquation> single_stage_surrogate(
+    //! \brief Expose the surrogate equation without integrating or computing errors.
+    virtual InclusionSurrogateEquation surrogate_equation(
         const Interval<TimeStepType>& time) const = 0;
-    //! \brief Expose two dependent proposals without integrating.
-    //! \details Non-piecewise methods have no such proposal.
-    virtual std::optional<InclusionPiecewiseSurrogate> piecewise_surrogate(
-        const TimeStepType& t, const StepSizeType& h) const { (void)t; (void)h; return std::nullopt; }
     //! \brief Evaluate the native input approximation theorem on a certified tube.
     virtual Vector<ErrorType> input_approximation_errors(
         const StepSizeType& h, const UpperBoxType& B) const = 0;
@@ -535,10 +500,8 @@ class InclusionIntegratorImpl : public InclusionIntegratorInterface {
 
   private:
     /** @brief Compute the requested flow, enclosure, or integration step. */
-    std::optional<InclusionSurrogateEquation> single_stage_surrogate(
+    InclusionSurrogateEquation surrogate_equation(
         const Interval<TimeStepType>& time) const override;
-    std::optional<InclusionPiecewiseSurrogate> piecewise_surrogate(
-        const TimeStepType& t, const StepSizeType& h) const override;
     Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const override {
         return _processor->process(PositiveFloatDP(h, DoublePrecision()), B);
     }
@@ -546,10 +509,6 @@ class InclusionIntegratorImpl : public InclusionIntegratorInterface {
     BoxDomainType build_parameter_domain(const BoxDomainType& V) const;
     /** @brief Perform the integration operation. */
     ValidatedVectorMultivariateFunctionPatch build_reach_function(const ValidatedVectorMultivariateFunctionPatch& evolve_function, const ValidatedVectorMultivariateFunctionPatch& Phi, const TimeStepType& t, const TimeStepType& new_t) const;
-    /** @brief Perform the integration operation. */
-    ValidatedVectorMultivariateFunctionPatch build_secondhalf_piecewise_reach_function(const ValidatedVectorMultivariateFunctionPatch& evolve_function, const ValidatedVectorMultivariateFunctionPatch& Phi, const TimeStepType& t, const TimeStepType& new_t) const;
-    /** @brief Perform the integration operation. */
-    Vector<EffectiveScalarMultivariateFunction> build_secondhalf_piecewise_w_functions(const Interval<TimeStepType>& domt, const BoxDomainType& doma, SizeType n, SizeType m) const;
 };
 
 /** @brief Handle for differential-inclusion integration. */
@@ -574,16 +533,13 @@ class InclusionIntegrator : public Handle<const InclusionIntegratorInterface> {
     InclusionIntegrator* clone() const;
 
     List<ValidatedVectorMultivariateFunctionPatch> reach(const BoxDomainType& D, const ValidatedVectorMultivariateFunctionPatch& evolve_function, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const;
-    //! \brief Expose the native single-stage equation; no numerical proof is implied.
-    std::optional<InclusionSurrogateEquation> single_stage_surrogate(
+    //! \brief Expose the native surrogate equation; no numerical proof is implied.
+    InclusionSurrogateEquation surrogate_equation(
         const Interval<TimeStepType>& time) const;
-    //! \brief Expose the dependent stage equations and their shared input chart.
-    std::optional<InclusionPiecewiseSurrogate> piecewise_surrogate(
-        const TimeStepType& t, const StepSizeType& h) const;
     //! \brief Evaluate input approximation errors without regenerating the surrogate.
     //! \details B must already enclose the trajectories required by the native theorem.
     Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const;
-    //! \brief Obtain the separated local certificate, independent of the number of stages.
+    //! \brief Obtain the separated local certificate.
     InclusionLocalApproximation local_approximation(
         const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const;
     ValidatedVectorMultivariateFunctionPatch evolve(const ValidatedVectorMultivariateFunctionPatch& reach_function, const TimeStepType& t) const;

@@ -155,7 +155,6 @@ Void export_validated_steps(pybind11::module& module) {
     py::class_<ConstantApproximation, InputApproximationInterface>(module, "ConstantApproximation").def(py::init<>());
     py::class_<AffineApproximation, InputApproximationInterface>(module, "AffineApproximation").def(py::init<>());
     py::class_<SinusoidalApproximation, InputApproximationInterface>(module, "SinusoidalApproximation").def(py::init<>());
-    py::class_<PiecewiseApproximation, InputApproximationInterface>(module, "PiecewiseApproximation").def(py::init<>());
     py::class_<InputApproximation>(module, "InputApproximation")
         .def(py::init([](const InputApproximationInterface& approximation) { return InputApproximation(approximation.clone()); }))
         .def("is_reach_rigorous", &InputApproximation::is_reach_rigorous);

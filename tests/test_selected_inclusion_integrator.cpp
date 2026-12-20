@@ -88,16 +88,14 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
             for (const auto& evolve: {InputApproximation(ZeroApproximation()),
                                       InputApproximation(ConstantApproximation()),
                                       InputApproximation(AffineApproximation()),
-                                      InputApproximation(SinusoidalApproximation()),
-                                      InputApproximation(PiecewiseApproximation())}) {
+                                      InputApproximation(SinusoidalApproximation())}) {
                 SelectedInclusionIntegrator selected(factory, f, U, reach, evolve);
                 ARIADNE_TESTING_EXPECT_EQUAL(selected.reach_index(), reach.reference().index());
                 ARIADNE_TESTING_EXPECT_EQUAL(selected.evolve_index(), evolve.reference().index());
             }
         }
         for (const auto& invalid_reach: {InputApproximation(AffineApproximation()),
-                                         InputApproximation(SinusoidalApproximation()),
-                                         InputApproximation(PiecewiseApproximation())}) {
+                                         InputApproximation(SinusoidalApproximation())}) {
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                           SelectedInclusionIntegrator(factory, f, U, invalid_reach, InputApproximation(ZeroApproximation())));
         }
@@ -167,8 +165,7 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
             ARIADNE_TESTING_PROVE(definitely(is_bounded(step.bounding_step().reach)));
             ARIADNE_TESTING_PROVE(definitely(is_bounded(step.bounding_step().evolve)));
         }
-        for (const auto& approximation: {InputApproximation(SinusoidalApproximation()),
-                                         InputApproximation(PiecewiseApproximation())}) {
+        for (const auto& approximation: {InputApproximation(SinusoidalApproximation())}) {
             SelectedInclusionIntegrator selected(factory, field(), inputs(),
                                                  InputApproximation(ZeroApproximation()), approximation);
             auto step = selected.step(domain, initial, bound, TimeStepType(0u), h);
@@ -208,8 +205,7 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         for (const auto& endpoint: {InputApproximation(ZeroApproximation()),
                                     InputApproximation(ConstantApproximation()),
                                     InputApproximation(AffineApproximation()),
-                                    InputApproximation(SinusoidalApproximation()),
-                                    InputApproximation(PiecewiseApproximation())}) {
+                                    InputApproximation(SinusoidalApproximation())}) {
             SelectedInclusionIntegrator selected(
                 factory, f, U, rigorous_reach, endpoint);
             ARIADNE_TESTING_EXPECT_EQUAL(selected.reach_index(), rigorous_reach.reference().index());
@@ -260,8 +256,7 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         for (const auto& evolve: {InputApproximation(ZeroApproximation()),
                                   InputApproximation(ConstantApproximation()),
                                   InputApproximation(AffineApproximation()),
-                                  InputApproximation(SinusoidalApproximation()),
-                                  InputApproximation(PiecewiseApproximation())}) {
+                                  InputApproximation(SinusoidalApproximation())}) {
             SelectedInclusionIntegrator selected(factory, f, U, reach, evolve);
             const auto first = selected.step(
                 initial_domain, identity, bound, TimeStepType(0u), h);
@@ -544,11 +539,6 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         const auto shared = same.step(request);
         ARIADNE_TESTING_EXPECT_EQUAL(shared.reach_parameter_domain(0u), shared.evolve_model().domain());
         ARIADNE_TESTING_PROVE(definitely(subset(one_step, cast_exact_box(shared.evolve()))));
-
-        SelectedParametricMultifunctionIntegrator piecewise(classical,
-            InputApproximation(ZeroApproximation()), InputApproximation(PiecewiseApproximation()));
-        NumericalProducerTestAccess::enable(piecewise, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, piecewise.step(request));
     }
 
     //! \brief A finite native surrogate error above its cap is not inconclusiveness.

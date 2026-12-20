@@ -29,8 +29,6 @@
 #include "inclusion_integrator.hpp"
 #include "numerical_producer.hpp"
 
-#include <type_traits>
-
 #include "algebra/expansion.inl.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
@@ -123,14 +121,6 @@ Nat SinusoidalApproximation::index() const { return 3; }
 
 SinusoidalApproximation *SinusoidalApproximation::clone() const { return new SinusoidalApproximation(*this); }
 
-bool PiecewiseApproximation::is_reach_rigorous() const { return false; }
-
-Void PiecewiseApproximation::write(OutputStream &os) const { os << "PIECEWISE"; }
-
-Nat PiecewiseApproximation::index() const { return 4; }
-
-PiecewiseApproximation *PiecewiseApproximation::clone() const { return new PiecewiseApproximation(*this); }
-
 bool InputApproximation::is_reach_rigorous() const { return this->_ptr->is_reach_rigorous(); }
 
 InclusionIntegratorFactory::InclusionIntegratorFactory(const SingleFlowIntegratorBase &integrator) : _integrator(integrator.clone()) {}
@@ -177,14 +167,9 @@ InclusionIntegrator *InclusionIntegrator::clone() const { return new InclusionIn
 
 List<ValidatedVectorMultivariateFunctionPatch> InclusionIntegrator::reach(const BoxDomainType &D, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const { return _ptr->reach(D, evolve_function, B, t, h); }
 
-std::optional<InclusionSurrogateEquation> InclusionIntegrator::single_stage_surrogate(
+InclusionSurrogateEquation InclusionIntegrator::surrogate_equation(
     const Interval<TimeStepType>& time) const {
-    return _ptr->single_stage_surrogate(time);
-}
-
-std::optional<InclusionPiecewiseSurrogate> InclusionIntegrator::piecewise_surrogate(
-    const TimeStepType& t, const StepSizeType& h) const {
-    return _ptr->piecewise_surrogate(t, h);
+    return _ptr->surrogate_equation(time);
 }
 
 Vector<ErrorType> InclusionIntegrator::input_approximation_errors(
@@ -223,8 +208,6 @@ template<>
 ErrorType wstar_multiplier<AffineApproximation>() { return ErrorType(5u, error_precision) / 3u; }
 template<>
 ErrorType wstar_multiplier<SinusoidalApproximation>() { return ErrorType(1.3645_dec, error_precision); }
-template<>
-ErrorType wstar_multiplier<PiecewiseApproximation>() { return ErrorType(1.25_x, error_precision); }
 
 ErrorType vstar(const BoxDomainType &inputs) {
     ErrorType result(0u, error_precision);
@@ -495,9 +478,7 @@ InclusionIntegrator
         return InclusionIntegrator(new InclusionIntegratorImpl<AffineApproximation>(f, inputs, _integrator));
     if (approximation.handles(SinusoidalApproximation()))
         return InclusionIntegrator(new InclusionIntegratorImpl<SinusoidalApproximation>(f, inputs, _integrator));
-    if (not approximation.handles(PiecewiseApproximation()))
-        ARIADNE_FAIL_MSG("Unhandled input approximation " << approximation);
-    return InclusionIntegrator(new InclusionIntegratorImpl<PiecewiseApproximation>(f, inputs, _integrator));
+    ARIADNE_FAIL_MSG("Unhandled input approximation " << approximation);
 }
 
 template<class A>
@@ -511,79 +492,31 @@ Bool InclusionIntegratorImpl<A>::operator<(const InclusionIntegratorInterface &r
 }
 
 template<class A>
-std::optional<InclusionSurrogateEquation> InclusionIntegratorImpl<A>::single_stage_surrogate(
+InclusionSurrogateEquation InclusionIntegratorImpl<A>::surrogate_equation(
     const Interval<TimeStepType>& time) const {
-    if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
-        return std::nullopt;
-    } else {
-        auto parameters = this->build_parameter_domain(_inputs);
-        auto w = build_w_functions<A>(time, parameters, _f.result_size(), _inputs.size());
-        return InclusionSurrogateEquation{substitute_v_with_w(_f, w), std::move(parameters)};
-    }
-}
-
-template<class A>
-std::optional<InclusionPiecewiseSurrogate> InclusionIntegratorImpl<A>::piecewise_surrogate(
-    const TimeStepType& t, const StepSizeType& h) const {
-    if constexpr (!std::is_same_v<A, PiecewiseApproximation>) {
-        return std::nullopt;
-    } else {
-        if (!(h > StepSizeType(0u)))
-            throw std::invalid_argument("Piecewise surrogate requires a positive duration");
-        const SizeType n = _f.result_size();
-        const SizeType m = _inputs.size();
-        const TimeStepType middle = lower_bound(t + hlf(h));
-        const TimeStepType end = lower_bound(t + h);
-        const Interval<TimeStepType> first_time(t, middle);
-        const Interval<TimeStepType> second_time(middle, end);
-        auto parameters = this->build_parameter_domain(_inputs);
-        auto first_field = substitute_v_with_w(
-            _f, build_w_functions<A>(first_time, parameters, n, m));
-        auto second_field = substitute_v_with_w(
-            _f, this->build_secondhalf_piecewise_w_functions(second_time, parameters, n, m));
-        return InclusionPiecewiseSurrogate{std::move(first_field), std::move(second_field),
-            std::move(parameters), first_time, second_time};
-    }
+    auto parameters = this->build_parameter_domain(_inputs);
+    auto w = build_w_functions<A>(time, parameters, _f.result_size(), _inputs.size());
+    return InclusionSurrogateEquation{substitute_v_with_w(_f, w), std::move(parameters)};
 }
 
 template<class A>
 InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
     const BoxDomainType &domx, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
-    if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
-        const auto proposal = this->piecewise_surrogate(t, h);
-        const auto middle = proposal->first_time.upper_bound();
-        const auto end = proposal->second_time.upper_bound();
-        auto errors = this->input_approximation_errors(h, B);
-        const auto first_flow = this->_integrator->flow_step(
-            proposal->first_field, domx, proposal->first_time, proposal->parameters, B);
-        const auto first_endpoint = this->evolve(first_flow, middle);
-        const auto second_domain = cast_exact_box(first_endpoint.range());
-        const auto second_flow = this->_integrator->flow_step(
-            proposal->second_field, second_domain, proposal->second_time, proposal->parameters, B);
-        // Keep exactly the same input coordinates in both stages. The
-        // composed surrogate includes both numerical errors, but not the
-        // whole-step input approximation error. Its final section is valid;
-        // the second-half patch is not a certificate for the whole tube.
-        auto surrogate = this->build_secondhalf_piecewise_reach_function(
-            first_endpoint, second_flow, middle, end);
-        return InclusionLocalApproximation{std::move(surrogate), std::move(errors), A().is_reach_rigorous()};
-    } else {
-        if (!(h > StepSizeType(0u))) {
-            throw std::invalid_argument("Local inclusion approximation requires a positive duration");
-        }
-        LOGGING_SCOPE_CREATE;
-
-        TimeStepType new_t = lower_bound(t + h);
-
-        Interval<TimeStepType> domt(t, new_t);
-
-        auto e = this->input_approximation_errors(h, B);
-        LOGGING_PRINTLN("approximation errors:" << e);
-        const auto equation = this->single_stage_surrogate(domt);
-        LOGGING_PRINTLN("Fw:" << equation->field);
-        auto phi = this->_integrator->flow_step(equation->field, domx, domt, equation->parameters, B);
-        return InclusionLocalApproximation{std::move(phi), std::move(e), A().is_reach_rigorous()};
+    if (!(h > StepSizeType(0u))) {
+        throw std::invalid_argument("Local inclusion approximation requires a positive duration");
     }
+    LOGGING_SCOPE_CREATE;
+
+    TimeStepType new_t = lower_bound(t + h);
+
+    Interval<TimeStepType> domt(t, new_t);
+
+    auto e = this->input_approximation_errors(h, B);
+    LOGGING_PRINTLN("approximation errors:" << e);
+    const auto equation = this->surrogate_equation(domt);
+    LOGGING_PRINTLN("Fw:" << equation.field);
+    auto phi = this->_integrator->flow_step(equation.field, domx, domt, equation.parameters, B);
+    return InclusionLocalApproximation{std::move(phi), std::move(e), A().is_reach_rigorous()};
 }
 
 template<class A>
@@ -596,51 +529,6 @@ List<ValidatedVectorMultivariateFunctionPatch>
     List<ValidatedVectorMultivariateFunctionPatch> result;
     result.append(this->build_reach_function(evolve_function, local.surrogate_flow, t, lower_bound(t + h)));
     return result;
-}
-
-template<class A>
-Vector<EffectiveScalarMultivariateFunction> InclusionIntegratorImpl<A>::build_secondhalf_piecewise_w_functions(const Interval<TimeStepType> &, const BoxDomainType &doma, SizeType n, SizeType m) const {
-    auto zero = EffectiveScalarMultivariateFunction::zero(n + 1 + 2 * m);
-    auto one = EffectiveScalarMultivariateFunction::constant(n + 1 + 2 * m, 1_z);
-
-    auto result = Vector<EffectiveScalarMultivariateFunction>(m, n + 1 + 2 * m);
-    for (auto i: range(m)) {
-        auto Vi = ExactNumber(doma[i].upper_bound());
-        auto p0 = EffectiveScalarMultivariateFunction::coordinate(n + 1 + 2 * m, n + 1 + i);
-        auto p1 = EffectiveScalarMultivariateFunction::coordinate(n + 1 + 2 * m, n + 1 + m + i);
-        result[i] = (definitely(doma[i].upper_bound() == 0.0_exact) ? zero : p0 + (one - p0 * p0 / Vi / Vi) * p1);
-    }
-    return result;
-}
-
-template<class A>
-ValidatedVectorMultivariateFunctionPatch InclusionIntegratorImpl<A>::build_secondhalf_piecewise_reach_function(
-    const ValidatedVectorMultivariateFunctionPatch &evolve_function, const ValidatedVectorMultivariateFunctionPatch &Phi, const TimeStepType &t,
-    const TimeStepType &new_t) const {
-    // Evolve function is e(x,a,b) at s; Flow is phi(x,h,b)
-    // Want (x,t,a,b):->phi(e(x,a,b),t-s,b))
-
-    auto swp = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP &>(Phi.reference()).properties();
-
-    SizeType n = evolve_function.result_size();
-    SizeType b = Phi.argument_size() - (n + 1);
-
-    SizeType a = evolve_function.argument_size() - n - b;
-
-    BoxDomainType X = evolve_function.domain()[range(0, n)];
-    BoxDomainType PA = evolve_function.domain()[range(n, n + a)];
-    BoxDomainType PB = Phi.domain()[range(n + 1, n + 1 + b)];
-    // TODO: Change to use FunctionPatch
-    auto Tau = IntervalDomainType(t, new_t);
-    BoxDomainType XTP = product(X, Tau, PA, PB);
-    ValidatedVectorMultivariateTaylorFunctionModelDP xf = ValidatedVectorMultivariateTaylorFunctionModelDP::projection(XTP, range(0, n), swp);
-    ValidatedScalarMultivariateTaylorFunctionModelDP tf = ValidatedScalarMultivariateTaylorFunctionModelDP::coordinate(XTP, n, swp);
-    ValidatedVectorMultivariateTaylorFunctionModelDP af = ValidatedVectorMultivariateTaylorFunctionModelDP::projection(XTP, range(n + 1, n + 1 + a), swp);
-    ValidatedVectorMultivariateTaylorFunctionModelDP bf = ValidatedVectorMultivariateTaylorFunctionModelDP::projection(XTP, range(n + 1 + a, n + 1 + a + b), swp);
-
-    ValidatedVectorMultivariateTaylorFunctionModelDP ef = compose(evolve_function, join(xf, af, bf));
-
-    return compose(Phi, join(ef, tf, bf));
 }
 
 template<class A>
@@ -767,52 +655,6 @@ Vector<EffectiveScalarMultivariateFunction> build_w_functions<SinusoidalApproxim
     return result;
 }
 
-template<>
-Vector<EffectiveScalarMultivariateFunction> build_w_functions<PiecewiseApproximation>(const Interval<TimeStepType> &, const BoxDomainType &doma, SizeType n, SizeType m) {
-    auto zero = EffectiveScalarMultivariateFunction::zero(n + 1 + 2 * m);
-    auto one = EffectiveScalarMultivariateFunction::constant(n + 1 + 2 * m, 1_z);
-
-    auto result = Vector<EffectiveScalarMultivariateFunction>(m, n + 1 + 2 * m);
-    for (auto i: range(m)) {
-        auto Vi = ExactNumber(doma[i].upper_bound());
-        auto p0 = EffectiveScalarMultivariateFunction::coordinate(n + 1 + 2 * m, n + 1 + i);
-        auto p1 = EffectiveScalarMultivariateFunction::coordinate(n + 1 + 2 * m, n + 1 + m + i);
-        result[i] = (definitely(doma[i].upper_bound() == 0.0_exact) ? zero : p0 - (one - p0 * p0 / Vi / Vi) * p1);
-    }
-    return result;
-}
-
-template<>
-List<ValidatedVectorMultivariateFunctionPatch>
-    InclusionIntegratorImpl<PiecewiseApproximation>::reach(const BoxDomainType &domx, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
-    LOGGING_SCOPE_CREATE;
-
-    List<ValidatedVectorMultivariateFunctionPatch> result;
-
-    const auto proposal = this->piecewise_surrogate(t, h);
-    const auto intermediate_t = proposal->first_time.upper_bound();
-    const auto new_t = proposal->second_time.upper_bound();
-
-    auto e = this->input_approximation_errors(h, B);
-    LOGGING_PRINTLN("approximation errors:" << e);
-    LOGGING_PRINTLN_AT(1, "Fw_hlf:" << proposal->first_field);
-
-    auto phi_hlf = this->_integrator->flow_step(
-        proposal->first_field, domx, proposal->first_time, proposal->parameters, B);
-    auto intermediate_reach = this->build_reach_function(evolve_function, phi_hlf, t, intermediate_t);
-    auto intermediate_evolve = this->evolve(intermediate_reach, intermediate_t);
-
-    auto domx_second = cast_exact_box(intermediate_evolve.range());
-
-    LOGGING_PRINTLN_AT(1, "Fw:" << proposal->second_field);
-    auto phi = this->_integrator->flow_step(
-        proposal->second_field, domx_second, proposal->second_time, proposal->parameters, B);
-    add_errors(phi, e);
-
-    // The reach set is only the second part, but this is ok since we can't use this reach set except for construction of the evolve set
-    return this->build_secondhalf_piecewise_reach_function(intermediate_evolve, phi, intermediate_t, new_t);
-}
-
 template class ApproximationErrorProcessor<ZeroApproximation, AffineInputs>;
 template class ApproximationErrorProcessor<ZeroApproximation, SingularInput>;
 template class ApproximationErrorProcessor<ZeroApproximation, DualInputs>;
@@ -829,9 +671,5 @@ template class ApproximationErrorProcessor<SinusoidalApproximation, AffineInputs
 template class ApproximationErrorProcessor<SinusoidalApproximation, SingularInput>;
 template class ApproximationErrorProcessor<SinusoidalApproximation, DualInputs>;
 template class ApproximationErrorProcessor<SinusoidalApproximation, AdditiveInputs>;
-template class ApproximationErrorProcessor<PiecewiseApproximation, AffineInputs>;
-template class ApproximationErrorProcessor<PiecewiseApproximation, SingularInput>;
-template class ApproximationErrorProcessor<PiecewiseApproximation, DualInputs>;
-template class ApproximationErrorProcessor<PiecewiseApproximation, AdditiveInputs>;
 
 } // namespace Ariadne
