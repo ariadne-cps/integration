@@ -502,7 +502,7 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> certify_reference
     transfers.reserve(reference.reach_models().size());
     PosteriorCorrectionBounds previous{zero, zero};
     StepSizeType previous_end(0u);
-    SizeType slab_index = 0u;
+    SizeType defect_index = 0u;
     for (const auto& patch: reference.reach_models()) {
         const P& native = native_reference(patch);
         const auto domain = native.domain();
@@ -535,7 +535,7 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> certify_reference
                 computed.emplace(prepare_reference_defect(field, linear, forcing, native,
                     duration, coordinates, evaluation_sweeper));
             const auto& defect_patch = retained_defects == nullptr
-                ? *computed : (*retained_defects)[slab_index];
+                ? *computed : (*retained_defects)[defect_index];
             ExponentialProfileTimer range_timing(ExponentialProfileStage::DefectRange);
             const auto values = observation
                 ? defect_patch.range(observed_domain, BoundingMethod::Bernstein, 0u)
@@ -608,7 +608,7 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> certify_reference
             return std::nullopt;
         }
         previous_end = right;
-        ++slab_index;
+        ++defect_index;
     }
     if (reference.reach_models().size() == 0u || previous_end != duration) {
         throw std::logic_error("Exponential reference does not cover its complete step");

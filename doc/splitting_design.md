@@ -2652,3 +2652,14 @@ timed/parametric, supplied-bound, symbolic and directional paths remain
 unqualified. No default dispatch, tolerance or dependency changes. No
 local compilation/run or benchmark; CI must qualify this increment and
 the numerical test hypotheses.
+
+
+## 2026-12-20 — Fix exponential slab-index shadowing
+
+Parent 70db4db. The supplied GCC 13 Ubuntu build log reports -Werror=shadow
+in certify_reference_radii: the retained-defect traversal counter and the
+later local_radii lambda parameter share the name slab_index. Rename only
+the traversal counter to defect_index, including its indexing and increment.
+No change to the proof, candidate selection, error budget, tests or dependencies.
+The source diff is identifier-only; full build and numerical qualification
+remain subject to CI. Do not mix this fix with the pending inclusion migration.
