@@ -2136,17 +2136,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical
     return nullptr;
 }
 
-ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const ValidatedIntegrationRequest& request,
+ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
     const std::function<bool(ValidatedIntegrationStep&)>& complete) const {
     using namespace IntegrationDetail;
     const auto producer = _numerical_producer();
     if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
-    const auto chart = request.has_initial_mapping()
-        ? request.initial_mapping().domain()
-        : product(request.initial(), request.constant_parameter_domain());
+    const auto& request = prepared.numerical();
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
-        auto candidate = producer->generate(FixedNumericalRequest(fixed), proposal_index, previous);
+        auto candidate = producer->generate(prepared.fixed(fixed), proposal_index, previous);
         if (!candidate) return std::nullopt;
         return NumericalCandidateHandle{std::move(candidate)};
     };
@@ -2156,9 +2154,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Valida
     const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
         return producer->assemble(*candidate.value, covering);
     };
-    return _certify_native_function(request, chart, producer->minimum_duration(),
+    return _certify_native_function(request, prepared.chart(), producer->minimum_duration(),
         generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
-        producer->candidate_count(), producer->strict_maximum_error(), complete);
+        producer->candidate_count(), producer->strict_maximum_error(), complete, &prepared.inherited());
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
@@ -2225,7 +2223,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             // Both paths share the ordinary preparation and completion
             // boundary. The qualified path owns the entire tentative step.
             if (_qualify_numerical_producer)
-                return this->_accept_numerical_producer(request, finish);
+                return this->_accept_numerical_producer(IntegrationDetail::PreparedNumericalStep(request), finish);
             auto result = this->_unconditioned_step(request);
             (void)finish(result);
             return result;

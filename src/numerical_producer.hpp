@@ -45,8 +45,9 @@ class FixedNumericalRequest {
         if (request.step_size_is_maximum())
             throw std::logic_error("Numerical producer requires an exact duration");
     }
-    //! \brief Numerical subproblem with fresh independent native parameter axes.
-    //! \details Borrow the outer carried state map. A prefix of the native
+    //! \brief Numerical subproblem on a prepared carried state map.
+    //! \details The numerical request describes the local equation, while
+    //! the map preserves its original carried chart. A prefix of the native
     //! parameter domain can be persistent; only the remaining suffix is fresh.
     //! The request and map need only live through generate(); the candidate
     //! owns any data it retains. No covering or acceptance is performed here.
@@ -54,11 +55,11 @@ class FixedNumericalRequest {
                           const ValidatedVectorMultivariateFunctionPatch& mapping,
                           SizeType carried_parameter_count = 0u)
         : FixedNumericalRequest(request) {
-        if (!request.has_explicit_time() || request.has_initial_mapping() ||
+        if (request.has_initial_mapping() ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             mapping.result_size() != request.initial().dimension() ||
             carried_parameter_count > request.constant_parameter_domain().dimension()) {
-            throw std::invalid_argument("Invalid independent-parameter numerical subproblem");
+            throw std::invalid_argument("Invalid prepared numerical subproblem");
         }
         _independent_mapping = &mapping;
         _carried_parameter_count = carried_parameter_count;
@@ -80,6 +81,61 @@ class FixedNumericalRequest {
     }
     bool has_bounding_box() const { return _request.has_bounding_box(); }
     const UpperBoxType& bounding_box() const { return _request.bounding_box(); }
+};
+
+//! \brief Borrow coordinate preparation while retaining the original geometry.
+//! \details The local request may describe a transformed equation on a
+//! rectangular numerical box, not the original trajectory coordinates.
+//! The caller establishes the provenance of the prepared state map; no
+//! chart change is inferred from equal numerical boxes. The request and
+//! map live through the synchronous transaction. The geometry is immutable
+//! and stays outside the producer's fixed-duration view.
+class PreparedNumericalStep {
+    const ValidatedIntegrationRequest& _numerical;
+    ExactBoxType _chart;
+    std::optional<ParameterPartition> _inherited;
+    const ValidatedVectorMultivariateFunctionPatch* _mapping = nullptr;
+
+  public:
+    explicit PreparedNumericalStep(const ValidatedIntegrationRequest& request)
+        : _numerical(request), _chart(request.has_initial_mapping()
+              ? request.initial_mapping().domain()
+              : product(request.initial(), request.constant_parameter_domain())),
+          _inherited(request.inherited_parameter_partition()) {}
+
+    //! \brief Prepared equation state in numerical coordinates on the original chart.
+    //! \details Fixed native parameters must still be the original independent
+    //! coordinates. Correlated conditioning maps and symbolic composition
+    //! need their own existing coordinate operations at this boundary;
+    //! neither is replaced by an independent rectangular parameter domain.
+    PreparedNumericalStep(const ValidatedIntegrationRequest& numerical,
+                          const ExactBoxType& original_chart,
+                          const std::optional<ParameterPartition>& inherited,
+                          const ValidatedVectorMultivariateFunctionPatch& mapping)
+        : _numerical(numerical), _chart(original_chart), _inherited(inherited), _mapping(&mapping) {
+        const SizeType n = numerical.initial().dimension();
+        const auto& parameters = numerical.constant_parameter_domain();
+        const SizeType np = parameters.dimension();
+        if (numerical.has_initial_mapping() ||
+            numerical.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            mapping.result_size() != n || !definitely(mapping.domain() == _chart)) {
+            throw std::invalid_argument("Prepared numerical state must retain the original chart");
+        }
+        if (np != 0u && (_chart.dimension() < n + np ||
+            !definitely(ExactBoxType(_chart[range(n, n + np)]) == parameters))) {
+            throw std::invalid_argument("Prepared numerical state must retain fixed parameter coordinates");
+        }
+    }
+
+    const ValidatedIntegrationRequest& numerical() const { return _numerical; }
+    const ExactBoxType& chart() const { return _chart; }
+    const std::optional<ParameterPartition>& inherited() const { return _inherited; }
+
+    FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request) const {
+        if (_mapping != nullptr)
+            return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension());
+        return FixedNumericalRequest(request);
+    }
 };
 
 //! \brief Common ordinary numerical state map on the original carried chart.
@@ -308,6 +364,11 @@ struct NumericalProducerTestAccess {
     }
     static std::unique_ptr<NumericalProducer> producer(const IntegratorBase& integrator) {
         return integrator._numerical_producer();
+    }
+    static ValidatedIntegrationStep accept_prepared(const IntegratorBase& integrator,
+        const PreparedNumericalStep& prepared,
+        const std::function<bool(ValidatedIntegrationStep&)>& complete = {}) {
+        return integrator._accept_numerical_producer(prepared, complete);
     }
     static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
         integrator._qualify_numerical_producer = true;

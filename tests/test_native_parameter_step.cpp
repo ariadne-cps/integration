@@ -2339,6 +2339,80 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
     }
 
+    //! \brief The prepared local equation and original carried chart need not coincide.
+    void test_prepared_numerical_coordinates() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const ExactBoxType native_box{{-1, 1}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType h(0.125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const auto q = coordinates.get(1u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p + p + q}));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
+        const ValidatedIntegrationRequest numerical(field, native_box, h, bound);
+
+        // A geometry-only fixture for an already partitioned predecessor.
+        // The real posterior producer must prove every leaf afresh.
+        const auto inherited = ParameterPartition(chart).certify(mapping, 1u,
+            [&](const ExactBoxType& leaf) { return !definitely(leaf == chart); },
+            ParameterPartitionPolicy::STATIC);
+        ARIADNE_TESTING_REQUIRE(inherited.has_value());
+        const auto leaves = inherited->subdomains();
+        ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+        const PreparedNumericalStep prepared(numerical, chart, inherited, mapping);
+        ARIADNE_TESTING_PROVE(!numerical.inherited_parameter_partition().has_value());
+        ARIADNE_TESTING_PROVE(!numerical.has_initial_mapping());
+        PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+        SizeType completions = 0u;
+        const auto result = NumericalProducerTestAccess::accept_prepared(solver, prepared,
+            [&](ValidatedIntegrationStep& tentative) {
+                ++completions;
+                ARIADNE_TESTING_EXPECT_EQUAL(tentative.evolve_model().domain(), chart);
+                ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(tentative.parameter_partition()->maximum_depth(), 1u);
+                return true;
+            });
+        ARIADNE_TESTING_EXPECT_EQUAL(completions, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+        const auto accepted_leaves = result.parameter_partition()->subdomains();
+        ARIADNE_TESTING_REQUIRE(accepted_leaves.size() == leaves.size());
+        for (SizeType i = 0u; i != leaves.size(); ++i)
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted_leaves[i], leaves[i]);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.reach_parameter_domain(0u), chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+        for (const X& a : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+            for (const X& b : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                const auto expected = a + a + b;
+                ARIADNE_TESTING_PROVE(refines(expected, result.evolve_model()(Vector<X>{a, b})[0u]));
+                ARIADNE_TESTING_PROVE(refines(expected, result.reach_models()[0u](Vector<X>{a, b, X(hlf(h), dp)})[0u]));
+            }
+        }
+
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            NumericalProducerTestAccess::accept_prepared(solver, prepared,
+                [](ValidatedIntegrationStep&) { return false; }));
+        ARIADNE_TESTING_EXPECT_EQUAL(inherited->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            (PreparedNumericalStep(numerical, native_box, inherited, mapping)));
+
+        // A successful numerical proof does not authorize completion to
+        // discard the original axes and publish the local rectangle.
+        const auto rectangular = solver.step(numerical);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            NumericalProducerTestAccess::accept_prepared(solver, prepared,
+                [&](ValidatedIntegrationStep& tentative) {
+                    tentative = rectangular;
+                    return true;
+                }));
+        ARIADNE_TESTING_EXPECT_EQUAL(inherited->maximum_depth(), 1u);
+    }
+
     //! \brief The actual production posterior kernel supplies the native
     //! proposal and contraction proof, with the same common transaction.
     void test_native_posterior_kernel() {
@@ -2916,6 +2990,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);

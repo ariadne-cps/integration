@@ -3271,3 +3271,39 @@ proofs. No changes to the mathematical kernels, defaults, dependencies
 or tolerances. Regression covers explicit rejection after a complete
 covering, STATIC geometry rollback, exact-duration failure and ordinary
 directional continuation over two steps. No local build or format run.
+
+
+## 2026-12-20 — Expose prepared numerical coordinates to common Accept
+
+Parent bdaf274 passed Ubuntu, macOS, Windows, Sanitizers and Coverage.
+Introduce a transaction-local prepared numerical context. It separates the
+request in native coordinates from the original carried chart and inherited
+immutable geometry. Ordinary dispatch constructs the same context from its
+unchanged request; a prepared equation can instead borrow a state map on
+the original chart while the numerical request describes a local rectangle.
+Only the existing driver receives inherited geometry. The fixed request
+view passes the carried map to the unchanged producer operations, keeping
+native fixed parameters as original independent axes. No new proof or
+retry policy, no solver-specific splitting adapter, and no inferred chart
+replacement.
+
+The tentative result already carries its accepted partition before
+completion. Recheck the duration and original chart after a successful
+completion, and attach the same lifted partition even if completion
+replaces the result representation. A rejected completion still discards
+all tentative geometry. A chart mismatch is a contract error, not a
+numerical rejection or a new refinement condition.
+
+Add a regression through the real posterior producer and shared transaction
+on a two-axis carried chart and a distinct one-dimensional numerical box.
+Use an affine state-map fixture, inherited STATIC split geometry, analytic
+reach and endpoint values, completion rejection and a completion attempting
+to publish the wrong chart. The inherited geometry is a constructed test
+fixture; this is not public affine-dispatch qualification. This boundary
+now transports ordinary prepared state maps and geometry; correlated
+conditioning, symbolic remainder composition, native affine dispatch and
+coordinated retuning still require their existing operations to consume it.
+Do not replace symbolic correlations by a materialized interval map or
+introduce independent axes for correlated parameters. No default, native
+kernel, tolerance, dependency, benchmark or format change. No local build;
+CI must qualify this increment.

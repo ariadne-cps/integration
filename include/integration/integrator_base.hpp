@@ -49,6 +49,7 @@ struct PreconditionedFlowStep;
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
 class NumericalProducer;
+class PreparedNumericalStep;
 struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
 } // namespace IntegrationDetail
@@ -212,7 +213,8 @@ class IntegratorBase : public IntegratorInterface {
         Assemble&& assemble, std::optional<FloatDP> native_limit = std::nullopt,
         std::optional<SizeType> maximum_temporal_retries = std::nullopt,
         SizeType candidate_count = 1u, bool strict_maximum_error = false,
-        const std::function<bool(ValidatedIntegrationStep&)>& complete = {}) const;
+        const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
+        const std::optional<ParameterPartition>* inherited_geometry = nullptr) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.
@@ -337,7 +339,7 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Transitional internal qualification gate; not a public policy.
     friend struct IntegrationDetail::NumericalProducerTestAccess;
     bool _qualify_numerical_producer = false;
-    ValidatedIntegrationStep _accept_numerical_producer(const ValidatedIntegrationRequest& request,
+    ValidatedIntegrationStep _accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
         const std::function<bool(ValidatedIntegrationStep&)>& complete = {}) const;
 
     SizeType _numerical_partition_depth = 0u;

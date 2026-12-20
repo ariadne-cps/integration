@@ -737,7 +737,8 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
     Assemble&& assemble, std::optional<FloatDP> native_limit,
     std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count, bool strict_maximum_error,
-    const std::function<bool(ValidatedIntegrationStep&)>& complete) const {
+    const std::function<bool(ValidatedIntegrationStep&)>& complete,
+    const std::optional<ParameterPartition>* inherited_geometry) const {
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
@@ -775,10 +776,25 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         }
         const auto suffix = tentative.step.endpoint_added_parameter_domain(chart);
         tentative.step._parameter_partition = tentative.partition.lift_independent_suffix(suffix);
-        return !complete || complete(tentative.step);
+        if (complete) {
+            const auto duration = tentative.step.time_step();
+            if (!complete(tentative.step)) return false;
+            // Completion can replace the result representation (e.g. after
+            // changing physical coordinates), but cannot silently replace
+            // the original chart, duration or independent endpoint suffix.
+            if (tentative.step.time_step() != duration ||
+                !definitely(tentative.step.endpoint_added_parameter_domain(chart) == suffix)) {
+                throw std::logic_error("Completion changed the certified duration or endpoint chart");
+            }
+            for (SizeType i = 0u; i != tentative.step.reach_models().size(); ++i)
+                (void)tentative.step.reach_added_parameter_domain(i, chart);
+            tentative.step._parameter_partition = tentative.partition.lift_independent_suffix(suffix);
+        }
+        return true;
     };
+    const auto& inherited = inherited_geometry != nullptr ? *inherited_geometry : request.inherited_parameter_partition();
     auto completed = IntegrationDetail::certify_and_assemble_native_step(
-        chart, request.inherited_parameter_partition(), trial, prepare_fixed,
+        chart, inherited, trial, prepare_fixed,
         std::forward<Certify>(certify), std::forward<Assemble>(assemble), finish);
     return std::move(completed.step);
 }
