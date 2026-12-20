@@ -168,7 +168,8 @@ List<ValidatedVectorMultivariateFunctionPatch> InclusionIntegrator::reach(const 
 
 Vector<ErrorType> InclusionIntegrator::input_approximation_errors(
     const StepSizeType& h, const UpperBoxType& B) const {
-    if (!(h > StepSizeType(0u)) || B.is_empty() || !B.is_bounded())
+    const auto exact_bound = cast_exact_box(B);
+    if (!(h > StepSizeType(0u)) || exact_bound.is_empty() || !exact_bound.is_bounded())
         throw std::invalid_argument("Input approximation errors require a positive duration and a finite nonempty tube");
     return _ptr->input_approximation_errors(h, B);
 }

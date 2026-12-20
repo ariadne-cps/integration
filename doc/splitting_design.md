@@ -2697,3 +2697,15 @@ native theorem; a restricted initial image is not such a tube. This is
 an incremental prerequisite, not a migrated selected-inclusion producer.
 No change to the surrogate solver, acceptance, default dispatch or budgets.
 Full compilation and tests remain subject to CI.
+
+
+## 2026-12-20 — Fix validated box predicates in input-error accessor
+
+Parent 2383d8a. Clang 16 rejects the direct Boolean combination of
+UpperBoxType emptiness and boundedness predicates: they return different
+validated Kleenean types, not bool. Inspect the exact box of the supplied
+outward enclosure, following the existing bound validation idiom, and
+retain the positive-duration and finite/nonempty checks. Pass the original
+validated box to the unchanged error processor. This fixes the reported
+compilation error without relaxing the guard or changing the numerical
+method. No local full build; CI must qualify this fix.
