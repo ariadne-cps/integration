@@ -28,6 +28,8 @@
 #ifndef ARIADNE_NUMERICAL_PRODUCER_HPP
 #define ARIADNE_NUMERICAL_PRODUCER_HPP
 
+#include <limits>
+
 #include "native_parameter_step.hpp"
 
 namespace Ariadne::IntegrationDetail {
@@ -103,6 +105,86 @@ class NumericalProducer {
         const std::optional<NativeProposalFeedback>& previous) = 0;
     virtual std::optional<NumericalCertificate> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
     virtual NativeParameterStepMaps assemble(const NumericalCandidate&, const NumericalCovering&) const = 0;
+};
+
+//! \brief Ordered product of two independent native proposal sequences.
+//! \details Only proposal enumeration and branch-local numerical feedback
+//! belong here. The common transaction decides when to request another
+//! product slot and certifies its complete covering from scratch. In
+//! row-major order the first source stays fixed while the second advances;
+//! at the next row restart the second source and advance the first.
+//! No acceptance, geometric data, cached certificate or retry policy.
+class PairedNumericalProposals {
+    using CandidatePointer = std::shared_ptr<const NumericalCandidate>;
+    struct Cursor {
+        std::shared_ptr<NumericalProducer> producer;
+        CandidatePointer candidate;
+        std::optional<NativeProposalFeedback> feedback;
+
+        explicit Cursor(std::shared_ptr<NumericalProducer> source)
+            : producer(std::move(source)) {}
+
+        void advance(const FixedNumericalRequest& request, SizeType index) {
+            if (index == 0u) feedback.reset();
+            else if (!feedback) throw std::logic_error("Missing native branch proposal feedback");
+            candidate = producer->generate(request, index, feedback);
+            feedback = NativeProposalFeedback{};
+            feedback->generated = static_cast<bool>(candidate);
+        }
+
+        void observe_root(const NumericalCandidate& source,
+                          const std::optional<NumericalCertificate>& proof) {
+            // Diagnostics from another, no longer current, candidate must
+            // never steer this cursor. Retain only numerical feedback.
+            if (candidate.get() != &source) return;
+            feedback->root_status = native_parameter_proof_status(
+                proof, producer->maximum_error(), producer->strict_maximum_error());
+            feedback->root_errors = proof ? std::optional<NativeParameterErrorEnvelope>(proof->errors)
+                                          : std::nullopt;
+        }
+    };
+    Cursor _first;
+    Cursor _second;
+    SizeType _count;
+
+  public:
+    PairedNumericalProposals(std::shared_ptr<NumericalProducer> first,
+                             std::shared_ptr<NumericalProducer> second)
+        : _first(std::move(first)), _second(std::move(second)), _count(0u) {
+        if (!_first.producer || !_second.producer || _first.producer == _second.producer)
+            throw std::invalid_argument("Paired proposals require independent native cursors");
+        const auto rows = _first.producer->candidate_count();
+        const auto columns = _second.producer->candidate_count();
+        if (rows == 0u || columns == 0u ||
+            rows > std::numeric_limits<SizeType>::max() / columns)
+            throw std::invalid_argument("Invalid paired numerical proposal count");
+        _count = rows * columns;
+    }
+
+    SizeType candidate_count() const { return _count; }
+
+    std::optional<std::pair<CandidatePointer, CandidatePointer>> generate(
+        const FixedNumericalRequest& first, const FixedNumericalRequest& second,
+        SizeType index, const std::optional<NativeProposalFeedback>& previous) {
+        if (index >= _count || ((index == 0u) != !previous))
+            throw std::logic_error("Invalid paired numerical proposal slot");
+        const SizeType columns = _second.producer->candidate_count();
+        const SizeType row = index / columns;
+        const SizeType column = index % columns;
+        if (column == 0u) _first.advance(first, row);
+        // An unavailable first candidate excludes this row, not later
+        // first candidates. No second candidate can repair a missing first.
+        if (!_first.candidate) return std::nullopt;
+        _second.advance(second, column);
+        if (!_second.candidate) return std::nullopt;
+        return std::make_pair(_first.candidate, _second.candidate);
+    }
+
+    void observe_root(const NumericalCandidate& first, const std::optional<NumericalCertificate>& first_proof,
+                      const NumericalCandidate& second, const std::optional<NumericalCertificate>& second_proof) {
+        _first.observe_root(first, first_proof);
+        _second.observe_root(second, second_proof);
+    }
 };
 
 //! \brief Own the immutable erased candidate in the existing covering transaction.

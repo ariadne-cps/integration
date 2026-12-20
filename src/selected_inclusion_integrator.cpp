@@ -180,8 +180,8 @@ struct SelectedSurrogateCandidate {
     UpperBoxType velocities;
     Vector<ErrorType> reach_intrinsic;
     Vector<ErrorType> endpoint_intrinsic;
-    std::unique_ptr<const NumericalCandidate> reach;
-    std::unique_ptr<const NumericalCandidate> endpoint;
+    std::shared_ptr<const NumericalCandidate> reach;
+    std::shared_ptr<const NumericalCandidate> endpoint;
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
 };
@@ -253,14 +253,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         : std::shared_ptr<NumericalProducer>(_factory._native_surrogate_producer());
     if (!reach_backend || !endpoint_backend)
         throw std::invalid_argument("Selected inclusion requires a native surrogate producer");
-    // Coincident methods share the exact same candidate and native local
-    // error envelope, so the common rejected-slot feedback can be passed
-    // through unchanged. Distinct methods still need a joint proposal
-    // cursor; never discard either native sequence in that case.
-    if (!same_method && (reach_backend->candidate_count() != 1u || endpoint_backend->candidate_count() != 1u))
-        throw std::invalid_argument("Distinct selected inclusion surrogate alternatives are not yet qualified");
+    // A shared method uses its own native sequence unchanged. Distinct
+    // methods expose the ordered product of their independent sequences.
+    const auto paired = same_method ? std::shared_ptr<PairedNumericalProposals>()
+        : std::make_shared<PairedNumericalProposals>(reach_backend, endpoint_backend);
+    const SizeType candidate_count = paired ? paired->candidate_count() : reach_backend->candidate_count();
 
-    const auto generate = [this, same_method, reach_backend, endpoint_backend](const FixedNumericalRequest& request,
+    const auto generate = [this, same_method, reach_backend, paired](const FixedNumericalRequest& request,
         SizeType proposal_index, const std::optional<NativeProposalFeedback>& previous)
         -> std::optional<SelectedSurrogateCandidate> {
         const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
@@ -308,20 +307,30 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         const auto endpoint_equation = same_method ? reach_equation : endpoint_method.single_stage_surrogate(time);
         if (!reach_equation || !endpoint_equation)
             throw std::invalid_argument("Piecewise selected inclusion surrogate is not yet qualified");
-        const auto generate_surrogate = [&](NumericalProducer& backend, const InclusionSurrogateEquation& equation) {
-            const ValidatedIntegrationRequest subproblem(ValidatedVectorMultivariateFunction(equation.field),
+        const auto subproblem = [&](const InclusionSurrogateEquation& equation) {
+            return ValidatedIntegrationRequest(ValidatedVectorMultivariateFunction(equation.field),
                 current, start, duration, equation.parameters, bound);
-            auto result = backend.generate(FixedNumericalRequest(subproblem, mapping), proposal_index, previous);
-            if (result && (result->time_step() != duration ||
-                !definitely(result->splitting_map().domain() == mapping.domain())))
-                throw std::logic_error("Surrogate candidate did not preserve the outer duration and chart");
-            return result;
         };
-        auto reach = generate_surrogate(*reach_backend, *reach_equation);
-        if (!reach) return std::nullopt;
-        auto endpoint = same_method ? std::unique_ptr<const NumericalCandidate>()
-            : generate_surrogate(*endpoint_backend, *endpoint_equation);
-        if (!same_method && !endpoint) return std::nullopt;
+        const auto reach_request = subproblem(*reach_equation);
+        std::shared_ptr<const NumericalCandidate> reach, endpoint;
+        if (paired) {
+            const auto endpoint_request = subproblem(*endpoint_equation);
+            const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping),
+                FixedNumericalRequest(endpoint_request, mapping), proposal_index, previous);
+            if (!pair) return std::nullopt;
+            reach = pair->first;
+            endpoint = pair->second;
+        } else {
+            reach = reach_backend->generate(FixedNumericalRequest(reach_request, mapping), proposal_index, previous);
+            if (!reach) return std::nullopt;
+        }
+        const auto validate_candidate = [&](const NumericalCandidate& result) {
+            if (result.time_step() != duration ||
+                !definitely(result.splitting_map().domain() == mapping.domain()))
+                throw std::logic_error("Surrogate candidate did not preserve the outer duration and chart");
+        };
+        validate_candidate(*reach);
+        if (endpoint) validate_candidate(*endpoint);
 
         // Evaluate the unchanged input-error formula on the supplied tube.
         // Its mathematical applicability is established in Certify for each
@@ -332,7 +341,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         return SelectedSurrogateCandidate{duration, start, mapping, bound, velocities,
             std::move(reach_intrinsic), std::move(endpoint_intrinsic), std::move(reach), std::move(endpoint)};
     };
-    const auto certify = [reach_backend, endpoint_backend](const SelectedSurrogateCandidate& candidate,
+    const auto certify = [reach_backend, endpoint_backend, paired](const SelectedSurrogateCandidate& candidate,
                                                           const ExactBoxType& leaf)
         -> std::optional<NativeParameterErrorProof<SelectedSurrogateEvidence>> {
         const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
@@ -341,9 +350,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         if (!first_order_inclusion_holds(observation, candidate.duration, candidate.bound, candidate.velocities))
             return std::nullopt;
         auto reach = reach_backend->certify(*candidate.reach, leaf);
-        if (!reach) return std::nullopt;
         auto endpoint = candidate.endpoint ? endpoint_backend->certify(*candidate.endpoint, leaf) : std::nullopt;
-        if (candidate.endpoint && !endpoint) return std::nullopt;
+        // Observe both actual native proofs even when one is inconclusive.
+        // Combined feedback cannot identify which branch failed or which
+        // native numerical metric belongs to a particular proposal.
+        if (paired && definitely(leaf == candidate.mapping.domain()))
+            paired->observe_root(*candidate.reach, reach, *candidate.endpoint, endpoint);
+        if (!reach || (candidate.endpoint && !endpoint)) return std::nullopt;
         auto errors = selected_local_errors(*reach, endpoint ? &*endpoint : nullptr);
         auto carried = selected_carried_errors(candidate, *reach, endpoint ? &*endpoint : nullptr);
         if (!carried) return std::nullopt;
@@ -376,7 +389,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
     };
     return make_numerical_producer<SelectedSurrogateCandidate, SelectedSurrogateEvidence>(
         reach_backend->minimum_duration(), reach_backend->maximum_error(), SizeType(0u),
-        generate, certify, assemble, reach_backend->candidate_count(), reach_backend->strict_maximum_error());
+        generate, certify, assemble, candidate_count, reach_backend->strict_maximum_error());
 }
 
 std::pair<InclusionLocalApproximation, InclusionLocalApproximation>

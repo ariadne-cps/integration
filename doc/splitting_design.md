@@ -2893,3 +2893,44 @@ multi-slot configuration.
 No production tolerance, default dispatch, dependency, formatting or
 benchmark change. Local build and the new regressions have not been
 executed; CI must qualify this increment.
+
+## 2026-12-20 — Compose independent native proposal sequences
+
+Parent 21d96cf: Ubuntu, macOS, Sanitizers and Coverage passed;
+Windows remained in progress at preparation. The public selected
+inclusion regression establishes successful numerical refinement,
+independent suffix lift and fresh recombination. Extend independent
+single-stage reach and endpoint methods to adaptive native orders.
+
+Introduce an internal ordered product of two independent producer
+cursors. The common Accept requests slots exactly as before; the
+product enumerates first-source rows and second-source columns,
+retaining the immutable first-source candidate within a row and
+restarting the second cursor when the row advances. Check the product
+count for overflow. Missing first proposals exclude their row, missing
+second proposals exclude only their pair. This conservative enumeration
+may attempt more pairs than a future evidence-guided proposal order,
+but it does not skip a valid pair or assume that a root failure excludes
+a covering. Coincident methods retain the original single sequence.
+
+Feed each native cursor only its own generation availability and root
+numerical feedback when the common covering actually observes that
+root. Both native proofs are evaluated on that observation even when
+one is inconclusive. An unobserved branch root stays unobserved. The
+composite result still reports the full native local error envelope to
+common Accept; the native proofs, limits and intrinsic radii are
+unchanged. No cached leaf or root certificate survives a rejected
+pair. Only immutable proposal data and diagnostic feedback survive.
+No independent acceptance, geometry selection or duration retry is
+performed by the product.
+
+Add a real graded SERIES regression for distinct zero/constant sources:
+check the 6-by-6 proposal product, unchanged reach error during the
+first row, independently improved endpoint, then independently
+improved reach with the endpoint reset. Public acceptance at the
+prescribed duration and analytic checks of both maps exercise the
+actual producer and retain every independent input coordinate. The
+shared-method regression remains intact. Piecewise, timed outer
+inclusions and other native surrogate families remain unqualified.
+No local build, dependency, production tolerance, default dispatch,
+formatting or benchmark changes; CI must qualify this increment.

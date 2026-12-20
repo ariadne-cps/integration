@@ -723,11 +723,67 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
             }
         }
 
-        // Until joint feedback is available, distinct methods must not
-        // silently throw away one of the native alternative sequences.
-        SelectedParametricMultifunctionIntegrator distinct(backend, InputApproximation(ZeroApproximation()), constant);
+    }
+
+    //! \brief Distinct selected sources keep independent native proposal cursors.
+    Void test_native_selected_distinct_alternatives() {
+        using namespace Ariadne::IntegrationDetail;
+        using X = FloatDPBounds;
+        const ExactBoxType domain{{-2, 2}}, initial{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        GradedTaylorSeriesIntegrator backend(step_maximum_error = 1e-6, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(1u), MaximumSpacialOrder(2u), MaximumTemporalOrder(6u));
+        const ValidatedInputFieldBoxAdapterDP structural(field(), inputs(), domain);
+        const ValidatedIntegrationRequest request(structural, initial, h, bound, start);
+        SelectedParametricMultifunctionIntegrator distinct(backend,
+            InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
         NumericalProducerTestAccess::enable(distinct, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, distinct.step(request));
+        const auto producer = NumericalProducerTestAccess::producer(distinct);
+        ARIADNE_TESTING_EXPECT_EQUAL(producer->candidate_count(), 36u);
+        std::optional<NativeProposalFeedback> feedback;
+        std::optional<NativeParameterErrorEnvelope> first_errors;
+        // The first row holds the reach proposal fixed while independently
+        // advancing the endpoint; row two restarts the endpoint sequence.
+        for (SizeType slot = 0u; slot != 7u; ++slot) {
+            const auto candidate = producer->generate(FixedNumericalRequest(request), slot, feedback);
+            ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+            const auto proof = producer->certify(*candidate, initial);
+            ARIADNE_TESTING_REQUIRE(proof.has_value());
+            if (slot == 0u) {
+                first_errors = proof->errors;
+                ARIADNE_TESTING_PROVE(!native_parameter_errors_fit(proof->errors, producer->maximum_error()));
+            } else if (slot < 6u) {
+                ARIADNE_TESTING_PROVE(proof->errors.reach[0u][0u] == first_errors->reach[0u][0u]);
+                if (slot == 1u)
+                    ARIADNE_TESTING_PROVE(proof->errors.endpoint[0u] < first_errors->endpoint[0u]);
+            } else {
+                ARIADNE_TESTING_PROVE(proof->errors.reach[0u][0u] < first_errors->reach[0u][0u]);
+                ARIADNE_TESTING_PROVE(proof->errors.endpoint[0u] == first_errors->endpoint[0u]);
+            }
+            // The common transaction rejected this pair. Only actual native
+            // branch feedback may steer the respective next proposal.
+            feedback = NativeProposalFeedback{true,
+                native_parameter_proof_status(proof, producer->maximum_error()), proof->errors};
+        }
+        const auto step = distinct.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_parameter_domain(0u), initial);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), product(initial, inputs()));
+        for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+            for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(h, dp)}) {
+                    const X exact = (x0 + u) * exp(elapsed) - u;
+                    const auto value = step.reach_models()[0u](Vector<X>{x0, X(start, dp) + elapsed});
+                    ARIADNE_TESTING_PROVE(refines(exact, value[0u]));
+                }
+                const X exact = (x0 + u) * exp(X(h, dp)) - u;
+                ARIADNE_TESTING_PROVE(refines(exact, step.evolve_model()(Vector<X>{x0, u})[0u]));
+            }
+        }
     }
 
     Void test_high_order_common_integrator_bridge() {
@@ -1198,6 +1254,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_above_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_partition);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_shared_alternatives);
+    ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_distinct_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_high_order_interval_taylor_via_parametric_conversion);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_interval_taylor_conversion_of_state_dependent_input);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_interval_taylor_conversion_preserves_switching_endpoints);
