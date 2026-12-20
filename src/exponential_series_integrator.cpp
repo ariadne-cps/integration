@@ -482,8 +482,7 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> certify_reference
     const std::optional<ExactBoxType>& observation = std::nullopt) {
     if (retained_defects != nullptr && retained_defects->size() != reference.reach_models().size())
         throw std::logic_error("Exponential defect/slab count mismatch");
-    if (observation && (coordinates.timed ||
-        !definitely(subset(*observation, reference.evolve_model().domain()))))
+    if (observation && !definitely(subset(*observation, reference.evolve_model().domain())))
         throw std::invalid_argument("Invalid exponential reference observation");
     const FloatDP zero(0u, dp);
     const auto logarithmic_norm = log_norm(linear);
@@ -917,6 +916,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         std::vector<P> defects;
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
+        std::optional<UpperBoxType> supplied_bound;
         const StepSizeType& time_step() const { return reference.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
     };
@@ -934,35 +934,39 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         const auto iteration = first_iteration + static_cast<unsigned>(proposal_index);
         if (!graded && iteration != 0u && !previous_reference) return std::nullopt;
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
-        if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
-            request.constant_parameter_domain().dimension() != 0u)
-            throw std::invalid_argument("Exponential producer currently requires ordinary autonomous equations without supplied bounds");
+        const auto& parameters = request.constant_parameter_domain();
+        if (field == nullptr || (!request.has_explicit_time() && parameters.dimension() != 0u) ||
+            request.carried_parameter_domain().dimension() != parameters.dimension())
+            throw std::invalid_argument("Invalid exponential equation chart");
         if (!(reference_limit > FloatDP(0u, dp)) || !(trial_radius > FloatDP(0u, dp)))
             return std::nullopt;
-        const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
-            ? request.initial_mapping()
-            : ValidatedVectorMultivariateFunctionPatch(P::identity(request.initial(), TrivialSweeper<FloatDP>(dp)));
+        const auto mapping = native_initial_mapping(request);
         const auto chart = mapping.domain();
         const auto initial = request.has_initial_mapping()
             ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
             : request.initial();
         const SizeType n = initial.dimension();
-        if (n == 0u || field->argument_size() != n || field->result_size() != n)
+        if (n == 0u || field->argument_size() != n + (request.has_explicit_time() ? 1u + parameters.dimension() : 0u) ||
+            field->result_size() != n)
             throw std::invalid_argument("Exponential producer field dimension mismatch");
-        const EquationCoordinates coordinates{false, request.initial_time(), ExactBoxType(0u)};
+        const EquationCoordinates coordinates{request.has_explicit_time(), request.initial_time(), parameters};
+        const auto argument_domain = product(initial, parameters);
+        const auto supplied = request.has_bounding_box()
+            ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt;
+        if (supplied && !definitely(subset(initial, cast_exact_box(*supplied)))) return std::nullopt;
         auto predecessor = std::move(previous_reference);
         previous_reference.reset();
         try {
-            auto linear = exponential_linear_part(*field, initial);
+            auto linear = exponential_linear_part(*field, field_box(initial, coordinates, StepSizeType(0u), StepSizeType(0u)));
             const Sweeper<FloatDP> spatial_sweeper = GradedSweeper<FloatDP>(dp, _spatial_degree.value());
             auto forcing = [&]() {
                 if (iteration == 0u)
-                    return prepare_constant_forcing(*field, linear, initial, n, spatial_sweeper, coordinates);
+                    return prepare_constant_forcing(*field, linear, argument_domain, n, spatial_sweeper, coordinates);
                 if (graded)
                     return prepare_graded_forcing(*field, linear, initial, coordinates.parameters,
                         request.initial_time(), request.time_step(), _spatial_degree.value(), forcing_degree);
                 ExponentialProfileTimer timing(ExponentialProfileStage::InterpolatedForcing);
-                return interpolate_residual(*field, linear, initial, *predecessor,
+                return interpolate_residual(*field, linear, argument_domain, *predecessor,
                     spatial_sweeper, forcing_degree, coordinates);
             }();
             // The interpolation chain depends on the preceding reference,
@@ -986,7 +990,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                 reaches.push_back(native);
                 if (request.has_initial_mapping())
                     branches.push_back(native_additive_branch(native, mapping, coordinates.parameters,
-                        n, native.domain()[n]));
+                        argument_domain.dimension(), native.domain()[argument_domain.dimension()]));
             }
             NativeParameterAdditiveMaps local{std::move(reaches), native_reference(reference.evolve_model())};
             auto carried = request.has_initial_mapping()
@@ -994,7 +998,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                     coordinates.parameters, std::nullopt, std::nullopt))
                 : local;
             return Candidate{*field, mapping, coordinates, std::move(linear), std::move(forcing),
-                std::move(reference), std::move(defects), std::move(local), std::move(carried)};
+                std::move(reference), std::move(defects), std::move(local), std::move(carried), supplied};
         } catch (const FlowTimeStepException&) {
             // No interpolation from a stale predecessor after a failed
             // reference/forcing construction. Graded slots are independent.
@@ -1005,7 +1009,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
     };
     const auto certify = [trial_radius, evaluation_degree](const Candidate& candidate, const ExactBoxType& leaf)
         -> std::optional<NativeParameterErrorProof<NativeParameterErrorEnvelope>> {
-        const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
+        const auto observation = carried_state_parameter_observation(candidate.mapping, candidate.coordinates.parameters, leaf);
         try {
             const auto observed = definitely(observation == candidate.reference.evolve_model().domain())
                 ? std::optional<ExactBoxType>{} : std::optional<ExactBoxType>{observation};
@@ -1023,15 +1027,19 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                 for (SizeType i = 0u; i != patch.result_size(); ++i)
                     patch.model(i).set_error(P::ErrorType(errors[i]));
                 (void)range_radius(patch);
+                return UpperBoxType(patch.range());
             };
             for (SizeType i = 0u; i != local->reach.size(); ++i) {
-                check(candidate.local.reaches[i], local->reach[i]);
+                const auto local_tube = check(candidate.local.reaches[i], local->reach[i]);
+                if (candidate.supplied_bound &&
+                    !definitely(subset(cast_exact_box(local_tube), cast_exact_box(*candidate.supplied_bound))))
+                    return std::nullopt;
                 check(candidate.carried.reaches[i], carried->reach[i]);
             }
             check(candidate.local.endpoint, local->endpoint);
             check(candidate.carried.endpoint, carried->endpoint);
             return NativeParameterErrorProof<NativeParameterErrorEnvelope>{
-                std::move(*correction), std::move(*local)};
+                std::move(*correction), std::move(*local), std::move(*carried)};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -1040,7 +1048,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         const auto correction = covering_parameter_errors(certificates,
             [](const NativeParameterErrorProof<NativeParameterErrorEnvelope>& proof) { return proof.native; });
         return assemble_native_additive_maps(candidate.carried, correction,
-            candidate.reference.initial_time(), candidate.mapping.domain().dimension(), false,
+            candidate.reference.initial_time(), candidate.mapping.domain().dimension(), candidate.coordinates.timed,
             candidate.coordinates.parameters, candidate.reference.reach_time_offset());
     };
     return make_numerical_producer<Candidate, NativeParameterErrorEnvelope>(

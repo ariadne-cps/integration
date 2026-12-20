@@ -333,38 +333,41 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         ValidatedVectorMultivariateFunctionPatch mapping;
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
+        std::optional<UpperBoxType> supplied_bound;
         const StepSizeType& time_step() const { return native.duration; }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
     };
     const FloatDP limit(cast_exact(_tolerance.value()), dp);
     const auto generate = [this, limit](const FixedNumericalRequest& request) -> std::optional<Candidate> {
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
-        if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
-            request.constant_parameter_domain().dimension() != 0u) {
-            throw std::invalid_argument("Posterior numerical producer currently supports ordinary autonomous equations without a supplied bound");
+        const auto& parameters = request.constant_parameter_domain();
+        if (field == nullptr || (!request.has_explicit_time() && parameters.dimension() != 0u) ||
+            request.carried_parameter_domain().dimension() != parameters.dimension()) {
+            throw std::invalid_argument("Invalid posterior equation chart");
         }
-        const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
-            ? request.initial_mapping()
-            : ValidatedVectorMultivariateFunctionPatch(P::identity(request.initial(), TrivialSweeper<FloatDP>(dp)));
+        const auto mapping = native_initial_mapping(request);
         const auto chart = mapping.domain();
         const auto initial = request.has_initial_mapping()
             ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
             : request.initial();
+        const auto supplied = request.has_bounding_box()
+            ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt;
+        if (supplied && !definitely(subset(initial, cast_exact_box(*supplied)))) return std::nullopt;
         try {
             auto native = prepare_posterior_flow_evidence(*field, initial, request.time_step(),
-                request.initial_time(), ExactBoxType(0u), false, limit,
+                request.initial_time(), parameters, request.has_explicit_time(), limit,
                 _spatial_degree.value(), _temporal_degree.value());
-            const SizeType time_index = initial.dimension();
+            const SizeType time_index = initial.dimension() + parameters.dimension();
             NativeParameterAdditiveMaps local{{native.point},
                 partial_evaluate(native.point, time_index, request.time_step())};
             // The local budget is measured BEFORE inherited-map composition.
             auto carried = request.has_initial_mapping()
                 ? prepare_native_additive_maps(
-                    {native_additive_branch(native.point, mapping, ExactBoxType(0u), time_index,
+                    {native_additive_branch(native.point, mapping, parameters, time_index,
                         ExactIntervalType(0u, request.time_step()))},
-                    native_additive_branch(local.endpoint, mapping, ExactBoxType(0u), std::nullopt, std::nullopt))
+                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt))
                 : local;
-            return Candidate{std::move(native), mapping, std::move(local), std::move(carried)};
+            return Candidate{std::move(native), mapping, std::move(local), std::move(carried), supplied};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -375,7 +378,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
     };
     const auto certify = [radii](const Candidate& candidate, const ExactBoxType& domain)
         -> std::optional<NativeParameterErrorProof<FloatDP>> {
-        const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), domain);
+        const auto observation = carried_state_parameter_observation(candidate.mapping, candidate.native.parameters, domain);
         const auto radius = posterior_flow_radius(candidate.native, observation);
         if (!radius) return std::nullopt;
         const auto correction = radii(candidate, *radius);
@@ -392,24 +395,30 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
             for (SizeType i = 0u; i != patch.result_size(); ++i)
                 patch.model(i).set_error(FloatDPError(errors[i]));
             (void)patch_radius(patch);
+            return UpperBoxType(patch.range());
         };
         try {
-            check_range(candidate.local.reaches.front(), local_error->reach.front());
+            const auto local_tube = check_range(candidate.local.reaches.front(), local_error->reach.front());
+            // Preserve the native supplied-bound condition on the complete
+            // corrected local patch, before carried composition.
+            if (candidate.supplied_bound &&
+                !definitely(subset(cast_exact_box(local_tube), cast_exact_box(*candidate.supplied_bound))))
+                return std::nullopt;
             check_range(candidate.local.endpoint, local_error->endpoint);
             check_range(candidate.carried.reaches.front(), carried_error->reach.front());
             check_range(candidate.carried.endpoint, carried_error->endpoint);
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
-        return NativeParameterErrorProof<FloatDP>{*radius, std::move(*local_error)};
+        return NativeParameterErrorProof<FloatDP>{*radius, std::move(*local_error), std::move(*carried_error)};
     };
     const auto assemble = [radii](const Candidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates, [&](const NativeParameterErrorProof<FloatDP>& proof) {
             return radii(candidate, proof.native);
         });
         return assemble_native_additive_maps(candidate.carried, correction,
-            candidate.native.initial_time, candidate.mapping.domain().dimension(), false,
-            ExactBoxType(0u), candidate.native.initial_time);
+            candidate.native.initial_time, candidate.mapping.domain().dimension(), candidate.native.timed,
+            candidate.native.parameters, candidate.native.initial_time);
     };
     return make_numerical_producer<Candidate, FloatDP>(StepSizeType(_minimum_step.value()),
         limit, SizeType(64u), generate, certify, assemble);

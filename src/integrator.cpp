@@ -2828,7 +2828,6 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
     bool strict_maximum_error = false, bool extended_chart = false) {
     using namespace IntegrationDetail;
-    using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
     struct SeriesCandidate {
         NativeCandidate native;
         NativeParameterAdditiveMaps local;
@@ -2850,12 +2849,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         }
         const auto& native_parameters = request.constant_parameter_domain();
         const auto parameters = request.carried_parameter_domain();
-        const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
-            ? request.initial_mapping()
-            : (parameters.dimension() == 0u
-                ? ValidatedVectorMultivariateFunctionPatch(Model::identity(request.initial(), TrivialSweeper<FloatDP>(dp)))
-                : ValidatedVectorMultivariateFunctionPatch(Model::projection(product(request.initial(), parameters),
-                      range(0u, request.initial().dimension()), TrivialSweeper<FloatDP>(dp))));
+        const auto mapping = native_initial_mapping(request);
         const auto chart = mapping.domain();
         const auto initial = request.has_initial_mapping()
             ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))

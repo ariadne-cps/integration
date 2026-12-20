@@ -82,6 +82,18 @@ class FixedNumericalRequest {
     const UpperBoxType& bounding_box() const { return _request.bounding_box(); }
 };
 
+//! \brief Common ordinary numerical state map on the original carried chart.
+inline ValidatedVectorMultivariateFunctionPatch native_initial_mapping(const FixedNumericalRequest& request) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    if (request.has_initial_mapping()) return request.initial_mapping();
+    const auto parameters = request.carried_parameter_domain();
+    const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+    if (parameters.dimension() == 0u)
+        return ValidatedVectorMultivariateFunctionPatch(Model::identity(request.initial(), sweeper));
+    return ValidatedVectorMultivariateFunctionPatch(Model::projection(product(request.initial(), parameters),
+        range(0u, request.initial().dimension()), sweeper));
+}
+
 //! \brief Immutable, method-specific global candidate through a checked handle.
 class NumericalCandidate {
   public:

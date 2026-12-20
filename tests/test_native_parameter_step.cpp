@@ -691,13 +691,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const X elapsed = time - X(1u, dp);
             return x0 + a * elapsed + (sqr(time) - X(1u, dp)) / X(2u, dp);
         };
-        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded),
-                                      static_cast<IntegratorBase*>(&picard), static_cast<IntegratorBase*>(&graded_picard)}) {
+        const auto check_public = [&](IntegratorBase* solver, const StepSizeType& offset) {
             NumericalProducerTestAccess::enable(*solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
             const auto first = solver->step(request);
             ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
             ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
-            ARIADNE_TESTING_EXPECT_EQUAL(first.reach_time_offset(), StepSizeType(0u));
+            ARIADNE_TESTING_EXPECT_EQUAL(first.reach_time_offset(), offset);
             ARIADNE_TESTING_PROVE(first.has_explicit_time());
             ARIADNE_TESTING_EXPECT_EQUAL(first.constant_parameter_domain(), parameters);
             ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), chart);
@@ -708,11 +707,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             for (const X& x0 : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
                 for (const X& a : {X(-0.25_x, dp), X(0.25_x, dp)}) {
                     const auto sections = first.reach_sections(start + hlf(h));
-                    ARIADNE_TESTING_REQUIRE(sections.size() == 1u);
-                    const auto reach = sections[0u](Vector<X>{x0, a});
+                    ARIADNE_TESTING_REQUIRE(sections.size() != 0u);
+                    for (const auto& section : sections) {
+                        const auto reach = section(Vector<X>{x0, a});
+                        ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + hlf(h), dp)), reach[0u]));
+                    }
                     const auto endpoint = first.evolve_model()(Vector<X>{x0, a});
                     const auto continued = second.evolve_model()(Vector<X>{x0, a});
-                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + hlf(h), dp)), reach[0u]));
                     ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h, dp)), endpoint[0u]));
                     ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h + h, dp)), continued[0u]));
                 }
@@ -720,6 +721,50 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
                 solver->step(ValidatedIntegrationRequest(field, initial, start, h, parameters, insufficient)));
 
+        };
+
+        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        ExponentialSeriesIntegrator interpolated(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&posterior),
+                                      static_cast<IntegratorBase*>(&exponential), static_cast<IntegratorBase*>(&interpolated)}) {
+            check_public(solver, start);
+            const auto producer = NumericalProducerTestAccess::producer(*solver);
+            const SizeType slot = solver == &interpolated ? 1u : 0u;
+            std::optional<NativeProposalFeedback> previous;
+            if (slot != 0u) {
+                const auto baseline = producer->generate(FixedNumericalRequest(request), 0u, std::nullopt);
+                ARIADNE_TESTING_REQUIRE(baseline != nullptr);
+                const auto proof = producer->certify(*baseline, chart);
+                ARIADNE_TESTING_PROVE(native_parameter_proof_status(proof, producer->maximum_error()) != NativeParameterProofStatus::Certified);
+                previous = NativeProposalFeedback{true, native_parameter_proof_status(proof, producer->maximum_error()),
+                    proof ? std::optional<NativeParameterErrorEnvelope>(proof->errors) : std::nullopt};
+            }
+            const auto candidate = producer->generate(FixedNumericalRequest(request), slot, previous);
+            ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+            const auto halves = chart.split(1u);
+            const auto left = producer->certify(*candidate, halves.first);
+            const auto right = producer->certify(*candidate, halves.second);
+            ARIADNE_TESTING_REQUIRE(left.has_value() && right.has_value());
+            ARIADNE_TESTING_PROVE(native_parameter_errors_fit(left->errors, producer->maximum_error()));
+            ARIADNE_TESTING_PROVE(native_parameter_errors_fit(right->errors, producer->maximum_error()));
+            const auto maps = producer->assemble(*candidate, NumericalCovering{{halves.first, *left}, {halves.second, *right}});
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.endpoint.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.constant_parameters, parameters);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.time_index, 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.time_offset, start);
+            for (const X& a : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(expected(X(0u, dp), a, X(start + h, dp)),
+                    maps.endpoint(Vector<X>{X(0u, dp), a})[0u]));
+            }
+        }
+
+        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded),
+                                      static_cast<IntegratorBase*>(&picard), static_cast<IntegratorBase*>(&graded_picard)}) {
+            check_public(solver, StepSizeType(0u));
             // In a nested numerical subproblem the native parameter axes
             // are fresh inputs, not coordinates of the outer partition.
             // Observe both state leaves on the SAME global candidate.

@@ -142,6 +142,28 @@ inline ExactBoxType carried_argument_observation(
     return cast_exact_box(UpperBoxType(arguments.range(domain, method, subdivision_depth)));
 }
 
+//! \brief Observe the native [state, fixed parameters] chart on a carried leaf.
+//! \details Fixed parameters are exact original chart coordinates, not
+//! state-map outputs. Do not lose their correlations by reintroducing them
+//! as fresh coordinates. The state image may depend on all carried axes.
+inline ExactBoxType carried_state_parameter_observation(
+    const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const ExactBoxType& parameters, const ExactBoxType& leaf) {
+    const auto chart = mapping.domain();
+    const SizeType n = mapping.result_size(), np = parameters.dimension();
+    const auto states = carried_argument_observation(mapping, chart, leaf);
+    if (np == 0u) return states;
+    if (chart.dimension() < n + np)
+        throw std::invalid_argument("Missing carried fixed parameter coordinates");
+    ExactBoxType fixed(np);
+    for (SizeType j = 0u; j != np; ++j) {
+        if (!definitely(chart[n + j] == parameters[j]))
+            throw std::invalid_argument("Incompatible carried fixed parameter coordinates");
+        fixed[j] = leaf[n + j];
+    }
+    return product(states, fixed);
+}
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif

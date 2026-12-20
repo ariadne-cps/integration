@@ -3143,3 +3143,38 @@ parameter suffixes, two-step persistent parameters, leaf evidence and
 rejection of an insufficient prescribed tube. No new dispatch or
 partition abstraction, default change, dependency, tolerance or
 format change. The new paths are uncompiled locally; CI is required.
+
+## 2026-12-20 — Share carried native equation coordinates across proof families
+
+Parent 37d9e08: macOS passed, remaining functional jobs in progress
+during preparation. The native posterior and exponential kernels already
+construct timed candidates and certify their native defects. Their
+qualification wrappers, not the native theorems, were rejecting these
+requests. Reuse the original timed proposal paths and the same common
+additive covering assembly. Factor the initial chart construction out
+of the additive adapters and observe native [state, persistent parameter]
+domains through one carried-coordinate helper. Persistent parameters are
+exact original chart coordinates, never new axes; the state observation
+retains its dependence on the carried map. Native state-Jacobian proof
+domains still include the complete fixed parameter range. No candidate
+or defect is regenerated on a leaf.
+
+Both a posteriori producers retain their original elapsed-time native
+coordinates and metadata. Preserve the existing supplied state bound
+condition on the complete corrected local reach patch, including every
+exponential slab, before carried composition. This is conservative
+with respect to a smaller observed fibre, but retains the legacy
+returned-local-tube requirement; it is not an unrelated width or guard
+criterion. The independent endpoint and all native accuracy budgets
+are unchanged. Both carry the arithmetic envelope already computed
+during proof. No mandatory bounder is introduced.
+
+Extend the shared timed analytic regression to posterior and exponential
+methods, including graded and interpolated reference construction,
+persistent parameter leaves, supplied-bound rejection and two-step
+continuation. Keep the existing fresh-input regressions for the four
+SingleFlow methods; the two a posteriori integrators are IntegratorBase
+implementations, not configured surrogate SingleFlow backends. Output
+compression, other native strategies and the ordinary dispatch
+integration remain unqualified. No default, dependency, production
+tolerance, formatting or benchmark change; CI must qualify this work.
