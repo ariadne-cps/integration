@@ -75,7 +75,11 @@ class NumericalProducer {
     //! \brief Number of ordered native proposal slots at each duration.
     virtual SizeType candidate_count() const = 0;
     //! \brief A null candidate excludes only this slot, not its alternatives.
-    virtual std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest&, SizeType proposal_index) const = 0;
+    //! \details The producer is transaction-local; its generation cursor
+    //! may retain native numerical order/iteration state for this duration.
+    virtual std::unique_ptr<const NumericalCandidate> generate(
+        const FixedNumericalRequest&, SizeType proposal_index,
+        const std::optional<NativeProposalFeedback>& previous) = 0;
     virtual std::optional<NumericalCertificate> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
     virtual NativeParameterStepMaps assemble(const NumericalCandidate&, const NumericalCovering&) const = 0;
 };
@@ -120,7 +124,7 @@ class TypedNumericalProducer final : public NumericalProducer {
           _candidate_count(candidate_count), _generate(std::move(generate)),
           _certify(std::move(certify)), _assemble(std::move(assemble)) {
         if (_candidate_count == 0u) throw std::invalid_argument("Empty numerical proposal sequence");
-        if constexpr (!std::is_invocable_v<const Generate&, const FixedNumericalRequest&, SizeType>) {
+        if constexpr (!NativeParameterStepDetail::indexed_preparation<Generate, FixedNumericalRequest>) {
             if (_candidate_count != 1u) throw std::invalid_argument("Alternatives require indexed generation");
         }
     }
@@ -128,9 +132,11 @@ class TypedNumericalProducer final : public NumericalProducer {
     std::optional<FloatDP> maximum_error() const override { return _limit; }
     std::optional<SizeType> maximum_temporal_retries() const override { return _retries; }
     SizeType candidate_count() const override { return _candidate_count; }
-    std::unique_ptr<const NumericalCandidate> generate(const FixedNumericalRequest& request, SizeType proposal_index) const override {
+    std::unique_ptr<const NumericalCandidate> generate(
+        const FixedNumericalRequest& request, SizeType proposal_index,
+        const std::optional<NativeProposalFeedback>& previous) override {
         if (proposal_index >= _candidate_count) throw std::logic_error("Invalid numerical proposal index");
-        auto result = NativeParameterStepDetail::prepare_candidate(_generate, request, proposal_index);
+        auto result = NativeParameterStepDetail::prepare_candidate(_generate, request, proposal_index, previous);
         if (!result) return nullptr;
         return std::make_unique<StoredCandidate>(std::move(*result));
     }

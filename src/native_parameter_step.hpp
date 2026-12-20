@@ -88,6 +88,18 @@ struct NativeParameterErrorProof {
 
 enum class NativeParameterProofStatus { Certified, AboveTolerance, Inconclusive };
 
+//! \brief Read-only numerical feedback from the immediately preceding rejected slot.
+//! \details A missing feedback value denotes the start of a new duration.
+//! An unavailable candidate has generated=false. A root not visited by the
+//! covering has no status; an inconclusive root has a status but no errors.
+//! The envelope is diagnostic numerical data, never a reusable certificate.
+//! No geometry, partition budget or temporal retry policy is exposed.
+struct NativeProposalFeedback {
+    bool generated = false;
+    std::optional<NativeParameterProofStatus> root_status;
+    std::optional<NativeParameterErrorEnvelope> root_errors;
+};
+
 //! \brief Diagnostics for actual leaf proof calls, including rejected trials.
 struct NativeParameterProofCounts {
     SizeType above_tolerance = 0u;
@@ -166,15 +178,37 @@ struct CertifiedNativeParameterStep {
 
 namespace NativeParameterStepDetail {
 
-//! \brief Invoke a native proposal slot, retaining the single-candidate contract.
+//! \brief Whether a native callable can select subsequent proposal slots.
 template<class Prepare, class Request>
-decltype(auto) prepare_candidate(Prepare& prepare, const Request& request, SizeType proposal_index) {
-    if constexpr (std::is_invocable_v<Prepare&, const Request&, SizeType>) {
+constexpr bool indexed_preparation =
+    std::is_invocable_v<Prepare&, const Request&, SizeType, const std::optional<NativeProposalFeedback>&> ||
+    std::is_invocable_v<Prepare&, const Request&, SizeType>;
+
+//! \brief Invoke a proposal with optional feedback, retaining older contracts.
+template<class Prepare, class Request>
+decltype(auto) prepare_candidate(Prepare& prepare, const Request& request, SizeType proposal_index,
+                                 const std::optional<NativeProposalFeedback>& previous = std::nullopt) {
+    if constexpr (std::is_invocable_v<Prepare&, const Request&, SizeType, const std::optional<NativeProposalFeedback>&>) {
+        return std::invoke(prepare, request, proposal_index, previous);
+    } else if constexpr (std::is_invocable_v<Prepare&, const Request&, SizeType>) {
         return std::invoke(prepare, request, proposal_index);
     } else {
         if (proposal_index != 0u) throw std::logic_error("Single-candidate preparation has no alternative");
         return std::invoke(prepare, request);
     }
+}
+
+//! \brief Legacy proofs do not expose a complete numerical envelope.
+template<class Evidence>
+std::optional<NativeParameterErrorEnvelope> proposal_errors(const std::optional<Evidence>&) {
+    return std::nullopt;
+}
+
+template<class Evidence>
+std::optional<NativeParameterErrorEnvelope> proposal_errors(
+    const std::optional<NativeParameterErrorProof<Evidence>>& proof) {
+    if (!proof) return std::nullopt;
+    return proof->errors;
 }
 
 //! \brief Accept a definite candidate or explicit numerical inconclusiveness.
@@ -213,7 +247,10 @@ struct BoxLess {
  *  An indexed preparation callable may expose a finite ordered sequence of
  *  candidate_count proposal slots via (h, proposal_index). An empty optional
  *  means that slot cannot construct a usable global candidate at this h.
- *  For a single-slot preparation it is a duration-wide failure.
+ *  For a single-slot preparation it is a duration-wide failure. An
+ *  optional third argument supplies numerical feedback from the rejected
+ *  preceding slot, or nullopt at the beginning of each duration. No
+ *  additional root proof is performed solely to populate feedback.
  *  It must NEVER encode a failed root bound or any leaf-dependent proof
  *  that splitting might discharge. Preparation must not silently shorten h,
  *  assign an unproved remainder, or independently integrate each leaf. A
@@ -265,7 +302,7 @@ auto certify_native_parameter_step(
     }
     if (trial.candidate_count == 0u)
         throw std::invalid_argument("Native numerical trial requires at least one proposal slot");
-    if constexpr (!std::is_invocable_v<Prepare&, const StepSizeType&, SizeType>) {
+    if constexpr (!NativeParameterStepDetail::indexed_preparation<Prepare, StepSizeType>) {
         if (trial.candidate_count != 1u)
             throw std::invalid_argument("Alternative proposals require indexed preparation");
     }
@@ -291,11 +328,14 @@ auto certify_native_parameter_step(
     }
     for (;;) {
         bool prepared_any = false;
+        std::optional<NativeProposalFeedback> previous;
         for (SizeType proposal_index = 0u; proposal_index != trial.candidate_count; ++proposal_index) {
             std::optional<Candidate> prepared(NativeParameterStepDetail::prepare_candidate(
-                prepare, std::as_const(duration), proposal_index));
+                prepare, std::as_const(duration), proposal_index, previous));
+            previous.emplace();
             if (!prepared) continue;
             prepared_any = true;
+            previous->generated = true;
             auto& candidate = *prepared;
             if (candidate.time_step() != duration) {
                 throw std::logic_error("Native candidate changed its requested duration before partition certification");
@@ -308,7 +348,12 @@ auto certify_native_parameter_step(
                 [&](const ExactBoxType& leaf_domain) {
                     if (proven.find(leaf_domain) != proven.end()) return true;
                     auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
-                    switch (native_parameter_proof_status(evidence, trial.maximum_error)) {
+                    const auto status = native_parameter_proof_status(evidence, trial.maximum_error);
+                    if (proposal_index + 1u < trial.candidate_count && definitely(leaf_domain == chart)) {
+                        previous->root_status = status;
+                        previous->root_errors = NativeParameterStepDetail::proposal_errors(evidence);
+                    }
+                    switch (status) {
                         case NativeParameterProofStatus::Inconclusive:
                             ++proof_counts.inconclusive;
                             return false;
@@ -663,14 +708,15 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
-    const auto prepare_fixed = [&](const StepSizeType& duration, SizeType proposal_index) {
+    const auto prepare_fixed = [&](const StepSizeType& duration, SizeType proposal_index,
+                                   const std::optional<IntegrationDetail::NativeProposalFeedback>& previous) {
         auto fixed = request;
         fixed._time_step = duration;
         fixed._maximum_step = false;
         fixed._inherited_parameter_partition.reset();
         fixed.validate();
         return IntegrationDetail::NativeParameterStepDetail::prepare_candidate(
-            prepare, std::as_const(fixed), proposal_index);
+            prepare, std::as_const(fixed), proposal_index, previous);
     };
     auto maximum_error = native_limit;
     if (!maximum_error.has_value()) {

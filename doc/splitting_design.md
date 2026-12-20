@@ -260,9 +260,10 @@ rectangular state domain.
   complete configured covering transaction before moving to the next slot.
   An unavailable slot does not exclude other slots. All proofs and failed
   refinement geometry are discarded between candidates. Only exhaustion
-  permits temporal retry. More complex feedback-driven or incremental
-  native proposal generation remains to be qualified; do not silently
-  remove the native alternatives or switch candidates on individual leaves.
+  permits temporal retry. Rejected-slot numerical feedback is available
+  to a transaction-local proposal cursor; it distinguishes unavailable
+  candidates, unobserved roots, inconclusive roots and finite errors.
+  Do not silently remove native alternatives or switch candidates on leaves.
 - Preserve method-specific numerical constraints used during proof,
   including the existing posterior trial radius. AboveTolerance is not
   a mathematical counterexample; Inconclusive is not a finite certified
@@ -308,9 +309,10 @@ common path is connected and qualified.
 
 At this revision the common typed producer transaction is wired through
 public step under an internal qualification gate for ordinary autonomous
-PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the fixed-order
-DIRECT/SERIES configuration of GradedTaylorSeriesIntegrator. Their existing
-native proofs are exposed, but the default dispatch remains unchanged.
+PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the DIRECT/SERIES
+configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders).
+Their existing native proofs are exposed, but the default dispatch remains
+unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
 
@@ -2277,3 +2279,35 @@ Include procedure.hpp directly in series_flow_evidence.hpp before its use;
 no change to native procedures, numerical proofs, tests or gitlinks.
 All five workflows of d2c34ec succeeded; all five of adac835 failed.
 No local compile/run; new CI must verify the include-order fix and tests.
+
+
+## 2026-12-20 — Rejected-slot feedback and native graded adaptive order selection
+
+Parent 69e4dd2; all five workflows passed. Extend indexed generation with
+optional numerical feedback from the immediately preceding rejected slot.
+The common driver reports whether a candidate existed, and the status and
+complete local error envelope of a root proof if it was actually performed.
+No extra root proof, geometry, budgets, or stale certificates are passed.
+Feedback is absent at each new duration; generation may use a cursor owned
+by the transaction-local producer, not by the integrator or a clone.
+
+Connect ordinary autonomous DIRECT/SERIES with adaptive graded orders.
+Retain the native error comparison (factor four) and spatial increment /
+temporal reset, sharing the transition with legacy graded_series_flow_step.
+Where the global interpolation bound exists, the original native forward
+patch error is computed from the same wide model before stripping its
+remainder. It is an order-selection metric only: acceptance still uses
+complete reach/endpoint certificates on the original carried chart. The
+first increment is temporal unless already maximal. When either compared
+native metric is unavailable/nonfinite, no finite metric is invented;
+try the temporal increment first, then spatial at the temporal maximum.
+This is a new choice for a previously unhandled situation (no global bound
+but splitting can certify a candidate). A finite grid upper bound limits
+slots; unused trailing slots do not generate numerical candidates. The
+candidate-major covering order remains unchanged. No native default path
+or tolerance changed. Gronwall and nonordinary configurations still reject
+qualification. Regression checks actual native metric against legacy
+assembly, real higher-order acceptance at unchanged duration, analytic
+reach and endpoint, and feedback for unavailable/inconclusive/unobserved/finite
+roots, resetting on temporal retry. No local compilation or tests run;
+CI must qualify this increment.

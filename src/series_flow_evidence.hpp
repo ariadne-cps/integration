@@ -234,6 +234,9 @@ struct GradedSeriesStepCandidate {
     GradedSeriesDerivatives centre;
     std::optional<UpperBoxType> global_bound;
     ValidatedVectorMultivariateTaylorFunctionModelDP point;
+    // The original native global forward-patch error, only when requested
+    // and a valid global bound exists. For order selection, never acceptance.
+    std::optional<FloatDPError> native_order_error;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
@@ -245,7 +248,8 @@ struct GradedSeriesStepCandidate {
 GradedSeriesStepCandidate prepare_graded_series_candidate(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatDP>& sweeper);
+    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatDP>& sweeper,
+    bool observe_order_error = false);
 
 //! \brief Native interpolation and coefficient evidence, without testing tolerance.
 std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(

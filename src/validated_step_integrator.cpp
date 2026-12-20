@@ -2143,8 +2143,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Valida
     const auto chart = request.has_initial_mapping()
         ? request.initial_mapping().domain()
         : product(request.initial(), request.constant_parameter_domain());
-    const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index) -> std::optional<NumericalCandidateHandle> {
-        auto candidate = producer->generate(FixedNumericalRequest(fixed), proposal_index);
+    const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
+                              const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
+        auto candidate = producer->generate(FixedNumericalRequest(fixed), proposal_index, previous);
         if (!candidate) return std::nullopt;
         return NumericalCandidateHandle{std::move(candidate)};
     };

@@ -774,10 +774,36 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested + short_step, dp)), continued[0u]));
         }
 
-        // Do not silently flatten the native feedback-driven order search
-        // or replace the distinct Gronwall proof by SERIES.
-        solver.set_maximum_temporal_order(2u);
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(request));
+        // The native error metric must be the same as the legacy graded
+        // forward assembly, not the inherited map error or a leaf estimate.
+        const auto scored = prepare_graded_series_candidate(bounder, field, mapping,
+            reference_chart, 1u, 1u, sweeper, true);
+        ARIADNE_TESTING_REQUIRE(scored.global_bound.has_value());
+        ARIADNE_TESTING_REQUIRE(scored.native_order_error.has_value());
+        const auto ranges = graded_series_range_derivatives(scored.procedure, reference_chart,
+            *scored.global_bound, 1u, 1u);
+        const auto legacy = assemble_graded_series(reference_chart, scored.centre, ranges, sweeper, 1u, 1u);
+        ARIADNE_TESTING_PROVE(scored.native_order_error->raw() == legacy.error().raw());
+
+        // With the initial candidate above tolerance and spatial order
+        // fixed, the common driver must request a higher temporal order
+        // at the SAME duration, not silently take the previous shorter step.
+        solver.set_maximum_temporal_order(4u);
+        NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto adapted = solver.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(adapted.time_step(), requested);
+        ARIADNE_TESTING_REQUIRE(adapted.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(adapted.parameter_partition()->maximum_depth(), 0u);
+        for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp), X(0.75_x, dp), X(0.875_x, dp)}) {
+            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+                const auto reach = adapted.reach_models()[0u](Vector<X>{sample, elapsed});
+                ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), reach[0u]));
+            }
+            const auto actual = adapted.evolve_model()(Vector<X>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), actual[0u]));
+        }
+        // Do not substitute SERIES for the distinct Gronwall proof.
         solver.set_maximum_temporal_order(1u);
         solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(request));
@@ -1300,7 +1326,33 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         std::vector<std::pair<SizeType, ExactBoxType>> observations;
         SizeType assemblies = 0u;
         bool allow_alternative = true;
-        const auto generate = [&](const StepSizeType& duration, SizeType proposal_index) -> std::optional<Alternative> {
+        bool expect_root = true;
+        bool inconclusive_root = false;
+        const auto generate = [&](const StepSizeType& duration, SizeType proposal_index,
+                                  const std::optional<NativeProposalFeedback>& previous) -> std::optional<Alternative> {
+            if (proposal_index == 0u) {
+                if (previous) throw std::logic_error("Feedback survived a duration restart");
+            } else {
+                if (!previous) throw std::logic_error("Missing previous slot feedback");
+                if (proposal_index == 1u) {
+                    if (previous->generated || previous->root_status || previous->root_errors)
+                        throw std::logic_error("Unavailable slot has numerical evidence");
+                } else {
+                    if (!previous->generated) throw std::logic_error("Missing rejected candidate");
+                    if (!expect_root) {
+                        if (previous->root_status || previous->root_errors)
+                            throw std::logic_error("Unvisited root has fabricated evidence");
+                    } else if (inconclusive_root && proposal_index == 2u) {
+                        if (previous->root_status != NativeParameterProofStatus::Inconclusive || previous->root_errors)
+                            throw std::logic_error("Inconclusive root has a finite error");
+                    } else {
+                        if (previous->root_status != NativeParameterProofStatus::AboveTolerance ||
+                            !previous->root_errors ||
+                            previous->root_errors->endpoint[0u] != FloatDP(0.25_x, dp))
+                            throw std::logic_error("Rejected root error was lost");
+                    }
+                }
+            }
             proposals.emplace_back(duration, proposal_index);
             if (proposal_index == 0u) return std::nullopt;
             return Alternative{{duration, mapping}, proposal_index};
@@ -1314,6 +1366,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const bool small_duration = definitely(candidate.time_step() == smaller);
             const bool left = definitely(domain == halves.first);
             const bool root = definitely(domain == chart);
+            if (inconclusive_root && root && candidate.proposal_index == 1u && !small_duration)
+                return std::nullopt;
             const bool fits = small_duration || (candidate.proposal_index == 1u && left) ||
                 (allow_alternative && candidate.proposal_index == 2u && !root);
             const FloatDP radius(fits ? 0.0625_x : 0.25_x, dp);
@@ -1331,8 +1385,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             return assemble_native_additive_maps(maps, errors, StepSizeType(0u), 1u, false,
                 ExactBoxType(0u), StepSizeType(0u));
         };
-        const auto fixed_generate = [&](const FixedNumericalRequest& request, SizeType proposal_index) {
-            return generate(request.time_step(), proposal_index);
+        const auto fixed_generate = [&](const FixedNumericalRequest& request, SizeType proposal_index,
+                                        const std::optional<NativeProposalFeedback>& previous) {
+            return generate(request.time_step(), proposal_index, previous);
         };
         const AlternativeProducerFixture<Alternative, decltype(fixed_generate), decltype(certify), decltype(assemble)>
             solver(fixed_generate, certify, assemble, 4u);
@@ -1392,6 +1447,22 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             certify_native_parameter_step(chart, std::nullopt, prescribed, generate, certify));
         ARIADNE_TESTING_EXPECT_EQUAL(proposals.size(), 4u);
         ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
+
+        // A frozen inherited partition does not visit the root. Do not
+        // force an additional proof or turn a missing observation into zero.
+        allow_alternative = true;
+        expect_root = false;
+        auto frozen = prescribed;
+        frozen.policy = ParameterPartitionPolicy::STATIC;
+        const auto retained = certify_native_parameter_step(chart, result.parameter_partition(), frozen, generate, certify);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.candidate.proposal_index, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.partition.maximum_depth(), 1u);
+
+        expect_root = true;
+        inconclusive_root = true;
+        const auto from_inconclusive = certify_native_parameter_step(chart, std::nullopt, prescribed, generate, certify);
+        ARIADNE_TESTING_EXPECT_EQUAL(from_inconclusive.candidate.proposal_index, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(from_inconclusive.proof_counts.inconclusive, 1u);
     }
 
     //! \brief The same complete transaction consumes posterior proof data.
