@@ -171,6 +171,18 @@ std::unique_ptr<NumericalProducer> make_numerical_producer(
 
 //! \brief Internal regression access; not installed as a public policy API.
 struct NumericalProducerTestAccess {
+    //! \brief Exercise an exact-duration transaction without supplying a state bound.
+    //! \details Mirrors IntegratorBase's internal fixed request construction;
+    //! this is not a new public request constructor.
+    static ValidatedIntegrationRequest fixed_request(ValidatedIntegrationRequest request) {
+        request._maximum_step = false;
+        request._inherited_parameter_partition.reset();
+        request.validate();
+        return request;
+    }
+    static std::unique_ptr<NumericalProducer> producer(const IntegratorBase& integrator) {
+        return integrator._numerical_producer();
+    }
     static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
         integrator._qualify_numerical_producer = true;
         integrator._set_numerical_partition_policy(depth, policy);

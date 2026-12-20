@@ -310,9 +310,10 @@ common path is connected and qualified.
 At this revision the common typed producer transaction is wired through
 public step under an internal qualification gate for ordinary autonomous
 PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the DIRECT/SERIES
-configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders).
-Their existing native proofs are exposed, but the default dispatch remains
-unchanged.
+configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders),
+and its fixed-order DIRECT Gronwall and Gronwall-with-SERIES-fallback
+configurations. Their existing native proofs are exposed, but the default
+dispatch remains unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
 
@@ -2311,3 +2312,41 @@ assembly, real higher-order acceptance at unchanged duration, analytic
 reach and endpoint, and feedback for unavailable/inconclusive/unobserved/finite
 roots, resetting on temporal retry. No local compilation or tests run;
 CI must qualify this increment.
+
+
+## 2026-12-20 — Graded DIRECT Gronwall and SERIES fallback
+
+Parent dd5cbf7; macOS, Ubuntu, Windows and Sanitizers passed at inspection,
+Coverage still running. Separate the existing graded Gronwall point,
+initial defect and residual patches from the componentwise theorem and
+attachment. The original proof arithmetic and residual sweeper are shared
+with the legacy wrapper, which keeps its ordinary unobserved ranges and
+tolerance comparison. In the new path observe the same global defect and
+point on each carried state image and full forward slab; use the configured
+fixed-duration Euler proof on that image, and the hull of the certified
+solution bound with the point range for the original Jacobian theorem.
+DIRECT generation does not require successful global bounding. No new
+correction ball or tolerance. Retain the componentwise correction and
+charge reach/independent endpoint arithmetic before carried composition.
+The ordinary additive adapter shares assembly with both SERIES methods.
+
+For GRONWALL_WITH_SERIES_FALLBACK the producer exposes two ordered slots
+at each duration: the direct Gronwall candidate followed by the original
+fixed-order SERIES candidate. The existing common driver exhausts the
+configured covering of the first before considering the second; never mix
+certificates between the proofs. This is the established candidate-major
+choice, not a new solver-specific splitting policy. Both proofs are
+kept distinct in the native variant. TAYLOR_PATCH and PHYSICAL_AFFINE_PATCH
+construction, explicit supplied bounds, affine/time/parameter and other
+nonordinary configurations remain unqualified; no silent substitution of
+DIRECT for those proposal methods. New regression checks finite root/leaf
+error separation on the actual solver, fixed-duration failure, temporal
+retry, refinement, recombination, Gronwall preference, and a narrow
+positive state chart separating the two actual native proofs to require
+fallback at the same duration, with analytic reach/endpoint enclosures.
+The narrow-chart separation is a numerical test hypothesis to be checked
+by CI, not a claim of a measured benchmark. The internal test-access shim
+constructs prescribed requests without a supplied bound exactly as the
+common driver constructs its private fixed requests; no public constructor
+or default dispatch is added. No local compilation/run or
+dependency changes; legacy default dispatch unchanged.

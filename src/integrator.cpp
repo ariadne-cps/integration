@@ -35,6 +35,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 
 #include "affine_step_profile.hpp"
 #include "bounding_search_context.hpp"
@@ -1372,39 +1373,29 @@ ValidatedVectorMultivariateFunction graded_physical_affine_proposal_field(
 // by U for the entire slab. Integrating each component then bounds
 // |e_i| by min(U, q_i+h*R_i*U), including errors transmitted from
 // other components. All scalar bounds below are rounded upwards.
-std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
+//! \brief One retained point and the global validated defect patches.
+//! \details The residual is evaluated with the native optional residual
+//! sweeper; its error is retained. The candidate itself stays a point.
+struct GradedGronwallEvidence {
+    FlowStepTaylorModelType point;
+    ValidatedVectorMultivariateFunctionPatch initial_defect;
+    FlowStepTaylorModelType residual;
+};
+
+GradedGronwallEvidence prepare_graded_gronwall_evidence(
     const ValidatedVectorMultivariateFunction& f,
     const ExactBoxType& initial, const ExactIntervalType& time,
-    const UpperBoxType& bound, const ValidatedFunctionPatchFactory& factory,
-    FlowStepTaylorModelType candidate, const Sweeper<FloatDP>* residual_sweeper = nullptr) {
-    IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::GronwallCertificate);
+    const ValidatedFunctionPatchFactory& factory, FlowStepTaylorModelType candidate,
+    const Sweeper<FloatDP>* residual_sweeper) {
     const SizeType n = initial.dimension();
-    if (n == 0u || f.argument_size() != n || f.result_size() != n ||
-        bound.dimension() != n || candidate.argument_size() != n + 1u) {
-        return std::nullopt;
-    }
-    const auto exact_bound = cast_exact_box(bound);
-    if (!definitely(subset(initial, exact_bound))) {
-        return std::nullopt;
-    }
     for (SizeType i = 0u; i != n; ++i) {
         candidate.model(i).clobber();
-    }
-    const UpperBoxType polynomial_range(candidate.range());
-    const bool contained = definitely(subset(polynomial_range, exact_bound));
-    const UpperBoxType jacobian_box = contained ? bound : hull(bound, polynomial_range);
-    const auto exact_jacobian_box = cast_exact_box(jacobian_box);
-    if (exact_jacobian_box.is_empty() || !exact_jacobian_box.is_bounded()) {
-        return std::nullopt;
     }
     const ValidatedVectorMultivariateFunctionPatch initial_polynomial =
         partial_evaluate(candidate, n, StepSizeType(time.lower_bound()));
     const ValidatedVectorMultivariateFunctionPatch initial_defect =
         initial_polynomial - factory.create_identity(initial);
-    const auto initial_ranges = initial_defect.range();
-    // Change only the calculus used to evaluate the already retained point
-    // polynomial. set_properties replaces the sweeper, without sweeping or
-    // changing any retained coefficients. Keep the output candidate unchanged.
+    // Keep the output point unchanged, including its retained coefficients.
     std::optional<FlowStepTaylorModelType> evaluation;
     if (residual_sweeper != nullptr) {
         evaluation.emplace(candidate);
@@ -1412,6 +1403,46 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     }
     const auto& polynomial = evaluation.has_value() ? *evaluation : candidate;
     const Vector<ValidatedTaylorModelDP> field_models = f(polynomial.models());
+    Vector<ValidatedTaylorModelDP> residuals(field_models);
+    for (SizeType i = 0u; i != n; ++i) {
+        residuals[i] = derivative(polynomial.get(i), n).model() - field_models[i];
+    }
+    auto residual = FlowStepTaylorModelType(polynomial.domain(), residuals);
+    return {std::move(candidate), initial_defect, std::move(residual)};
+}
+
+//! \brief The original componentwise Gronwall theorem, before attachment.
+//! \details The optional observation is a state subbox of the global
+//! reference, not a local candidate. Both defect ranges and the hull for
+//! the Jacobian cover the complete forward slab.
+std::optional<std::vector<FloatDP>> evaluate_graded_gronwall_radii(
+    const ValidatedVectorMultivariateFunction& f,
+    const GradedGronwallEvidence& evidence, const ExactBoxType& initial,
+    const ExactIntervalType& time, const UpperBoxType& bound,
+    const std::optional<ExactBoxType>& observation = std::nullopt) {
+    const SizeType n = initial.dimension();
+    if (observation && (observation->is_empty() || !observation->is_bounded() ||
+                       !definitely(subset(*observation, initial)))) {
+        throw std::invalid_argument("Invalid graded Gronwall observation");
+    }
+    const auto& states = observation ? *observation : initial;
+    const auto exact_bound = cast_exact_box(bound);
+    if (!definitely(subset(states, exact_bound))) return std::nullopt;
+    const auto tube = product(states, time);
+    // Preserve the native range evaluation in the unobserved legacy path.
+    const UpperBoxType polynomial_range(observation
+        ? evidence.point.range(tube, BoundingMethod::Bernstein, 0u) : evidence.point.range());
+    const bool contained = definitely(subset(polynomial_range, exact_bound));
+    const UpperBoxType jacobian_box = contained ? bound : hull(bound, polynomial_range);
+    const auto exact_jacobian_box = cast_exact_box(jacobian_box);
+    if (exact_jacobian_box.is_empty() || !exact_jacobian_box.is_bounded()) {
+        return std::nullopt;
+    }
+    const auto initial_ranges = observation
+        ? evidence.initial_defect.range(states, BoundingMethod::Bernstein, 0u)
+        : evidence.initial_defect.range();
+    const auto residual_ranges = observation
+        ? evidence.residual.range(tube, BoundingMethod::Bernstein, 0u) : evidence.residual.range();
     const Vector<ValidatedNumericType> bound_values = cast_singleton(jacobian_box);
     const Vector<ValidatedDifferential> jacobian = f.differential(bound_values, 1u);
     const StepSizeType h = StepSizeType(time.upper_bound()) - StepSizeType(time.lower_bound());
@@ -1423,10 +1454,8 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     Vector<FloatDP> q(n, zero_bound), rows(n, zero_bound);
     FloatDP Q = zero_bound, L = zero_bound;
     for (SizeType i = 0u; i != n; ++i) {
-        const ValidatedTaylorModelDP residual =
-            derivative(polynomial.get(i), n).model() - field_models[i];
         const FloatDP initial_error = mag(initial_ranges[i]).raw();
-        const FloatDP residual_error = mag(residual.range()).raw();
+        const FloatDP residual_error = mag(residual_ranges[i]).raw();
         q[i] = add(up, initial_error, mul(up, H, residual_error));
         for (SizeType j = 0u; j != n; ++j) {
             const auto entry = jacobian[i].gradient()[j];
@@ -1442,11 +1471,41 @@ std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
     if (!is_finite(U)) {
         return std::nullopt;
     }
+    std::vector<FloatDP> radii;
+    radii.reserve(n);
     for (SizeType i = 0u; i != n; ++i) {
         const FloatDP radius = min(U, add(up, q[i], mul(up, mul(up, H, rows[i]), U)));
-        candidate.model(i).set_error(Error<FloatDP>(radius));
+        radii.push_back(radius);
     }
-    return candidate;
+    return radii;
+}
+
+std::optional<FlowStepTaylorModelType> certify_graded_gronwall_candidate(
+    const ValidatedVectorMultivariateFunction& f,
+    const ExactBoxType& initial, const ExactIntervalType& time,
+    const UpperBoxType& bound, const ValidatedFunctionPatchFactory& factory,
+    FlowStepTaylorModelType candidate, const Sweeper<FloatDP>* residual_sweeper = nullptr) {
+    IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::GronwallCertificate);
+    const SizeType n = initial.dimension();
+    if (n == 0u || f.argument_size() != n || f.result_size() != n ||
+        bound.dimension() != n || candidate.argument_size() != n + 1u ||
+        !definitely(subset(initial, cast_exact_box(bound)))) {
+        return std::nullopt;
+    }
+    // Preserve the early rejection before attempting residual evaluation
+    // on a nonfinite point in the historical globally bounded path.
+    for (SizeType i = 0u; i != n; ++i) candidate.model(i).clobber();
+    const UpperBoxType polynomial_range(candidate.range());
+    const auto jacobian_box = cast_exact_box(hull(bound, polynomial_range));
+    if (jacobian_box.is_empty() || !jacobian_box.is_bounded()) return std::nullopt;
+    auto evidence = prepare_graded_gronwall_evidence(f, initial, time, factory,
+        std::move(candidate), residual_sweeper);
+    const auto radii = evaluate_graded_gronwall_radii(f, evidence, initial, time, bound);
+    if (!radii) return std::nullopt;
+    for (SizeType i = 0u; i != n; ++i) {
+        evidence.point.model(i).set_error(Error<FloatDP>((*radii)[i]));
+    }
+    return std::move(evidence.point);
 }
 
 std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
@@ -2203,10 +2262,73 @@ FlowStepModelType
 
 namespace {
 
-//! \brief Shared ordinary SERIES composition and complete local error budget.
+//! \brief Gronwall trial with its own flow-bound and residual evidence.
+struct GradedGronwallStepCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    IntegrationDetail::SeriesFlowChart reference_chart;
+    GradedGronwallEvidence evidence;
+    std::optional<UpperBoxType> global_bound;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+//! \brief A complete proposal uses exactly one native numerical theorem.
+//! \details The common driver sees neither the proof tag nor the fallback.
+struct GradedGronwallOrSeriesCandidate {
+    std::variant<GradedGronwallStepCandidate, IntegrationDetail::GradedSeriesStepCandidate> native;
+    const StepSizeType& time_step() const {
+        return std::visit([](const auto& value) -> const StepSizeType& { return value.time_step(); }, native);
+    }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const {
+        return std::visit([](const auto& value) -> const ValidatedVectorMultivariateFunctionPatch& {
+            return value.splitting_map();
+        }, native);
+    }
+};
+
+template<class NativeCandidate>
+const FlowStepTaylorModelType& ordinary_native_point(const NativeCandidate& candidate) {
+    return candidate.point;
+}
+
+const FlowStepTaylorModelType& ordinary_native_point(const GradedGronwallOrSeriesCandidate& candidate) {
+    return std::visit([](const auto& value) -> const FlowStepTaylorModelType& {
+        if constexpr (std::is_same_v<std::decay_t<decltype(value)>, GradedGronwallStepCandidate>)
+            return value.evidence.point;
+        else
+            return value.point;
+    }, candidate.native);
+}
+
+//! \brief Native Gronwall solution bound and its componentwise correction.
+struct GradedGronwallLeafEvidence {
+    UpperBoxType solution_bound;
+    std::vector<FloatDP> radii;
+};
+
+//! \brief One selected correction proof, kept distinct until assembly.
+struct GradedGronwallOrSeriesLeafEvidence {
+    std::variant<GradedGronwallLeafEvidence, IntegrationDetail::ClassicalSeriesLeafEvidence> native;
+    const std::vector<FloatDP>& radii() const {
+        return std::visit([](const auto& value) -> const std::vector<FloatDP>& { return value.radii; }, native);
+    }
+};
+
+template<class Evidence>
+const std::vector<FloatDP>& ordinary_native_radii(const Evidence& proof) { return proof.radii; }
+
+const std::vector<FloatDP>& ordinary_native_radii(const GradedGronwallOrSeriesLeafEvidence& proof) {
+    return proof.radii();
+}
+
+//! \brief Shared ordinary additive composition and complete local error budget.
 //! \details The numerical recurrence and leaf proof remain native to each
 //! method; this adapter knows only the fixed point and additive evidence.
-template<class NativeCandidate, class PrepareNative, class EvaluateNative>
+template<class NativeCandidate, class LeafEvidence = IntegrationDetail::ClassicalSeriesLeafEvidence,
+         class PrepareNative, class EvaluateNative>
 std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_series_producer(
     const BoundedIntegratorBase& solver, const std::optional<FloatDP>& limit,
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u) {
@@ -2242,14 +2364,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_series_produ
             // The immutable point lives on the symmetric reference chart.
             // Account for native forward restriction and endpoint arithmetic
             // before measuring the local budget, independently of composition.
-            auto forward_domain = native->point.domain();
+            const auto& point = ordinary_native_point(*native);
+            auto forward_domain = point.domain();
             forward_domain[time_index] = reference_chart.time;
-            auto forward_point = restriction(native->point, forward_domain);
+            auto forward_point = restriction(point, forward_domain);
             NativeParameterAdditiveMaps local{{forward_point},
                 partial_evaluate(forward_point, time_index, request.time_step())};
             auto carried = request.has_initial_mapping()
                 ? prepare_native_additive_maps(
-                    {native_additive_branch(native->point, mapping, ExactBoxType(0u),
+                    {native_additive_branch(point, mapping, ExactBoxType(0u),
                         time_index, reference_chart.time)},
                     native_additive_branch(local.endpoint, mapping, ExactBoxType(0u),
                         std::nullopt, std::nullopt))
@@ -2260,19 +2383,21 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_series_produ
         }
     };
     const auto certify = [evaluate_native](const SeriesCandidate& candidate, const ExactBoxType& domain)
-        -> std::optional<NativeParameterErrorProof<ClassicalSeriesLeafEvidence>> {
+        -> std::optional<NativeParameterErrorProof<LeafEvidence>> {
         auto proof = evaluate_native(candidate.native, domain);
         if (!proof) return std::nullopt;
-        const NativeParameterErrorEnvelope correction{{proof->radii}, proof->radii};
+        const auto& radii = ordinary_native_radii(*proof);
+        const NativeParameterErrorEnvelope correction{{radii}, radii};
         auto local_error = native_additive_error_envelope(candidate.local, correction);
         if (!local_error) return std::nullopt;
         if (!native_additive_error_envelope(candidate.carried, correction)) return std::nullopt;
-        return NativeParameterErrorProof<ClassicalSeriesLeafEvidence>{std::move(*proof), std::move(*local_error)};
+        return NativeParameterErrorProof<LeafEvidence>{std::move(*proof), std::move(*local_error)};
     };
     const auto assemble = [](const SeriesCandidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,
-            [](const NativeParameterErrorProof<ClassicalSeriesLeafEvidence>& proof) {
-                return NativeParameterErrorEnvelope{{proof.native.radii}, proof.native.radii};
+            [](const NativeParameterErrorProof<LeafEvidence>& proof) {
+                const auto& radii = ordinary_native_radii(proof.native);
+                return NativeParameterErrorEnvelope{{radii}, radii};
             });
         auto maps = assemble_native_additive_maps(candidate.carried, correction, candidate.initial_time,
             candidate.splitting_map().domain().dimension(), false, ExactBoxType(0u), candidate.initial_time);
@@ -2281,7 +2406,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_series_produ
     };
     // This is the common requested-duration-first qualification path;
     // the existing adaptive native flow_step remains unchanged.
-    return make_numerical_producer<SeriesCandidate, ClassicalSeriesLeafEvidence>(
+    return make_numerical_producer<SeriesCandidate, LeafEvidence>(
         StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), limit, SizeType(63u),
         std::move(generate), certify, assemble, candidate_count);
 }
@@ -2306,6 +2431,69 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
+    if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ||
+        this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
+        if (this->minimum_spacial_order() == 0u || this->minimum_temporal_order() == 0u ||
+            this->minimum_spacial_order() != this->maximum_spacial_order() ||
+            this->minimum_temporal_order() != this->maximum_temporal_order() ||
+            this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
+            this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
+            throw std::invalid_argument("Graded Gronwall producer currently requires fixed orders and direct construction");
+        }
+        const SizeType slots = this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? 1u : 2u;
+        const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
+            const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+            SizeType proposal_index, const std::optional<NativeProposalFeedback>&)
+            -> std::optional<GradedGronwallOrSeriesCandidate> {
+            if (proposal_index == 1u) {
+                return GradedGronwallOrSeriesCandidate{prepare_graded_series_candidate(
+                    this->bounder(), field, mapping, chart, this->minimum_spacial_order(),
+                    this->minimum_temporal_order(), this->sweeper())};
+            }
+            // DIRECT does not need a global solution bound to generate
+            // the point. Keep a failed bound as a leaf proof obligation.
+            const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+            auto global_bound = this->bounder().try_compute_fixed(field, chart.initial,
+                StepSizeType(chart.time.lower_bound()), chart.parameters, false, duration);
+            const Vector<ValidatedProcedure> procedure(field);
+            auto recurrence = graded_series_centre_polynomial_step(procedure, chart.initial, chart.time,
+                this->sweeper(), this->minimum_spacial_order(), this->minimum_temporal_order());
+            std::optional<Sweeper<FloatDP>> residual_sweeper;
+            if (this->gronwall_residual_evaluation_degree() != 0u)
+                residual_sweeper.emplace(GradedSweeper<FloatDP>(dp, this->gronwall_residual_evaluation_degree()));
+            auto evidence = prepare_graded_gronwall_evidence(field, chart.initial, chart.time,
+                this->function_factory(), std::move(recurrence),
+                residual_sweeper ? &*residual_sweeper : nullptr);
+            return GradedGronwallOrSeriesCandidate{GradedGronwallStepCandidate{
+                duration, field, mapping, chart, std::move(evidence), std::move(global_bound)}};
+        };
+        const auto evaluate = [this](const GradedGronwallOrSeriesCandidate& candidate, const ExactBoxType& leaf)
+            -> std::optional<GradedGronwallOrSeriesLeafEvidence> {
+            return std::visit([&](const auto& native) -> std::optional<GradedGronwallOrSeriesLeafEvidence> {
+                if constexpr (std::is_same_v<std::decay_t<decltype(native)>, GradedSeriesStepCandidate>) {
+                    auto proof = evaluate_graded_series_leaf(this->bounder(), native, leaf);
+                    if (!proof) return std::nullopt;
+                    return GradedGronwallOrSeriesLeafEvidence{std::move(*proof)};
+                } else {
+                    const auto observation = carried_argument_observation(native.mapping, native.mapping.domain(), leaf);
+                    const auto& chart = native.reference_chart;
+                    if (!definitely(subset(observation, chart.initial)))
+                        throw std::invalid_argument("Graded Gronwall observation outside the reference chart");
+                    auto bound = definitely(observation == chart.initial) ? native.global_bound
+                        : this->bounder().try_compute_fixed(native.field, observation,
+                              StepSizeType(chart.time.lower_bound()), chart.parameters, false, native.duration);
+                    if (!bound) return std::nullopt;
+                    auto radii = evaluate_graded_gronwall_radii(native.field, native.evidence,
+                        chart.initial, chart.time, *bound, observation);
+                    if (!radii) return std::nullopt;
+                    return GradedGronwallOrSeriesLeafEvidence{
+                        GradedGronwallLeafEvidence{std::move(*bound), std::move(*radii)}};
+                }
+            }, candidate.native);
+        };
+        return make_ordinary_series_producer<GradedGronwallOrSeriesCandidate, GradedGronwallOrSeriesLeafEvidence>(
+            *this, FloatDP(this->step_maximum_error(), dp), prepare, evaluate, slots);
+    }
     if (this->correction() != GradedTaylorSeriesCorrection::SERIES ||
         this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
         this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
