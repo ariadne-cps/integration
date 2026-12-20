@@ -169,6 +169,41 @@ namespace {
 
 using namespace IntegrationDetail;
 
+// The existing autonomous lift is needed for the input approximation theorem.
+EffectiveVectorMultivariateFunction timed_lifted_field(
+    const InclusionIntegratorFieldData& data, SizeType n, SizeType np) {
+    const SizeType ns = n + 1u + np;
+    const SizeType args = ns + data.inputs.dimension();
+    if (data.inputs.dimension() == 0u || data.field.result_size() != n ||
+        data.field.argument_size() != args)
+        throw std::invalid_argument("Incompatible timed high-order inclusion dimensions");
+    const Vector<EffectiveFormula> coordinates(args, [&](SizeType j) {
+        return EffectiveFormula::coordinate(j);
+    });
+    const auto original = data.field(coordinates);
+    const Vector<EffectiveFormula> derivatives(ns, [&](SizeType j) {
+        return j < n ? original[j] : (j == n ? EffectiveFormula::constant(EffectiveNumber(1u)) : EffectiveFormula::zero());
+    });
+    return EffectiveVectorMultivariateFormulaFunction(args, derivatives);
+}
+
+// For the numerical solve both clock arguments are the same absolute time.
+// Retain [state, time, persistent parameters, fresh input parameters].
+InclusionSurrogateEquation physical_timed_surrogate(
+    const InclusionSurrogateEquation& equation, SizeType n, const ExactBoxType& parameters) {
+    const SizeType ns = n + 1u + parameters.dimension();
+    const SizeType args = ns + equation.parameters.dimension();
+    if (equation.field.result_size() != ns || equation.field.argument_size() != args + 1u)
+        throw std::logic_error("Invalid lifted inclusion surrogate");
+    const Vector<EffectiveFormula> coordinates(args + 1u, [&](SizeType j) {
+        return EffectiveFormula::coordinate(j < ns ? j : (j == ns ? n : j - 1u));
+    });
+    const auto lifted = equation.field(coordinates);
+    const Vector<EffectiveFormula> physical(n, [&](SizeType j) { return lifted[j]; });
+    return {EffectiveVectorMultivariateFormulaFunction(args, physical),
+        product(parameters, equation.parameters)};
+}
+
 // The two proposals share one carried chart, but their independent input
 // domains may differ. The endpoint proposal is never a published reach map
 // when its input approximation is only endpoint-rigorous.
@@ -178,6 +213,8 @@ struct SelectedSurrogateCandidate {
     ValidatedVectorMultivariateFunctionPatch mapping;
     UpperBoxType bound;
     UpperBoxType velocities;
+    bool explicit_time;
+    ExactBoxType parameters;
     Vector<ErrorType> reach_intrinsic;
     Vector<ErrorType> endpoint_intrinsic;
     std::shared_ptr<const NumericalCandidate> reach;
@@ -263,48 +300,78 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         SizeType proposal_index, const std::optional<NativeProposalFeedback>& previous)
         -> std::optional<SelectedSurrogateCandidate> {
         const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
-        if (field == nullptr || request.has_explicit_time() || !request.has_bounding_box() ||
-            request.constant_parameter_domain().dimension() != 0u)
-            throw std::invalid_argument("Selected native inclusion requires a prescribed autonomous step and state tube");
+        const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+        const auto& parameters = request.constant_parameter_domain();
+        if (!request.has_bounding_box() || (timed == nullptr && field == nullptr) ||
+            request.has_explicit_time() != (timed != nullptr) ||
+            (timed == nullptr && parameters.dimension() != 0u))
+            throw std::invalid_argument("Selected native inclusion requires a prescribed step and state tube");
         const SizeType n = request.initial().dimension();
         const auto& bound = request.bounding_box();
         const auto exact_bound = cast_exact_box(bound);
-        if (field->argument_size() != n || field->result_size() != n ||
+        const auto start = request.initial_time();
+        const auto duration = request.time_step();
+        const Interval<TimeStepType> time(start, start + duration);
+        const auto domain = timed != nullptr ? timed->domain() : field->domain();
+        if ((timed != nullptr ? timed->argument_size() : field->argument_size()) != n ||
+            (timed != nullptr ? timed->result_size() : field->result_size()) != n ||
             bound.dimension() != n || exact_bound.is_empty() || !exact_bound.is_bounded() ||
-            !definitely(subset(bound, field->domain())))
+            !definitely(subset(bound, domain)))
             throw std::invalid_argument("Invalid selected inclusion state tube or field dimensions");
-        const auto* provider = dynamic_cast<const InclusionIntegratorFieldProvider*>(field);
-        if (provider == nullptr)
-            throw std::invalid_argument("Selected native inclusion requires structured numerical field data");
-        const auto form = provider->inclusion_integrator_field();
-        if (form.field.result_size() != n || form.inputs.dimension() == 0u ||
-            form.field.argument_size() != n + form.inputs.dimension())
-            throw std::invalid_argument("Incompatible selected inclusion field data");
+        if (timed != nullptr &&
+            (parameters.dimension() != timed->parameter_domain().dimension() ||
+             !definitely(subset(time, timed->time_domain())) ||
+             !definitely(subset(parameters, timed->parameter_domain()))))
+            throw std::invalid_argument("Timed selected inclusion outside its clock or parameter domain");
 
+        const auto form = [&]() {
+            if (timed != nullptr) {
+                const auto* provider = dynamic_cast<const TimedInclusionIntegratorFieldProvider*>(timed);
+                if (provider == nullptr)
+                    throw std::invalid_argument("Timed selected inclusion requires structured numerical field data");
+                return provider->timed_inclusion_integrator_field();
+            }
+            const auto* provider = dynamic_cast<const InclusionIntegratorFieldProvider*>(field);
+            if (provider == nullptr)
+                throw std::invalid_argument("Selected native inclusion requires structured numerical field data");
+            return provider->inclusion_integrator_field();
+        }();
         const auto mapping = request.has_initial_mapping() ? request.initial_mapping()
-            : function_factory().create_identity(request.initial());
+            : function_factory().create_projection(product(request.initial(), parameters), range(0u, n));
         const auto current = hull(cast_exact_box(UpperBoxType(mapping.range())),
             carried_argument_observation(mapping, mapping.domain(), mapping.domain()));
-        const auto velocities = field->evaluate(bound);
+        const auto velocities = timed != nullptr
+            ? timed->evaluate(bound, UpperIntervalType(start, start + duration), UpperBoxType(parameters))
+            : field->evaluate(bound);
         const auto exact_velocities = cast_exact_box(velocities);
         if (velocities.dimension() != n || exact_velocities.is_empty() || !exact_velocities.is_bounded())
             return std::nullopt;
-        const Vector<EffectiveFormula> coordinates(form.field.argument_size(), [&](SizeType j) {
-            return EffectiveFormula::coordinate(j);
-        });
-        const EffectiveVectorMultivariateFunction formula_field =
-            EffectiveVectorMultivariateFormulaFunction(form.field.argument_size(), form.field(coordinates));
+        const auto formula_field = [&]() -> EffectiveVectorMultivariateFunction {
+            if (timed != nullptr) return timed_lifted_field(form, n, parameters.dimension());
+            if (form.field.result_size() != n || form.inputs.dimension() == 0u ||
+                form.field.argument_size() != n + form.inputs.dimension())
+                throw std::invalid_argument("Incompatible selected inclusion field data");
+            const Vector<EffectiveFormula> coordinates(form.field.argument_size(), [&](SizeType j) {
+                return EffectiveFormula::coordinate(j);
+            });
+            return EffectiveVectorMultivariateFormulaFunction(form.field.argument_size(), form.field(coordinates));
+        }();
+        const auto theorem_bound = timed != nullptr
+            ? product(bound, UpperBoxType(1u, UpperIntervalType(timed->time_domain().lower_bound(),
+                timed->time_domain().upper_bound())), UpperBoxType(timed->parameter_domain()))
+            : bound;
         const auto reach_method = _factory.create(formula_field, form.inputs, _reach_approximation);
         const auto endpoint_method = same_method ? reach_method
             : _factory.create(formula_field, form.inputs, _evolve_approximation);
         if (!reach_method.is_reach_rigorous())
             throw std::invalid_argument("Selected reach approximation does not certify the whole tube");
 
-        const auto start = request.initial_time();
-        const auto duration = request.time_step();
-        const Interval<TimeStepType> time(start, start + duration);
-        const auto reach_equation = reach_method.surrogate_equation(time);
-        const auto endpoint_equation = same_method ? reach_equation : endpoint_method.surrogate_equation(time);
+        const auto equation_for = [&](const InclusionIntegrator& method) {
+            auto equation = method.surrogate_equation(time);
+            return timed != nullptr ? physical_timed_surrogate(equation, n, parameters) : equation;
+        };
+        const auto reach_equation = equation_for(reach_method);
+        const auto endpoint_equation = same_method ? reach_equation : equation_for(endpoint_method);
         const auto subproblem = [&](const InclusionSurrogateEquation& equation) {
             return ValidatedIntegrationRequest(ValidatedVectorMultivariateFunction(equation.field),
                 current, start, duration, equation.parameters, bound);
@@ -313,13 +380,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         std::shared_ptr<const NumericalCandidate> reach, endpoint;
         if (paired) {
             const auto endpoint_request = subproblem(endpoint_equation);
-            const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping),
-                FixedNumericalRequest(endpoint_request, mapping), proposal_index, previous);
+            const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension()),
+                FixedNumericalRequest(endpoint_request, mapping, parameters.dimension()), proposal_index, previous);
             if (!pair) return std::nullopt;
             reach = pair->first;
             endpoint = pair->second;
         } else {
-            reach = reach_backend->generate(FixedNumericalRequest(reach_request, mapping), proposal_index, previous);
+            reach = reach_backend->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension()), proposal_index, previous);
             if (!reach) return std::nullopt;
         }
         const auto validate_candidate = [&](const NumericalCandidate& result) {
@@ -333,11 +400,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         // Evaluate the unchanged input-error formula on the supplied tube.
         // Its mathematical applicability is established in Certify for each
         // leaf, not assumed from the availability of these numerical values.
-        auto reach_intrinsic = reach_method.input_approximation_errors(duration, bound);
-        auto endpoint_intrinsic = same_method ? reach_intrinsic
-            : endpoint_method.input_approximation_errors(duration, bound);
+        const auto physical_errors = [&](const InclusionIntegrator& method) {
+            const auto errors = method.input_approximation_errors(duration, theorem_bound);
+            return Vector<ErrorType>(n, [&](SizeType j) { return errors[j]; });
+        };
+        auto reach_intrinsic = physical_errors(reach_method);
+        auto endpoint_intrinsic = same_method ? reach_intrinsic : physical_errors(endpoint_method);
         return SelectedSurrogateCandidate{duration, start, mapping, bound, velocities,
-            std::move(reach_intrinsic), std::move(endpoint_intrinsic), std::move(reach), std::move(endpoint)};
+            timed != nullptr, parameters, std::move(reach_intrinsic), std::move(endpoint_intrinsic),
+            std::move(reach), std::move(endpoint)};
     };
     const auto certify = [reach_backend, endpoint_backend, paired](const SelectedSurrogateCandidate& candidate,
                                                           const ExactBoxType& leaf)
@@ -379,11 +450,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         for (auto& reach : maps.reaches)
             add_errors(reach, candidate.reach_intrinsic);
         add_errors(maps.endpoint, candidate.endpoint_intrinsic);
-        // The native subproblem uses absolute time but the outer inclusion
-        // is autonomous. Its independent fresh input coordinates are not
-        // trajectory-constant parameters of the outer request.
+        // Only the persistent prefix is trajectory-constant metadata.
         return NativeParameterStepMaps{std::move(maps.reaches), std::move(maps.endpoint),
-            candidate.start, candidate.mapping.argument_size(), false, ExactBoxType(0u), StepSizeType(0u)};
+            candidate.start, candidate.mapping.argument_size(), candidate.explicit_time,
+            candidate.parameters, StepSizeType(0u)};
     };
     return make_numerical_producer<SelectedSurrogateCandidate, SelectedSurrogateEvidence>(
         reach_backend->minimum_duration(), reach_backend->maximum_error(), SizeType(0u),
@@ -436,7 +506,6 @@ std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
         const ExactBoxType& parameters, const UpperBoxType& state_bound) const {
     const SizeType n = initial.dimension();
     const SizeType np = parameters.dimension();
-    const SizeType ns = n + 1u + np;
     const IntervalDomainType times(initial_time, initial_time + time_step);
     if (!(time_step > StepSizeType(0u)) || field.argument_size() != n ||
         field.result_size() != n || state_bound.dimension() != n ||
@@ -453,20 +522,7 @@ std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
         throw std::invalid_argument("Timed high-order inclusion requires structured numerical field data");
     }
     const auto data = provider->timed_inclusion_integrator_field();
-    const SizeType args = ns + data.inputs.dimension();
-    if (data.inputs.dimension() == 0u || data.field.result_size() != n ||
-        data.field.argument_size() != args) {
-        throw std::invalid_argument("Incompatible timed high-order inclusion dimensions");
-    }
-    const Vector<EffectiveFormula> coordinates(args, [&](SizeType i) {
-        return EffectiveFormula::coordinate(i);
-    });
-    const auto original = data.field(coordinates);
-    const Vector<EffectiveFormula> derivatives(ns, [&](SizeType i) {
-        return i < n ? original[i] : (i == n ? EffectiveFormula::constant(EffectiveNumber(1u)) : EffectiveFormula::zero());
-    });
-    const EffectiveVectorMultivariateFunction lifted =
-        EffectiveVectorMultivariateFormulaFunction(args, derivatives);
+    const auto lifted = timed_lifted_field(data, n, np);
     const auto augmented_initial = product(initial,
                                            BoxDomainType(1u, IntervalDomainType(initial_time, initial_time)), parameters);
     const auto augmented_bound = product(state_bound,
@@ -575,7 +631,6 @@ SelectedInclusionStep SelectedParametricMultifunctionIntegrator::timed_structure
     const ValidatedVectorMultivariateFunctionPatch* previous) const {
     const SizeType n = initial.dimension();
     const SizeType np = parameters.dimension();
-    const SizeType ns = n + 1u + np;
     const IntervalDomainType times(initial_time, initial_time + time_step);
     if (not(time_step > StepSizeType(0u)) || field.argument_size() != n ||
         field.result_size() != n || state_bound.dimension() != n ||
@@ -591,28 +646,7 @@ SelectedInclusionStep SelectedParametricMultifunctionIntegrator::timed_structure
         throw std::invalid_argument("Timed field does not supply structured high-order solver data");
     }
     const auto data = provider->timed_inclusion_integrator_field();
-    const SizeType args = ns + data.inputs.dimension();
-    if (data.inputs.dimension() == 0u || data.field.result_size() != n ||
-        data.field.argument_size() != args) {
-        throw std::invalid_argument("Timed structured field has incompatible state, time or input dimensions");
-    }
-
-    // The legacy inclusion solver analyses input additivity directly
-    // on EffectiveVectorMultivariateFormulaFunction. Building the
-    // augmented field with join() erases that representation, even when
-    // each original component is symbolic. Evaluate the supplied
-    // structured field over symbolic coordinates and construct one
-    // formula function for all state derivatives, including clock'=1
-    // and parameter'=0. Only actual input coordinates are solver inputs.
-    const Vector<EffectiveFormula> coordinates(args, [&](SizeType i) {
-        return EffectiveFormula::coordinate(i);
-    });
-    const Vector<EffectiveFormula> original = data.field(coordinates);
-    const Vector<EffectiveFormula> derivatives(ns, [&](SizeType i) {
-        return i < n ? original[i] : (i == n ? EffectiveFormula::constant(EffectiveNumber(1u)) : EffectiveFormula::zero());
-    });
-    const EffectiveVectorMultivariateFunction lifted_field =
-        EffectiveVectorMultivariateFormulaFunction(args, derivatives);
+    const auto lifted_field = timed_lifted_field(data, n, np);
 
     const BoxDomainType clock_start(1u,
                                     IntervalDomainType(initial_time, initial_time));

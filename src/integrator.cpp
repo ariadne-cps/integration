@@ -2802,7 +2802,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
             throw std::invalid_argument("Unsupported additive numerical producer chart or supplied bound");
         }
         const auto& native_parameters = request.constant_parameter_domain();
-        const auto parameters = request.has_independent_parameters() ? ExactBoxType(0u) : native_parameters;
+        const auto parameters = request.carried_parameter_domain();
         const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
             ? request.initial_mapping()
             : (parameters.dimension() == 0u

@@ -3081,3 +3081,33 @@ functional workflows successful. The removal commit 4a7cd46 exists but
 its ref update was not authorized; it must be published and qualified
 before subsequent numerical changes are published. This journal update
 is prepared on that commit, not a claim that main already contains it.
+
+## 2026-12-20 — Timed selected surrogate proof on the original chart
+
+Prepared on unpublished 8cdd9d9. Remote main remains 7052b9a with
+all five functional workflows passing. Reuse the existing autonomous
+clock/parameter lift for the intrinsic input-error theorem, including
+its original augmented bound. Share the lift with both legacy callers.
+For the numerical surrogate, substitute the exact physical clock and
+solver clock by the same native time coordinate, retain fixed model
+parameters as the native persistent prefix and append fresh input
+parameters as a suffix. Certify only the physical state equations,
+using the existing timed SERIES proof on the full native parameter
+domain and physical supplied tube. This avoids treating known clock
+and stationary parameter rows as uncertain state coordinates requiring
+a strict augmented continuation box. The original timed inclusion
+tube is checked separately on each carried observation as before.
+
+Extend the existing fixed numerical request view with a persistent
+parameter prefix count; the shared carried-flow argument construction
+already supports independent suffixes. No new producer abstraction,
+partition or retry policy. Preserve native local accuracy, independent
+reach/endpoint selection and the intrinsic error theorem. Add a
+two-step analytic timed regression with a nonzero clock, persistent
+parameter, zero reach and constant/affine endpoints, direct two-leaf
+proof and independent fresh input choices. Correlated external
+conditioning remains a shared dispatch qualification task, not a
+special splitting implementation. No default dispatch, dependency,
+formatting or production tolerance changes. This increment is not
+published or compiled; qualify the removal commit before publishing
+subsequent numerical work.
