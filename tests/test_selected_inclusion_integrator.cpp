@@ -571,6 +571,165 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, selected.step(request));
     }
 
+    //! \brief Real native finite error drives splitting, then fresh proof permits recombination.
+    Void test_native_selected_partition() {
+        using namespace Ariadne::IntegrationDetail;
+        using X = FloatDPBounds;
+        using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const ExactBoxType chart{{0, 1}}, domain{{-2, 2}};
+        const ExactBoxType input_domain{{-0.0009765625_x, 0.0009765625_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto p = Model::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        // An independently constructed incoming endpoint fixture supplies
+        // a nonlinear carried map. Every numerical proof of the next
+        // inclusion comes from the actual configured native producers.
+        const UpperBoxType image(mapping.range());
+        const ValidatedIntegrationStep previous(StepSizeType(0.5_x), image, image, {}, {}, mapping);
+        const ValidatedInputFieldBoxAdapterDP structural(field(), input_domain, domain);
+        const StepSizeType h(0.125_x), shorter(0.0009765625_x);
+        const ValidatedIntegrationRequest request(structural, previous, h, bound);
+        const auto make_backend = [&](double tolerance) {
+            return TaylorSeriesIntegrator(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
+        };
+        const auto reach = InputApproximation(ZeroApproximation());
+        const auto endpoint = InputApproximation(ConstantApproximation());
+        auto probe_backend = make_backend(1.0);
+        SelectedParametricMultifunctionIntegrator probe(probe_backend, reach, endpoint);
+        const auto producer = NumericalProducerTestAccess::producer(probe);
+        const auto candidate = producer->generate(FixedNumericalRequest(request), 0u, std::nullopt);
+        ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(candidate->splitting_map().domain(), chart);
+        const auto halves = chart.split(0u);
+        const auto root = producer->certify(*candidate, chart);
+        const auto left = producer->certify(*candidate, halves.first);
+        const auto right = producer->certify(*candidate, halves.second);
+        ARIADNE_TESTING_REQUIRE(root.has_value() && left.has_value() && right.has_value());
+        const auto maximum = [](const NumericalCertificate& certificate) {
+            return max(certificate.errors.reach[0u][0u], certificate.errors.endpoint[0u]);
+        };
+        const FloatDP root_error = maximum(*root);
+        const FloatDP leaf_error = max(maximum(*left), maximum(*right));
+        ARIADNE_TESTING_REQUIRE(leaf_error < root_error);
+        const double tolerance = (leaf_error.get_d() + root_error.get_d()) / 2.0;
+        const FloatDP limit(ExactDouble(tolerance), dp);
+        ARIADNE_TESTING_PROVE(leaf_error < limit);
+        ARIADNE_TESTING_PROVE(limit < root_error);
+        auto backend = make_backend(tolerance);
+        SelectedParametricMultifunctionIntegrator selected(backend, reach, endpoint);
+        NumericalProducerTestAccess::enable(selected, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, selected.step(request));
+
+        NumericalProducerTestAccess::enable(selected, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto first = selected.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->domain(), product(chart, input_domain));
+        ARIADNE_TESTING_EXPECT_EQUAL(first.reach_parameter_domain(0u), chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), product(chart, input_domain));
+        const auto leaves = first.parameter_partition()->subdomains();
+        ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], product(halves.first, input_domain));
+        ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], product(halves.second, input_domain));
+
+        const ValidatedIntegrationRequest next(structural, first, shorter, bound);
+        ARIADNE_TESTING_REQUIRE(next.inherited_parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(next.inherited_parameter_partition()->maximum_depth(), 1u);
+        const auto second = selected.step(next);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), shorter);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        ARIADNE_TESTING_REQUIRE(second.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(second.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(second.parameter_partition()->domain(), product(chart, input_domain, input_domain));
+        ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->maximum_depth(), 1u);
+        NumericalProducerTestAccess::enable(selected, 1u, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+        const auto retained = selected.step(next);
+        ARIADNE_TESTING_REQUIRE(retained.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.parameter_partition()->maximum_depth(), 1u);
+
+        // Independent constant input trajectories belong to the inclusion.
+        // Check the original chart fibres and two independently chosen
+        // inputs, not merely the hull of the assembled global patches.
+        const auto exact = [](const X& x0, const X& u, const X& elapsed) {
+            return (x0 + u) * exp(elapsed) - u;
+        };
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X x0 = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+            for (const X& u : {X(-0.0009765625_x, dp), X(0.0009765625_x, dp)}) {
+                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(h, dp)}) {
+                    const auto value = first.reach_models()[0u](Vector<X>{sample, X(first.initial_time(), dp) + elapsed});
+                    ARIADNE_TESTING_PROVE(refines(exact(x0, u, elapsed), value[0u]));
+                }
+                const X x1 = exact(x0, u, X(h, dp));
+                ARIADNE_TESTING_PROVE(refines(x1, first.evolve_model()(Vector<X>{sample, u})[0u]));
+                for (const X& v : {X(-0.0009765625_x, dp), X(0.0009765625_x, dp)}) {
+                    const X x2 = exact(x1, v, X(shorter, dp));
+                    ARIADNE_TESTING_PROVE(refines(x2, second.evolve_model()(Vector<X>{sample, u, v})[0u]));
+                    ARIADNE_TESTING_PROVE(refines(x2, retained.evolve_model()(Vector<X>{sample, u, v})[0u]));
+                }
+            }
+        }
+    }
+
+    //! \brief Coincident selected methods preserve the native adaptive order sequence.
+    Void test_native_selected_shared_alternatives() {
+        using namespace Ariadne::IntegrationDetail;
+        using X = FloatDPBounds;
+        const ExactBoxType domain{{-2, 2}}, initial{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        GradedTaylorSeriesIntegrator backend(step_maximum_error = 1e-6, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(1u), MaximumSpacialOrder(2u), MaximumTemporalOrder(6u));
+        const InputApproximation constant(ConstantApproximation{});
+        const ValidatedInputFieldBoxAdapterDP structural(field(), inputs(), domain);
+        const ValidatedIntegrationRequest request(structural, initial, h, bound, start);
+        SelectedParametricMultifunctionIntegrator selected(backend, constant, constant);
+        NumericalProducerTestAccess::enable(selected, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto producer = NumericalProducerTestAccess::producer(selected);
+        ARIADNE_TESTING_EXPECT_EQUAL(producer->candidate_count(), 6u);
+        const auto candidate = producer->generate(FixedNumericalRequest(request), 0u, std::nullopt);
+        ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+        const auto proof = producer->certify(*candidate, initial);
+        ARIADNE_TESTING_REQUIRE(proof.has_value());
+        ARIADNE_TESTING_PROVE(!native_parameter_errors_fit(proof->errors, producer->maximum_error()));
+
+        const NativeProposalFeedback feedback{true, NativeParameterProofStatus::AboveTolerance, proof->errors};
+        const auto alternative = producer->generate(FixedNumericalRequest(request), 1u, feedback);
+        ARIADNE_TESTING_REQUIRE(alternative != nullptr);
+        const auto alternative_proof = producer->certify(*alternative, initial);
+        ARIADNE_TESTING_REQUIRE(alternative_proof.has_value());
+        ARIADNE_TESTING_PROVE(alternative_proof->errors.endpoint[0u] < proof->errors.endpoint[0u]);
+
+        // Public acceptance must exhaust neither duration nor partition
+        // budget prematurely; another native order suffices at the same h.
+        const auto step = selected.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), product(initial, inputs()));
+        ARIADNE_TESTING_EXPECT_EQUAL(step.reach_parameter_domain(0u), step.evolve_model().domain());
+        for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+            for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(h, dp)}) {
+                    const X exact = (x0 + u) * exp(elapsed) - u;
+                    const auto value = step.reach_models()[0u](Vector<X>{x0, X(start, dp) + elapsed, u});
+                    ARIADNE_TESTING_PROVE(refines(exact, value[0u]));
+                }
+                const X exact = (x0 + u) * exp(X(h, dp)) - u;
+                ARIADNE_TESTING_PROVE(refines(exact, step.evolve_model()(Vector<X>{x0, u})[0u]));
+            }
+        }
+
+        // Until joint feedback is available, distinct methods must not
+        // silently throw away one of the native alternative sequences.
+        SelectedParametricMultifunctionIntegrator distinct(backend, InputApproximation(ZeroApproximation()), constant);
+        NumericalProducerTestAccess::enable(distinct, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, distinct.step(request));
+    }
+
     Void test_high_order_common_integrator_bridge() {
         TaylorSeriesIntegrator base(ThresholdSweeper<FloatDP>(dp, 1e-10),
                                     lipschitz_tolerance = 0.5_x, order = 8);
@@ -1037,6 +1196,8 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_high_order_common_integrator_bridge);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_single_stage_producer);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_above_tolerance);
+    ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_partition);
+    ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_native_selected_shared_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_high_order_interval_taylor_via_parametric_conversion);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_interval_taylor_conversion_of_state_dependent_input);
     ARIADNE_TESTING_ADD_TEST(TestSelectedInclusionIntegrator, test_interval_taylor_conversion_preserves_switching_endpoints);

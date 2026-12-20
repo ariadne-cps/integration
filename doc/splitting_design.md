@@ -2859,3 +2859,37 @@ for both SERIES families, checking the historical bounder rejection,
 successful supplied-tube proof, full forward/endpoint maps and rejection
 of an insufficient supplied tube. This is a source-derived diagnosis;
 full execution and verification of the fix remain subject to CI.
+
+## 2026-12-20 — Selected inclusion covering and shared native alternatives
+
+Parent 3c7ed45 passed all five functional workflows, including the
+original affine endpoint regression and the steep-clock supplied-tube
+regressions. Add a public-step qualification of genuine selected
+inclusion refinement. Use the same nonlinear carried chart as the
+existing SERIES error-driven regression, with a nonzero independent
+input and distinct zero/constant reach/endpoint approximations.
+Establish a finite root error strictly above the two leaf errors before
+choosing the test-only separating tolerance. Verify fixed-duration
+failure without refinement, successful common refinement, extension of
+the accepted geometry by the new input axis, and fresh short-duration
+recombination versus retention under the refinement-only policy.
+Analytic constant-input trajectories independently check the global
+reach and endpoint fibres, including two independent input choices.
+The incoming nonlinear map is a constructed endpoint fixture, not a
+claim that another solver generated it. No injected numerical proof.
+
+For coincident selected methods the numerical proposal and complete
+local error envelope are already shared. Pass the common rejected-slot
+feedback and proposal index through unchanged, and expose the native
+candidate count instead of rejecting an adaptive order configuration.
+No new acceptance or retry logic; the native graded order cursor is
+unchanged. Distinct selected methods with more than one native slot
+still require a joint cursor and explicitly reject that configuration.
+Add a real adaptive graded SERIES regression requiring another native
+order at the prescribed duration, independent analytic reach and
+endpoint checks, and explicit rejection of the remaining distinct
+multi-slot configuration.
+
+No production tolerance, default dispatch, dependency, formatting or
+benchmark change. Local build and the new regressions have not been
+executed; CI must qualify this increment.

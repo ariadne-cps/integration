@@ -253,13 +253,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         : std::shared_ptr<NumericalProducer>(_factory._native_surrogate_producer());
     if (!reach_backend || !endpoint_backend)
         throw std::invalid_argument("Selected inclusion requires a native surrogate producer");
-    // A joint ordered proposal cursor must preserve the independent native
-    // alternatives of both methods. Until that is exposed, qualify only
-    // single-slot backends, never silently discard the other alternatives.
-    if (reach_backend->candidate_count() != 1u || endpoint_backend->candidate_count() != 1u)
-        throw std::invalid_argument("Selected inclusion surrogate alternatives are not yet qualified");
+    // Coincident methods share the exact same candidate and native local
+    // error envelope, so the common rejected-slot feedback can be passed
+    // through unchanged. Distinct methods still need a joint proposal
+    // cursor; never discard either native sequence in that case.
+    if (!same_method && (reach_backend->candidate_count() != 1u || endpoint_backend->candidate_count() != 1u))
+        throw std::invalid_argument("Distinct selected inclusion surrogate alternatives are not yet qualified");
 
-    const auto generate = [this, same_method, reach_backend, endpoint_backend](const FixedNumericalRequest& request)
+    const auto generate = [this, same_method, reach_backend, endpoint_backend](const FixedNumericalRequest& request,
+        SizeType proposal_index, const std::optional<NativeProposalFeedback>& previous)
         -> std::optional<SelectedSurrogateCandidate> {
         const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
         if (field == nullptr || request.has_explicit_time() || !request.has_bounding_box() ||
@@ -309,7 +311,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         const auto generate_surrogate = [&](NumericalProducer& backend, const InclusionSurrogateEquation& equation) {
             const ValidatedIntegrationRequest subproblem(ValidatedVectorMultivariateFunction(equation.field),
                 current, start, duration, equation.parameters, bound);
-            auto result = backend.generate(FixedNumericalRequest(subproblem, mapping), 0u, std::nullopt);
+            auto result = backend.generate(FixedNumericalRequest(subproblem, mapping), proposal_index, previous);
             if (result && (result->time_step() != duration ||
                 !definitely(result->splitting_map().domain() == mapping.domain())))
                 throw std::logic_error("Surrogate candidate did not preserve the outer duration and chart");
@@ -374,7 +376,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
     };
     return make_numerical_producer<SelectedSurrogateCandidate, SelectedSurrogateEvidence>(
         reach_backend->minimum_duration(), reach_backend->maximum_error(), SizeType(0u),
-        generate, certify, assemble, 1u, reach_backend->strict_maximum_error());
+        generate, certify, assemble, reach_backend->candidate_count(), reach_backend->strict_maximum_error());
 }
 
 std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
