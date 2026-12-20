@@ -3111,3 +3111,35 @@ special splitting implementation. No default dispatch, dependency,
 formatting or production tolerance changes. This increment is not
 published or compiled; qualify the removal commit before publishing
 subsequent numerical work.
+
+## 2026-12-20 — Share timed Picard argument and tube evidence
+
+Parent f02d7dc passed all five functional workflows by the final
+tree audit. The timed selected inclusion and piecewise removal
+regressions are included in these runs.
+
+The bounded and graded Picard producers already use the common
+additive transaction, but their retained integral proof was limited
+to autonomous state-only arguments. Reuse the native Picard clock
+and parameter projection in both recurrences and their actual
+point-update defects. Evaluate the state Jacobian over the complete
+native clock and parameter domains; propagate only state-column
+uncertainty. The same integral induction and graded invariant-tube
+proof remain in force. No SERIES coefficient proof is substituted.
+
+Extract the existing prescribed-tube continuation evidence from the
+SERIES interpolation helper. SERIES still supplies the hull with its
+fixed expansion centre; bounded Picard supplies its observed initial
+region. For prescribed tubes use the native supplied seed, and require
+independent continuation evidence before using a global Picard cap.
+Graded Picard retains its own invariant-tube proof and checks that
+the proved tube fits a supplied admissible envelope. This matters for
+surrogate error theorems; no new splitting condition is introduced.
+Unsupplied autonomous proposal/iteration settings are unchanged.
+
+Extend the existing analytic timed additive regression to both
+Picard families, retaining all SERIES checks, including independent
+parameter suffixes, two-step persistent parameters, leaf evidence and
+rejection of an insufficient prescribed tube. No new dispatch or
+partition abstraction, default change, dependency, tolerance or
+format change. The new paths are uncompiled locally; CI is required.

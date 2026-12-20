@@ -667,7 +667,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief The same native producer can serve timed equations and surrogate subproblems.
-    void test_timed_series_producer() {
+    void test_timed_additive_producers() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType initial{{-0.125_x, 0.125_x}};
         const ExactBoxType parameters{{-0.25_x, 0.25_x}};
@@ -681,13 +681,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         TaylorSeriesIntegrator classical(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
         GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
             MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        TaylorPicardIntegrator picard(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        GradedTaylorPicardIntegrator graded_picard(StepMaximumError(1e-8), Order(4u));
+        graded_picard.set_maximum_error_refinement_iterations(1u);
         const ValidatedIntegrationRequest request(field, initial, start, h, parameters, bound);
         const auto chart = product(initial, parameters);
         const auto expected = [](const X& x0, const X& a, const X& time) {
             const X elapsed = time - X(1u, dp);
             return x0 + a * elapsed + (sqr(time) - X(1u, dp)) / X(2u, dp);
         };
-        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded)}) {
+        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded),
+                                      static_cast<IntegratorBase*>(&picard), static_cast<IntegratorBase*>(&graded_picard)}) {
             NumericalProducerTestAccess::enable(*solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
             const auto first = solver->step(request);
             ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
@@ -2723,7 +2728,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_interpolation_bound);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_timed_series_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_timed_additive_producers);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prescribed_series_steep_clock);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);

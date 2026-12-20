@@ -1857,13 +1857,72 @@ ValidatedVectorMultivariateTaylorFunctionModel<FLT>
     return restriction(phi, domain);
 }
 
+namespace {
+
+// Shared fixed-duration tube evidence, independent of the native error
+// theorem. SERIES and bounded Picard require different initial regions.
+std::optional<UpperBoxType> try_fixed_flow_tube(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation) {
+    const SizeType n = chart.initial.dimension(), np = chart.parameters.dimension();
+    const StepSizeType start(chart.time.lower_bound());
+    const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
+    if (chart.supplied_bound) {
+        const auto supplied = cast_exact_box(*chart.supplied_bound);
+        if (supplied.dimension() != n || supplied.is_empty() || !supplied.is_bounded()) {
+            throw std::invalid_argument("Invalid supplied state tube");
+        }
+        if (!definitely(subset(observation, supplied))) return std::nullopt;
+    }
+    const auto certified = [&]() {
+        if (field.argument_size() == n + 1u + np) {
+            return bounder.try_compute_fixed(field, observation, start, chart.parameters, true, duration);
+        }
+
+        // Express autonomous and parameter-only equations in the existing
+        // timed bounder convention by projection, without changing the ODE.
+        const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 1u + np);
+        List<ValidatedScalarMultivariateFunction> arguments;
+        for (SizeType i = 0u; i != n; ++i) {
+            arguments.append(coordinates[i]);
+        }
+        for (SizeType i = 0u; i != np; ++i) {
+            arguments.append(coordinates[n + 1u + i]);
+        }
+        const auto timed_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
+        return bounder.try_compute_fixed(timed_field, observation, start, chart.parameters, true, duration);
+    }();
+    if (!chart.supplied_bound) return certified;
+
+    const auto& supplied = *chart.supplied_bound;
+    const auto exact_supplied = cast_exact_box(supplied);
+    if (certified && definitely(subset(*certified, exact_supplied))) return certified;
+
+    // A prescribed tube does not impose an adaptive Euler duration cap.
+    // Prove forward self-inclusion over the full native time and parameter
+    // domains. The caller supplies the initial region required by its
+    // native proof (including the expansion centre for SERIES).
+    const auto arguments = field.argument_size() == n + 1u + np
+        ? product(exact_supplied, chart.time, chart.parameters)
+        : product(exact_supplied, chart.parameters);
+    const auto values = field(Vector<FloatDPBounds>(cast_singleton(arguments)));
+    const UpperBoxType velocities(values.size(), [&](SizeType i) {
+        return UpperIntervalType(values[i].lower(), values[i].upper());
+    });
+    const auto exact_velocities = cast_exact_box(velocities);
+    if (exact_velocities.is_empty() || !exact_velocities.is_bounded()) return std::nullopt;
+    if (!IntegrationDetail::first_order_inclusion_holds(observation, duration, supplied, velocities))
+        return std::nullopt;
+    return supplied;
+}
+} // namespace
+
 std::optional<UpperBoxType> IntegrationDetail::try_series_interpolation_bound(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const SeriesFlowChart& chart, const ExactBoxType& initial_observation) {
     const SizeType n = chart.initial.dimension();
     const SizeType np = chart.parameters.dimension();
-    const StepSizeType start(chart.time.lower_bound());
-    const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
+    const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     if (chart.initial.is_empty() || !chart.initial.is_bounded() ||
         chart.parameters.is_empty() || !chart.parameters.is_bounded() ||
         initial_observation.dimension() != n || initial_observation.is_empty() ||
@@ -1882,57 +1941,7 @@ std::optional<UpperBoxType> IntegrationDetail::try_series_interpolation_bound(
         const auto centre = chart.initial[i].midpoint();
         interpolation_initial[i] = hull(initial_observation[i], ExactIntervalType(centre, centre));
     }
-    if (chart.supplied_bound) {
-        const auto supplied = cast_exact_box(*chart.supplied_bound);
-        if (supplied.dimension() != n || supplied.is_empty() || !supplied.is_bounded()) {
-            throw std::invalid_argument("Invalid supplied SERIES state tube");
-        }
-        if (!definitely(subset(interpolation_initial, supplied))) return std::nullopt;
-    }
-    const auto certified = [&]() {
-        if (field.argument_size() == n + 1u + np) {
-            return bounder.try_compute_fixed(field, interpolation_initial, start, chart.parameters, true, duration);
-        }
-
-        // Express autonomous and parameter-only equations in the existing
-        // timed bounder convention by projection, without changing the ODE.
-        const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 1u + np);
-        List<ValidatedScalarMultivariateFunction> arguments;
-        for (SizeType i = 0u; i != n; ++i) {
-            arguments.append(coordinates[i]);
-        }
-        for (SizeType i = 0u; i != np; ++i) {
-            arguments.append(coordinates[n + 1u + i]);
-        }
-        const auto timed_field = compose(field, ValidatedVectorMultivariateFunction(arguments));
-        return bounder.try_compute_fixed(timed_field, interpolation_initial, start, chart.parameters, true, duration);
-    }();
-    if (!chart.supplied_bound) return certified;
-
-    const auto& supplied = *chart.supplied_bound;
-    const auto exact_supplied = cast_exact_box(supplied);
-    if (certified && definitely(subset(*certified, exact_supplied))) return certified;
-
-    // Prescribed SERIES flow_step with an existing tube has no adaptive
-    // Euler duration proposal limit. In particular a surrogate may depend
-    // steeply on clock and independent parameters while remaining a
-    // perfectly regular ODE in its state. Certify the supplied tube by
-    // the same forward self-inclusion primitive used for multifunctions,
-    // with an observation including the fixed expansion centre and with
-    // the FULL native time and parameter domains. Do not waive existence
-    // or change the native coefficient proof or its accuracy budget.
-    const auto arguments = field.argument_size() == n + 1u + np
-        ? product(exact_supplied, chart.time, chart.parameters)
-        : product(exact_supplied, chart.parameters);
-    const auto values = field(Vector<FloatDPBounds>(cast_singleton(arguments)));
-    const UpperBoxType velocities(values.size(), [&](SizeType i) {
-        return UpperIntervalType(values[i].lower(), values[i].upper());
-    });
-    const auto exact_velocities = cast_exact_box(velocities);
-    if (exact_velocities.is_empty() || !exact_velocities.is_bounded()) return std::nullopt;
-    if (!first_order_inclusion_holds(interpolation_initial, duration, supplied, velocities))
-        return std::nullopt;
-    return supplied;
+    return try_fixed_flow_tube(bounder, field, chart, interpolation_initial);
 }
 
 IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(
@@ -2355,6 +2364,31 @@ const FlowStepTaylorModelType& native_picard_model(const FlowStepModelType& mode
     return *native;
 }
 
+// The native Picard integral has state arguments followed by the
+// optional physical clock and the complete fixed parameter domain.
+Range picard_argument_suffix(const ValidatedVectorMultivariateFunction& field,
+                             const IntegrationDetail::SeriesFlowChart& chart) {
+    const SizeType n = chart.initial.dimension(), np = chart.parameters.dimension();
+    return range(field.argument_size() == n + np ? n + 1u : n, n + 1u + np);
+}
+
+bool valid_picard_chart(const ValidatedVectorMultivariateFunction& field,
+                        const IntegrationDetail::SeriesFlowChart& chart) {
+    const SizeType n = chart.initial.dimension(), np = chart.parameters.dimension();
+    return field.result_size() == n &&
+        (field.argument_size() == n + np || field.argument_size() == n + 1u + np);
+}
+
+std::optional<UpperBoxType> picard_solution_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation) {
+    if (chart.supplied_bound) return try_fixed_flow_tube(bounder, field, chart, observation);
+    const StepSizeType start(chart.time.lower_bound());
+    const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
+    return bounder.try_compute_fixed(field, observation, start, chart.parameters,
+        field.argument_size() == chart.initial.dimension() + 1u + chart.parameters.dimension(), duration);
+}
+
 TaylorPicardStepCandidate prepare_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping,
@@ -2362,14 +2396,14 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
     const SizeType n = chart.initial.dimension();
     const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     const auto start = StepSizeType(chart.time.lower_bound());
-    auto global_bound = solver.bounder().try_compute_fixed(field, chart.initial,
-        start, chart.parameters, false, h);
+    auto global_bound = picard_solution_bound(solver.bounder(), field, chart, chart.initial);
     const auto wide_domain = product(chart.initial, ExactIntervalType(start - h, start + h), chart.parameters);
     const auto& factory = solver.function_factory();
     const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
-    const FlowStepModelType ta = factory.create_projection(wide_domain, range(n + 1u, n + 1u));
+    const FlowStepModelType ta = factory.create_projection(wide_domain, picard_argument_suffix(field, chart));
     // An uncertified seed is proposal data only, not a solution enclosure.
-    const UpperBoxType seed = global_bound ? *global_bound : UpperBoxType(chart.initial);
+    const UpperBoxType seed = chart.supplied_bound ? *chart.supplied_bound
+        : (global_bound ? *global_bound : UpperBoxType(chart.initial));
     FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(seed));
     auto point = series_point_reference(native_picard_model(phi));
     std::vector<PicardUpdateEvidence> updates;
@@ -2384,8 +2418,9 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
         phi = antiderivative(fphi, n) + phi0;
         auto next = series_point_reference(native_picard_model(phi));
         // Retain arithmetic and swept terms in the point-update difference.
-        const auto point_update = antiderivative(compose(field, point), n)
-            + native_picard_model(phi0);
+        const auto point_field = ta.result_size() == 0u ? compose(field, point)
+            : compose(field, join(point, native_picard_model(ta)));
+        const auto point_update = antiderivative(point_field, n) + native_picard_model(phi0);
         auto defect = point_update - next;
         updates.push_back({std::move(point), std::move(defect)});
         point = std::move(next);
@@ -2420,7 +2455,12 @@ std::optional<std::vector<FloatDP>> picard_propagate(
     const auto jacobian_box = hull(solution_box, point_range);
     const auto exact_jacobian_box = cast_exact_box(jacobian_box);
     if (exact_jacobian_box.is_empty() || !exact_jacobian_box.is_bounded()) return std::nullopt;
-    const Vector<ValidatedNumericType> values = cast_singleton(jacobian_box);
+    // The state Jacobian is evaluated over all native time and parameter
+    // values. Only state columns propagate Picard iteration uncertainty.
+    const SizeType suffix_begin = field.argument_size() == tube.dimension() ? n : n + 1u;
+    const auto arguments = product(exact_jacobian_box, ExactBoxType(tube[range(suffix_begin, tube.dimension())]));
+    const Vector<ValidatedNumericType> values = suffix_begin == tube.dimension()
+        ? cast_singleton(jacobian_box) : cast_singleton(UpperBoxType(arguments));
     const Vector<ValidatedDifferential> jacobian = field.differential(values, 1u);
     const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
     std::vector<FloatDP> next(n, FloatDP(0u, dp));
@@ -2451,8 +2491,7 @@ std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Picard observation outside the reference chart");
     auto bound = definitely(observation == chart.initial) ? candidate.global_bound
-        : bounder.try_compute_fixed(candidate.field, observation,
-            StepSizeType(chart.time.lower_bound()), chart.parameters, false, candidate.duration);
+        : picard_solution_bound(bounder, candidate.field, chart, observation);
     if (!bound) bound = candidate.global_bound;
     if (!bound || candidate.updates.empty()) return std::nullopt;
     const auto exact_bound = cast_exact_box(*bound);
@@ -2505,11 +2544,14 @@ struct GradedPicardStepCandidate {
 //! native graded candidate. Its remainder includes its own arithmetic.
 FlowStepTaylorModelType graded_picard_point_update(
     const ValidatedVectorMultivariateFunction& field, FlowStepTaylorModelType point,
-    FlowStepTaylorModelType identity) {
+    FlowStepTaylorModelType identity, FlowStepTaylorModelType suffix) {
     const Sweeper<FloatDP> unswept = TrivialSweeper<FloatDP>(dp);
     point.set_properties(unswept);
     identity.set_properties(unswept);
-    return antiderivative(compose(field, point), point.result_size()) + identity;
+    suffix.set_properties(unswept);
+    const auto point_field = suffix.result_size() == 0u ? compose(field, point)
+        : compose(field, join(point, suffix));
+    return antiderivative(point_field, point.result_size()) + identity;
 }
 
 GradedPicardStepCandidate prepare_graded_picard_candidate(
@@ -2522,8 +2564,9 @@ GradedPicardStepCandidate prepare_graded_picard_candidate(
     const auto wide_domain = product(chart.initial, ExactIntervalType(start - h, start + h), chart.parameters);
     const auto& factory = solver.function_factory();
     const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
-    const FlowStepModelType ta = factory.create_projection(wide_domain, range(n + 1u, n + 1u));
-    FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(chart.initial));
+    const FlowStepModelType ta = factory.create_projection(wide_domain, picard_argument_suffix(field, chart));
+    const UpperBoxType seed = chart.supplied_bound ? *chart.supplied_bound : UpperBoxType(chart.initial);
+    FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(seed));
     const auto update = [&] {
         phi = antiderivative(compose(field, join(phi, ta)), n) + phi0;
     };
@@ -2536,7 +2579,7 @@ GradedPicardStepCandidate prepare_graded_picard_candidate(
         trial_radii.push_back(native_picard_model(phi).model(i).error().raw());
 
     const Sweeper<FloatDP> unswept = TrivialSweeper<FloatDP>(dp);
-    auto integral = graded_picard_point_update(field, point, native_picard_model(phi0));
+    auto integral = graded_picard_point_update(field, point, native_picard_model(phi0), native_picard_model(ta));
     auto reference = point;
     reference.set_properties(unswept);
     PicardUpdateEvidence inclusion{point, integral - reference};
@@ -2556,7 +2599,7 @@ GradedPicardStepCandidate prepare_graded_picard_candidate(
     // Preserve the native global refinement selection, including its
     // mandatory first update and zero (unlimited) iteration cap.
     for (SizeType iteration = 1u;; ++iteration) {
-        integral = graded_picard_point_update(field, point, native_picard_model(phi0));
+        integral = graded_picard_point_update(field, point, native_picard_model(phi0), native_picard_model(ta));
         retain_update();
         const auto new_errors = phi.errors();
         if (solver.maximum_error_refinement_iterations() != 0u &&
@@ -2598,6 +2641,10 @@ std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
     const auto exact_box = cast_exact_box(solution_box);
     if (exact_box.is_empty() || !exact_box.is_bounded() ||
         !definitely(subset(observation, exact_box))) return std::nullopt;
+    // The native invariant tube must also fit a prescribed admissible
+    // state envelope, notably the tube of a selected inclusion theorem.
+    if (chart.supplied_bound && !definitely(subset(exact_box, cast_exact_box(*chart.supplied_bound))))
+        return std::nullopt;
     auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,
         solution_box, H, candidate.trial_radii);
     if (!errors) return std::nullopt;
@@ -2888,8 +2935,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_n
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<TaylorPicardStepCandidate> {
-        if (field.result_size() != chart.initial.dimension() ||
-            field.argument_size() != chart.initial.dimension())
+        if (!valid_picard_chart(field, chart))
             throw std::invalid_argument("Invalid Taylor Picard field dimension");
         return prepare_taylor_picard_candidate(*this, field, mapping, chart);
     };
@@ -2897,7 +2943,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_n
         return evaluate_taylor_picard_leaf(this->bounder(), candidate, leaf);
     };
     return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence>(
-        FloatDP(this->step_maximum_error(), dp), prepare, evaluate);
+        FloatDP(this->step_maximum_error(), dp), prepare, evaluate, 1u, false, true);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrator::_numerical_producer() const {
@@ -2909,13 +2955,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrat
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<GradedPicardStepCandidate> {
-        if (field.result_size() != chart.initial.dimension() ||
-            field.argument_size() != chart.initial.dimension())
+        if (!valid_picard_chart(field, chart))
             throw std::invalid_argument("Invalid graded Picard field dimension");
         return prepare_graded_picard_candidate(*this, field, mapping, chart);
     };
     return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(
-        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf);
+        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf, 1u, false, true);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_numerical_producer() const {
