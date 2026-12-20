@@ -3178,3 +3178,26 @@ implementations, not configured surrogate SingleFlow backends. Output
 compression, other native strategies and the ordinary dispatch
 integration remain unqualified. No default, dependency, production
 tolerance, formatting or benchmark change; CI must qualify this work.
+
+## 2026-12-20 — Optional compression on the accepted numerical output
+
+The exponential output compression is an existing certified arithmetic
+representation operation, not a numerical candidate or an acceptance
+condition. Remove its qualification guard. Apply the existing compressor
+to the corrected LOCAL maps obtained from the complete covering, before
+the ordinary carried composition, using exactly the existing compression
+threshold and native error budget. The uncompressed assembled carried maps
+remain the valid fallback. Compression that exceeds the budget, supplied
+state envelope, or yields a nonfinite composed range does not select a
+different proposal, refine the geometry or retry the duration. This also
+avoids charging inherited trajectory error to a fresh local error budget.
+The covering certificates describe the uncompressed native proof; the
+optional validated sweep accounts independently for its additional error
+within the same native limit.
+
+Reuse the existing coefficient-level compression regression through both
+legacy and common public dispatch, preserving its exact coefficient and
+error checks. Also check a prescribed continuation of the compressed
+endpoint, its chart, partition and analytic reach/endpoint enclosure.
+No new splitting mechanism, dependency, production tolerance, default
+dispatch or format change. No local build; qualify through CI.

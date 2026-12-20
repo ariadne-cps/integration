@@ -1624,58 +1624,90 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                                                ExponentialResidualConstruction::INTERPOLATION,
                                                ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, 0u, compression);
         };
-        const auto ordinary = solver(false).step(field, domain, duration, start);
-        const auto compressed = solver(true).step(field, domain, duration, start);
-        ARIADNE_TESTING_EXPECT_EQUAL(compressed.time_step(), ordinary.time_step());
-        ARIADNE_TESTING_EXPECT_EQUAL(compressed.initial_time(), start);
-        ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_time_index(), ordinary.reach_time_index());
-        ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_time_offset(), ordinary.reach_time_offset());
-        ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_models().size(), ordinary.reach_models().size());
-        ARIADNE_TESTING_PROVE(compressed.evolve_model().domain() == domain);
-        bool reduced = false;
-        const auto verify = [&](const auto& before, const auto& after) {
-            const auto* old = dynamic_cast<const P*>(before.raw_pointer());
-            const auto* sparse = dynamic_cast<const P*>(after.raw_pointer());
-            if (!old || !sparse) {
-                throw std::runtime_error("Expected native Taylor patches");
+        for (bool qualified : {false, true}) {
+            using namespace Ariadne::IntegrationDetail;
+            auto plain = solver(false), sparse = solver(true);
+            if (qualified) {
+                NumericalProducerTestAccess::enable(plain, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+                NumericalProducerTestAccess::enable(sparse, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
             }
-            ARIADNE_TESTING_PROVE(old->domain() == sparse->domain());
-            const auto& a = old->model(0u);
-            const auto& b = sparse->model(0u);
-            ARIADNE_TESTING_PROVE(b.number_of_terms() <= a.number_of_terms());
-            if (b.number_of_terms() < a.number_of_terms()) {
-                reduced = true;
+            const auto request = NumericalProducerTestAccess::fixed_request(
+                ValidatedIntegrationRequest(field, domain, suggest(duration), start));
+            const auto ordinary = qualified ? plain.step(request) : plain.step(field, domain, duration, start);
+            const auto compressed = qualified ? sparse.step(request) : sparse.step(field, domain, duration, start);
+            if (qualified) {
+                ARIADNE_TESTING_REQUIRE(ordinary.parameter_partition().has_value());
+                ARIADNE_TESTING_REQUIRE(compressed.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(compressed.parameter_partition()->maximum_depth(),
+                    ordinary.parameter_partition()->maximum_depth());
             }
-            // Exact coefficient difference plus old remainder, independently of
-            // the threshold and its upward floating-point accumulation.
-            Dyadic required(a.error().raw());
-            for (auto iter = a.begin(); iter != a.end(); ++iter) {
-                const MultiIndex index(iter->index());
-                required += abs(Dyadic(FloatDP(iter->coefficient())) - Dyadic(FloatDP(b[index])));
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed.time_step(), ordinary.time_step());
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed.initial_time(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_time_index(), ordinary.reach_time_index());
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_time_offset(), ordinary.reach_time_offset());
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed.reach_models().size(), ordinary.reach_models().size());
+            ARIADNE_TESTING_PROVE(compressed.evolve_model().domain() == domain);
+            bool reduced = false;
+            const auto verify = [&](const auto& before, const auto& after) {
+                const auto* old = dynamic_cast<const P*>(before.raw_pointer());
+                const auto* sparse = dynamic_cast<const P*>(after.raw_pointer());
+                if (!old || !sparse) {
+                    throw std::runtime_error("Expected native Taylor patches");
+                }
+                ARIADNE_TESTING_PROVE(old->domain() == sparse->domain());
+                const auto& a = old->model(0u);
+                const auto& b = sparse->model(0u);
+                ARIADNE_TESTING_PROVE(b.number_of_terms() <= a.number_of_terms());
+                if (b.number_of_terms() < a.number_of_terms()) {
+                    reduced = true;
+                }
+                // Exact coefficient difference plus old remainder, independently of
+                // the threshold and its upward floating-point accumulation.
+                Dyadic required(a.error().raw());
+                for (auto iter = a.begin(); iter != a.end(); ++iter) {
+                    const MultiIndex index(iter->index());
+                    required += abs(Dyadic(FloatDP(iter->coefficient())) - Dyadic(FloatDP(b[index])));
+                }
+                for (auto iter = b.begin(); iter != b.end(); ++iter) {
+                    const MultiIndex index(iter->index());
+                    ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(iter->coefficient()), FloatDP(a[index]));
+                }
+                ARIADNE_TESTING_PROVE(required <= Dyadic(b.error().raw()));
+                ARIADNE_TESTING_PROVE(b.error().raw() <= FloatDP(cast_exact(StepMaximumError(1e-5).value()), dp));
+            };
+            for (SizeType i = 0u; i != ordinary.reach_models().size(); ++i) {
+                verify(ordinary.reach_models()[i], compressed.reach_models()[i]);
             }
-            for (auto iter = b.begin(); iter != b.end(); ++iter) {
-                const MultiIndex index(iter->index());
-                ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(iter->coefficient()), FloatDP(a[index]));
+            verify(ordinary.evolve_model(), compressed.evolve_model());
+            ARIADNE_TESTING_PROVE(reduced);
+            for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                const auto exact = initial * exp(X(duration, dp));
+                const auto end = evaluate_scalar(compressed.evolve_model(), initial);
+                ARIADNE_TESTING_PROVE(end.lower_raw() <= exact.lower_raw());
+                ARIADNE_TESTING_PROVE(end.upper_raw() >= exact.upper_raw());
+                const StepSizeType middle(0.0625_x);
+                const auto exact_middle = initial * exp(X(middle, dp));
+                for (const auto& section: compressed.reach_sections(start + middle)) {
+                    const auto actual = evaluate_scalar(section, initial);
+                    ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact_middle.lower_raw());
+                    ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact_middle.upper_raw());
+                }
             }
-            ARIADNE_TESTING_PROVE(required <= Dyadic(b.error().raw()));
-            ARIADNE_TESTING_PROVE(b.error().raw() <= FloatDP(cast_exact(StepMaximumError(1e-5).value()), dp));
-        };
-        for (SizeType i = 0u; i != ordinary.reach_models().size(); ++i) {
-            verify(ordinary.reach_models()[i], compressed.reach_models()[i]);
-        }
-        verify(ordinary.evolve_model(), compressed.evolve_model());
-        ARIADNE_TESTING_PROVE(reduced);
-        for (const X& initial: {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-            const auto exact = initial * exp(X(duration, dp));
-            const auto end = evaluate_scalar(compressed.evolve_model(), initial);
-            ARIADNE_TESTING_PROVE(end.lower_raw() <= exact.lower_raw());
-            ARIADNE_TESTING_PROVE(end.upper_raw() >= exact.upper_raw());
-            const StepSizeType middle(0.0625_x);
-            const auto exact_middle = initial * exp(X(middle, dp));
-            for (const auto& section: compressed.reach_sections(start + middle)) {
-                const auto actual = evaluate_scalar(section, initial);
-                ARIADNE_TESTING_PROVE(actual.lower_raw() <= exact_middle.lower_raw());
-                ARIADNE_TESTING_PROVE(actual.upper_raw() >= exact_middle.upper_raw());
+            if (qualified) {
+                const UpperBoxType bound{{-1, 1}};
+                const auto next = sparse.step(ValidatedIntegrationRequest(field, compressed, duration, bound));
+                ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), start + duration);
+                ARIADNE_TESTING_EXPECT_EQUAL(next.time_step(), duration);
+                ARIADNE_TESTING_EXPECT_EQUAL(next.evolve_model().domain(), domain);
+                ARIADNE_TESTING_REQUIRE(next.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_partition()->domain(), domain);
+                for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(duration + duration, dp)),
+                        evaluate_scalar(next.evolve_model(), sample)));
+                    for (const auto& section : next.reach_sections(start + duration + hlf(duration)))
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(X(duration + hlf(duration), dp)),
+                            evaluate_scalar(section, sample)));
+                }
             }
         }
     }

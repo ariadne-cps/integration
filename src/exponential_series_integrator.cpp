@@ -897,9 +897,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
 std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
     // Common Accept deliberately stops at the first adequate covering.
-    // Output compression is a separate, not yet qualified assembly policy.
-    if (_compress_output)
-        throw std::invalid_argument("Exponential producer output compression is not yet qualified");
+    // Optional output compression acts only on its certified result.
     const unsigned forcing_degree = _residual_order.value();
     const bool graded = _residual_construction == ExponentialResidualConstruction::GRADED;
     const unsigned iterations = forcing_degree == 0u ? 0u : (graded ? 1u : _refinement_iterations);
@@ -917,6 +915,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
         std::optional<UpperBoxType> supplied_bound;
+        bool has_carried_mapping;
         const StepSizeType& time_step() const { return reference.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
     };
@@ -998,7 +997,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                     coordinates.parameters, std::nullopt, std::nullopt))
                 : local;
             return Candidate{*field, mapping, coordinates, std::move(linear), std::move(forcing),
-                std::move(reference), std::move(defects), std::move(local), std::move(carried), supplied};
+                std::move(reference), std::move(defects), std::move(local), std::move(carried), supplied,
+                request.has_initial_mapping()};
         } catch (const FlowTimeStepException&) {
             // No interpolation from a stale predecessor after a failed
             // reference/forcing construction. Graded slots are independent.
@@ -1044,12 +1044,48 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
             return std::nullopt;
         }
     };
-    const auto assemble = [](const Candidate& candidate, const auto& certificates) {
+    const auto assemble = [this, limit](const Candidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,
             [](const NativeParameterErrorProof<NativeParameterErrorEnvelope>& proof) { return proof.native; });
-        return assemble_native_additive_maps(candidate.carried, correction,
+        auto maps = assemble_native_additive_maps(candidate.carried, correction,
             candidate.reference.initial_time(), candidate.mapping.domain().dimension(), candidate.coordinates.timed,
             candidate.coordinates.parameters, candidate.reference.reach_time_offset());
+        if (!_compress_output) return maps;
+
+        // Compression is optional validated arithmetic on the accepted
+        // LOCAL output. Never spend the local budget on inherited error,
+        // select another candidate, or turn compression into a split trigger.
+        auto local = assemble_native_additive_maps(candidate.local, correction,
+            maps.initial_time, candidate.local.endpoint.argument_size(), maps.has_explicit_time,
+            maps.constant_parameters, maps.time_offset);
+        std::optional<UpperBoxType> tube;
+        for (const auto& reach : local.reaches) {
+            const UpperBoxType box(reach.range());
+            tube = tube ? hull(*tube, box) : box;
+        }
+        const UpperBoxType endpoint_box(local.endpoint.range());
+        const ValidatedIntegrationStep certified(candidate.time_step(), *tube, endpoint_box, {},
+            std::move(local.reaches), std::move(local.endpoint), local.initial_time,
+            local.time_index, local.has_explicit_time, local.constant_parameters, local.time_offset);
+        auto compressed = compress_certified_output(certified, limit);
+        if (candidate.supplied_bound &&
+            !definitely(subset(cast_exact_box(compressed.reach()), cast_exact_box(*candidate.supplied_bound))))
+            return maps;
+        // Reuse ordinary composition of the compressed local maps.
+        // If the optional representation cannot be composed with finite
+        // ranges, retain the already proved uncompressed carried maps.
+        try {
+            if (candidate.has_carried_mapping)
+                compressed = compose_validated_flow_step(compressed, candidate.mapping);
+            for (const auto& reach : compressed.reach_models())
+                (void)range_radius(native_reference(reach));
+            (void)range_radius(native_reference(compressed.evolve_model()));
+        } catch (const FlowTimeStepException&) {
+            return maps;
+        }
+        return NativeParameterStepMaps{compressed.reach_models(), compressed.evolve_model(),
+            compressed.initial_time(), compressed.reach_time_index().value(), compressed.has_explicit_time(),
+            compressed.constant_parameter_domain(), compressed.reach_time_offset()};
     };
     return make_numerical_producer<Candidate, NativeParameterErrorEnvelope>(
         StepSizeType(_minimum_step.value()), limit, SizeType(64u), std::move(generate), certify, assemble,
