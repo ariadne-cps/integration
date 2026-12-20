@@ -312,9 +312,9 @@ public step under an internal qualification gate for ordinary autonomous
 PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the DIRECT/SERIES
 configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders),
 its fixed-order DIRECT Gronwall and Gronwall-with-SERIES-fallback
-configurations, TaylorSeriesBounderIntegrator, and TaylorPicardIntegrator
-with positive fixed or adaptive iteration budgets. The native proof
-structure is retained, but the default dispatch remains unchanged.
+configurations, TaylorSeriesBounderIntegrator, TaylorPicardIntegrator
+with positive fixed or adaptive iteration budgets, and positive-order
+GradedTaylorPicardIntegrator. The default dispatch remains unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
 
@@ -2466,3 +2466,57 @@ at the strict previous-error threshold and the minimum-order index.
 Check distinct adjacent-order points and analytic reach/endpoint
 inclusion. No dependency changes, no local build or benchmark; CI must
 qualify the new regression and numerical test separations.
+
+
+## 2026-12-20 — Graded Picard integral inclusion and refinement evidence
+
+Parent 01c12ba; all five workflows passed. GradedTaylorPicardIntegrator
+is a SingleFlowIntegratorBase, not a BoundedIntegratorBase. Its ordinary
+adaptive path seeds the graded Picard recurrence with the initial state
+box. Do not introduce an external bounder or assume that seed is a
+certified solution enclosure. Retain the native configured graded
+recurrence, mandatory validation update, mandatory first refinement,
+relative-improvement criterion and refinement cap (zero means unlimited).
+Share the refinement predicate with the legacy path. The global error
+metrics used for proposal selection are not certificates of existence.
+
+The legacy validation compares component errors of successive patches.
+A decrease of radii around different polynomial centres is not by
+itself a proof of Picard self-inclusion. Retain the point P and trial
+radii r after the configured graded iterations. Compute a validated
+integral defect T(P)-P on the symmetric chart, using an auxiliary
+unswept evaluation to retain terms removed by the native graded sweeper.
+This does not change the selected native polynomial or its sweeper.
+For each carried observation on the forward slab, enclose the trial
+tube in a state box, bound the field Jacobian there, and certify
+sup|T(P)-P| + h L r <= r componentwise with outward arithmetic.
+This proves invariance of the actual trial tube. Under the usual local
+Lipschitz assumptions Picard convergence (factorial estimate on the
+finite interval) gives existence and uniqueness; no separate contraction
+threshold or correction-ball inflation is imposed. Propagate the tighter
+certified radii to the actual native validation point and require its
+component radii to be no larger than the original trial radii. Then
+propagate through every retained global refinement update. No leaf
+integrates its own map. The shared finite Picard propagation helper is
+also used by the already migrated TaylorPicardIntegrator.
+
+This explicit integral inclusion is a stronger, domain-sensitive proof
+obligation than the legacy scalar error comparison, not a claim that the
+old comparison alone proved inclusion. Global scalar validation failure
+is not an early generation rejection: the observed inclusion and
+validation update may succeed on a covering. The global refinement
+heuristic still selects the candidate before local acceptance, including
+its historical unlimited mode. It is not a new covering-driven refinement
+heuristic. Generalize the ordinary additive adapter to accept both
+bounded and non-bounded integrators; preserve rejection of auxiliary
+bounding subdivision where that configuration exists.
+
+New actual-solver regression requires finite root and leaf certificates
+with a strict error separation, fixed-duration failure, temporal retry,
+refinement, recombination, analytic reach/endpoint inclusion and rejection
+of an inadequate trial tube even with loose tolerance. Exercise both
+capped and unlimited native refinement. The numerical separation and
+inclusion hypotheses are not locally tested. Diagnostics, zero order,
+supplied bounds and nonordinary configurations remain unqualified.
+No dependencies or default tolerances changed. No local build/run or
+benchmark; CI must qualify this increment.

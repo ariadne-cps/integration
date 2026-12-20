@@ -313,6 +313,7 @@ class GradedTaylorPicardIntegrator
     Bool _diagnostics;
 
   protected:
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
     std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
     Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
                                const std::optional<Sweeper<FloatDP>>& sweeper) override;

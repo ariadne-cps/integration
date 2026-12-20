@@ -659,6 +659,23 @@ OutputStream& TaylorPicardIntegrator::_write(OutputStream& os) const {
     return os;
 }
 
+namespace {
+
+//! \brief Native graded Picard refinement selection on the global error metric.
+template<class Errors>
+bool graded_picard_has_improved(const Errors& errors, const Errors& new_errors,
+                               const ExactDouble& minimum_improvement) {
+    for (SizeType i = 0u; i != errors.size(); ++i) {
+        if (possibly(errors[i] > 0)) {
+            const auto improvement = cast_exact((errors[i] - new_errors[i]) / errors[i]);
+            if (improvement >= minimum_improvement) return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator(StepMaximumError err, Order order)
     : GradedTaylorPicardIntegrator(err, order, step_sweep_threshold = 0.0) {}
 
@@ -779,17 +796,7 @@ FlowStepModelType
             errors = new_errors;
             break;
         }
-        Bool has_improved = false;
-        for (SizeType i = 0; i < errors.size(); ++i) {
-            if (possibly(errors[i] > 0)) {
-                auto error_improvement = cast_exact((errors[i] - new_errors[i]) / errors[i]);
-                if (error_improvement >= this->_error_refinement_minimum_improvement_percentage) {
-                    has_improved = true;
-                    break;
-                }
-            }
-        }
-        if (not has_improved)
+        if (!graded_picard_has_improved(errors, new_errors, this->_error_refinement_minimum_improvement_percentage))
             break;
         errors = new_errors;
         LOGGING_PRINTLN_VAR_AT(2, errors);
@@ -2364,6 +2371,36 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
         std::move(updates), std::move(point), std::move(global_errors)};
 }
 
+//! \brief One native Picard integral error propagation on a forward slab.
+//! \details The Jacobian covers both the input point and every admissible
+//! solution (or trial function) value. This bounds the integral difference,
+//! not a differential residual or a Gronwall correction.
+std::optional<std::vector<FloatDP>> picard_propagate(
+    const ValidatedVectorMultivariateFunction& field, const PicardUpdateEvidence& update,
+    const ExactBoxType& tube, const UpperBoxType& solution_box,
+    const FloatDP& H, const std::vector<FloatDP>& errors) {
+    const SizeType n = errors.size();
+    const UpperBoxType point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    const auto jacobian_box = hull(solution_box, point_range);
+    const auto exact_jacobian_box = cast_exact_box(jacobian_box);
+    if (exact_jacobian_box.is_empty() || !exact_jacobian_box.is_bounded()) return std::nullopt;
+    const Vector<ValidatedNumericType> values = cast_singleton(jacobian_box);
+    const Vector<ValidatedDifferential> jacobian = field.differential(values, 1u);
+    const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
+    std::vector<FloatDP> next(n, FloatDP(0u, dp));
+    for (SizeType i = 0u; i != n; ++i) {
+        FloatDP composition_error(0u, dp);
+        for (SizeType j = 0u; j != n; ++j) {
+            const auto derivative_bound = mag(jacobian[i].gradient()[j]).raw();
+            if (!is_finite(derivative_bound)) return std::nullopt;
+            composition_error = add(up, composition_error, mul(up, derivative_bound, errors[j]));
+        }
+        next[i] = add(up, mag(defects[i]).raw(), mul(up, H, composition_error));
+        if (!is_finite(next[i])) return std::nullopt;
+    }
+    return next;
+}
+
 //! \brief Finite Picard enclosure propagation on one observed state image.
 //! \details Given a certified solution box B, inductively bound the error
 //! of the SAME global iterates: e_{k+1,i} <= d_{k,i} + h sum_j L_{k,ij} e_{k,j}.
@@ -2397,31 +2434,153 @@ std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
         if (!is_finite(errors[i])) return std::nullopt;
     }
     for (const auto& update : candidate.updates) {
-        const UpperBoxType point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
-        const auto jacobian_box = hull(*bound, point_range);
-        const auto exact_jacobian_box = cast_exact_box(jacobian_box);
-        if (exact_jacobian_box.is_empty() || !exact_jacobian_box.is_bounded()) return std::nullopt;
-        const Vector<ValidatedNumericType> values = cast_singleton(jacobian_box);
-        const Vector<ValidatedDifferential> jacobian = candidate.field.differential(values, 1u);
-        const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
-        std::vector<FloatDP> next(n, zero);
-        for (SizeType i = 0u; i != n; ++i) {
-            FloatDP composition_error(0u, dp);
-            for (SizeType j = 0u; j != n; ++j) {
-                const auto derivative_bound = mag(jacobian[i].gradient()[j]).raw();
-                if (!is_finite(derivative_bound)) return std::nullopt;
-                composition_error = add(up, composition_error, mul(up, derivative_bound, errors[j]));
-            }
-            next[i] = add(up, mag(defects[i]).raw(), mul(up, H, composition_error));
-            if (!is_finite(next[i])) return std::nullopt;
-        }
-        errors = std::move(next);
+        auto next = picard_propagate(candidate.field, update, tube, *bound, H, errors);
+        if (!next) return std::nullopt;
+        errors = std::move(*next);
     }
     if (candidate.global_errors) {
         for (SizeType i = 0u; i != n; ++i)
             errors[i] = min(errors[i], (*candidate.global_errors)[i]);
     }
     return TaylorPicardLeafEvidence{std::move(*bound), std::move(errors)};
+}
+
+//! \brief Graded Picard's global validation point and subsequent updates.
+//! \details The initial state box is only a proposal seed, as in the
+//! ordinary adaptive native entry point. The validation point is selected
+//! after the configured graded iterations; its native radii are a trial
+//! tube, not a proof of existence. All subsequent points remain global.
+struct GradedPicardStepCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    IntegrationDetail::SeriesFlowChart reference_chart;
+    PicardUpdateEvidence inclusion;
+    std::vector<FloatDP> trial_radii;
+    std::vector<PicardUpdateEvidence> updates;
+    FlowStepTaylorModelType point;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+//! \brief Validated integral of the fixed point, retaining swept monomials.
+//! \details This auxiliary evaluation does not select coefficients of the
+//! native graded candidate. Its remainder includes its own arithmetic.
+FlowStepTaylorModelType graded_picard_point_update(
+    const ValidatedVectorMultivariateFunction& field, FlowStepTaylorModelType point,
+    FlowStepTaylorModelType identity) {
+    const Sweeper<FloatDP> unswept = TrivialSweeper<FloatDP>(dp);
+    point.set_properties(unswept);
+    identity.set_properties(unswept);
+    return antiderivative(compose(field, point), point.result_size()) + identity;
+}
+
+GradedPicardStepCandidate prepare_graded_picard_candidate(
+    const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const IntegrationDetail::SeriesFlowChart& chart) {
+    const SizeType n = chart.initial.dimension();
+    const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+    const auto start = StepSizeType(chart.time.lower_bound());
+    const auto wide_domain = product(chart.initial, ExactIntervalType(start - h, start + h), chart.parameters);
+    const auto& factory = solver.function_factory();
+    const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
+    const FlowStepModelType ta = factory.create_projection(wide_domain, range(n + 1u, n + 1u));
+    FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(chart.initial));
+    const auto update = [&] {
+        phi = antiderivative(compose(field, join(phi, ta)), n) + phi0;
+    };
+    for (DegreeType k = 0u; k != solver.order(); ++k) update();
+
+    auto point = series_point_reference(native_picard_model(phi));
+    std::vector<FloatDP> trial_radii;
+    trial_radii.reserve(n);
+    for (SizeType i = 0u; i != n; ++i)
+        trial_radii.push_back(native_picard_model(phi).model(i).error().raw());
+
+    const Sweeper<FloatDP> unswept = TrivialSweeper<FloatDP>(dp);
+    auto integral = graded_picard_point_update(field, point, native_picard_model(phi0));
+    auto reference = point;
+    reference.set_properties(unswept);
+    PicardUpdateEvidence inclusion{point, integral - reference};
+    std::vector<PicardUpdateEvidence> updates;
+    const auto retain_update = [&] {
+        update();
+        auto next = series_point_reference(native_picard_model(phi));
+        auto next_reference = next;
+        next_reference.set_properties(unswept);
+        updates.push_back({std::move(point), integral - next_reference});
+        point = std::move(next);
+    };
+    // Mandatory native validation update. Its proof is deferred to the
+    // observed domain, not inferred from global scalar error comparison.
+    retain_update();
+    auto errors = phi.errors();
+    // Preserve the native global refinement selection, including its
+    // mandatory first update and zero (unlimited) iteration cap.
+    for (SizeType iteration = 1u;; ++iteration) {
+        integral = graded_picard_point_update(field, point, native_picard_model(phi0));
+        retain_update();
+        const auto new_errors = phi.errors();
+        if (solver.maximum_error_refinement_iterations() != 0u &&
+            iteration >= solver.maximum_error_refinement_iterations()) break;
+        if (!graded_picard_has_improved(errors, new_errors,
+                solver.error_refinement_minimum_improvement_percentage())) break;
+        errors = new_errors;
+    }
+    return {h, field, mapping, chart, std::move(inclusion), std::move(trial_radii),
+            std::move(updates), std::move(point)};
+}
+
+//! \brief Validate the native trial tube, then the native validation update.
+//! \details A comparison of errors around DIFFERENT polynomials is not a
+//! self-inclusion theorem. First establish T(P+[-r,r]) subset P+[-r,r]
+//! on the complete forward slab using the actual integral defect. For a
+//! locally Lipschitz field the invariant tube gives existence (Picard
+//! iteration converges by the usual factorial estimate). Then propagate
+//! the error to the actual validation point and require non-increasing
+//! component radii, as in the native validation phase. No external bounder
+//! and no independent local Picard recurrence.
+std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
+    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf) {
+    using namespace IntegrationDetail;
+    const auto& chart = candidate.reference_chart;
+    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
+    if (!definitely(subset(observation, chart.initial)))
+        throw std::invalid_argument("Graded Picard observation outside the reference chart");
+    const auto tube = product(observation, chart.time, chart.parameters);
+    const auto H = FloatDPBounds(candidate.duration, dp).upper_raw();
+    const FloatDP zero(0u, dp);
+    if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
+    UpperBoxType solution_box(candidate.inclusion.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    for (SizeType i = 0u; i != solution_box.dimension(); ++i) {
+        const auto radius = candidate.trial_radii[i];
+        if (!is_finite(radius) || radius < zero) return std::nullopt;
+        solution_box[i] = solution_box[i] + UpperIntervalType(-radius, radius);
+    }
+    const auto exact_box = cast_exact_box(solution_box);
+    if (exact_box.is_empty() || !exact_box.is_bounded() ||
+        !definitely(subset(observation, exact_box))) return std::nullopt;
+    auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,
+        solution_box, H, candidate.trial_radii);
+    if (!errors) return std::nullopt;
+    for (SizeType i = 0u; i != errors->size(); ++i)
+        if ((*errors)[i] > candidate.trial_radii[i]) return std::nullopt;
+
+    // The invariant tube now encloses the true solution. Its image under
+    // the integral operator gives the (possibly tighter) starting errors.
+    for (SizeType k = 0u; k != candidate.updates.size(); ++k) {
+        auto next = picard_propagate(candidate.field, candidate.updates[k], tube,
+            solution_box, H, *errors);
+        if (!next) return std::nullopt;
+        if (k == 0u) {
+            for (SizeType i = 0u; i != next->size(); ++i)
+                if ((*next)[i] > candidate.trial_radii[i]) return std::nullopt;
+        }
+        errors = std::move(next);
+    }
+    return TaylorPicardLeafEvidence{std::move(solution_box), std::move(*errors)};
 }
 
 //! \brief Native self-bounding proposal domain, independent of proof acceptance.
@@ -2571,9 +2730,9 @@ const std::vector<FloatDP>& ordinary_native_radii(const GradedGronwallOrSeriesLe
 //! \details The numerical recurrence and leaf proof remain native to each
 //! method; this adapter knows only the fixed point and additive evidence.
 template<class NativeCandidate, class LeafEvidence = IntegrationDetail::ClassicalSeriesLeafEvidence,
-         class PrepareNative, class EvaluateNative>
+         class Solver, class PrepareNative, class EvaluateNative>
 std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_producer(
-    const BoundedIntegratorBase& solver, const std::optional<FloatDP>& limit,
+    const Solver& solver, const std::optional<FloatDP>& limit,
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
     bool strict_maximum_error = false) {
     using namespace IntegrationDetail;
@@ -2590,8 +2749,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
                       const std::optional<NativeProposalFeedback>& previous) mutable -> std::optional<SeriesCandidate> {
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
         if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
-            request.constant_parameter_domain().dimension() != 0u || solver.bounding_partition_depth() != 0u) {
-            throw std::invalid_argument("Ordinary additive producer currently requires an ordinary autonomous equation without a supplied bound or auxiliary bounding subdivision");
+            request.constant_parameter_domain().dimension() != 0u) {
+            throw std::invalid_argument("Ordinary additive producer currently requires an ordinary autonomous equation without a supplied bound");
+        }
+        if constexpr (std::is_base_of_v<BoundedIntegratorBase, Solver>) {
+            if (solver.bounding_partition_depth() != 0u)
+                throw std::invalid_argument("Ordinary additive producer does not support auxiliary bounding subdivision");
         }
         const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
             ? request.initial_mapping()
@@ -2678,6 +2841,24 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_n
     };
     return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence>(*this,
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate);
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    if (this->order() == 0u)
+        throw std::invalid_argument("Graded Picard producer requires positive order");
+    if (this->_diagnostics)
+        throw std::invalid_argument("Graded Picard producer diagnostics are not yet qualified");
+    const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+        SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<GradedPicardStepCandidate> {
+        if (field.result_size() != chart.initial.dimension() ||
+            field.argument_size() != chart.initial.dimension())
+            throw std::invalid_argument("Invalid graded Picard field dimension");
+        return prepare_graded_picard_candidate(*this, field, mapping, chart);
+    };
+    return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(*this,
+        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_numerical_producer() const {
