@@ -12,6 +12,8 @@
 
 #include <vector>
 
+#include "flow_argument_coordinates.hpp"
+#include "numerical_producer.hpp"
 #include "integration/preconditioning.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "numeric/rational.hpp"
@@ -334,8 +336,8 @@ UpperBoxType ValidatedTimedInputFieldBoxAdapterDP::evaluate(const UpperBoxType& 
 
 namespace {
 
-// Numerical continuation proof for the entire local initial enclosure.
-void certify_first_order_inclusion(
+// Numerical continuation proof for the entire observed initial enclosure.
+bool first_order_inclusion_holds(
     const ExactBoxType& initial, const StepSizeType& h,
     const UpperBoxType& bound, const UpperBoxType& values) {
     const auto exact_values = cast_exact_box(values);
@@ -348,9 +350,15 @@ void certify_first_order_inclusion(
         const UpperIntervalType x(initial[i]);
         reach[i] = x + duration * values[i];
     }
-    if (!definitely(inside(reach, cast_exact_box(bound)))) {
+    return definitely(inside(reach, cast_exact_box(bound)));
+}
+
+void certify_first_order_inclusion(
+    const ExactBoxType& initial, const StepSizeType& h,
+    const UpperBoxType& bound, const UpperBoxType& values) {
+    if (!first_order_inclusion_holds(initial, h, bound, values)) {
         std::ostringstream message;
-        message << "Cannot certify multifunction tube: reach=" << reach
+        message << "Cannot certify multifunction tube: initial=" << initial
                 << " bound=" << bound << " field_values=" << values << " step=" << h;
         throw FlowBoundsException(message.str());
     }
@@ -389,10 +397,11 @@ UpperBoxType first_order_velocities(const ValidatedTimedBoxMultifunctionInterfac
 // endpoint box. At every positive elapsed time the mean velocity of
 // each actual solution belongs to V by convexity. Different sections
 // can require different v; this is not a trajectory derivative model.
-ValidatedIntegrationStep first_order_inclusion_maps(
+IntegrationDetail::NativeParameterStepMaps first_order_inclusion_maps(
     const ValidatedFunctionPatchFactory& factory,
     const ValidatedVectorMultivariateFunctionPatch& initial,
-    const UpperBoxType& values, const ValidatedIntegrationRequest& request) {
+    const UpperBoxType& values, const StepSizeType& step, const StepSizeType& start,
+    bool timed, const ExactBoxType& parameters) {
     const SizeType n = initial.result_size(), m = initial.argument_size();
     const auto velocity = cast_exact_box(values);
     SizeType count = 0u;
@@ -408,13 +417,13 @@ ValidatedIntegrationStep first_order_inclusion_maps(
             axes[next++] = velocity[i];
         }
     }
-    const IntervalDomainType times(0u, request.time_step());
+    const IntervalDomainType times(0u, step);
     const auto reach_suffix = product(ExactBoxType(1u, times), axes);
     auto reach = embed(initial, reach_suffix);
     auto endpoint = count ? embed(initial, axes) : initial;
     const auto reach_domain = reach.domain(), endpoint_domain = endpoint.domain();
     const auto elapsed = factory.create_coordinate(reach_domain, m);
-    const FloatDPBounds duration(request.time_step(), dp);
+    const FloatDPBounds duration(step, dp);
     next = 0u;
     for (SizeType i = 0u; i != n; ++i) {
         if (velocity[i].lower_bound() == velocity[i].upper_bound()) {
@@ -434,13 +443,122 @@ ValidatedIntegrationStep first_order_inclusion_maps(
     }
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     reaches.append(reach);
-    return ValidatedIntegrationStep(request.time_step(), UpperBoxType(reach.range()),
-                                    UpperBoxType(endpoint.range()), {}, std::move(reaches), endpoint,
-                                    request.initial_time(), m, request.has_explicit_time(), request.constant_parameter_domain(),
-                                    request.initial_time());
+    return {std::move(reaches), std::move(endpoint), start, m, timed, parameters, start};
+}
+
+//! \brief A single first-order enclosure with fixed global velocity axes.
+//! \details The field range is evaluated once on the caller's supplied
+//! bound. Each leaf proves continuation in that same bound; neither the
+//! velocity coordinates nor the polynomial maps are replaced on leaves.
+struct FirstOrderInclusionCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunctionPatch initial;
+    UpperBoxType bound;
+    UpperBoxType velocities;
+    IntegrationDetail::NativeParameterStepMaps maps;
+    IntegrationDetail::NativeParameterErrorEnvelope arithmetic;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return initial; }
+};
+
+//! \brief Only Taylor arithmetic errors, not the physical velocity spread.
+std::optional<IntegrationDetail::NativeParameterErrorEnvelope> first_order_arithmetic(
+    const IntegrationDetail::NativeParameterStepMaps& maps) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto radii = [](const ValidatedVectorMultivariateFunctionPatch& patch)
+        -> std::optional<std::vector<FloatDP>> {
+        const auto* model = dynamic_cast<const Model*>(patch.raw_pointer());
+        if (model == nullptr)
+            throw std::invalid_argument("First-order numerical producer requires native DP Taylor maps");
+        std::vector<FloatDP> result;
+        result.reserve(model->result_size());
+        for (SizeType i = 0u; i != model->result_size(); ++i) {
+            const auto error = model->model(i).error().raw();
+            if (!is_finite(error)) return std::nullopt;
+            result.push_back(error);
+        }
+        return result;
+    };
+    IntegrationDetail::NativeParameterErrorEnvelope errors;
+    for (const auto& reach : maps.reaches) {
+        auto error = radii(reach);
+        if (!error) return std::nullopt;
+        errors.reach.push_back(std::move(*error));
+    }
+    auto endpoint = radii(maps.endpoint);
+    if (!endpoint) return std::nullopt;
+    errors.endpoint = std::move(*endpoint);
+    return errors;
 }
 
 } // namespace
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorMultifunctionIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    const auto generate = [this](const FixedNumericalRequest& request)
+        -> std::optional<FirstOrderInclusionCandidate> {
+        if (!request.has_bounding_box())
+            throw std::invalid_argument("Taylor inclusion requires a prescribed step and state bound");
+        const auto& factory = function_factory();
+        const auto& parameters = request.constant_parameter_domain();
+        const auto initial = request.has_initial_mapping() ? request.initial_mapping()
+            : factory.create_projection(product(request.initial(), parameters),
+                range(0u, request.initial().dimension()));
+        const auto current = cast_exact_box(UpperBoxType(initial.range()));
+        const auto& bound = request.bounding_box();
+        UpperBoxType velocities(current.dimension());
+        if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
+            velocities = first_order_velocities(*timed, current, request.initial_time(),
+                request.time_step(), parameters, bound);
+        } else if (const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>()) {
+            if (parameters.dimension() != 0u || request.has_explicit_time())
+                throw std::invalid_argument("Autonomous inclusion cannot consume timed conditioning");
+            velocities = first_order_velocities(*field, current, bound);
+        } else {
+            throw std::invalid_argument("Taylor integration requires a validated multifunction");
+        }
+        // Validate the velocity enclosure before constructing any axes.
+        const auto exact_velocities = cast_exact_box(velocities);
+        if (velocities.dimension() != current.dimension() || exact_velocities.is_empty() ||
+            !exact_velocities.is_bounded())
+            throw std::invalid_argument("Invalid first-order inclusion velocity enclosure");
+
+        auto maps = first_order_inclusion_maps(factory, initial, velocities, request.time_step(),
+            request.initial_time(), request.has_explicit_time(), parameters);
+        if (!first_order_arithmetic(maps)) return std::nullopt;
+        // Report local arithmetic separately from inherited map errors.
+        auto local = request.has_initial_mapping()
+            ? first_order_inclusion_maps(factory,
+                factory.create_projection(product(current, parameters), range(0u, current.dimension())),
+                velocities, request.time_step(), request.initial_time(), request.has_explicit_time(), parameters)
+            : maps;
+        auto errors = first_order_arithmetic(local);
+        if (!errors) return std::nullopt;
+        return FirstOrderInclusionCandidate{request.time_step(), initial, bound,
+            std::move(velocities), std::move(maps), std::move(*errors)};
+    };
+    const auto certify = [](const FirstOrderInclusionCandidate& candidate, const ExactBoxType& leaf)
+        -> std::optional<NativeParameterErrorProof<UpperBoxType>> {
+        const auto observation = carried_argument_observation(candidate.initial, candidate.initial.domain(), leaf);
+        if (!first_order_inclusion_holds(observation, candidate.duration, candidate.bound, candidate.velocities))
+            return std::nullopt;
+        // The entire observation has a certified mean-velocity enclosure.
+        // Its width represents admissible inclusion trajectories, not a
+        // scalar local error or a new tolerance.
+        return NativeParameterErrorProof<UpperBoxType>{candidate.velocities, candidate.arithmetic};
+    };
+    const auto assemble = [](const FirstOrderInclusionCandidate& candidate, const auto&) {
+        // Every leaf certified the same global axes and maps. No hull of
+        // independently generated flow maps, no additional error attachment.
+        return candidate.maps;
+    };
+    // This native method has no step_maximum_error and accepts prescribed
+    // requests only. Common Accept may refine the proof but not the duration.
+    return make_numerical_producer<FirstOrderInclusionCandidate, UpperBoxType>(
+        StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), std::nullopt, SizeType(0u),
+        generate, certify, assemble);
+}
 
 ValidatedIntegrationStep TaylorMultifunctionIntegrator::_unconditioned_step(
     const ValidatedIntegrationRequest& request) const {
@@ -471,7 +589,12 @@ ValidatedIntegrationStep TaylorMultifunctionIntegrator::_unconditioned_step(
         throw std::invalid_argument("Taylor integration requires a validated multifunction");
     }
     certify_first_order_inclusion(current, request.time_step(), bound, velocities);
-    return first_order_inclusion_maps(factory, initial, velocities, request);
+    auto maps = first_order_inclusion_maps(factory, initial, velocities, request.time_step(),
+        request.initial_time(), request.has_explicit_time(), parameters);
+    const UpperBoxType reach_box(maps.reaches[0u].range()), endpoint_box(maps.endpoint.range());
+    return ValidatedIntegrationStep(request.time_step(), reach_box, endpoint_box, {},
+        std::move(maps.reaches), std::move(maps.endpoint), maps.initial_time, maps.time_index,
+        maps.has_explicit_time, std::move(maps.constant_parameters), maps.time_offset);
 }
 
 } // namespace Ariadne

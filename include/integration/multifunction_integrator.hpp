@@ -254,6 +254,7 @@ class ValidatedTimedInputFieldBoxAdapterDP : public ValidatedTimedBoxMultifuncti
  */
 class TaylorMultifunctionIntegrator : public IntegratorBase {
   private:
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
     //! \brief Native validated Taylor reach and independent endpoint maps.
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
 

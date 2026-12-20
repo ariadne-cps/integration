@@ -29,6 +29,7 @@
 #include <stdexcept>
 
 #include "../src/coordinated_accuracy_controller.hpp"
+#include "../src/numerical_producer.hpp"
 #include "function/taylor_multifunction.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
@@ -1439,6 +1440,60 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(definitely(subset(switching_endpoint, cast_exact_box(step.reach()))));
     }
 
+    //! \brief Fixed-duration inclusion on one shared carried chart.
+    Void test_native_first_order_inclusion() {
+        using namespace Ariadne::IntegrationDetail;
+        using X = FloatDPBounds;
+        using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto p = Model::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const UpperBoxType initial_range(mapping.range());
+        const StepSizeType h(0.125_x);
+        // Synthetic prior endpoint, retaining a nonlinear carried chart.
+        const ValidatedIntegrationStep previous(h, initial_range, initial_range, {}, {}, mapping);
+        const BoxDomainType domain{{-1.0_x, 1.0_x}};
+        const ThresholdSweeper<FloatDP> interval_sweeper(dp, 1e-10);
+        const ValidatedIntervalTaylorBoxMultifunctionDP field(VectorModel({
+            Scalar::constant(domain, Ivl(-0.125_x, 0.125_x, dp), interval_sweeper)}));
+        const UpperBoxType bound{{-0.25_x, 0.25_x}};
+        const ValidatedIntegrationRequest request(field, previous, h, bound);
+        TaylorMultifunctionIntegrator solver;
+        auto producer = NumericalProducerTestAccess::producer(solver);
+        ARIADNE_TESTING_REQUIRE(producer != nullptr);
+        ARIADNE_TESTING_PROVE(!producer->maximum_error().has_value());
+        const auto candidate = producer->generate(FixedNumericalRequest(request), 0u, std::nullopt);
+        ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+        const auto halves = chart.split(0u);
+        ARIADNE_TESTING_PROVE(!producer->certify(*candidate, chart).has_value());
+        ARIADNE_TESTING_REQUIRE(producer->certify(*candidate, halves.first).has_value());
+        ARIADNE_TESTING_REQUIRE(producer->certify(*candidate, halves.second).has_value());
+        NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(request));
+        NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto step = solver.step(request);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), previous.final_time());
+        ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().argument_size(), 2u);
+        for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
+            const X initial = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+            for (const X& velocity : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(initial + X(h, dp) * velocity,
+                    step.evolve_model()(Vector<X>{sample, velocity})[0u]));
+                ARIADNE_TESTING_PROVE(refines(initial + X(0.0625_x, dp) * velocity,
+                    step.reach_models()[0u](Vector<X>{sample, X(0.0625_x, dp), velocity})[0u]));
+            }
+        }
+        // A genuinely insufficient bound cannot be repaired by splitting.
+        const UpperBoxType insufficient{{-0.0078125_x, 0.0078125_x}};
+        const ExactBoxType zero{{0.0_x, 0.0_x}};
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            solver.step(ValidatedIntegrationRequest(field, zero, h, insufficient)));
+    }
+
     Void test_reject_uncertified_bound() {
         BoxDomainType domain({
             {-1, 1}
@@ -1892,6 +1947,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_inclusion_reconditioning);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_inclusion_representation_equivalence);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_time_varying_selection);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_native_first_order_inclusion);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_uncertified_bound);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_dimension_mismatch);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_adapter_and_preconditioner_contracts);

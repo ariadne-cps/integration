@@ -2663,3 +2663,25 @@ the traversal counter to defect_index, including its indexing and increment.
 No change to the proof, candidate selection, error budget, tests or dependencies.
 The source diff is identifier-only; full build and numerical qualification
 remain subject to CI. Do not mix this fix with the pending inclusion migration.
+
+
+## 2026-12-20 — First-order multifunction producer
+
+Parent 3f7b23a; all five workflows passed. Expose TaylorMultifunctionIntegrator
+through the common producer for prescribed-duration requests with a supplied
+state bound. Retain one global mean-velocity enclosure F(B), independent
+velocity axes and the original carried map. Certify strict continuation
+on each carried observation with D_i + [0,h] F(B) inside B. Assemble the
+same global maps; no independent leaf integration or velocity selection.
+The velocity spread is physical uncertainty, not a numerical error radius.
+Report finite local Taylor arithmetic separately from inherited map errors;
+there is no native step_maximum_error and no invented tolerance. Fixed
+requests cannot trigger temporal retry. With fixed B and F(B), splitting
+can only improve the observation range estimate, not the velocity bound.
+The native field capability dispatch stays inside the producer. No changes
+to the common driver, default dispatch or dependencies. Regression exercises
+an overestimated nonlinear carried chart, strict continuation, preservation
+of independent velocity coordinates and rejection of an insufficient bound.
+The test separation and compilation remain to be verified by CI. Timed
+producer support is exposed but not separately qualified in this increment.
+Selected high-order inclusion and specialized dispatch remain pending.
