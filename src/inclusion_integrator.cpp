@@ -27,6 +27,7 @@
  */
 
 #include "inclusion_integrator.hpp"
+#include "numerical_producer.hpp"
 
 #include <type_traits>
 
@@ -135,6 +136,10 @@ bool InputApproximation::is_reach_rigorous() const { return this->_ptr->is_reach
 InclusionIntegratorFactory::InclusionIntegratorFactory(const SingleFlowIntegratorBase &integrator) : _integrator(integrator.clone()) {}
 
 InclusionIntegratorFactory *InclusionIntegratorFactory::clone() const { return new InclusionIntegratorFactory(*this); }
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> InclusionIntegratorFactory::_native_surrogate_producer() const {
+    return _integrator->_numerical_producer();
+}
 
 ValidatedVectorMultivariateFunctionPatch InclusionIntegratorFactory::integrate_surrogate(
     const InclusionSurrogateEquation& equation, const BoxDomainType& initial,

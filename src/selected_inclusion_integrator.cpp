@@ -9,6 +9,8 @@
  */
 
 #include "integration/selected_inclusion_integrator.hpp"
+#include "numerical_producer.hpp"
+#include "inclusion_tube_evidence.hpp"
 
 namespace Ariadne {
 
@@ -161,6 +163,219 @@ SelectedParametricMultifunctionIntegrator::SelectedParametricMultifunctionIntegr
 Nat SelectedParametricMultifunctionIntegrator::reach_index() const { return _reach_approximation.reference().index(); }
 
 Nat SelectedParametricMultifunctionIntegrator::evolve_index() const { return _evolve_approximation.reference().index(); }
+
+
+namespace {
+
+using namespace IntegrationDetail;
+
+// The two proposals share one carried chart, but their independent input
+// domains may differ. The endpoint proposal is never a published reach map
+// when its input approximation is only endpoint-rigorous.
+struct SelectedSurrogateCandidate {
+    StepSizeType duration;
+    StepSizeType start;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    UpperBoxType bound;
+    UpperBoxType velocities;
+    Vector<ErrorType> reach_intrinsic;
+    Vector<ErrorType> endpoint_intrinsic;
+    std::unique_ptr<const NumericalCandidate> reach;
+    std::unique_ptr<const NumericalCandidate> endpoint;
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+struct SelectedSurrogateEvidence {
+    NumericalCertificate reach;
+    std::optional<NumericalCertificate> endpoint;
+};
+
+// Preserve every local numerical condition of each surrogate. For distinct
+// methods the unused native sections still contribute to that method's
+// accuracy budget; no intrinsic input or inherited error is charged here.
+void include_native_radius(std::vector<FloatDP>& target, const std::vector<FloatDP>& source) {
+    if (target.size() != source.size())
+        throw std::logic_error("Incompatible selected surrogate error dimensions");
+    for (SizeType j = 0u; j != target.size(); ++j)
+        target[j] = max(target[j], source[j]);
+}
+
+NativeParameterErrorEnvelope selected_local_errors(const NumericalCertificate& reach,
+                                                    const NumericalCertificate* endpoint) {
+    if (endpoint == nullptr) return reach.errors;
+    auto errors = reach.errors;
+    errors.endpoint = endpoint->errors.endpoint;
+    for (auto& slab : errors.reach)
+        include_native_radius(slab, reach.errors.endpoint);
+    for (const auto& slab : endpoint->errors.reach)
+        include_native_radius(errors.endpoint, slab);
+    return errors;
+}
+
+// Verify the actual additive arithmetic on the carried output, independently
+// of the native solver's local accuracy target. Componentwise maxima of the
+// accepted carried radii commute with this fixed, outward error addition.
+bool include_intrinsic_radius(std::vector<FloatDP>& radii, const Vector<ErrorType>& intrinsic) {
+    if (radii.size() != intrinsic.size())
+        throw std::logic_error("Incompatible intrinsic inclusion error dimensions");
+    for (SizeType j = 0u; j != radii.size(); ++j) {
+        if (!is_finite(intrinsic[j].raw()) || intrinsic[j].raw() < FloatDP(0u, dp))
+            return false;
+        const auto sum = FloatDPError(radii[j]) + intrinsic[j];
+        if (!is_finite(sum.raw())) return false;
+        radii[j] = sum.raw();
+    }
+    return true;
+}
+
+std::optional<NativeParameterErrorEnvelope> selected_carried_errors(
+    const SelectedSurrogateCandidate& candidate, const NumericalCertificate& reach,
+    const NumericalCertificate* endpoint) {
+    if (!reach.carried_errors || (endpoint != nullptr && !endpoint->carried_errors))
+        throw std::invalid_argument("Surrogate producer does not expose carried additive arithmetic");
+    auto errors = *reach.carried_errors;
+    if (endpoint != nullptr) errors.endpoint = endpoint->carried_errors->endpoint;
+    for (auto& slab : errors.reach) {
+        if (!include_intrinsic_radius(slab, candidate.reach_intrinsic)) return std::nullopt;
+    }
+    if (!include_intrinsic_radius(errors.endpoint, candidate.endpoint_intrinsic)) return std::nullopt;
+    return errors;
+}
+
+} // namespace
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifunctionIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    const bool same_method = reach_index() == evolve_index();
+    const auto reach_backend = std::shared_ptr<NumericalProducer>(_factory._native_surrogate_producer());
+    const auto endpoint_backend = same_method ? reach_backend
+        : std::shared_ptr<NumericalProducer>(_factory._native_surrogate_producer());
+    if (!reach_backend || !endpoint_backend)
+        throw std::invalid_argument("Selected inclusion requires a native surrogate producer");
+    // A joint ordered proposal cursor must preserve the independent native
+    // alternatives of both methods. Until that is exposed, qualify only
+    // single-slot backends, never silently discard the other alternatives.
+    if (reach_backend->candidate_count() != 1u || endpoint_backend->candidate_count() != 1u)
+        throw std::invalid_argument("Selected inclusion surrogate alternatives are not yet qualified");
+
+    const auto generate = [this, same_method, reach_backend, endpoint_backend](const FixedNumericalRequest& request)
+        -> std::optional<SelectedSurrogateCandidate> {
+        const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
+        if (field == nullptr || request.has_explicit_time() || !request.has_bounding_box() ||
+            request.constant_parameter_domain().dimension() != 0u)
+            throw std::invalid_argument("Selected native inclusion requires a prescribed autonomous step and state tube");
+        const SizeType n = request.initial().dimension();
+        const auto& bound = request.bounding_box();
+        const auto exact_bound = cast_exact_box(bound);
+        if (field->argument_size() != n || field->result_size() != n ||
+            bound.dimension() != n || exact_bound.is_empty() || !exact_bound.is_bounded() ||
+            !definitely(subset(bound, field->domain())))
+            throw std::invalid_argument("Invalid selected inclusion state tube or field dimensions");
+        const auto* provider = dynamic_cast<const InclusionIntegratorFieldProvider*>(field);
+        if (provider == nullptr)
+            throw std::invalid_argument("Selected native inclusion requires structured numerical field data");
+        const auto form = provider->inclusion_integrator_field();
+        if (form.field.result_size() != n || form.inputs.dimension() == 0u ||
+            form.field.argument_size() != n + form.inputs.dimension())
+            throw std::invalid_argument("Incompatible selected inclusion field data");
+
+        const auto mapping = request.has_initial_mapping() ? request.initial_mapping()
+            : function_factory().create_identity(request.initial());
+        const auto current = hull(cast_exact_box(UpperBoxType(mapping.range())),
+            carried_argument_observation(mapping, mapping.domain(), mapping.domain()));
+        const auto velocities = field->evaluate(bound);
+        const auto exact_velocities = cast_exact_box(velocities);
+        if (velocities.dimension() != n || exact_velocities.is_empty() || !exact_velocities.is_bounded())
+            return std::nullopt;
+        const Vector<EffectiveFormula> coordinates(form.field.argument_size(), [&](SizeType j) {
+            return EffectiveFormula::coordinate(j);
+        });
+        const EffectiveVectorMultivariateFunction formula_field =
+            EffectiveVectorMultivariateFormulaFunction(form.field.argument_size(), form.field(coordinates));
+        const auto reach_method = _factory.create(formula_field, form.inputs, _reach_approximation);
+        const auto endpoint_method = same_method ? reach_method
+            : _factory.create(formula_field, form.inputs, _evolve_approximation);
+        if (!reach_method.is_reach_rigorous())
+            throw std::invalid_argument("Selected reach approximation does not certify the whole tube");
+
+        const auto start = request.initial_time();
+        const auto duration = request.time_step();
+        const Interval<TimeStepType> time(start, start + duration);
+        const auto reach_equation = reach_method.single_stage_surrogate(time);
+        const auto endpoint_equation = same_method ? reach_equation : endpoint_method.single_stage_surrogate(time);
+        if (!reach_equation || !endpoint_equation)
+            throw std::invalid_argument("Piecewise selected inclusion surrogate is not yet qualified");
+        const auto generate_surrogate = [&](NumericalProducer& backend, const InclusionSurrogateEquation& equation) {
+            const ValidatedIntegrationRequest subproblem(ValidatedVectorMultivariateFunction(equation.field),
+                current, start, duration, equation.parameters, bound);
+            auto result = backend.generate(FixedNumericalRequest(subproblem, mapping), 0u, std::nullopt);
+            if (result && (result->time_step() != duration ||
+                !definitely(result->splitting_map().domain() == mapping.domain())))
+                throw std::logic_error("Surrogate candidate did not preserve the outer duration and chart");
+            return result;
+        };
+        auto reach = generate_surrogate(*reach_backend, *reach_equation);
+        if (!reach) return std::nullopt;
+        auto endpoint = same_method ? std::unique_ptr<const NumericalCandidate>()
+            : generate_surrogate(*endpoint_backend, *endpoint_equation);
+        if (!same_method && !endpoint) return std::nullopt;
+
+        // Evaluate the unchanged input-error formula on the supplied tube.
+        // Its mathematical applicability is established in Certify for each
+        // leaf, not assumed from the availability of these numerical values.
+        auto reach_intrinsic = reach_method.input_approximation_errors(duration, bound);
+        auto endpoint_intrinsic = same_method ? reach_intrinsic
+            : endpoint_method.input_approximation_errors(duration, bound);
+        return SelectedSurrogateCandidate{duration, start, mapping, bound, velocities,
+            std::move(reach_intrinsic), std::move(endpoint_intrinsic), std::move(reach), std::move(endpoint)};
+    };
+    const auto certify = [reach_backend, endpoint_backend](const SelectedSurrogateCandidate& candidate,
+                                                          const ExactBoxType& leaf)
+        -> std::optional<NativeParameterErrorProof<SelectedSurrogateEvidence>> {
+        const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
+        // Original inclusion trajectories, not merely surrogate solutions,
+        // must remain in the tube used by the input-approximation theorem.
+        if (!first_order_inclusion_holds(observation, candidate.duration, candidate.bound, candidate.velocities))
+            return std::nullopt;
+        auto reach = reach_backend->certify(*candidate.reach, leaf);
+        if (!reach) return std::nullopt;
+        auto endpoint = candidate.endpoint ? endpoint_backend->certify(*candidate.endpoint, leaf) : std::nullopt;
+        if (candidate.endpoint && !endpoint) return std::nullopt;
+        auto errors = selected_local_errors(*reach, endpoint ? &*endpoint : nullptr);
+        auto carried = selected_carried_errors(candidate, *reach, endpoint ? &*endpoint : nullptr);
+        if (!carried) return std::nullopt;
+        return NativeParameterErrorProof<SelectedSurrogateEvidence>{
+            {std::move(*reach), std::move(endpoint)}, std::move(errors), std::move(carried)};
+    };
+    const auto assemble = [reach_backend, endpoint_backend](const SelectedSurrogateCandidate& candidate,
+                                                            const auto& certificates) {
+        NumericalCovering reach_covering, endpoint_covering;
+        reach_covering.reserve(certificates.size());
+        endpoint_covering.reserve(certificates.size());
+        for (const auto& leaf : certificates) {
+            reach_covering.push_back({leaf.domain, leaf.evidence.native.reach});
+            if (candidate.endpoint)
+                endpoint_covering.push_back({leaf.domain, leaf.evidence.native.endpoint.value()});
+        }
+        auto maps = reach_backend->assemble(*candidate.reach, reach_covering);
+        if (candidate.endpoint) {
+            auto endpoint_maps = endpoint_backend->assemble(*candidate.endpoint, endpoint_covering);
+            maps.endpoint = std::move(endpoint_maps.endpoint);
+        }
+        for (auto& reach : maps.reaches)
+            add_errors(reach, candidate.reach_intrinsic);
+        add_errors(maps.endpoint, candidate.endpoint_intrinsic);
+        // The native subproblem uses absolute time but the outer inclusion
+        // is autonomous. Its independent fresh input coordinates are not
+        // trajectory-constant parameters of the outer request.
+        return NativeParameterStepMaps{std::move(maps.reaches), std::move(maps.endpoint),
+            candidate.start, candidate.mapping.argument_size(), false, ExactBoxType(0u), StepSizeType(0u)};
+    };
+    return make_numerical_producer<SelectedSurrogateCandidate, SelectedSurrogateEvidence>(
+        reach_backend->minimum_duration(), reach_backend->maximum_error(), SizeType(0u),
+        generate, certify, assemble, 1u, reach_backend->strict_maximum_error());
+}
 
 std::pair<InclusionLocalApproximation, InclusionLocalApproximation>
     SelectedParametricMultifunctionIntegrator::_local_approximations(

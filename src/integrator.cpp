@@ -2829,8 +2829,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         const NativeParameterErrorEnvelope correction{{radii}, radii};
         auto local_error = native_additive_error_envelope(candidate.local, correction);
         if (!local_error) return std::nullopt;
-        if (!native_additive_error_envelope(candidate.carried, correction)) return std::nullopt;
-        return NativeParameterErrorProof<LeafEvidence>{std::move(*proof), std::move(*local_error)};
+        auto carried_error = native_additive_error_envelope(candidate.carried, correction);
+        if (!carried_error) return std::nullopt;
+        return NativeParameterErrorProof<LeafEvidence>{std::move(*proof), std::move(*local_error),
+            std::move(carried_error)};
     };
     const auto assemble = [](const SeriesCandidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,

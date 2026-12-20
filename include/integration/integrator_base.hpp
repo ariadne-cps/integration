@@ -256,6 +256,7 @@ class IntegratorBase : public IntegratorInterface {
         const std::vector<bool>&, const std::vector<ReconditioningAuxiliaryMap>&) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
+    friend class InclusionIntegratorFactory;
     //! \brief Common numerical dispatch, with optional fresh-error accuracy evidence.
     ValidatedIntegrationStep _dispatch_step(
         const ValidatedIntegrationRequest& request,

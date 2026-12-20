@@ -342,6 +342,9 @@ struct InclusionSurrogateEquation {
 /** @brief Factory for differential-inclusion integration strategies. */
 class InclusionIntegratorFactory {
     SharedPointer<SingleFlowIntegratorBase> _integrator;
+    //! \brief Borrow native numerical operations without invoking acceptance.
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _native_surrogate_producer() const;
+    friend class SelectedParametricMultifunctionIntegrator;
 
   public:
     InclusionIntegratorFactory(const SingleFlowIntegratorBase& integrator);

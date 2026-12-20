@@ -2783,3 +2783,45 @@ SERIES families with full independent input axes. This qualifies a
 prerequisite, not the selected-inclusion producer or all timed methods.
 No default dispatch, dependency, production tolerance or benchmark
 changes. No local full build; CI must qualify this increment.
+
+## 2026-12-20 — Compose single-stage selected inclusion native producers
+
+Parent 41d7463: Ubuntu and macOS passed; other workflows in progress
+at preparation. The affine Taylor integrator removal passed all five
+functional workflows. Connect selected autonomous prescribed inclusion
+steps to the actual common producer transaction. Borrow the configured
+surrogate integrator's protected numerical operations through its
+factory; do not call its step or legacy flow_step during certification.
+At one duration generate one global surrogate per distinct selected
+method, share it when the methods coincide, and retain every new input
+axis on every carried leaf. Both native certificates cover the complete
+surrogate forward interval and independent endpoint. The original
+inclusion tube is independently checked on the observed initial image
+with the existing first-order continuation enclosure primitive, shared
+without changing that primitive. Together with native surrogate tube
+proofs this justifies evaluating the unchanged input-error theorem on
+the supplied tube. Its intrinsic radii are not numerical tolerance
+charges.
+
+Expose the optional carried arithmetic envelope through the checked
+native certificate adapter. It is not a second accuracy target. Check
+finite addition of intrinsic radii before acceptance, while reporting
+the complete native local budgets of both surrogate methods. Assemble
+each native source once from its accepted covering; keep only the
+rigorous reach and independently selected endpoint, and attach their
+respective intrinsic errors once. Preserve all original carried axes,
+absolute solver time and outer autonomous metadata. No extra acceptance,
+partition policy, per-leaf integration or default dispatch change.
+
+Initial scope: native single-slot timed SERIES subproblems (classical and
+fixed DIRECT graded SERIES). Explicitly reject a multi-slot backend
+until independent proposal cursor feedback can be preserved, and reject
+piecewise endpoint proposals and timed outer inclusion requests in the
+qualification path. Legacy paths remain intact. New regressions use the
+same global candidate on both halves, independent input axes across
+two steps, distinct and shared approximations, analytic inclusion ranges,
+endpoint-only affine approximation, insufficient original tube and
+finite above-tolerance rejection. Successful real splitting and
+recombination, alternative selection, piecewise stages, timed lifting and
+remaining native backends still require qualification. No local full
+build, formatting, dependency or benchmark change; CI is required.

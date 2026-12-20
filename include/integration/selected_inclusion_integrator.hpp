@@ -154,6 +154,7 @@ class SelectedParametricMultifunctionIntegrator : public IntegratorBase {
     InputApproximation _reach_approximation;
     InputApproximation _evolve_approximation;
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
     friend class IntegratorBase;
     //! \brief Independent local surrogate sources, before composition or input error addition.
     std::pair<InclusionLocalApproximation, InclusionLocalApproximation> _local_approximations(

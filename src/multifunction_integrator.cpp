@@ -14,6 +14,7 @@
 
 #include "flow_argument_coordinates.hpp"
 #include "numerical_producer.hpp"
+#include "inclusion_tube_evidence.hpp"
 #include "integration/preconditioning.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "numeric/rational.hpp"
@@ -336,22 +337,7 @@ UpperBoxType ValidatedTimedInputFieldBoxAdapterDP::evaluate(const UpperBoxType& 
 
 namespace {
 
-// Numerical continuation proof for the entire observed initial enclosure.
-bool first_order_inclusion_holds(
-    const ExactBoxType& initial, const StepSizeType& h,
-    const UpperBoxType& bound, const UpperBoxType& values) {
-    const auto exact_values = cast_exact_box(values);
-    if (values.dimension() != initial.dimension() || !exact_values.is_bounded() || exact_values.is_empty()) {
-        throw std::invalid_argument("Invalid first-order inclusion velocity enclosure");
-    }
-    const UpperIntervalType duration(0u, h);
-    UpperBoxType reach(initial.dimension());
-    for (SizeType i = 0u; i != initial.dimension(); ++i) {
-        const UpperIntervalType x(initial[i]);
-        reach[i] = x + duration * values[i];
-    }
-    return definitely(inside(reach, cast_exact_box(bound)));
-}
+using IntegrationDetail::first_order_inclusion_holds;
 
 void certify_first_order_inclusion(
     const ExactBoxType& initial, const StepSizeType& h,

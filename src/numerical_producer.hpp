@@ -167,7 +167,8 @@ class TypedNumericalProducer final : public NumericalProducer {
                                                 const ExactBoxType& domain) const override {
         auto result = _certify(checked(candidate), domain);
         if (!result) return std::nullopt;
-        return NumericalCertificate{std::any(std::move(result->native)), std::move(result->errors)};
+        return NumericalCertificate{std::any(std::move(result->native)), std::move(result->errors),
+            std::move(result->carried_errors)};
     }
     NativeParameterStepMaps assemble(const NumericalCandidate& candidate,
                                      const NumericalCovering& covering) const override {
@@ -177,7 +178,7 @@ class TypedNumericalProducer final : public NumericalProducer {
         for (const auto& leaf : covering) {
             const auto* evidence = std::any_cast<Evidence>(&leaf.evidence.native);
             if (evidence == nullptr) throw std::logic_error("Mismatched numerical certificate type");
-            typed.push_back({leaf.domain, {*evidence, leaf.evidence.errors}});
+            typed.push_back({leaf.domain, {*evidence, leaf.evidence.errors, leaf.evidence.carried_errors}});
         }
         return _assemble(native, typed);
     }

@@ -85,6 +85,10 @@ template<class Evidence>
 struct NativeParameterErrorProof {
     Evidence native;
     NativeParameterErrorEnvelope errors;
+    // Optional arithmetic enclosure of the carried numerical maps, not an
+    // acceptance budget. Composite producers may need to certify subsequent
+    // native error attachment without charging inherited uncertainty.
+    std::optional<NativeParameterErrorEnvelope> carried_errors = std::nullopt;
 };
 
 enum class NativeParameterProofStatus { Certified, AboveTolerance, Inconclusive };
