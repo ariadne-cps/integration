@@ -2534,3 +2534,23 @@ non-bounded solvers. No change to numerical generation, certification,
 acceptance, assembly, tests, configuration or dependencies. The supplied
 Sanitizers log establishes the compilation failure; no full local build
 or test run. CI must qualify this fix and the graded Picard regression.
+
+
+## 2026-12-20 — Remove solver hierarchy dependency from the additive adapter
+
+Parent 605acf6. The unused capture fix exposed a layering issue: the
+ordinary additive adapter inspected the concrete solver hierarchy solely
+to reject the historical auxiliary bounding subdivision during partial
+qualification. Remove the Solver template parameter, solver argument,
+capture and is_base_of test entirely. The adapter now receives only the
+native numerical callbacks, accuracy relation and proposal count. Move
+the temporary configuration check to a shared bounded-producer helper,
+called explicitly at construction of Taylor Picard, classical SERIES,
+graded SERIES (including Gronwall), and self-bounding SERIES producers.
+Graded Picard does not call it. The check is not a permanent distinction
+in the common protocol and must be revisited when the interaction with
+the old auxiliary subdivision is qualified. Its rejection occurs at
+producer construction rather than generation; ordinary legacy dispatch
+and numerical algorithms are unchanged. Keep existing tests and add a
+bounded-producer rejection/reset regression. No dependency changes or
+local full build/run; CI must qualify this change and graded Picard.

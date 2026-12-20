@@ -634,6 +634,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(root.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(root.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(root.parameter_partition()->maximum_depth(), 0u);
+        // The temporary qualification guard belongs to the bounded
+        // producer, not to the common additive transaction.
+        unlimited.set_bounding_partition_depth(1u);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, unlimited.step(request));
+        unlimited.set_bounding_partition_depth(0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(unlimited.step(request).time_step(), requested);
 
         TaylorSeriesIntegrator solver(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
         NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);

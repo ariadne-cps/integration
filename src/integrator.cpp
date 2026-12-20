@@ -2726,13 +2726,22 @@ const std::vector<FloatDP>& ordinary_native_radii(const GradedGronwallOrSeriesLe
     return proof.radii();
 }
 
+//! \brief Transitional qualification check owned by the bounded producer.
+//! \details The historical auxiliary subdivision is independent of the
+//! common carried-chart covering. Remove this guard when their interaction
+//! is qualified; the additive adapter has no knowledge of either hierarchy.
+void check_bounded_producer_configuration(const BoundedIntegratorBase& solver) {
+    if (solver.bounding_partition_depth() != 0u)
+        throw std::invalid_argument("Ordinary additive producer does not support auxiliary bounding subdivision");
+}
+
 //! \brief Shared ordinary additive composition and complete local error budget.
 //! \details The numerical recurrence and leaf proof remain native to each
 //! method; this adapter knows only the fixed point and additive evidence.
 template<class NativeCandidate, class LeafEvidence = IntegrationDetail::ClassicalSeriesLeafEvidence,
-         class Solver, class PrepareNative, class EvaluateNative>
+         class PrepareNative, class EvaluateNative>
 std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_producer(
-    const Solver& solver, const std::optional<FloatDP>& limit,
+    const std::optional<FloatDP>& limit,
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
     bool strict_maximum_error = false) {
     using namespace IntegrationDetail;
@@ -2745,19 +2754,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
-    auto generate = [&solver, prepare_native](const FixedNumericalRequest& request, SizeType proposal_index,
+    auto generate = [prepare_native](const FixedNumericalRequest& request, SizeType proposal_index,
                       const std::optional<NativeProposalFeedback>& previous) mutable -> std::optional<SeriesCandidate> {
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
         if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
             request.constant_parameter_domain().dimension() != 0u) {
             throw std::invalid_argument("Ordinary additive producer currently requires an ordinary autonomous equation without a supplied bound");
-        }
-        if constexpr (std::is_base_of_v<BoundedIntegratorBase, Solver>) {
-            if (solver.bounding_partition_depth() != 0u)
-                throw std::invalid_argument("Ordinary additive producer does not support auxiliary bounding subdivision");
-        } else {
-            // Non-bounded solvers have no auxiliary bounding configuration.
-            (void)solver;
         }
         const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
             ? request.initial_mapping()
@@ -2825,6 +2827,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
+    check_bounded_producer_configuration(*this);
     // A positive iteration budget is required by the retained induction.
     // The native early-stop rule selects the single global proposal; only
     // common Accept may publish it or refine the covering/retry duration.
@@ -2842,7 +2845,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_n
     const auto evaluate = [this](const TaylorPicardStepCandidate& candidate, const ExactBoxType& leaf) {
         return evaluate_taylor_picard_leaf(this->bounder(), candidate, leaf);
     };
-    return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence>(*this,
+    return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate);
 }
 
@@ -2860,12 +2863,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrat
             throw std::invalid_argument("Invalid graded Picard field dimension");
         return prepare_graded_picard_candidate(*this, field, mapping, chart);
     };
-    return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(*this,
+    return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
+    check_bounded_producer_configuration(*this);
     const auto limit = this->has_step_maximum_error()
         ? std::optional<FloatDP>(FloatDP(this->step_maximum_error(), dp)) : std::nullopt;
     const auto prepare = [this, limit](const ValidatedVectorMultivariateFunction& field,
@@ -2877,11 +2881,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
     const auto evaluate = [this](const ClassicalSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
         return evaluate_classical_series_leaf(this->bounder(), candidate, leaf);
     };
-    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate>(*this, limit, prepare, evaluate);
+    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate>(limit, prepare, evaluate);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
+    check_bounded_producer_configuration(*this);
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ||
         this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
         if (this->minimum_spacial_order() == 0u || this->minimum_temporal_order() == 0u ||
@@ -2943,7 +2948,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
             }, candidate.native);
         };
         return make_ordinary_additive_producer<GradedGronwallOrSeriesCandidate, GradedGronwallOrSeriesLeafEvidence>(
-            *this, FloatDP(this->step_maximum_error(), dp), prepare, evaluate, slots);
+            FloatDP(this->step_maximum_error(), dp), prepare, evaluate, slots);
     }
     if (this->correction() != GradedTaylorSeriesCorrection::SERIES ||
         this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
@@ -3002,12 +3007,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
     const auto evaluate = [this](const GradedSeriesStepCandidate& candidate, const ExactBoxType& leaf) {
         return evaluate_graded_series_leaf(this->bounder(), candidate, leaf);
     };
-    return make_ordinary_additive_producer<GradedSeriesStepCandidate>(*this, limit,
+    return make_ordinary_additive_producer<GradedSeriesStepCandidate>(limit,
         std::move(prepare), evaluate, candidate_count);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
+    check_bounded_producer_configuration(*this);
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<SelfBoundingSeriesCandidate> {
@@ -3029,7 +3035,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegra
         return SelfBoundingSeriesCandidate{duration, field, mapping, chart, this->order(),
             std::move(centre), std::move(proposal), std::move(point)};
     };
-    return make_ordinary_additive_producer<SelfBoundingSeriesCandidate>(*this,
+    return make_ordinary_additive_producer<SelfBoundingSeriesCandidate>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate_self_bounding_series_leaf, 1u, true);
 }
 
