@@ -2685,3 +2685,15 @@ of independent velocity coordinates and rejection of an insufficient bound.
 The test separation and compilation remain to be verified by CI. Timed
 producer support is exposed but not separately qualified in this increment.
 Selected high-order inclusion and specialized dispatch remain pending.
+
+
+## 2026-12-20 — Separate inclusion input-error evaluation
+
+Parent fa9a3a6; all five workflows passed. Expose the existing input
+approximation theorem through the inclusion handle independently of
+surrogate integration. Reuse the same processor in the legacy paths.
+The supplied tube must already enclose the trajectories required by the
+native theorem; a restricted initial image is not such a tube. This is
+an incremental prerequisite, not a migrated selected-inclusion producer.
+No change to the surrogate solver, acceptance, default dispatch or budgets.
+Full compilation and tests remain subject to CI.

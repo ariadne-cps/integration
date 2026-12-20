@@ -166,6 +166,13 @@ InclusionIntegrator *InclusionIntegrator::clone() const { return new InclusionIn
 
 List<ValidatedVectorMultivariateFunctionPatch> InclusionIntegrator::reach(const BoxDomainType &D, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const { return _ptr->reach(D, evolve_function, B, t, h); }
 
+Vector<ErrorType> InclusionIntegrator::input_approximation_errors(
+    const StepSizeType& h, const UpperBoxType& B) const {
+    if (!(h > StepSizeType(0u)) || B.is_empty() || !B.is_bounded())
+        throw std::invalid_argument("Input approximation errors require a positive duration and a finite nonempty tube");
+    return _ptr->input_approximation_errors(h, B);
+}
+
 InclusionLocalApproximation InclusionIntegrator::local_approximation(
     const BoxDomainType &D, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
     return _ptr->local_approximation(D, B, t, h);
@@ -495,7 +502,7 @@ InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
         const Interval<TimeStepType> first_time(t, middle);
         const Interval<TimeStepType> second_time(middle, end);
         const auto parameters = this->build_parameter_domain(_inputs);
-        auto errors = this->compute_errors(h, B);
+        auto errors = this->input_approximation_errors(h, B);
         const auto first_field = substitute_v_with_w(
             _f, build_w_functions<A>(first_time, parameters, n, m));
         const auto first_flow = this->_integrator->flow_step(first_field, domx, first_time, parameters, B);
@@ -521,7 +528,7 @@ InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
 
         Interval<TimeStepType> domt(t, new_t);
 
-        auto e = this->compute_errors(h, B);
+        auto e = this->input_approximation_errors(h, B);
         LOGGING_PRINTLN("approximation errors:" << e);
         auto doma = this->build_parameter_domain(_inputs);
 
@@ -747,7 +754,7 @@ List<ValidatedVectorMultivariateFunctionPatch>
     Interval<TimeStepType> domt_second(intermediate_t, new_t);
     auto doma = this->build_parameter_domain(_inputs);
 
-    auto e = this->compute_errors(h, B);
+    auto e = this->input_approximation_errors(h, B);
     LOGGING_PRINTLN("approximation errors:" << e);
 
     auto w_hlf = build_w_functions<PiecewiseApproximation>(domt_first, doma, n, m);

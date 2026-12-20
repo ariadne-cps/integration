@@ -449,6 +449,9 @@ class InclusionIntegratorInterface {
     //! the final section is certified, and the whole tube only if reach_rigorous.
     virtual InclusionLocalApproximation local_approximation(
         const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const = 0;
+    //! \brief Evaluate the native input approximation theorem on a certified tube.
+    virtual Vector<ErrorType> input_approximation_errors(
+        const StepSizeType& h, const UpperBoxType& B) const = 0;
     /** @brief Perform the integration operation. */
     virtual ValidatedVectorMultivariateFunctionPatch evolve(const ValidatedVectorMultivariateFunctionPatch& reach_function, const TimeStepType& t) const = 0;
     friend std::ostream& operator<<(std::ostream& os, const InclusionIntegratorInterface& approximator);
@@ -494,7 +497,9 @@ class InclusionIntegratorImpl : public InclusionIntegratorInterface {
 
   private:
     /** @brief Compute the requested flow, enclosure, or integration step. */
-    Vector<ErrorType> compute_errors(const StepSizeType& h, const UpperBoxType& B) const { return _processor->process(PositiveFloatDP(h, DoublePrecision()), B); };
+    Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const override {
+        return _processor->process(PositiveFloatDP(h, DoublePrecision()), B);
+    }
     /** @brief Perform the integration operation. */
     BoxDomainType build_parameter_domain(const BoxDomainType& V) const;
     /** @brief Perform the integration operation. */
@@ -527,6 +532,9 @@ class InclusionIntegrator : public Handle<const InclusionIntegratorInterface> {
     InclusionIntegrator* clone() const;
 
     List<ValidatedVectorMultivariateFunctionPatch> reach(const BoxDomainType& D, const ValidatedVectorMultivariateFunctionPatch& evolve_function, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const;
+    //! \brief Evaluate input approximation errors without regenerating the surrogate.
+    //! \details B must already enclose the trajectories required by the native theorem.
+    Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const;
     //! \brief Obtain the separated local certificate, independent of the number of stages.
     InclusionLocalApproximation local_approximation(
         const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const;
