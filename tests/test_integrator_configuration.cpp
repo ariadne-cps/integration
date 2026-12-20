@@ -786,7 +786,6 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         integrators.push_back(std::make_unique<GradedTaylorPicardIntegrator>(step_maximum_error = 1e-6, order = 4));
         integrators.push_back(std::make_unique<TaylorSeriesIntegrator>(step_maximum_error = 1e-6, order = 4));
         integrators.push_back(std::make_unique<GradedTaylorSeriesIntegrator>(step_maximum_error = 1e-6));
-        integrators.push_back(std::make_unique<AffineIntegrator>(SpacialOrder(1), TemporalOrder(4)));
         for (const auto& integrator: integrators) {
             ARIADNE_TESTING_NOTE(*integrator << " dimension contracts");
             ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error, integrator->flow_step(wrong_result, domain, h, bound));

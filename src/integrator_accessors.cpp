@@ -225,12 +225,6 @@ const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::normalised_
 
 const ExactBoxType PreconditionedState::parameter_domain() const { return _normalised_mapping.domain(); }
 
-DegreeType AffineIntegrator::spacial_order() const { return this->_spacial_order; }
-
-DegreeType AffineIntegrator::temporal_order() const { return this->_temporal_order; }
-
-AffineIntegrator* AffineIntegrator::clone() const { return new AffineIntegrator(*this); }
-
 PreconditionedState::PreconditionedState(
     Vector<FloatDP> centre,
     Matrix<FloatDP> linear_map,

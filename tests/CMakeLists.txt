@@ -21,7 +21,7 @@ set(UNIT_TESTS
     test_preconditioned_integrator
     test_integrator_configuration
     test_flow_composition_profile
-    test_affine_integrator
+    test_fixed_order_graded_integrator
     test_integrator_adaptive
     test_polynomial_procedure
 )

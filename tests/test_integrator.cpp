@@ -557,9 +557,7 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
         picard.set_function_factory(series.function_factory());
         ARIADNE_TESTING_PROVE(!picard.local_accuracy_settings().has_value());
         ARIADNE_TESTING_EXPECT_EXCEPTION(picard.with_local_accuracy(LocalAccuracyProposal{trial_tolerance, std::nullopt, std::nullopt}));
-        AffineIntegrator affine(1, 6);
-        ARIADNE_TESTING_PROVE(!affine.local_accuracy_settings().has_value());
-        ARIADNE_TESTING_EXPECT_EXCEPTION(affine.with_local_accuracy(LocalAccuracyProposal{trial_tolerance, std::nullopt, std::nullopt}));
+
     }
 
     Void test_taylor_series_step_maximum_error() {
@@ -646,11 +644,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v4, test_time_variant);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v4, test_time_variant_with_parameters);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v4, test_step_size);
-    auto integrator_v5 = Ariadne::Testing::fixture_variant<TestIntegrator>(ariadne_test_suite, "AffineIntegrator", [&](Ariadne::Testing::Context& ctx) { return TestIntegrator(ctx, AffineIntegrator(1, 6)); });
-    ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_constant_derivative);
-    ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_quadratic_flow);
-    ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_linear);
-    ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v5, test_spiral);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_diagnostics);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_contract);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_integrator_write_variants);

@@ -604,46 +604,6 @@ class GradedTaylorSeriesIntegrator
         const StepSizeType& initial_time) const override;
 };
 
-//! \brief An integrator computes a approximation to the flow which is affine in space.
-//! \internal This code is written to allow higher-spacial order approximations.
-class AffineIntegrator
-    : public BoundedIntegratorBase {
-    DegreeType _spacial_order;
-    DegreeType _temporal_order;
-
-  public:
-    /** @brief Construct the integration object. */
-    AffineIntegrator(SpacialOrder spacial_order, TemporalOrder temporal_order);
-
-    //! \brief The order of the method in space.
-    DegreeType spacial_order() const;
-    //! \brief The order of the method in time.
-    DegreeType temporal_order() const;
-    virtual AffineIntegrator* clone() const;
-    /** @brief Perform the integration operation. */
-    virtual OutputStream& _write(OutputStream& os) const;
-
-    virtual FlowStepModelType
-        flow_step(const ValidatedVectorMultivariateFunction& vector_field,
-                  const ExactBoxType& state_domain,
-                  const StepSizeType& time_step,
-                  const UpperBoxType& bounding_box) const;
-
-    virtual FlowStepModelType
-        flow_step(const ValidatedVectorMultivariateFunction& differential_equation,
-                  const ExactBoxType& state_domain,
-                  const Interval<StepSizeType>& time_domain,
-                  const ExactBoxType& parameter_domain,
-                  const UpperBoxType& bounding_box) const;
-
-    using BoundedIntegratorBase::flow_step;
-
-    //! \brief Compute the derivative of the flow of f at time zero within \a dom.
-    Vector<Differential<FloatDPBounds>>
-        flow_derivative(const ValidatedVectorMultivariateFunction& f,
-                        const Vector<FloatDPBounds>& dom) const;
-};
-
 template<class P>
 class Sweeper;
 

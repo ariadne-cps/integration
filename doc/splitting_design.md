@@ -2728,3 +2728,21 @@ solver's accuracy. This is a prerequisite for the selected inclusion
 producer, not its completed migration. No default dispatch, numerical
 budget or dependency changes. Compilation and regression execution are
 subject to CI.
+
+## 2026-12-20 — Retire the redundant affine Taylor integrator
+
+Parent 9501006; all five functional workflows passed. Maintainer decision:
+remove AffineIntegrator rather than migrate it into the common producer.
+Its flow_step delegated to fixed-order graded SERIES even for nonlinear
+fields; its separate formal flow_derivative operation has no retained
+consumer in Integration. Delete the class, implementation and accessors,
+and the class-specific derivative and configuration assertions. Preserve
+the linear, nonlinear, timed and parameter-only enclosure scenarios as
+fixed-order graded SERIES regressions, with an explicit loose test-only
+accuracy limit (the retired class had no such limit). Do not change
+production tolerances, native proofs, preconditioning or affine
+exponential kernels. Historical inventory entries remain historical.
+The selected-inclusion producer is still the next numerical task.
+A dedicated affine exponential integrator remains a separate design
+opportunity, not part of this removal. No dependency change or local
+build; functional CI must qualify this increment.
