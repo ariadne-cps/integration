@@ -134,6 +134,7 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
     OutputStream& _write(OutputStream& os) const override;
 
   private:
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
     //! \brief Shared single-valued solver with explicit-time metadata.
     ValidatedIntegrationStep _step(

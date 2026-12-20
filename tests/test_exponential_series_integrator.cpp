@@ -30,6 +30,7 @@
 #include "../src/exponential_coefficient_matrix.hpp"
 #include "../src/exponential_output_compression.hpp"
 #include "../src/exponential_temporal_polynomial.hpp"
+#include "../src/numerical_producer.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "logging/test_runner.hpp"
@@ -1750,6 +1751,166 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                                       solver.step(ValidatedIntegrationRequest(f, small, StepSizeType(0.125_x), narrow)));
     }
 
+    //! \brief Common acceptance stops at the first adequate exponential reference.
+    void test_native_candidate_selection() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(x)});
+        const ExactBoxType domain{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.25_x), start(0.5_x);
+        const auto request = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, domain, suggest(h), start));
+        const auto make_solver = [](double tolerance, ExponentialResidualConstruction construction,
+                                    ExponentialGradedCandidatePolicy policy) {
+            return ExponentialSeriesIntegrator(StepMaximumError(tolerance), SpacialOrder(8u),
+                TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 2u,
+                construction, policy);
+        };
+        const auto check = [&](const ValidatedIntegrationStep& step) {
+            ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.initial_time(), start);
+            ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 0u);
+            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                for (const StepSizeType& elapsed : {StepSizeType(0u), StepSizeType(0.125_x), h}) {
+                    const X exact = sample / (X(1u, dp) - sample * X(elapsed, dp));
+                    for (const auto& section : step.reach_sections(start + elapsed))
+                        ARIADNE_TESTING_PROVE(refines(exact, evaluate_scalar(section, sample)));
+                }
+                ARIADNE_TESTING_PROVE(refines(sample / (X(1u, dp) - sample * X(h, dp)),
+                    evaluate_scalar(step.evolve_model(), sample)));
+            }
+        };
+        for (const auto construction : {ExponentialResidualConstruction::INTERPOLATION,
+                                        ExponentialResidualConstruction::GRADED}) {
+            auto loose = make_solver(0.01, construction, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+            NumericalProducerTestAccess::enable(loose, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            ExponentialIntegrationProfile loose_profile;
+            {
+                const ScopedExponentialIntegrationProfile scope(&loose_profile);
+                check(loose.step(request));
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(loose_profile.measurement(ExponentialProfileStage::BaselineReference).calls, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(loose_profile.measurement(ExponentialProfileStage::RefinedReference).calls, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(loose_profile.measurement(ExponentialProfileStage::InterpolatedForcing).calls, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(loose_profile.measurement(ExponentialProfileStage::GradedForcing).calls, 0u);
+
+            // The original nonlinear example needs a higher-order forcing
+            // at this duration and tolerance. Do not shorten the step.
+            auto tight = make_solver(2e-5, construction, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+            NumericalProducerTestAccess::enable(tight, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            ExponentialIntegrationProfile tight_profile;
+            {
+                const ScopedExponentialIntegrationProfile scope(&tight_profile);
+                check(tight.step(request));
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(tight_profile.measurement(ExponentialProfileStage::BaselineReference).calls, 1u);
+            ARIADNE_TESTING_PROVE(tight_profile.measurement(ExponentialProfileStage::RefinedReference).calls > 0u);
+        }
+        auto direct = make_solver(2e-5, ExponentialResidualConstruction::GRADED,
+            ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        NumericalProducerTestAccess::enable(direct, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ExponentialIntegrationProfile direct_profile;
+        {
+            const ScopedExponentialIntegrationProfile scope(&direct_profile);
+            check(direct.step(request));
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(direct_profile.measurement(ExponentialProfileStage::BaselineReference).calls, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(direct_profile.measurement(ExponentialProfileStage::RefinedReference).calls, 1u);
+    }
+
+    //! \brief Observe one exponential reference on a carried partition.
+    void test_native_exponential_splitting() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto p = P::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(P({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(x)});
+        const StepSizeType h(0.125_x), start(0.5_x);
+        const ValidatedIntegrationRequest request(field, mapping, suggest(h), start);
+        const auto fixed = NumericalProducerTestAccess::fixed_request(request);
+        const auto halves = chart.split(0u);
+        // The native trial ball itself depends on the tolerance. Find a
+        // dyadic tolerance with a rejected root and two accepted leaves,
+        // rather than deriving a new tolerance from a different trial ball.
+        double selected = 0.0;
+        for (double tolerance = 0.00390625; tolerance >= 0.0000002384185791015625; tolerance *= 0.5) {
+            ExponentialSeriesIntegrator probe(StepMaximumError(tolerance), SpacialOrder(8u), TemporalOrder(8u));
+            auto producer = NumericalProducerTestAccess::producer(probe);
+            const auto candidate = producer->generate(FixedNumericalRequest(fixed), 0u, std::nullopt);
+            if (!candidate) continue;
+            const auto status = [&](const ExactBoxType& domain) {
+                return native_parameter_proof_status(producer->certify(*candidate, domain), producer->maximum_error());
+            };
+            if (status(chart) != NativeParameterProofStatus::Certified &&
+                status(halves.first) == NativeParameterProofStatus::Certified &&
+                status(halves.second) == NativeParameterProofStatus::Certified) {
+                selected = tolerance;
+                break;
+            }
+        }
+        ARIADNE_TESTING_REQUIRE(selected > 0.0);
+        ExponentialSeriesIntegrator solver(StepMaximumError(selected), SpacialOrder(8u), TemporalOrder(8u));
+        NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(fixed));
+        const auto reduced = solver.step(request);
+        ARIADNE_TESTING_PROVE(reduced.time_step() < h);
+        NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto split = solver.step(fixed);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(split.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.evolve_model().domain(), chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(split.initial_time(), start);
+        const StepSizeType short_step(0.0009765625_x);
+        const auto next = solver.step(ValidatedIntegrationRequest(field, split, suggest(short_step)));
+        ARIADNE_TESTING_REQUIRE(next.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(next.time_step(), short_step);
+        ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), split.final_time());
+        for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
+            const X initial = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+            for (const StepSizeType& elapsed : {StepSizeType(0u), StepSizeType(0.0625_x), h}) {
+                const X exact = initial / (X(1u, dp) - initial * X(elapsed, dp));
+                for (const auto& section : split.reach_sections(start + elapsed))
+                    ARIADNE_TESTING_PROVE(refines(exact, evaluate_scalar(section, sample)));
+            }
+            ARIADNE_TESTING_PROVE(refines(initial / (X(1u, dp) - initial * X(h, dp)),
+                evaluate_scalar(split.evolve_model(), sample)));
+            ARIADNE_TESTING_PROVE(refines(initial / (X(1u, dp) - initial * X(h + short_step, dp)),
+                evaluate_scalar(next.evolve_model(), sample)));
+        }
+    }
+
+    //! \brief Native multi-slab certification retains independent endpoint and time coverage.
+    void test_native_exponential_multislab() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-128 * x + sqr(x)});
+        const ExactBoxType domain{{-0.015625_x, 0.015625_x}};
+        const StepSizeType h(1u);
+        ExponentialSeriesIntegrator solver(StepMaximumError(1e-4));
+        NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+        const auto step = solver.step(NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, domain, suggest(h))));
+        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+        ARIADNE_TESTING_PROVE(step.reach_models().size() > 1u);
+        ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 0u);
+        for (const X& sample : {X(-0.015625_x, dp), X(0u, dp), X(0.015625_x, dp)}) {
+            const X stiffness(128u, dp);
+            for (const StepSizeType& elapsed : {StepSizeType(0u), StepSizeType(0.0078125_x), StepSizeType(0.5_x), h}) {
+                const X decay = exp(-stiffness * X(elapsed, dp));
+                const X exact = stiffness * sample * decay / (stiffness - sample * (X(1u, dp) - decay));
+                for (const auto& section : step.reach_sections(elapsed))
+                    ARIADNE_TESTING_PROVE(refines(exact, evaluate_scalar(section, sample)));
+                if (elapsed == h) ARIADNE_TESTING_PROVE(refines(exact, evaluate_scalar(step.evolve_model(), sample)));
+            }
+        }
+    }
+
     //! \brief Reject a step past blowup and reduce a maximum-step request.
     void test_adaptive_and_rejection() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -1809,6 +1970,9 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_residual);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_candidate_policy);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_native_candidate_selection);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_native_exponential_splitting);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_native_exponential_multislab);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_underflow_and_bound_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_defect_order);

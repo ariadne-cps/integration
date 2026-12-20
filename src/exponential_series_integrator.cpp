@@ -38,6 +38,7 @@
 #include "exponential_output_compression.hpp"
 #include "function/taylor_function.hpp"
 #include "graded_flow_candidate.hpp"
+#include "numerical_producer.hpp"
 #include "integration/exponential_bounder.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/posterior_correction.hpp"
@@ -174,6 +175,32 @@ P residual_sample(const ValidatedVectorMultivariateFunction& field,
     const auto clock = S::constant(state.domain(), X(coordinates.initial_time + elapsed, dp),
                                    spatial_sweeper);
     return residual_value(field, linear, state, coordinates, clock);
+}
+
+//! \brief Native constant-forcing reference proposal, shared by both paths.
+std::vector<P> prepare_constant_forcing(const ValidatedVectorMultivariateFunction& field,
+    const Matrix<X>& linear, const ExactBoxType& argument_domain, SizeType n,
+    const Sweeper<FloatDP>& spatial_sweeper, const EquationCoordinates& coordinates) {
+    ExponentialProfileTimer timing(ExponentialProfileStage::ConstantForcing);
+    const auto spatial_identity = state_identity(argument_domain, n, spatial_sweeper);
+    auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper,
+                                       coordinates, StepSizeType(0u));
+    const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
+    coefficient.set_properties(reference_sweeper);
+    return {point_polynomial(std::move(coefficient))};
+}
+
+//! \brief Independent native graded forcing proposal, shared by both paths.
+std::vector<P> prepare_graded_forcing(const ValidatedVectorMultivariateFunction& field,
+    const Matrix<X>& linear, const ExactBoxType& initial, const ExactBoxType& parameters,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    DegreeType spatial_degree, unsigned residual_order) {
+    ExponentialProfileTimer timing(ExponentialProfileStage::GradedForcing);
+    auto coefficients = graded_flow_residual_coefficients(
+        field, linear, initial, parameters, initial_time, duration, spatial_degree,
+        static_cast<DegreeType>(residual_order));
+    for (auto& entry : coefficients) entry = point_polynomial(std::move(entry));
+    return coefficients;
 }
 
 //! \brief Interpolate residual samples in normalized time by Lagrange polynomials.
@@ -395,6 +422,43 @@ std::optional<ExponentialCorrectionJacobian> correction_jacobian(
     return result;
 }
 
+//! \brief Retain the native validated defect patch before taking its range.
+P prepare_reference_defect(const ValidatedVectorMultivariateFunction& field,
+    const Matrix<X>& linear, const std::vector<P>& forcing, const P& native,
+    const StepSizeType& duration, const EquationCoordinates& coordinates,
+    const Sweeper<FloatDP>& evaluation_sweeper) {
+    const auto domain = native.domain();
+    const SizeType time_index = forcing.front().argument_size();
+    const auto polynomial = [&]() {
+        ExponentialProfileTimer preparation_timing(ExponentialProfileStage::DefectPreparation);
+        auto point = point_polynomial(native);
+        point.set_properties(evaluation_sweeper);
+        return point;
+    }();
+    const auto field_patch = [&]() {
+        ExponentialProfileTimer composition_timing(ExponentialProfileStage::DefectFieldComposition);
+        if (!coordinates.timed) {
+            return compose(field, polynomial);
+        }
+        const auto clock = S::coordinate(domain, time_index, evaluation_sweeper) +
+                           X(coordinates.initial_time, dp);
+        return compose_equation_field(field, polynomial, coordinates, clock);
+    }();
+    const auto linear_patch = [&]() {
+        ExponentialProfileTimer linear_timing(ExponentialProfileStage::DefectLinearProduct);
+        return IntegrationDetail::coefficient_matrix_product(linear, polynomial);
+    }();
+    // Preserve the original left-associated validated subtraction.
+    // Keep the forcing's original validated arithmetic and errors.
+    const auto forcing_patch = [&]() {
+        ExponentialProfileTimer forcing_timing(ExponentialProfileStage::DefectForcing);
+        auto result = forcing_on_slab(forcing, native, duration);
+        result.set_properties(evaluation_sweeper);
+        return result;
+    }();
+    return (field_patch - linear_patch) - forcing_patch;
+}
+
 //! \brief Certify the exact forced reference against the nonlinear ODE.
 //! \details On each slab let Y be the native reference's point polynomial,
 //! E its uniform representation error, p the exact forcing and eta a
@@ -409,11 +473,18 @@ std::optional<ExponentialCorrectionJacobian> correction_jacobian(
 //! using the same domain and defect. Both proofs are independent; take the
 //! smaller certified radius in each coordinate. Slabs do not restart the ODE
 //! or reference.
-std::optional<CertifiedCandidate> certify_reference(
+std::optional<IntegrationDetail::NativeParameterErrorEnvelope> certify_reference_radii(
     const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
     const std::vector<P>& forcing, const ValidatedIntegrationStep& reference,
-    const FloatDP& trial_radius, const FloatDP& limit, DegreeType evaluation_degree,
-    const EquationCoordinates& coordinates) {
+    const FloatDP& trial_radius, DegreeType evaluation_degree,
+    const EquationCoordinates& coordinates,
+    const std::vector<P>* retained_defects = nullptr,
+    const std::optional<ExactBoxType>& observation = std::nullopt) {
+    if (retained_defects != nullptr && retained_defects->size() != reference.reach_models().size())
+        throw std::logic_error("Exponential defect/slab count mismatch");
+    if (observation && (coordinates.timed ||
+        !definitely(subset(*observation, reference.evolve_model().domain()))))
+        throw std::invalid_argument("Invalid exponential reference observation");
     const FloatDP zero(0u, dp);
     const auto logarithmic_norm = log_norm(linear);
     bool scalar_available = is_finite(logarithmic_norm.raw());
@@ -431,6 +502,7 @@ std::optional<CertifiedCandidate> certify_reference(
     transfers.reserve(reference.reach_models().size());
     PosteriorCorrectionBounds previous{zero, zero};
     StepSizeType previous_end(0u);
+    SizeType slab_index = 0u;
     for (const auto& patch: reference.reach_models()) {
         const P& native = native_reference(patch);
         const auto domain = native.domain();
@@ -439,9 +511,12 @@ std::optional<CertifiedCandidate> certify_reference(
         if (left != previous_end || !(right > left)) {
             throw std::logic_error("Exponential reference slabs must be a contiguous ordered partition");
         }
+        const auto observed_domain = observation ? product(*observation, domain[time_index]) : domain;
         const auto jacobian = [&]() {
             ExponentialProfileTimer timing(ExponentialProfileStage::ResidualJacobian);
-            const auto state_box = correction_domain(UpperBoxType(native.range()), trial_radius);
+            const auto values = observation
+                ? native.range(observed_domain, BoundingMethod::Bernstein, 0u) : native.range();
+            const auto state_box = correction_domain(UpperBoxType(values), trial_radius);
             return correction_jacobian(field, field_box(state_box, coordinates, left, right), linear);
         }();
         if (!jacobian.has_value()) {
@@ -453,36 +528,18 @@ std::optional<CertifiedCandidate> certify_reference(
         }
         const X local_defect = [&]() {
             ExponentialProfileTimer timing(ExponentialProfileStage::Defect);
-            const auto polynomial = [&]() {
-                ExponentialProfileTimer preparation_timing(ExponentialProfileStage::DefectPreparation);
-                auto point = point_polynomial(native);
-                point.set_properties(evaluation_sweeper);
-                return point;
-            }();
-            const auto field_patch = [&]() {
-                ExponentialProfileTimer composition_timing(ExponentialProfileStage::DefectFieldComposition);
-                if (!coordinates.timed) {
-                    return compose(field, polynomial);
-                }
-                const auto clock = S::coordinate(domain, time_index, evaluation_sweeper) +
-                                   X(coordinates.initial_time, dp);
-                return compose_equation_field(field, polynomial, coordinates, clock);
-            }();
-            const auto linear_patch = [&]() {
-                ExponentialProfileTimer linear_timing(ExponentialProfileStage::DefectLinearProduct);
-                return IntegrationDetail::coefficient_matrix_product(linear, polynomial);
-            }();
-            // Preserve the original left-associated validated subtraction.
-            // Keep the forcing's original validated arithmetic and errors.
-            const auto forcing_patch = [&]() {
-                ExponentialProfileTimer forcing_timing(ExponentialProfileStage::DefectForcing);
-                auto result = forcing_on_slab(forcing, native, duration);
-                result.set_properties(evaluation_sweeper);
-                return result;
-            }();
+            // The legacy path evaluates on demand; the producer supplies
+            // the same validated global defect patch for every observation.
+            std::optional<P> computed;
+            if (retained_defects == nullptr)
+                computed.emplace(prepare_reference_defect(field, linear, forcing, native,
+                    duration, coordinates, evaluation_sweeper));
+            const auto& defect_patch = retained_defects == nullptr
+                ? *computed : (*retained_defects)[slab_index];
             ExponentialProfileTimer range_timing(ExponentialProfileStage::DefectRange);
-            const auto defect_patch = (field_patch - linear_patch) - forcing_patch;
-            const auto values = defect_patch.range();
+            const auto values = observation
+                ? defect_patch.range(observed_domain, BoundingMethod::Bernstein, 0u)
+                : defect_patch.range();
             FloatDP polynomial_defect(zero);
             for (SizeType i = 0u; i != native.result_size(); ++i) {
                 const X value = cast_singleton(values[i]);
@@ -551,6 +608,7 @@ std::optional<CertifiedCandidate> certify_reference(
             return std::nullopt;
         }
         previous_end = right;
+        ++slab_index;
     }
     if (reference.reach_models().size() == 0u || previous_end != duration) {
         throw std::logic_error("Exponential reference does not cover its complete step");
@@ -600,12 +658,31 @@ std::optional<CertifiedCandidate> certify_reference(
         return CorrectionVector(linear.row_size(), radius.value());
     };
 
+    IntegrationDetail::NativeParameterErrorEnvelope radii;
+    radii.reach.reserve(reference.reach_models().size());
+    for (SizeType i = 0u; i != reference.reach_models().size(); ++i)
+        radii.reach.push_back(local_radii(i, false));
+    radii.endpoint = local_radii(reference.reach_models().size() - 1u, true);
+    return radii;
+}
+
+//! \brief Legacy wrapper: keep native candidate ranking and final accuracy.
+std::optional<CertifiedCandidate> certify_reference(
+    const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
+    const std::vector<P>& forcing, const ValidatedIntegrationStep& reference,
+    const FloatDP& trial_radius, const FloatDP& limit, DegreeType evaluation_degree,
+    const EquationCoordinates& coordinates) {
+    const auto radii = certify_reference_radii(field, linear, forcing, reference,
+        trial_radius, evaluation_degree, coordinates);
+    if (!radii) return std::nullopt;
+    const auto duration = reference.time_step();
+    const SizeType time_index = forcing.front().argument_size();
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube_box;
-    FloatDP maximum_error(zero);
+    FloatDP maximum_error(0u, dp);
     SizeType index = 0u;
     for (const auto& patch: reference.reach_models()) {
-        const auto reach = corrected(patch, local_radii(index, false), limit);
+        const auto reach = corrected(patch, radii->reach[index], limit);
         const UpperBoxType reach_box(reach.range());
         tube_box = tube_box ? hull(*tube_box, reach_box) : reach_box;
         reaches.append(reach);
@@ -616,7 +693,7 @@ std::optional<CertifiedCandidate> certify_reference(
         ++index;
     }
     const auto endpoint = corrected(reference.evolve_model(),
-                                    local_radii(index - 1u, true), limit);
+                                    radii->endpoint, limit);
     const auto endpoint_error = native_reference(endpoint).error().raw();
     if (endpoint_error > maximum_error) {
         maximum_error = endpoint_error;
@@ -735,23 +812,11 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     // against the actual vector field for every selected candidate.
     const Sweeper<FloatDP> spatial_sweeper = GradedSweeper<FloatDP>(dp, _spatial_degree.value());
     const auto constant_forcing = [&]() {
-        ExponentialProfileTimer timing(ExponentialProfileStage::ConstantForcing);
-        const auto spatial_identity = state_identity(argument_domain, n, spatial_sweeper);
-        auto coefficient = residual_sample(field, linear, spatial_identity, spatial_sweeper,
-                                           coordinates, StepSizeType(0u));
-        const Sweeper<FloatDP> reference_sweeper = TrivialSweeper<FloatDP>(dp);
-        coefficient.set_properties(reference_sweeper);
-        return std::vector<P>{point_polynomial(std::move(coefficient))};
+        return prepare_constant_forcing(field, linear, argument_domain, n, spatial_sweeper, coordinates);
     };
     const auto graded_forcing = [&]() {
-        ExponentialProfileTimer timing(ExponentialProfileStage::GradedForcing);
-        auto coefficients = graded_flow_residual_coefficients(
-            field, linear, initial, constant_parameters, initial_time, duration,
-            _spatial_degree.value(), _residual_order.value());
-        for (auto& entry: coefficients) {
-            entry = point_polynomial(std::move(entry));
-        }
-        return coefficients;
+        return prepare_graded_forcing(field, linear, initial, constant_parameters,
+            initial_time, duration, _spatial_degree.value(), _residual_order.value());
     };
     const unsigned forcing_degree = _residual_order.value();
     const bool graded = _residual_construction == ExponentialResidualConstruction::GRADED;
@@ -828,6 +893,159 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     }
     attempt_timing.classify(ExponentialProfileStage::AttemptAccepted);
     return std::move(best.value().result);
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrator::_numerical_producer() const {
+    using namespace IntegrationDetail;
+    // Common Accept deliberately stops at the first adequate covering.
+    // Output compression is a separate, not yet qualified assembly policy.
+    if (_compress_output)
+        throw std::invalid_argument("Exponential producer output compression is not yet qualified");
+    const unsigned forcing_degree = _residual_order.value();
+    const bool graded = _residual_construction == ExponentialResidualConstruction::GRADED;
+    const unsigned iterations = forcing_degree == 0u ? 0u : (graded ? 1u : _refinement_iterations);
+    const unsigned first_iteration = graded && forcing_degree != 0u &&
+        _graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY ? 1u : 0u;
+    const SizeType candidate_count = SizeType(iterations - first_iteration) + 1u;
+    struct Candidate {
+        ValidatedVectorMultivariateFunction field;
+        ValidatedVectorMultivariateFunctionPatch mapping;
+        EquationCoordinates coordinates;
+        Matrix<X> linear;
+        std::vector<P> forcing;
+        ValidatedIntegrationStep reference;
+        std::vector<P> defects;
+        NativeParameterAdditiveMaps local;
+        NativeParameterAdditiveMaps carried;
+        const StepSizeType& time_step() const { return reference.time_step(); }
+        const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+    };
+    const FloatDP limit(cast_exact(_tolerance.value()), dp);
+    const FloatDP reference_limit = (X(limit) / X(8u, dp)).lower_raw();
+    const FloatDP trial_radius = (X(limit) * X(3u, dp) / X(4u, dp)).lower_raw();
+    const auto evaluation_degree = static_cast<DegreeType>(
+        _defect_order == 0u ? static_cast<unsigned>(_spatial_degree.value()) +
+                                  static_cast<unsigned>(_slab_degree.value()) : _defect_order);
+    auto generate = [this, reference_limit, trial_radius, evaluation_degree,
+                     forcing_degree, graded, first_iteration, candidate_count,
+                     previous_reference = std::optional<ValidatedIntegrationStep>{}](
+        const FixedNumericalRequest& request, SizeType proposal_index) mutable -> std::optional<Candidate> {
+        if (proposal_index == 0u) previous_reference.reset();
+        const auto iteration = first_iteration + static_cast<unsigned>(proposal_index);
+        if (!graded && iteration != 0u && !previous_reference) return std::nullopt;
+        const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
+        if (field == nullptr || request.has_explicit_time() || request.has_bounding_box() ||
+            request.constant_parameter_domain().dimension() != 0u)
+            throw std::invalid_argument("Exponential producer currently requires ordinary autonomous equations without supplied bounds");
+        if (!(reference_limit > FloatDP(0u, dp)) || !(trial_radius > FloatDP(0u, dp)))
+            return std::nullopt;
+        const ValidatedVectorMultivariateFunctionPatch mapping = request.has_initial_mapping()
+            ? request.initial_mapping()
+            : ValidatedVectorMultivariateFunctionPatch(P::identity(request.initial(), TrivialSweeper<FloatDP>(dp)));
+        const auto chart = mapping.domain();
+        const auto initial = request.has_initial_mapping()
+            ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
+            : request.initial();
+        const SizeType n = initial.dimension();
+        if (n == 0u || field->argument_size() != n || field->result_size() != n)
+            throw std::invalid_argument("Exponential producer field dimension mismatch");
+        const EquationCoordinates coordinates{false, request.initial_time(), ExactBoxType(0u)};
+        auto predecessor = std::move(previous_reference);
+        previous_reference.reset();
+        try {
+            auto linear = exponential_linear_part(*field, initial);
+            const Sweeper<FloatDP> spatial_sweeper = GradedSweeper<FloatDP>(dp, _spatial_degree.value());
+            auto forcing = [&]() {
+                if (iteration == 0u)
+                    return prepare_constant_forcing(*field, linear, initial, n, spatial_sweeper, coordinates);
+                if (graded)
+                    return prepare_graded_forcing(*field, linear, initial, coordinates.parameters,
+                        request.initial_time(), request.time_step(), _spatial_degree.value(), forcing_degree);
+                ExponentialProfileTimer timing(ExponentialProfileStage::InterpolatedForcing);
+                return interpolate_residual(*field, linear, initial, *predecessor,
+                    spatial_sweeper, forcing_degree, coordinates);
+            }();
+            // The interpolation chain depends on the preceding reference,
+            // not on successful nonlinear certification of that reference.
+            auto reference = [&]() {
+                ExponentialProfileTimer timing(iteration == 0u ? ExponentialProfileStage::BaselineReference
+                                                               : ExponentialProfileStage::RefinedReference);
+                return exponential_polynomial_step(linear, forcing, request.time_step(),
+                    StepMaximumError(reference_limit.get_d()), _slab_degree, _maximum_patches,
+                    request.initial_time(), coordinates.parameters);
+            }();
+            if (!graded && proposal_index + 1u < candidate_count)
+                previous_reference = reference;
+            const Sweeper<FloatDP> evaluation_sweeper = GradedSweeper<FloatDP>(dp, evaluation_degree);
+            std::vector<P> defects, reaches;
+            std::vector<NativeParameterAdditiveBranch> branches;
+            for (const auto& patch : reference.reach_models()) {
+                const auto& native = native_reference(patch);
+                defects.push_back(prepare_reference_defect(*field, linear, forcing, native,
+                    request.time_step(), coordinates, evaluation_sweeper));
+                reaches.push_back(native);
+                if (request.has_initial_mapping())
+                    branches.push_back(native_additive_branch(native, mapping, coordinates.parameters,
+                        n, native.domain()[n]));
+            }
+            NativeParameterAdditiveMaps local{std::move(reaches), native_reference(reference.evolve_model())};
+            auto carried = request.has_initial_mapping()
+                ? prepare_native_additive_maps(branches, native_additive_branch(local.endpoint, mapping,
+                    coordinates.parameters, std::nullopt, std::nullopt))
+                : local;
+            return Candidate{*field, mapping, coordinates, std::move(linear), std::move(forcing),
+                std::move(reference), std::move(defects), std::move(local), std::move(carried)};
+        } catch (const FlowTimeStepException&) {
+            // No interpolation from a stale predecessor after a failed
+            // reference/forcing construction. Graded slots are independent.
+            // If a reference was built but its defect failed, it remains
+            // a valid numerical interpolation proposal (not a solution).
+            return std::nullopt;
+        }
+    };
+    const auto certify = [trial_radius, evaluation_degree](const Candidate& candidate, const ExactBoxType& leaf)
+        -> std::optional<NativeParameterErrorProof<NativeParameterErrorEnvelope>> {
+        const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
+        try {
+            const auto observed = definitely(observation == candidate.reference.evolve_model().domain())
+                ? std::optional<ExactBoxType>{} : std::optional<ExactBoxType>{observation};
+            auto correction = certify_reference_radii(candidate.field, candidate.linear, candidate.forcing,
+                candidate.reference, trial_radius, evaluation_degree, candidate.coordinates,
+                &candidate.defects, observed);
+            if (!correction) return std::nullopt;
+            auto local = native_additive_error_envelope(candidate.local, *correction);
+            if (!local) return std::nullopt;
+            const auto carried = native_additive_error_envelope(candidate.carried, *correction);
+            if (!carried) return std::nullopt;
+            // Preserve the finite corrected-range obligation without
+            // performing a tolerance comparison or publishing any maps.
+            const auto check = [](P patch, const std::vector<FloatDP>& errors) {
+                for (SizeType i = 0u; i != patch.result_size(); ++i)
+                    patch.model(i).set_error(P::ErrorType(errors[i]));
+                (void)range_radius(patch);
+            };
+            for (SizeType i = 0u; i != local->reach.size(); ++i) {
+                check(candidate.local.reaches[i], local->reach[i]);
+                check(candidate.carried.reaches[i], carried->reach[i]);
+            }
+            check(candidate.local.endpoint, local->endpoint);
+            check(candidate.carried.endpoint, carried->endpoint);
+            return NativeParameterErrorProof<NativeParameterErrorEnvelope>{
+                std::move(*correction), std::move(*local)};
+        } catch (const FlowTimeStepException&) {
+            return std::nullopt;
+        }
+    };
+    const auto assemble = [](const Candidate& candidate, const auto& certificates) {
+        const auto correction = covering_parameter_errors(certificates,
+            [](const NativeParameterErrorProof<NativeParameterErrorEnvelope>& proof) { return proof.native; });
+        return assemble_native_additive_maps(candidate.carried, correction,
+            candidate.reference.initial_time(), candidate.mapping.domain().dimension(), false,
+            candidate.coordinates.parameters, candidate.reference.reach_time_offset());
+    };
+    return make_numerical_producer<Candidate, NativeParameterErrorEnvelope>(
+        StepSizeType(_minimum_step.value()), limit, SizeType(64u), std::move(generate), certify, assemble,
+        candidate_count);
 }
 
 ValidatedIntegrationStep ExponentialSeriesIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {

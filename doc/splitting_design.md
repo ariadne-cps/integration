@@ -313,8 +313,10 @@ PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the DIRECT/SERIES
 configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders),
 its fixed-order DIRECT Gronwall and Gronwall-with-SERIES-fallback
 configurations, TaylorSeriesBounderIntegrator, TaylorPicardIntegrator
-with positive fixed or adaptive iteration budgets, and positive-order
-GradedTaylorPicardIntegrator. The default dispatch remains unchanged.
+with positive fixed or adaptive iteration budgets, positive-order
+GradedTaylorPicardIntegrator, and ExponentialSeriesIntegrator (constant,
+interpolated or graded forcing, without output compression). The default
+dispatch remains unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
 
@@ -2554,3 +2556,54 @@ producer construction rather than generation; ordinary legacy dispatch
 and numerical algorithms are unchanged. Keep existing tests and add a
 bounded-producer rejection/reset regression. No dependency changes or
 local full build/run; CI must qualify this change and graded Picard.
+
+
+## 2026-12-20 — Exponential references and first-adequate candidate selection
+
+Parent 46e1642; all five workflows passed. User decision: step_maximum_error
+is an acceptance constraint, not a minimization objective. Do not add a
+best-error selection policy to common Accept. For the new exponential
+producer stop at the first candidate with an adequate covering, even if a
+later reference could have a smaller error. This deliberately differs
+from the historical exponential best-of-all-successful-candidates loop;
+retain that legacy dispatch as the comparison baseline during qualification.
+No solver hierarchy checks or changes to the common driver. Preserve the
+configured constant baseline, INTERPOLATION refinement count and GRADED
+BASELINE_AND_GRADED / GRADED_ONLY options as ordered proposal slots. The
+transaction-local interpolation cursor retains the preceding reference,
+not its nonlinear certificate, and resets at every new duration. If a
+reference cannot be built, dependent interpolation slots are unavailable;
+independent graded slots remain available. If a reference exists but its
+defect proof fails, it can still seed interpolation. This is a deliberate
+proposal/proof separation rather than reuse of a rejected certificate.
+
+Extract the native constant and graded forcing construction, validated
+slab defect patches and correction-radius calculation for reuse by the
+legacy wrapper and new producer. Generate the same immutable global
+reference, including its validated semigroup representation errors and
+independently computed endpoint. Retain the global defect patches before
+range reduction. On each observed state image use Bernstein ranges on the
+same slabs and reevaluate the Jacobian on the expanded correction domain.
+Preserve the scalar global contraction, sequential slab transfer and
+componentwise comparison proofs, with their original outward arithmetic
+and trial radius 3/4 of tolerance and reference budget 1/8. The temporal
+slabs are not splitting axes. Local certificates report all reach and
+endpoint errors; carried composition is separate from the local budget.
+Assemble componentwise covering maxima on the same global carried maps.
+No local reference generation or independent slab restarts. Since the
+native trial ball is tolerance-dependent, failed self-inclusion can drive
+splitting even when no finite above-budget error is available. The
+qualification test searches a bounded dyadic tolerance grid with the
+actual same-tolerance certificates, requiring a rejected root and two
+accepted leaves before exercising the public step, retry and recombination.
+
+Additional regressions check early termination using native reference and
+forcing profile counters, recovery at the same duration through both
+interpolation and graded proposals, GRADED_ONLY, stiff multi-slab reach
+and independent endpoint inclusion. Preserve legacy best-candidate tests.
+The new producer's profile is not yet a complete substitute for the legacy
+attempt/certified-stage accounting; no timing claims. Output compression,
+timed/parametric, supplied-bound, symbolic and directional paths remain
+unqualified. No default dispatch, tolerance or dependency changes. No
+local compilation/run or benchmark; CI must qualify this increment and
+the numerical test hypotheses.
