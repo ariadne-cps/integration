@@ -312,8 +312,9 @@ public step under an internal qualification gate for ordinary autonomous
 PosteriorTaylorIntegrator, TaylorSeriesIntegrator and the DIRECT/SERIES
 configuration of GradedTaylorSeriesIntegrator (fixed or adaptive orders),
 its fixed-order DIRECT Gronwall and Gronwall-with-SERIES-fallback
-configurations, and TaylorSeriesBounderIntegrator. Their existing native
-proofs are exposed, but the default dispatch remains unchanged.
+configurations, TaylorSeriesBounderIntegrator, and the fixed-iteration
+configuration of TaylorPicardIntegrator. The native proof structure is
+retained, but the default dispatch remains unchanged.
 The full cross-integrator and configuration qualification is incomplete.
 The four-phase direction is binding, not a claim of universal support.
 
@@ -2384,3 +2385,48 @@ an inadequate widened proposal on existence grounds. The numerical test
 separations and the new implementation are not locally compiled or run;
 CI must qualify them. Nonordinary configurations and historical auxiliary
 bounding subdivision remain unqualified. No dependency changes.
+
+
+## 2026-12-20 — Fixed-iteration Taylor Picard evidence
+
+Parent e90fa26; all five workflows passed. The native Taylor Picard
+algorithm starts with a certified solution box and propagates validated
+enclosures through a finite compose/antiderivative recurrence on a
+symmetric auxiliary time chart. It is not a posterior fixed-point proof.
+First qualify configurations for which the native previous-error
+early-stop rule cannot shorten the iteration count. Retain the original
+global validated recurrence, factory and sweeper (native DP Taylor factory
+required). For each update retain its previous point P_k and a validated
+patch for d_k = x + integral f(P_k) - P_{k+1}, including arithmetic and
+swept terms. This is an additional global point-only evaluation per
+iteration, not a separate candidate or a leaf solve.
+
+Certify existence with the configured fixed-duration bounder on the
+observed state image (no interpolation-centre hull needed). A global
+bound is valid as a fallback for any leaf. Without a global bound, the
+initial box seeds proposal generation only, and the global uniform error
+is NOT a certificate. On each leaf start with the distance between its
+certified solution box and P_0. The finite Picard induction gives
+componentwise e_{k+1,i} <= sup|d_{k,i}| + h sum_j L_{k,ij} e_{k,j},
+where L bounds the field Jacobian on the hull of the certified solution
+box and the observed P_k range. This explicitly bounds the composition
+error in the original Picard induction; it is a new domain-sensitive
+numerical estimate, not the legacy uniform Taylor arithmetic itself.
+No residual contraction or Gronwall theorem, no local Picard iteration
+of maps. Where the original global validated recurrence is certified,
+its uniform error is an independent cap for the same final point.
+Use outward arithmetic and the full forward slab; the common additive
+adapter accounts for independent endpoint arithmetic and carried maps.
+Rename the internal ordinary SERIES adapter to ordinary additive to
+reflect its use by Picard, without changing its orchestration.
+
+New actual-solver regression requires finite root/leaf error separation,
+fixed-duration failure, temporal reduction, splitting, recombination,
+analytic reach/endpoint enclosures and rejection of an uncertified
+proposal despite loose tolerance. Adaptive early stopping remains
+unqualified: the legacy rule examines the PREVIOUS iteration's error
+and performs one more iteration before stopping; do not silently replace
+it with first acceptable candidate selection. Graded Picard validation
+and refinement are also not migrated. The additional global evaluation
+has not been benchmarked. No local compile/run, no dependency changes,
+no changes to default tolerances or dispatch. CI must qualify this step.
