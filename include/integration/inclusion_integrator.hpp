@@ -339,6 +339,19 @@ struct InclusionSurrogateEquation {
     BoxDomainType parameters;
 };
 
+//! \brief Two consecutive surrogate equations with ONE shared input chart.
+//! \details Both fields use [state, absolute time, parameters]. The
+//! second stage starts at the first stage's endpoint, with the same
+//! parameter values, not independently resampled inputs. These are
+//! proposals only; neither trajectory nor numerical error is certified.
+struct InclusionPiecewiseSurrogate {
+    EffectiveVectorMultivariateFunction first_field;
+    EffectiveVectorMultivariateFunction second_field;
+    BoxDomainType parameters;
+    Interval<TimeStepType> first_time;
+    Interval<TimeStepType> second_time;
+};
+
 /** @brief Factory for differential-inclusion integration strategies. */
 class InclusionIntegratorFactory {
     SharedPointer<SingleFlowIntegratorBase> _integrator;
@@ -470,6 +483,10 @@ class InclusionIntegratorInterface {
     //! \details Piecewise methods require a sequence of dependent proposals instead.
     virtual std::optional<InclusionSurrogateEquation> single_stage_surrogate(
         const Interval<TimeStepType>& time) const = 0;
+    //! \brief Expose two dependent proposals without integrating.
+    //! \details Non-piecewise methods have no such proposal.
+    virtual std::optional<InclusionPiecewiseSurrogate> piecewise_surrogate(
+        const TimeStepType& t, const StepSizeType& h) const { (void)t; (void)h; return std::nullopt; }
     //! \brief Evaluate the native input approximation theorem on a certified tube.
     virtual Vector<ErrorType> input_approximation_errors(
         const StepSizeType& h, const UpperBoxType& B) const = 0;
@@ -520,6 +537,8 @@ class InclusionIntegratorImpl : public InclusionIntegratorInterface {
     /** @brief Compute the requested flow, enclosure, or integration step. */
     std::optional<InclusionSurrogateEquation> single_stage_surrogate(
         const Interval<TimeStepType>& time) const override;
+    std::optional<InclusionPiecewiseSurrogate> piecewise_surrogate(
+        const TimeStepType& t, const StepSizeType& h) const override;
     Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const override {
         return _processor->process(PositiveFloatDP(h, DoublePrecision()), B);
     }
@@ -558,6 +577,9 @@ class InclusionIntegrator : public Handle<const InclusionIntegratorInterface> {
     //! \brief Expose the native single-stage equation; no numerical proof is implied.
     std::optional<InclusionSurrogateEquation> single_stage_surrogate(
         const Interval<TimeStepType>& time) const;
+    //! \brief Expose the dependent stage equations and their shared input chart.
+    std::optional<InclusionPiecewiseSurrogate> piecewise_surrogate(
+        const TimeStepType& t, const StepSizeType& h) const;
     //! \brief Evaluate input approximation errors without regenerating the surrogate.
     //! \details B must already enclose the trajectories required by the native theorem.
     Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const;

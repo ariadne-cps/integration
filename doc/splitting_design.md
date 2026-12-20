@@ -2934,3 +2934,39 @@ shared-method regression remains intact. Piecewise, timed outer
 inclusions and other native surrogate families remain unqualified.
 No local build, dependency, production tolerance, default dispatch,
 formatting or benchmark changes; CI must qualify this increment.
+
+## 2026-12-20 — Expose dependent piecewise surrogate equations
+
+Parent dac5ed7: Ubuntu, macOS, Sanitizers and Coverage passed;
+Windows was still in progress at the initial audit. The next missing
+numerical boundary is sequential surrogate composition. The legacy
+piecewise method solves two half-interval equations, with the second
+initial enclosure obtained from the first numerical endpoint. Both
+equations use the same pair of input coefficient vectors, with
+opposite signs of the second coefficient contribution. A Cartesian
+product of fresh per-stage input axes would change the approximation
+theorem and is not authorized.
+
+Expose one piecewise proposal descriptor with two fields, two
+consecutive absolute time intervals and a single shared input domain.
+It implies no certificate and does not invoke a solver. Both existing
+piecewise integration entry points consume this descriptor; preserve
+their different composition and intrinsic-error attachment order,
+the native per-stage accuracy settings and the endpoint-only
+rigor of the result. Single-stage proposals remain unchanged.
+
+Add checks for exact stage intervals, shared parameter domain, signs
+of both surrogate fields at nonzero coefficients and nonzero clock,
+and independent analytic trajectory checks using the existing solver
+and the legacy composed endpoint. Preserve all prior assertions.
+This is a prerequisite, NOT a native piecewise producer. The missing
+operation is a dependent candidate composition: certify the first
+stage's endpoint and propagate its numerical error through the second
+stage on the same global carried chart and shared input axes without
+solving or accepting independent leaves. The native tolerance applies
+to each stage as before, not to the total propagated uncertainty;
+the intrinsic approximation theorem is whole-step. Do not turn two
+already accepted legacy integrations into a covering certificate.
+
+No default dispatch, numerical tolerance, partition policy, dependency
+or benchmark change. No local full build or apply-format. CI pending.

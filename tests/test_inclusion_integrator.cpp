@@ -392,6 +392,60 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
             const Interval<TimeStepType> time(start, start + h);
             const auto equation = method.single_stage_surrogate(time);
             ARIADNE_TESTING_EXPECT_EQUAL(equation.has_value(), !approximation.handles(PiecewiseApproximation()));
+            const auto piecewise = method.piecewise_surrogate(start, h);
+            ARIADNE_TESTING_EXPECT_EQUAL(piecewise.has_value(), approximation.handles(PiecewiseApproximation()));
+            if (piecewise) {
+                ARIADNE_TESTING_EXPECT_EQUAL(piecewise->parameters, product(inputs, inputs));
+                ARIADNE_TESTING_EXPECT_EQUAL(piecewise->first_time.lower_bound(), start);
+                ARIADNE_TESTING_EXPECT_EQUAL(piecewise->first_time.upper_bound(), start + hlf(h));
+                ARIADNE_TESTING_EXPECT_EQUAL(piecewise->second_time.lower_bound(), start + hlf(h));
+                ARIADNE_TESTING_EXPECT_EQUAL(piecewise->second_time.upper_bound(), start + h);
+                ARIADNE_TESTING_EXPECT_EQUAL(piecewise->first_field.argument_size(), 4u);
+                ARIADNE_TESTING_EXPECT_EQUAL(piecewise->second_field.argument_size(), 4u);
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    method.piecewise_surrogate(start, StepSizeType(0u)));
+
+                // The two stages must retain the SAME p0 and p1. Test the
+                // proposal at nonzero absolute time and nonzero coefficients:
+                // w1 = p0 - (1-p0^2/V^2)*p1; w2 = p0 + (1-p0^2/V^2)*p1.
+                const TimeStepType shifted_start(0.5_x);
+                const auto shifted = method.piecewise_surrogate(shifted_start, h);
+                ARIADNE_TESTING_REQUIRE(shifted.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(shifted->first_time.lower_bound(), shifted_start);
+                ARIADNE_TESTING_EXPECT_EQUAL(shifted->second_time.upper_bound(), shifted_start + h);
+                const X x0(0.0625_x, dp), p0(0.0625_x, dp), p1(0.125_x, dp);
+                const X w1 = p0 - (X(1u, dp) - sqr(p0 / X(0.125_x, dp))) * p1;
+                const X w2 = p0 + (X(1u, dp) - sqr(p0 / X(0.125_x, dp))) * p1;
+                const ValidatedVectorMultivariateFunction f1(shifted->first_field), f2(shifted->second_field);
+                ARIADNE_TESTING_PROVE(refines(x0 + w1,
+                    f1(Vector<X>{x0, X(shifted_start, dp), p0, p1})[0u]));
+                ARIADNE_TESTING_PROVE(refines(x0 + w2,
+                    f2(Vector<X>{x0, X(shifted_start + hlf(h), dp), p0, p1})[0u]));
+
+                // Integrate the exposed equations independently through
+                // the existing configured solver. The midpoint range is
+                // numerical evidence, not a new independent initial axis.
+                const auto first = factory.integrate_surrogate(
+                    InclusionSurrogateEquation{shifted->first_field, shifted->parameters},
+                    domain, shifted->first_time, bound);
+                const auto midpoint = partial_evaluate(first, 1u, shifted->first_time.upper_bound());
+                const auto second = factory.integrate_surrogate(
+                    InclusionSurrogateEquation{shifted->second_field, shifted->parameters},
+                    cast_exact_box(UpperBoxType(midpoint.range())), shifted->second_time, bound);
+                const auto second_endpoint = partial_evaluate(second, 1u, shifted->second_time.upper_bound());
+                const X half(hlf(h), dp);
+                const X exact_mid = (x0 + w1) * exp(half) - w1;
+                const X exact_end = (exact_mid + w2) * exp(half) - w2;
+                const X certified_mid = midpoint(Vector<X>{x0, p0, p1})[0u];
+                ARIADNE_TESTING_PROVE(refines(exact_mid, certified_mid));
+                ARIADNE_TESTING_PROVE(refines(exact_end,
+                    second_endpoint(Vector<X>{certified_mid, p0, p1})[0u]));
+                const auto composed = method.local_approximation(domain, bound, shifted_start, h);
+                const auto composed_endpoint = partial_evaluate(composed.surrogate_flow, 1u, shifted_start + h);
+                ARIADNE_TESTING_EXPECT_EQUAL(composed_endpoint.domain(), product(domain, inputs, inputs));
+                ARIADNE_TESTING_PROVE(refines(exact_end, composed_endpoint(Vector<X>{x0, p0, p1})[0u]));
+                ARIADNE_TESTING_PROVE(!composed.reach_rigorous);
+            }
             const auto input_errors = method.input_approximation_errors(h, bound);
             ARIADNE_TESTING_EXPECT_EQUAL(input_errors.size(), local.input_approximation_errors.size());
             for (SizeType i = 0u; i != input_errors.size(); ++i)

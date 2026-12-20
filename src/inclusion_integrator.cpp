@@ -182,6 +182,11 @@ std::optional<InclusionSurrogateEquation> InclusionIntegrator::single_stage_surr
     return _ptr->single_stage_surrogate(time);
 }
 
+std::optional<InclusionPiecewiseSurrogate> InclusionIntegrator::piecewise_surrogate(
+    const TimeStepType& t, const StepSizeType& h) const {
+    return _ptr->piecewise_surrogate(t, h);
+}
+
 Vector<ErrorType> InclusionIntegrator::input_approximation_errors(
     const StepSizeType& h, const UpperBoxType& B) const {
     const auto exact_bound = cast_exact_box(B);
@@ -518,28 +523,43 @@ std::optional<InclusionSurrogateEquation> InclusionIntegratorImpl<A>::single_sta
 }
 
 template<class A>
-InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
-    const BoxDomainType &domx, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
-    if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
-        if (!(h > StepSizeType(0u))) {
-            throw std::invalid_argument("Local inclusion approximation requires a positive duration");
-        }
+std::optional<InclusionPiecewiseSurrogate> InclusionIntegratorImpl<A>::piecewise_surrogate(
+    const TimeStepType& t, const StepSizeType& h) const {
+    if constexpr (!std::is_same_v<A, PiecewiseApproximation>) {
+        return std::nullopt;
+    } else {
+        if (!(h > StepSizeType(0u)))
+            throw std::invalid_argument("Piecewise surrogate requires a positive duration");
         const SizeType n = _f.result_size();
         const SizeType m = _inputs.size();
         const TimeStepType middle = lower_bound(t + hlf(h));
         const TimeStepType end = lower_bound(t + h);
         const Interval<TimeStepType> first_time(t, middle);
         const Interval<TimeStepType> second_time(middle, end);
-        const auto parameters = this->build_parameter_domain(_inputs);
-        auto errors = this->input_approximation_errors(h, B);
-        const auto first_field = substitute_v_with_w(
+        auto parameters = this->build_parameter_domain(_inputs);
+        auto first_field = substitute_v_with_w(
             _f, build_w_functions<A>(first_time, parameters, n, m));
-        const auto first_flow = this->_integrator->flow_step(first_field, domx, first_time, parameters, B);
+        auto second_field = substitute_v_with_w(
+            _f, this->build_secondhalf_piecewise_w_functions(second_time, parameters, n, m));
+        return InclusionPiecewiseSurrogate{std::move(first_field), std::move(second_field),
+            std::move(parameters), first_time, second_time};
+    }
+}
+
+template<class A>
+InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
+    const BoxDomainType &domx, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
+    if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
+        const auto proposal = this->piecewise_surrogate(t, h);
+        const auto middle = proposal->first_time.upper_bound();
+        const auto end = proposal->second_time.upper_bound();
+        auto errors = this->input_approximation_errors(h, B);
+        const auto first_flow = this->_integrator->flow_step(
+            proposal->first_field, domx, proposal->first_time, proposal->parameters, B);
         const auto first_endpoint = this->evolve(first_flow, middle);
         const auto second_domain = cast_exact_box(first_endpoint.range());
-        const auto second_field = substitute_v_with_w(
-            _f, this->build_secondhalf_piecewise_w_functions(second_time, parameters, n, m));
-        const auto second_flow = this->_integrator->flow_step(second_field, second_domain, second_time, parameters, B);
+        const auto second_flow = this->_integrator->flow_step(
+            proposal->second_field, second_domain, proposal->second_time, proposal->parameters, B);
         // Keep exactly the same input coordinates in both stages. The
         // composed surrogate includes both numerical errors, but not the
         // whole-step input approximation error. Its final section is valid;
@@ -769,35 +789,24 @@ List<ValidatedVectorMultivariateFunctionPatch>
 
     List<ValidatedVectorMultivariateFunctionPatch> result;
 
-    auto n = _f.result_size();
-    auto m = _inputs.size();
-
-    TimeStepType intermediate_t = lower_bound(t + hlf(h));
-    TimeStepType new_t = lower_bound(t + h);
-
-    Interval<TimeStepType> domt_first(t, intermediate_t);
-    Interval<TimeStepType> domt_second(intermediate_t, new_t);
-    auto doma = this->build_parameter_domain(_inputs);
+    const auto proposal = this->piecewise_surrogate(t, h);
+    const auto intermediate_t = proposal->first_time.upper_bound();
+    const auto new_t = proposal->second_time.upper_bound();
 
     auto e = this->input_approximation_errors(h, B);
     LOGGING_PRINTLN("approximation errors:" << e);
+    LOGGING_PRINTLN_AT(1, "Fw_hlf:" << proposal->first_field);
 
-    auto w_hlf = build_w_functions<PiecewiseApproximation>(domt_first, doma, n, m);
-    LOGGING_PRINTLN_AT(1, "w_hlf:" << w_hlf);
-    auto Fw_hlf = substitute_v_with_w(_f, w_hlf);
-    LOGGING_PRINTLN_AT(1, "Fw_hlf:" << Fw_hlf);
-
-    auto phi_hlf = this->_integrator->flow_step(Fw_hlf, domx, domt_first, doma, B);
+    auto phi_hlf = this->_integrator->flow_step(
+        proposal->first_field, domx, proposal->first_time, proposal->parameters, B);
     auto intermediate_reach = this->build_reach_function(evolve_function, phi_hlf, t, intermediate_t);
     auto intermediate_evolve = this->evolve(intermediate_reach, intermediate_t);
 
     auto domx_second = cast_exact_box(intermediate_evolve.range());
 
-    auto w = this->build_secondhalf_piecewise_w_functions(domt_second, doma, n, m);
-    LOGGING_PRINTLN_AT(1, "w:" << w);
-    auto Fw = substitute_v_with_w(_f, w);
-    LOGGING_PRINTLN_AT(1, "Fw:" << Fw);
-    auto phi = this->_integrator->flow_step(Fw, domx_second, domt_second, doma, B);
+    LOGGING_PRINTLN_AT(1, "Fw:" << proposal->second_field);
+    auto phi = this->_integrator->flow_step(
+        proposal->second_field, domx_second, proposal->second_time, proposal->parameters, B);
     add_errors(phi, e);
 
     // The reach set is only the second part, but this is ok since we can't use this reach set except for construction of the evolve set
