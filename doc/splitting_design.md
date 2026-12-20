@@ -31,6 +31,59 @@ required for this campaign. This does not remove piecewise reach slabs,
 symbolic continuation, or other unrelated piecewise numerical features.
 Historical journal entries about the removed approximation are superseded.
 
+### Active completion plan — structural orthogonality (2026-12-20)
+
+The common Accept implementation is already independent of the numerical
+method and partition-unaware producers. End-to-end orthogonality is not
+yet established: the qualification gate in IntegratorBase::_dispatch_step
+currently bypasses ordinary preparation and rejects advanced configurations.
+The remaining work is not a series of compatibility implementations.
+
+1. Complete the missing native candidate/proof/assembly operations through
+   the existing producer interface, including timed selected inclusions.
+   Reuse existing clock/parameter lifting and preserve original carried
+   coordinates. Do not introduce a sequential producer framework for the
+   removed PiecewiseApproximation.
+2. Integrate the existing transaction at the shared numerical boundary of
+   ordinary preparation, conditioning, and continuation. Preserve the
+   original carried chart (or an explicitly justified chart transformation)
+   and the native proof domain. Establish one owner of duration retries,
+   candidate acceptance and atomic publication. Coordinate local numerical
+   and subsequent composition accuracy obligations without charging
+   inherited or intrinsic uncertainty as fresh numerical error.
+3. Qualify the resulting shared path through public regressions. Integrator
+   family, native proposal/proof strategy, TRANSLATE/QR, interval/symbolic
+   remainder, fixed/correlated time and parameters, coordinated accuracy,
+   directional continuation and reconditioning are test dimensions, not
+   separate splitting implementations. Test chart transport and independent
+   input suffixes, as well as root acceptance, refinement, recombination,
+   exhausted budget, prescribed failure, adaptive retry and rollback.
+4. Only after qualification, activate the ordinary common path and retire
+   redundant legacy orchestration. Preserve all supported configurations
+   and their native numerical semantics; no silent fallback.
+5. Run the comparative benchmarks after the common path is qualified.
+
+The source audit identifies a real integration boundary, not a missing
+splitting algorithm. The current qualification gate calls
+_accept_numerical_producer before conditioning and symbolic preparation.
+Several ordinary local paths call _unconditioned_step directly, and affine
+helpers may call public step on a transformed rectangle or the original
+Procedure primitive. Merely moving the gate or replacing those calls
+would be insufficient: some local requests explicitly discard inherited
+partition and mapping, and the coordinated symbolic inclusion path uses
+separate surrogate radii before intrinsic error attachment. Preserve
+these mathematical distinctions at the shared boundary. In particular,
+a proof on a transformed local rectangle must not be mistaken for a
+proof on an original carried fibre, or vice versa.
+
+CoordinatedNativeTrials and the affine duration loops currently own
+additional retries. A composition or physical accuracy failure must not
+publish an accepted partition or controller history prematurely, and
+must not become an artificial splitting trigger. The common transaction
+must retain the distinction between native proof failure and downstream
+composition obligations. Do not add a second covering transaction or
+duplicate per-configuration acceptance to bridge these paths.
+
 ### Deferred maintainer decision — duration-normalized accuracy (2026-12-20)
 
 After the current cross-integrator splitting migration and qualification,
@@ -3003,3 +3056,28 @@ reach/symbolic/exponential features. External references in Evolution
 and Examples require separate maintainer authorization; no changes
 outside Integration. No dependency, default dispatch, benchmark or
 format change. No local build; CI must qualify this increment.
+
+## 2026-12-20 — Audit the shared dispatch boundary before completion
+
+The maintainer reaffirmed structural orthogonality: compatibility with
+existing features must follow from the common architecture, not separate
+feature-specific splitting campaigns. The active completion plan above
+supersedes any earlier task ordering that suggests otherwise.
+
+Source audit on the prepared removal commit 4a7cd46:
+- validated_step_integrator.cpp: _dispatch_step, _accept_numerical_producer,
+  _conditioned_equation_step, _conditioned_inclusion_step,
+  _interval_equation_step and native_preconditioned_flow_step.
+- symbolic_flow_step.cpp: _symbolic_step, _symbolic_numerical_step,
+  _high_order_inclusion_local_step and _symbolic_high_order_step.
+- coordinated_accuracy_controller.hpp: CoordinatedNativeTrials.
+
+The next implementation is the minimal shared numerical boundary
+refactoring, with missing native operations completed through the same
+interface. Do not build configuration-specific splitting adapters.
+No numerical code, defaults, tolerances, dependencies or tests changed
+by this planning increment. Remote main was still 7052b9a with all five
+functional workflows successful. The removal commit 4a7cd46 exists but
+its ref update was not authorized; it must be published and qualified
+before subsequent numerical changes are published. This journal update
+is prepared on that commit, not a claim that main already contains it.
