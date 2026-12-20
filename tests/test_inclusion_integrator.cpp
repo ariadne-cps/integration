@@ -386,6 +386,35 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                           method.local_approximation(domain, bound, start, StepSizeType(0u)));
             const auto local = method.local_approximation(domain, bound, start, h);
+            // Proposal construction and input-error evaluation are independent
+            // of the numerical solver. The capped sinusoidal proposal exists
+            // even though its numerical accuracy is insufficient.
+            const Interval<TimeStepType> time(start, start + h);
+            const auto equation = method.single_stage_surrogate(time);
+            ARIADNE_TESTING_EXPECT_EQUAL(equation.has_value(), !approximation.handles(PiecewiseApproximation()));
+            const auto input_errors = method.input_approximation_errors(h, bound);
+            ARIADNE_TESTING_EXPECT_EQUAL(input_errors.size(), local.input_approximation_errors.size());
+            for (SizeType i = 0u; i != input_errors.size(); ++i)
+                ARIADNE_TESTING_EXPECT_EQUAL(input_errors[i].raw(), local.input_approximation_errors[i].raw());
+            if (equation) {
+                ARIADNE_TESTING_EXPECT_EQUAL(equation->parameters.dimension(), method.num_params_per_input());
+                ARIADNE_TESTING_EXPECT_EQUAL(equation->field.argument_size(), 2u + equation->parameters.dimension());
+                ARIADNE_TESTING_EXPECT_EQUAL(equation->field.result_size(), 1u);
+                const auto independent = (sinusoidal ? uncapped_factory : factory).integrate_surrogate(*equation, domain, time, bound);
+                ARIADNE_TESTING_EXPECT_EQUAL(independent.domain(), local.surrogate_flow.domain());
+                const Vector<X> zero_arguments(independent.argument_size(), X(0u, dp));
+                const auto independent_value = independent(zero_arguments)[0u];
+                const auto local_value = local.surrogate_flow(zero_arguments)[0u];
+                ARIADNE_TESTING_PROVE(refines(independent_value, local_value));
+                ARIADNE_TESTING_PROVE(refines(local_value, independent_value));
+                if (sinusoidal) {
+                    const auto capped_method = factory.create(field, inputs, approximation);
+                    const auto capped_equation = capped_method.single_stage_surrogate(time);
+                    ARIADNE_TESTING_REQUIRE(capped_equation.has_value());
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                        factory.integrate_surrogate(*capped_equation, domain, time, bound));
+                }
+            }
             ARIADNE_TESTING_EXPECT_EQUAL(local.reach_rigorous, method.is_reach_rigorous());
             ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.result_size(), 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(local.surrogate_flow.argument_size(), 2u + method.num_params_per_input());

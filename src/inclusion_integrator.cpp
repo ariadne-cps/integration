@@ -136,6 +136,12 @@ InclusionIntegratorFactory::InclusionIntegratorFactory(const SingleFlowIntegrato
 
 InclusionIntegratorFactory *InclusionIntegratorFactory::clone() const { return new InclusionIntegratorFactory(*this); }
 
+ValidatedVectorMultivariateFunctionPatch InclusionIntegratorFactory::integrate_surrogate(
+    const InclusionSurrogateEquation& equation, const BoxDomainType& initial,
+    const Interval<TimeStepType>& time, const UpperBoxType& bound) const {
+    return _integrator->flow_step(equation.field, initial, time, equation.parameters, bound);
+}
+
 std::ostream &operator<<(std::ostream &os, const InclusionIntegratorInterface &approximator) {
     approximator.write(os);
     return os;
@@ -165,6 +171,11 @@ InclusionIntegrator::operator const InclusionIntegratorInterface &() const { ret
 InclusionIntegrator *InclusionIntegrator::clone() const { return new InclusionIntegrator(*this); }
 
 List<ValidatedVectorMultivariateFunctionPatch> InclusionIntegrator::reach(const BoxDomainType &D, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const { return _ptr->reach(D, evolve_function, B, t, h); }
+
+std::optional<InclusionSurrogateEquation> InclusionIntegrator::single_stage_surrogate(
+    const Interval<TimeStepType>& time) const {
+    return _ptr->single_stage_surrogate(time);
+}
 
 Vector<ErrorType> InclusionIntegrator::input_approximation_errors(
     const StepSizeType& h, const UpperBoxType& B) const {
@@ -490,6 +501,18 @@ Bool InclusionIntegratorImpl<A>::operator<(const InclusionIntegratorInterface &r
 }
 
 template<class A>
+std::optional<InclusionSurrogateEquation> InclusionIntegratorImpl<A>::single_stage_surrogate(
+    const Interval<TimeStepType>& time) const {
+    if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
+        return std::nullopt;
+    } else {
+        auto parameters = this->build_parameter_domain(_inputs);
+        auto w = build_w_functions<A>(time, parameters, _f.result_size(), _inputs.size());
+        return InclusionSurrogateEquation{substitute_v_with_w(_f, w), std::move(parameters)};
+    }
+}
+
+template<class A>
 InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
     const BoxDomainType &domx, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
     if constexpr (std::is_same_v<A, PiecewiseApproximation>) {
@@ -531,13 +554,9 @@ InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
 
         auto e = this->input_approximation_errors(h, B);
         LOGGING_PRINTLN("approximation errors:" << e);
-        auto doma = this->build_parameter_domain(_inputs);
-
-        auto w = build_w_functions<A>(domt, doma, _f.result_size(), _inputs.size());
-        LOGGING_PRINTLN("w:" << w);
-        auto Fw = substitute_v_with_w(_f, w);
-        LOGGING_PRINTLN("Fw:" << Fw);
-        auto phi = this->_integrator->flow_step(Fw, domx, domt, doma, B);
+        const auto equation = this->single_stage_surrogate(domt);
+        LOGGING_PRINTLN("Fw:" << equation->field);
+        auto phi = this->_integrator->flow_step(equation->field, domx, domt, equation->parameters, B);
         return InclusionLocalApproximation{std::move(phi), std::move(e), A().is_reach_rigorous()};
     }
 }

@@ -2709,3 +2709,22 @@ retain the positive-duration and finite/nonempty checks. Pass the original
 validated box to the unchanged error processor. This fixes the reported
 compilation error without relaxing the guard or changing the numerical
 method. No local full build; CI must qualify this fix.
+
+
+## 2026-12-20 — Expose inclusion surrogate equations before solving
+
+Parent fba8a89; all five workflows passed. Separate construction of a
+single-stage surrogate equation and its independent parameter domain from
+both numerical integration and the input approximation theorem. Reuse the
+same proposal in the legacy local approximation; the factory can solve
+it independently with its configured integrator and supplied state bound.
+The piecewise approximation explicitly has no single-stage proposal: its
+second stage depends on the first endpoint and shares the input chart.
+Keep both stages unchanged until their common producer is designed.
+Extend the existing separated-approximation regression to compare the
+independent solver and error evaluator with the original local result,
+including the sinusoidal proposal that exists but exceeds the capped
+solver's accuracy. This is a prerequisite for the selected inclusion
+producer, not its completed migration. No default dispatch, numerical
+budget or dependency changes. Compilation and regression execution are
+subject to CI.

@@ -29,6 +29,8 @@
 #ifndef ARIADNE_INCLUSION_INTEGRATOR_HPP
 #define ARIADNE_INCLUSION_INTEGRATOR_HPP
 
+#include <optional>
+
 #include "algebra/algebra.hpp"
 #include "algebra/sweeper.hpp"
 #include "algebra/vector.hpp"
@@ -329,6 +331,14 @@ class InclusionIntegrator;
 /** @brief Interface for differential-inclusion evolution. */
 class InclusionIntegratorInterface;
 
+//! \brief One surrogate equation on [state, absolute time, independent input parameters].
+//! \details The equation is only a numerical proposal; a flow bound and
+//! the native integration and input approximation proofs are still required.
+struct InclusionSurrogateEquation {
+    EffectiveVectorMultivariateFunction field;
+    BoxDomainType parameters;
+};
+
 /** @brief Factory for differential-inclusion integration strategies. */
 class InclusionIntegratorFactory {
     SharedPointer<SingleFlowIntegratorBase> _integrator;
@@ -337,6 +347,10 @@ class InclusionIntegratorFactory {
     InclusionIntegratorFactory(const SingleFlowIntegratorBase& integrator);
     /** @brief Perform the integration operation. */
     InclusionIntegrator create(const EffectiveVectorMultivariateFunction& f, const BoxDomainType& inputs, const InputApproximation& approximation) const;
+    //! \brief Integrate one proposed surrogate using the configured native solver.
+    ValidatedVectorMultivariateFunctionPatch integrate_surrogate(
+        const InclusionSurrogateEquation& equation, const BoxDomainType& initial,
+        const Interval<TimeStepType>& time, const UpperBoxType& bound) const;
     InclusionIntegratorFactory* clone() const;
 };
 
@@ -449,6 +463,10 @@ class InclusionIntegratorInterface {
     //! the final section is certified, and the whole tube only if reach_rigorous.
     virtual InclusionLocalApproximation local_approximation(
         const BoxDomainType& D, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const = 0;
+    //! \brief Expose a single-stage proposal without integrating or computing errors.
+    //! \details Piecewise methods require a sequence of dependent proposals instead.
+    virtual std::optional<InclusionSurrogateEquation> single_stage_surrogate(
+        const Interval<TimeStepType>& time) const = 0;
     //! \brief Evaluate the native input approximation theorem on a certified tube.
     virtual Vector<ErrorType> input_approximation_errors(
         const StepSizeType& h, const UpperBoxType& B) const = 0;
@@ -497,6 +515,8 @@ class InclusionIntegratorImpl : public InclusionIntegratorInterface {
 
   private:
     /** @brief Compute the requested flow, enclosure, or integration step. */
+    std::optional<InclusionSurrogateEquation> single_stage_surrogate(
+        const Interval<TimeStepType>& time) const override;
     Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const override {
         return _processor->process(PositiveFloatDP(h, DoublePrecision()), B);
     }
@@ -532,6 +552,9 @@ class InclusionIntegrator : public Handle<const InclusionIntegratorInterface> {
     InclusionIntegrator* clone() const;
 
     List<ValidatedVectorMultivariateFunctionPatch> reach(const BoxDomainType& D, const ValidatedVectorMultivariateFunctionPatch& evolve_function, const UpperBoxType& B, const TimeStepType& t, const StepSizeType& h) const;
+    //! \brief Expose the native single-stage equation; no numerical proof is implied.
+    std::optional<InclusionSurrogateEquation> single_stage_surrogate(
+        const Interval<TimeStepType>& time) const;
     //! \brief Evaluate input approximation errors without regenerating the surrogate.
     //! \details B must already enclose the trajectories required by the native theorem.
     Vector<ErrorType> input_approximation_errors(const StepSizeType& h, const UpperBoxType& B) const;
