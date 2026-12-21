@@ -2519,12 +2519,36 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
             const auto first = solver->step(ValidatedIntegrationRequest(field, initial, suggest(h), start));
             const auto second = solver->step(ValidatedIntegrationRequest(field, first, suggest(h)));
+            ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
             for (const auto* result : {&first, &second}) {
-                ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                // A suggestion is an upper bound, not a prescribed duration.
+                // Keep the requested-duration-first obligation: if a step
+                // shortened, every larger dyadic trial must fail with the
+                // same symbolic input, native settings and inherited tree.
+                ARIADNE_TESTING_REQUIRE(result->time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_REQUIRE(result->time_step() <= h);
+                const auto& prior = result == &first ? initial : first.symbolic_continuation()->evolve_model();
+                const auto inherited = result == &first ? std::optional<ParameterPartition>{} : first.parameter_partition();
+                const ValidatedVectorMultivariateFunctionPatch observation(prior.materialize());
+                auto trial_duration = h;
+                while (trial_duration > result->time_step()) {
+                    const auto fixed = NumericalProducerTestAccess::fixed_request(
+                        ValidatedIntegrationRequest(field, symbolic_flow_domain(prior),
+                            suggest(trial_duration), result->initial_time()));
+                    const PreparedNumericalStep prepared(fixed, chart, inherited,
+                        observation, nullptr, nullptr, &prior);
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                        NumericalProducerTestAccess::accept_prepared(*solver, prepared));
+                    trial_duration = hlf(trial_duration);
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(trial_duration, result->time_step());
                 ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
                 ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
                 const auto* symbolic = result->symbolic_continuation();
                 ARIADNE_TESTING_REQUIRE(symbolic != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->initial_time(), result->initial_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->time_step(), result->time_step());
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->final_time(), result->final_time());
                 ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().domain(), chart);
                 const auto& remainder = symbolic->evolve_model().symbolic_remainder();
                 ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < FloatDP(0.0009765625_x, dp));
@@ -2534,8 +2558,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_PROVE(refines(elapsed - X(radius), value[j]));
                     ARIADNE_TESTING_PROVE(refines(elapsed + X(radius), value[j]));
                 }
-                const auto middle = symbolic->reach_section(result->initial_time() + hlf(h));
-                ARIADNE_TESTING_PROVE(middle.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
+                const auto middle_time = result->initial_time() + hlf(result->time_step());
+                const auto sections = symbolic->reach_sections(middle_time);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                const X middle_elapsed(middle_time - start, dp);
+                for (const auto& middle : sections) {
+                    ARIADNE_TESTING_PROVE(middle.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
+                    const auto middle_value = middle(sample);
+                    for (SizeType j = 0u; j != 2u; ++j) {
+                        ARIADNE_TESTING_PROVE(refines(middle_elapsed - X(radius), middle_value[j]));
+                        ARIADNE_TESTING_PROVE(refines(middle_elapsed + X(radius), middle_value[j]));
+                    }
+                }
             }
             ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
         }

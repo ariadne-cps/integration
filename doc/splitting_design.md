@@ -3387,3 +3387,28 @@ IntegrationDetail::PreparedSymbolicComposition::assemble must itself
 be qualified with IntegrationDetail. Qualify that type; the function
 body, declaration, native proofs, tests and numerical behaviour are
 unchanged. No local build; rerun the functional CI on this correction.
+
+
+## 2026-12-21 — Check symbolic continuation on the certified duration
+
+Parent 4beb6f0 compiles, but the prepared_symbolic_equation regression
+reports an out-of-range symbolic reach section. The fixture requests an
+adaptive suggestion h, then samples initial_time+h/2 irrespective of the
+accepted duration. The common assembly checks that ordinary and symbolic
+time metadata agree. The reported failure therefore indicates a shorter
+accepted step, not evidence that the reach-section range check is wrong.
+The particular native proof rejection has not been independently measured.
+
+Check positive duration at most h and matching symbolic/ordinary times.
+Sample all symbolic reach sections at the actual certified midpoint, and
+check analytic state enclosures as well as the existing difference support.
+Do not silently waive requested-duration-first acceptance: for each skipped
+larger dyadic trial, repeat the prescribed-duration transaction with the
+same solver, symbolic input, observation chart and inherited STATIC tree;
+require FlowTimeStepException. Check that the accepted duration belongs to
+the retry sequence. Keep the two-step fixture, all six solvers, field,
+accuracy limits and correlation checks unchanged. This distinguishes a
+legitimate inconclusive/above-budget native proof from an avoidable adaptive
+shortening; it does not assert that a mathematically simple field must be
+proved at every duration by a finite numerical proof. No production code,
+dependency or configuration changes. No local execution; CI must qualify.
