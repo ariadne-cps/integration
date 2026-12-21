@@ -63,6 +63,7 @@ class TestValidatedSteps(unittest.TestCase):
             self.assertTrue(result.has_evolve_model())
             self.assertTrue(result.has_reach_models())
             self.assert_encloses(result.evolve(), 0.03125, 0.15625)
+        self.assertIsInstance(TaylorMultifunctionIntegrator(), IntegratorInterface)
         self.assertIsInstance(SelectedParametricMultifunctionIntegrator(
             TaylorSeriesIntegrator(1e-6, 8),
             InputApproximation(ZeroApproximation()),
@@ -446,9 +447,10 @@ class TestValidatedSteps(unittest.TestCase):
         bound = FloatDPUpperBox(exact_box([(-1.0, 1.0)]))
         parameters = exact_box([(0.125, 0.25)])
         h = Dyadic("0.03125")
+        taylor_solver = TaylorMultifunctionIntegrator()
         structured_solver = SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()))
-        for solver in (structured_solver,):
+        for solver in (taylor_solver, structured_solver):
             for mode in (None, AffinePreconditioningStrategy.TRANSLATE, AffinePreconditioningStrategy.QR):
                 if mode is None:
                     solver.clear_affine_preconditioning()
@@ -483,6 +485,5 @@ class TestValidatedSteps(unittest.TestCase):
             SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
                 InputApproximation(AffineApproximation()), InputApproximation(ConstantApproximation()))
         with self.assertRaises(RuntimeError):
-            SelectedParametricMultifunctionIntegrator(TaylorSeriesIntegrator(1e-6, 8),
-                InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation())).step(
+            TaylorMultifunctionIntegrator().step(
                 ValidatedIntegrationRequest(field, initial, Dyadic("0.03125"), FloatDPUpperBox(initial)))

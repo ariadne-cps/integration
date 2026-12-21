@@ -1809,6 +1809,15 @@ PreconditionedFlowStep preconditioned_flow_step(
                                            strategy, StepSizeType(0u), &conditioning);
 }
 
+TaylorMultifunctionIntegrator* TaylorMultifunctionIntegrator::clone() const {
+    return new TaylorMultifunctionIntegrator(*this);
+}
+
+OutputStream& TaylorMultifunctionIntegrator::_write(OutputStream& os) const {
+    os << "TaylorMultifunctionIntegrator";
+    return os;
+}
+
 SelectedParametricMultifunctionIntegrator* SelectedParametricMultifunctionIntegrator::clone() const {
     return new SelectedParametricMultifunctionIntegrator(*this);
 }
@@ -2092,7 +2101,7 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
     const auto* field = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
     const bool high_order = dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr;
     if (field == nullptr || request.step_size_is_maximum() || !request.has_bounding_box() ||
-        !high_order)
+        (!high_order && dynamic_cast<const TaylorMultifunctionIntegrator*>(this) == nullptr))
         throw std::invalid_argument("Correlated inclusion requires a supported timed field, prescribed duration and bound");
     const auto previous = policy != nullptr
                             ? std::optional(this->_symbolic_initial_state(request, *policy, true))
@@ -2122,10 +2131,13 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
         });
     }
     if (previous) {
-        auto result = this->_symbolic_high_order_step(numerical, *policy, candidate, *previous, physical, &conditioning);
-        if (candidate == nullptr && this->directional_continuation_enabled())
-            this->_attach_directional_continuation(request, result, &*previous);
-        return result;
+        if (high_order) {
+            auto result = this->_symbolic_high_order_step(numerical, *policy, candidate, *previous, physical, &conditioning);
+            if (candidate == nullptr && this->directional_continuation_enabled())
+                this->_attach_directional_continuation(request, result, &*previous);
+            return result;
+        }
+        return this->_symbolic_numerical_step(request, numerical, *previous, &conditioning, candidate);
     }
 
     if (candidate != nullptr)
@@ -2269,7 +2281,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
                  !(!_affine_configuration && request.has_external_conditioning() &&
                    request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr &&
-                   (symbolic_policy == nullptr || dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr))) ||
+                   (symbolic_policy == nullptr || dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
+                    dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr))) ||
              request.has_affine_local_bound() ||
              (symbolic_policy == nullptr && request._symbolic_initial_mapping))) {
             throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
@@ -2484,6 +2497,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     if (coordinated != nullptr) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if ((request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
+             dynamic_cast<const TaylorMultifunctionIntegrator*>(this) == nullptr &&
              dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) == nullptr) ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
@@ -2500,7 +2514,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     const auto parameters = request.constant_parameter_domain();
     const auto symbolic_initial = symbolic_policy != nullptr
                                     ? std::optional(this->_symbolic_initial_state(
-                                          request, *symbolic_policy, field == nullptr && dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr))
+                                          request, *symbolic_policy, field == nullptr && (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr || dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr)))
                                     : std::nullopt;
     const auto mapping = [&]() -> ValidatedVectorMultivariateFunctionPatch {
         if (symbolic_initial) {

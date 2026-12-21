@@ -337,6 +337,7 @@ requests as `ValidatedIntegrationRequest.with_maximum_step(...)`, with a
 | Adapter | Numerical field | Structured result |
 |---|---|---|
 | `SingleFlowIntegratorBase` implementations | Single-valued, autonomous or explicit time with fixed parameters | Reach patches and endpoint map |
+| `TaylorMultifunctionIntegrator` | Validated autonomous or timed multifunction | Taylor reach and endpoint maps |
 | `SelectedParametricMultifunctionIntegrator` | Multifunction with the chosen backend's structural capability | Reach patches and endpoint map |
 
 Construct the chosen integrator explicitly. For structured inclusions,

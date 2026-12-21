@@ -743,6 +743,51 @@ void abstract_first_order_inputs(std::vector<SymbolicTaylorState>& reaches,
 }
 } // namespace
 
+IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble_first_order(
+    const NativeParameterStepMaps& polynomial_maps, const SymbolicTaylorState& previous,
+    const StepSizeType& duration) {
+    const SizeType carried = previous.argument_size();
+    const auto& endpoint = taylor_patch(polynomial_maps.endpoint);
+    if (polynomial_maps.reaches.empty() || endpoint.argument_size() < carried ||
+        endpoint.result_size() != previous.result_size() ||
+        !definitely(ExactBoxType(endpoint.domain()[range(0u, carried)]) == previous.domain()))
+        throw std::logic_error("Invalid prepared first-order symbolic endpoint chart");
+    const auto extended = endpoint.domain();
+    const SizeType time_index = extended.dimension();
+    if (polynomial_maps.time_index != time_index)
+        throw std::logic_error("Prepared first-order symbolic time must be last");
+    // Each mean velocity is independently admissible over the current
+    // step. It is not a derivative of the inherited remainder. The exact
+    // integral is enclosed by p(s)+R+elapsed*V on the proved carried fibres.
+    const auto add_history = [&](const P& polynomial) {
+        return SymbolicTaylorState(polynomial, previous.symbolic_remainder(),
+                                   previous.remainder_policy());
+    };
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(polynomial_maps.reaches.size());
+    for (const auto& map : polynomial_maps.reaches) {
+        const auto& reach = taylor_patch(map);
+        if (reach.result_size() != previous.result_size() ||
+            reach.argument_size() != time_index + 1u ||
+            !definitely(ExactBoxType(reach.domain()[range(0u, time_index)]) == extended))
+            throw std::logic_error("Incompatible prepared first-order symbolic reach chart");
+        reaches.push_back(add_history(reach));
+    }
+    auto evolved = add_history(endpoint);
+    abstract_first_order_inputs(reaches, evolved, carried);
+    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
+        SymbolicTaylorFlowStep(std::move(reaches), std::move(evolved),
+            polynomial_maps.initial_time, duration, polynomial_maps.time_offset,
+            polynomial_maps.has_explicit_time, polynomial_maps.constant_parameters));
+    List<ValidatedVectorMultivariateFunctionPatch> materialized;
+    for (const auto& reach : symbolic->reach_models())
+        materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
+    return NativeParameterStepMaps{std::move(materialized),
+        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
+        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
+        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
+}
+
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
     const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
     const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,
@@ -857,8 +902,8 @@ SymbolicTaylorFlowStep symbolic_flow_step(const IntegratorInterface& integrator,
 
 SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedIntegrationRequest& request,
                                                             SymbolicRemainderPolicy policy,
-                                                            bool inclusion) const {
-    if ((!inclusion && request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
+                                                            bool first_order_inclusion) const {
+    if ((!first_order_inclusion && request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
         request.has_affine_local_bound()) {
         throw std::invalid_argument("Symbolic continuation requires a single-valued equation");
     }
@@ -1192,14 +1237,20 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     const bool affine = integrator._affine_configuration.has_value();
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool first_order_inclusion = !equation &&
+                                       dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr;
     const bool high_order_inclusion = !equation &&
                                       dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr;
     if (high_order_inclusion &&
         (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated high-order inclusion requires a prescribed step with a bound and no native retuning");
     }
-    if (request.has_affine_local_bound() || (!equation && !high_order_inclusion)) {
+    if (request.has_affine_local_bound() || (!equation && !first_order_inclusion && !high_order_inclusion)) {
         throw std::invalid_argument("Coordinated accuracy requires a supported physical backend without a caller-supplied local bound");
+    }
+    if (first_order_inclusion &&
+        (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
+        throw std::invalid_argument("Coordinated first-order inclusions require prescribed steps with a bound and no native retuning");
     }
     if (equation && request.has_external_conditioning() &&
         (!request.step_size_is_maximum() || request.has_bounding_box())) {
@@ -1382,7 +1433,8 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool inclusion = !equation &&
-                           dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr;
+                           (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
+                            dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr);
     if (request.has_affine_local_bound() || (!equation && !inclusion))
         throw std::invalid_argument("Reconditioning requires a supported physical backend without a caller-supplied local bound");
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box()))
@@ -1552,7 +1604,8 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     _attempt.requested_duration = request.time_step();
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool inclusion = !equation &&
-                           dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr;
+                           (dynamic_cast<const TaylorMultifunctionIntegrator*>(&integrator) != nullptr ||
+                            dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(&integrator) != nullptr);
     if (request.has_affine_local_bound() || (!equation && !inclusion)) {
         throw std::invalid_argument("Coordinated reconditioning requires a supported physical backend without a caller-supplied local bound");
     }
@@ -1696,11 +1749,12 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
                                                         SymbolicRemainderPolicy policy,
                                                         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
+    const bool first_order_inclusion = !equation && dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr;
     const bool high_order_inclusion = !equation && dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr;
-    if (high_order_inclusion &&
+    if ((first_order_inclusion || high_order_inclusion) &&
         (request.step_size_is_maximum() || !request.has_bounding_box()))
         throw std::invalid_argument("Symbolic inclusion requires a prescribed step with a bound");
-    const auto previous = this->_symbolic_initial_state(request, policy, high_order_inclusion);
+    const auto previous = this->_symbolic_initial_state(request, policy, first_order_inclusion || high_order_inclusion);
 
     // Certify a fresh local flow on all of the carried perturbation segments.
     // The local solver receives a numerical request with the dispatched

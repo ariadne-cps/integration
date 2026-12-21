@@ -3883,3 +3883,77 @@ without resurrecting the retired producer. The qualification matrix
 now contains the six equation families and Selected Multifunction
 only; the shared-capability roadmap and orthogonality invariant
 remain unchanged. No local build; qualify through CI.
+
+
+## 2026-12-21 — Restore historical inclusion producers; narrow the qualification scope
+
+Supersedes the preceding retirement entry, not its historical record.
+After reviewing the user's Native Multifunction Integration Plan,
+revision 5 (decisions D03, D06–D09 and D12–D13, sections 4 and 6.1),
+the user approved keeping both historical inclusion producers until
+comparative baselines and a qualified native replacement are available.
+
+Revert the code, bindings, documentation of the public interface and all
+test changes of 8e13e21 by restoring the exact tree of qualified 744a959,
+except for this append-only journal. Preserve the history of main, no
+force push. The removal attempt was premature: at inspection Ubuntu,
+macOS, Coverage and Sanitizers had failed and Windows was still running.
+No local compilation. Compare every restored tree entry with 744a959
+before publication; the only permitted difference is this journal.
+Restore box-only capability as well as structured inclusion capability.
+
+Current splitting/refactoring campaign:
+
+- The seven permanent validated algorithms are TaylorPicardIntegrator,
+  GradedTaylorPicardIntegrator, TaylorSeriesIntegrator,
+  TaylorSeriesBounderIntegrator, GradedTaylorSeriesIntegrator,
+  PosteriorTaylorIntegrator and ExponentialSeriesIntegrator.
+- TaylorMultifunctionIntegrator and SelectedParametricMultifunctionIntegrator
+  remain temporarily supported historical producers. Freeze numerical
+  development: preserve existing capabilities and regressions, adapt
+  only where a common infrastructure change requires compatibility.
+  Do not qualify new Cartesian products of options solely for them.
+- One shared implementation per orthogonal concern: geometry, splitting,
+  recombination, conditioning, interval and symbolic remainder policies,
+  affine preparation/completion, coordinated accuracy, retries and
+  transactional acceptance. Generation, method-specific certification
+  and numerical evidence belong to the producer. Do not retain duplicate
+  common policies permanently or merge distinct numerical algorithms.
+- Keep coefficient representation independent of remainder policy.
+  The future interval-coefficient model is not the existing interval
+  remainder policy. Do not force a point-plus-remainder conversion into
+  the long-term native continuation contract.
+- Resume the existing shared-completion consolidation after restoration
+  qualifies. Review unpublished 2c8d677, 83525fc and 88f6f31 and retain
+  useful representation-neutral changes only; do not automatically
+  publish their historical-producer-specific extensions. Audit all seven
+  permanent algorithms, including self-bounding Taylor SERIES, rather
+  than inferring its qualification from another SERIES variant.
+
+| Common work item | Status / next action |
+| --- | --- |
+| Native generation and certification contract | Established in qualified paths; audit all seven permanent methods and complete evidence/retuning contract |
+| Geometry, splitting and recombination | Established; preserve regressions |
+| Transactional acceptance and retry | Integrate common controller |
+| Conditioning and carried charts | Consolidate remaining paths |
+| Interval remainder policy | Consolidate composition |
+| Symbolic remainder policy | Consolidate joint propagation and error attachment |
+| Affine preconditioning/completion | Consolidate common implementation; qualify permanent algorithms |
+| Stationary restoration | Consolidate common representation-specific operations |
+| Coordinated accuracy | Migrate into common transaction |
+| Qualification | Seven permanent methods; historical methods preserve existing support |
+| Ordinary activation and legacy cleanup | After qualification; do not retire historical numerical capabilities now |
+| Benchmarks | Compare permanent methods; retain historical inclusion baseline separately |
+
+Subsequent native multifunction campaign, not part of this revert:
+capture Higgins–Selkov and PI-controller historical baselines directly
+in integration/benchmarks; generalize TaylorPicardIntegrator first
+with a shared typed recurrence and native interval-coefficient carried
+models, with inclusion-valid certification; qualify downstream
+continuation and relevant field capabilities; migrate soundness tests
+and remove the two historical producers only when replacement coverage
+is demonstrated (explicitly decide the fate of box-only fallback).
+Then generalize the remaining permanent algorithms within each method,
+without duplicating representation selection or common policies.
+No new numerical implementation, benchmark, dependency, tolerance or
+default changes in this restoration.

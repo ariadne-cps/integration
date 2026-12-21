@@ -23,7 +23,7 @@
  */
 
 /** @file integration/multifunction_integrator.hpp
- *  @brief Validated multifunction interfaces, field adapters and coordinate transformations.
+ *  @brief Validated first-order enclosures for differential inclusions.
  */
 
 #ifndef ARIADNE_MULTIFUNCTION_INTEGRATOR_HPP
@@ -240,6 +240,27 @@ class ValidatedTimedInputFieldBoxAdapterDP : public ValidatedTimedBoxMultifuncti
 
     UpperBoxType evaluate(const UpperBoxType& states, const UpperIntervalType& time,
                           const UpperBoxType& parameters) const override;
+};
+
+/** @brief First-order validated enclosure for x'(t) in F(x(t)).
+ *
+ *  Given B with X0 + [0,h] F(B) strictly inside B, continuity/continuation
+ *  ensures every solution starting in X0 stays in B through time h.
+ *  The native step returns Taylor maps x(s)+elapsed*v and x(s)+h*v,
+ *  with v in the certified box of mean velocities. This is a first-order
+ *  temporal enclosure, not a frozen input trajectory. Retain the original
+ *  parameterisation and append fresh velocity coordinates as needed.
+ *  No enclosure is returned when the strict continuation test fails.
+ */
+class TaylorMultifunctionIntegrator : public IntegratorBase {
+  private:
+    std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
+    //! \brief Native validated Taylor reach and independent endpoint maps.
+    ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
+
+  public:
+    TaylorMultifunctionIntegrator* clone() const override;
+    OutputStream& _write(OutputStream& os) const override;
 };
 
 } // namespace Ariadne

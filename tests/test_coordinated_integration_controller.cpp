@@ -505,10 +505,11 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const UpperBoxType bound{
             {-2, 2}
         };
+        TaylorMultifunctionIntegrator first_order;
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
         SelectedParametricMultifunctionIntegrator high_order(
             base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
-        for (auto* solver: {static_cast<IntegratorBase*>(&high_order)}) {
+        for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&high_order)}) {
             solver->set_function_factory(factory);
             solver->set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
             for (const bool symbolic: {false, true}) {
@@ -588,6 +589,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             BoxDomainType{{-4, 4}}, IntervalDomainType(1, 4), fixed,
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
+        TaylorMultifunctionIntegrator first_order;
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
         SelectedParametricMultifunctionIntegrator high_order(
             base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
@@ -598,7 +600,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             std::nullopt, true
         };
         const AdaptiveReconditioningPolicy disabled({FloatDP(0.001953125_x, dp), std::nullopt, false});
-        for (auto* solver: {static_cast<IntegratorBase*>(&high_order)}) {
+        for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&high_order)}) {
             const bool high = solver == &high_order;
             solver->set_function_factory(factory);
             solver->set_remainder_policy(IntervalRemainderPolicy{});
@@ -782,6 +784,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}},
             BoxDomainType{{-0.125_x, 0.125_x}});
         const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
+        TaylorMultifunctionIntegrator first_order;
         TaylorSeriesIntegrator base(step_maximum_error = 1e-8, order = 8);
         SelectedParametricMultifunctionIntegrator high_order(
             base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
@@ -791,7 +794,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             CoordinatedAccuracyTargets{std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
             2u, false, std::nullopt
         };
-        for (auto* solver: {static_cast<IntegratorBase*>(&high_order)}) {
+        for (auto* solver: {static_cast<IntegratorBase*>(&first_order), static_cast<IntegratorBase*>(&high_order)}) {
             const SizeType fresh = solver == &high_order ? 1u : 0u;
             solver->set_function_factory(factory);
             solver->set_remainder_policy(SymbolicRemainderPolicy(32u));
