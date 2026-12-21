@@ -3815,3 +3815,42 @@ partition. The test distinguishes retaining the inherited joint
 remainder from re-boxing the state. No changes to existing test
 scenarios, defaults, dependencies or tolerances. No local build;
 qualify through CI before further migration.
+
+## 2026-12-21 — Retain symbolic selected inclusion branches through native surrogate acceptance
+
+Prepare on 7ae742e, after the interval and first-order symbolic
+increments. Main is still 33c58cd at initial inspection; its CI is
+running. Do not publish this increment before both predecessors qualify.
+
+Pass the actual symbolic state and conditioned persistent prefix to
+the existing native surrogate producers. Include the polynomial-to-error
+segments in the surrogate proposal rectangle, without replacing the
+materialized observation used on the original covering leaves. Extend
+the common prepared symbolic branch composition to retain the independent
+input suffix after the conditioned prefix, placing time last in the
+symbolic result. The ordinary additive proof still sees the entire
+native input domain. The native surrogate must support the prepared
+symbolic parameter chart; this increment tests classical Taylor SERIES,
+not all surrogate configurations. No change to native proof formulas.
+
+Select the already assembled symbolic reach and endpoint from the
+shared or distinct surrogate candidates. Attach the independent
+intrinsic input approximation error only to the selected branches,
+after the native numerical correction and carried remainder have
+already been accounted for. Validate the intrinsic radii separately;
+do not charge them to the surrogate tolerance or pretend that a
+symbolic result supplies a scalar carried-error certificate. Keep
+the different fresh suffixes and original chart. Do not expose the
+surrogate's fresh ODE evidence as fresh evidence of the physical
+inclusion. The inner symbolic assembly materializes its intermediate
+maps, which are not used as composition inputs; eliminating that
+redundant materialization remains a later optimization.
+
+Add a two-step regression with Zero reach and Zero, Constant or
+Affine endpoint, a correlated clock/parameter cancellation, an
+inherited joint generator and stationary neighbour. Check analytic
+fibres, directional support, suffix dimensions, policy, elapsed time
+and inherited STATIC geometry. No changes to existing test scenarios,
+dependencies, tolerances, defaults or benchmarks. Non-affine correlated
+symbolic inclusion only; affine, coordinated accuracy and further
+surrogate configurations remain open. No local build.

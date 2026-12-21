@@ -519,6 +519,14 @@ struct PreparedSymbolicComposition {
         const NativeParameterStepMaps& polynomial_maps, const SymbolicTaylorState& previous,
         const StepSizeType& duration);
 
+    //! \brief Select certified symbolic surrogate branches and attach input error once.
+    //! \details The surrogate numerical corrections and inherited remainder
+    //! are already included. Input approximation error is independent of the
+    //! native numerical accuracy budget.
+    static NativeParameterStepMaps assemble_selected(
+        const SymbolicTaylorFlowStep& reach, const SymbolicTaylorFlowStep& endpoint,
+        const Vector<FloatDPError>& reach_intrinsic, const Vector<FloatDPError>& endpoint_intrinsic);
+
     //! \brief Reconstruct an already certified carried symbolic flow in physical coordinates.
     //! \details Apply the physical generator policy only after the output-space
     //! transformation, retaining the original chart and independent endpoint.

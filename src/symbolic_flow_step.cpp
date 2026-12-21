@@ -441,8 +441,19 @@ SymbolicTaylorState compose_prepared_symbolic_branch(
         return SymbolicTaylorState(composed.polynomial_part(),
             composed.symbolic_remainder().minkowski_sum(fresh), previous.remainder_policy());
     };
-    return compose_local_chart(point, previous, native_parameters, time,
-        conditioning, BoxDomainType(0u), operation);
+    // A selected inclusion surrogate may append independent input axes
+    // after the conditioned persistent prefix. They are not conditioning
+    // outputs and must remain independent arguments of this branch.
+    const SizeType persistent = conditioning != nullptr
+        ? conditioning->result_size() : native_parameters.dimension();
+    const SizeType prefix = n + persistent + (time ? 1u : 0u);
+    if (persistent > native_parameters.dimension() || point.argument_size() < prefix ||
+        (time && (*time < n || *time > n + persistent)))
+        throw std::logic_error("Invalid prepared symbolic branch prefix");
+    const auto fixed = ExactBoxType(native_parameters[range(0u, persistent)]);
+    const auto fresh_inputs = BoxDomainType(point.domain()[range(prefix, point.argument_size())]);
+    return compose_local_chart(point, previous, fixed, time,
+        conditioning, fresh_inputs, operation);
 }
 
 } // namespace
@@ -463,7 +474,8 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
     const auto* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
     const SizeType n = previous.result_size();
     const SizeType np = native_parameters.dimension();
-    if (native_time_index < n || native_time_index > n + np ||
+    const SizeType persistent = conditioning_patch != nullptr ? conditioning_patch->result_size() : np;
+    if (persistent > np || native_time_index < n || native_time_index > n + persistent ||
         points.endpoint.argument_size() != n + np ||
         points.endpoint.result_size() != n) {
         throw std::logic_error("Invalid prepared symbolic native chart");
@@ -494,6 +506,49 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
         symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
         symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)},
         points, correction, native_time_index);
+}
+
+IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble_selected(
+    const SymbolicTaylorFlowStep& reach, const SymbolicTaylorFlowStep& endpoint,
+    const Vector<FloatDPError>& reach_intrinsic, const Vector<FloatDPError>& endpoint_intrinsic) {
+    if (reach.initial_time() != endpoint.initial_time() || reach.time_step() != endpoint.time_step() ||
+        reach.reach_time_offset() != endpoint.reach_time_offset() ||
+        reach.has_explicit_time() != endpoint.has_explicit_time() ||
+        !definitely(reach.constant_parameter_domain() == endpoint.constant_parameter_domain()))
+        throw std::logic_error("Incompatible selected symbolic surrogate metadata");
+    const auto attach = [](const SymbolicTaylorState& branch, const Vector<FloatDPError>& intrinsic) {
+        const SizeType n = branch.result_size();
+        if (intrinsic.size() != n)
+            throw std::logic_error("Invalid selected symbolic intrinsic error dimensions");
+        const Raw zero(0u, branch.precision());
+        const Vector<Raw> radii(n, [&](SizeType j) {
+            const Raw radius = intrinsic[j].raw();
+            if (!is_finite(radius) || radius < zero)
+                throw std::logic_error("Nonfinite selected symbolic intrinsic error");
+            return radius;
+        });
+        const SymbolicTaylorState::Remainder fresh(
+            Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), radii);
+        return SymbolicTaylorState(branch.polynomial_part(),
+            branch.symbolic_remainder().minkowski_sum(fresh), branch.remainder_policy());
+    };
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(reach.reach_models().size());
+    for (const auto& slab : reach.reach_models())
+        reaches.push_back(attach(slab, reach_intrinsic));
+    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
+        SymbolicTaylorFlowStep(std::move(reaches), attach(endpoint.evolve_model(), endpoint_intrinsic),
+            reach.initial_time(), reach.time_step(), reach.reach_time_offset(),
+            reach.has_explicit_time(), reach.constant_parameter_domain()));
+    List<ValidatedVectorMultivariateFunctionPatch> materialized;
+    for (const auto& slab : symbolic->reach_models())
+        materialized.append(ValidatedVectorMultivariateFunctionPatch(slab.materialize()));
+    // Do not publish the surrogate's fresh ODE evidence as evidence of the
+    // physical inclusion: the independent input theorem has now been added.
+    return NativeParameterStepMaps{std::move(materialized),
+        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
+        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
+        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
 }
 
 SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical(

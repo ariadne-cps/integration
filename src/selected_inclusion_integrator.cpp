@@ -219,6 +219,7 @@ struct SelectedSurrogateCandidate {
     Vector<ErrorType> endpoint_intrinsic;
     std::shared_ptr<const NumericalCandidate> reach;
     std::shared_ptr<const NumericalCandidate> endpoint;
+    bool symbolic;
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
 };
@@ -338,8 +339,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         }();
         const auto mapping = request.has_initial_mapping() ? request.initial_mapping()
             : function_factory().create_projection(product(request.initial(), parameters), range(0u, n));
-        const auto current = hull(cast_exact_box(UpperBoxType(mapping.range())),
+        const auto observed = hull(cast_exact_box(UpperBoxType(mapping.range())),
             carried_argument_observation(mapping, mapping.domain(), mapping.domain()));
+        const auto current = request.symbolic_state() ? hull(request.initial(), observed) : observed;
         const auto velocities = timed != nullptr
             ? timed->evaluate(bound, UpperIntervalType(start, start + duration), UpperBoxType(parameters))
             : field->evaluate(bound);
@@ -380,13 +382,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         std::shared_ptr<const NumericalCandidate> reach, endpoint;
         if (paired) {
             const auto endpoint_request = subproblem(endpoint_equation);
-            const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension(), request.conditioning()),
-                FixedNumericalRequest(endpoint_request, mapping, parameters.dimension(), request.conditioning()), proposal_index, previous);
+            const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension(), request.conditioning(), request.symbolic_state()),
+                FixedNumericalRequest(endpoint_request, mapping, parameters.dimension(), request.conditioning(), request.symbolic_state()), proposal_index, previous);
             if (!pair) return std::nullopt;
             reach = pair->first;
             endpoint = pair->second;
         } else {
-            reach = reach_backend->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension(), request.conditioning()), proposal_index, previous);
+            reach = reach_backend->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension(), request.conditioning(), request.symbolic_state()), proposal_index, previous);
             if (!reach) return std::nullopt;
         }
         const auto validate_candidate = [&](const NumericalCandidate& result) {
@@ -408,7 +410,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         auto endpoint_intrinsic = same_method ? reach_intrinsic : physical_errors(endpoint_method);
         return SelectedSurrogateCandidate{duration, start, mapping, bound, velocities,
             request.result_has_explicit_time(), request.result_parameter_domain(), std::move(reach_intrinsic), std::move(endpoint_intrinsic),
-            std::move(reach), std::move(endpoint)};
+            std::move(reach), std::move(endpoint), static_cast<bool>(request.symbolic_state())};
     };
     const auto certify = [reach_backend, endpoint_backend, paired](const SelectedSurrogateCandidate& candidate,
                                                           const ExactBoxType& leaf)
@@ -427,8 +429,21 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
             paired->observe_root(*candidate.reach, reach, *candidate.endpoint, endpoint);
         if (!reach || (candidate.endpoint && !endpoint)) return std::nullopt;
         auto errors = selected_local_errors(*reach, endpoint ? &*endpoint : nullptr);
-        auto carried = selected_carried_errors(candidate, *reach, endpoint ? &*endpoint : nullptr);
-        if (!carried) return std::nullopt;
+        std::optional<NativeParameterErrorEnvelope> carried;
+        if (candidate.symbolic) {
+            // The inner symbolic producer keeps inherited error outside
+            // the local numerical budget; there is no scalar carried
+            // certificate to augment. Validate the independent input
+            // radii here, and attach them only to the selected branches.
+            std::vector<FloatDP> reach_radii(candidate.reach_intrinsic.size(), FloatDP(0u, dp));
+            std::vector<FloatDP> endpoint_radii(candidate.endpoint_intrinsic.size(), FloatDP(0u, dp));
+            if (!include_intrinsic_radius(reach_radii, candidate.reach_intrinsic) ||
+                !include_intrinsic_radius(endpoint_radii, candidate.endpoint_intrinsic))
+                return std::nullopt;
+        } else {
+            carried = selected_carried_errors(candidate, *reach, endpoint ? &*endpoint : nullptr);
+            if (!carried) return std::nullopt;
+        }
         return NativeParameterErrorProof<SelectedSurrogateEvidence>{
             {std::move(*reach), std::move(endpoint)}, std::move(errors), std::move(carried)};
     };
@@ -443,6 +458,19 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
                 endpoint_covering.push_back({leaf.domain, leaf.evidence.native.endpoint.value()});
         }
         auto maps = reach_backend->assemble(*candidate.reach, reach_covering);
+        if (candidate.symbolic) {
+            if (!maps.symbolic)
+                throw std::logic_error("Selected reach surrogate lost its symbolic result");
+            auto endpoint_symbolic = maps.symbolic;
+            if (candidate.endpoint) {
+                auto endpoint_maps = endpoint_backend->assemble(*candidate.endpoint, endpoint_covering);
+                endpoint_symbolic = std::move(endpoint_maps.symbolic);
+            }
+            if (!endpoint_symbolic)
+                throw std::logic_error("Selected endpoint surrogate lost its symbolic result");
+            return PreparedSymbolicComposition::assemble_selected(*maps.symbolic, *endpoint_symbolic,
+                candidate.reach_intrinsic, candidate.endpoint_intrinsic);
+        }
         if (candidate.endpoint) {
             auto endpoint_maps = endpoint_backend->assemble(*candidate.endpoint, endpoint_covering);
             maps.endpoint = std::move(endpoint_maps.endpoint);

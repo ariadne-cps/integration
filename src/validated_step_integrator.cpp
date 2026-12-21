@@ -2117,8 +2117,8 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
         std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(clocked)),
         physical, StepSizeType(0u), request.time_step(), domain, request.bounding_box());
     if (_qualify_numerical_producer) {
-        if (candidate != nullptr || (previous && high_order))
-            throw std::invalid_argument("Qualified correlated selected inclusion currently requires interval continuation");
+        if (candidate != nullptr)
+            throw std::invalid_argument("Qualified correlated inclusion does not yet support coordinated accuracy");
         const auto observation = previous
             ? ValidatedVectorMultivariateFunctionPatch(previous->materialize()) : request.initial_mapping();
         const IntegrationDetail::PreparedNumericalStep prepared(numerical, observation.domain(),
@@ -2281,7 +2281,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
                  !(!_affine_configuration && request.has_external_conditioning() &&
                    request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr &&
-                   (symbolic_policy == nullptr || dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr))) ||
+                   (symbolic_policy == nullptr || dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
+                    dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr))) ||
              request.has_affine_local_bound() ||
              (symbolic_policy == nullptr && request._symbolic_initial_mapping))) {
             throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
