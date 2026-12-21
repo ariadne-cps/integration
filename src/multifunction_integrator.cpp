@@ -387,7 +387,7 @@ IntegrationDetail::NativeParameterStepMaps first_order_inclusion_maps(
     const ValidatedFunctionPatchFactory& factory,
     const ValidatedVectorMultivariateFunctionPatch& initial,
     const UpperBoxType& values, const StepSizeType& step, const StepSizeType& start,
-    bool timed, const ExactBoxType& parameters) {
+    bool timed, const ExactBoxType& parameters, bool time_last = false) {
     const SizeType n = initial.result_size(), m = initial.argument_size();
     const auto velocity = cast_exact_box(values);
     SizeType count = 0u;
@@ -404,11 +404,13 @@ IntegrationDetail::NativeParameterStepMaps first_order_inclusion_maps(
         }
     }
     const IntervalDomainType times(0u, step);
-    const auto reach_suffix = product(ExactBoxType(1u, times), axes);
+    const auto reach_suffix = time_last ? product(axes, ExactBoxType(1u, times))
+                                       : product(ExactBoxType(1u, times), axes);
+    const SizeType time_index = time_last ? m + count : m;
     auto reach = embed(initial, reach_suffix);
     auto endpoint = count ? embed(initial, axes) : initial;
     const auto reach_domain = reach.domain(), endpoint_domain = endpoint.domain();
-    const auto elapsed = factory.create_coordinate(reach_domain, m);
+    const auto elapsed = factory.create_coordinate(reach_domain, time_index);
     const FloatDPBounds duration(step, dp);
     next = 0u;
     for (SizeType i = 0u; i != n; ++i) {
@@ -420,7 +422,7 @@ IntegrationDetail::NativeParameterStepMaps first_order_inclusion_maps(
                 endpoint[i] = endpoint.get(i) + duration * v;
             }
         } else {
-            const auto v_reach = factory.create_coordinate(reach_domain, m + 1u + next);
+            const auto v_reach = factory.create_coordinate(reach_domain, m + next + (time_last ? 0u : 1u));
             const auto v_end = factory.create_coordinate(endpoint_domain, m + next);
             reach[i] = reach.get(i) + elapsed * v_reach;
             endpoint[i] = endpoint.get(i) + duration * v_end;
@@ -429,7 +431,7 @@ IntegrationDetail::NativeParameterStepMaps first_order_inclusion_maps(
     }
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     reaches.append(reach);
-    return {std::move(reaches), std::move(endpoint), start, m, timed, parameters, start};
+    return {std::move(reaches), std::move(endpoint), start, time_index, timed, parameters, start};
 }
 
 //! \brief A single first-order enclosure with fixed global velocity axes.
@@ -443,6 +445,7 @@ struct FirstOrderInclusionCandidate {
     UpperBoxType velocities;
     IntegrationDetail::NativeParameterStepMaps maps;
     IntegrationDetail::NativeParameterErrorEnvelope arithmetic;
+    std::shared_ptr<const SymbolicTaylorState> symbolic;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return initial; }
@@ -512,8 +515,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorMultifunctionIntegra
 
         // The global velocity box already includes all conditioning values.
         // Do not turn the carried clock/parameter maps into new output axes.
-        auto maps = first_order_inclusion_maps(factory, initial, velocities, request.time_step(),
-            request.initial_time(), request.result_has_explicit_time(), request.result_parameter_domain());
+        // For symbolic continuation the range observation is not the state
+        // used to build the integral map. The old joint remainder is carried
+        // separately and added exactly once, after the common covering proof.
+        const auto symbolic = request.symbolic_state();
+        const auto polynomial = symbolic
+            ? ValidatedVectorMultivariateFunctionPatch(symbolic->polynomial_part()) : initial;
+        auto maps = first_order_inclusion_maps(factory, polynomial, velocities, request.time_step(),
+            request.initial_time(), request.result_has_explicit_time(), request.result_parameter_domain(),
+            static_cast<bool>(symbolic));
         if (!first_order_arithmetic(maps)) return std::nullopt;
         // Report local arithmetic separately from inherited map errors.
         auto local = request.has_initial_mapping()
@@ -524,7 +534,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorMultifunctionIntegra
         auto errors = first_order_arithmetic(local);
         if (!errors) return std::nullopt;
         return FirstOrderInclusionCandidate{request.time_step(), initial, bound,
-            std::move(velocities), std::move(maps), std::move(*errors)};
+            std::move(velocities), std::move(maps), std::move(*errors), symbolic};
     };
     const auto certify = [](const FirstOrderInclusionCandidate& candidate, const ExactBoxType& leaf)
         -> std::optional<NativeParameterErrorProof<UpperBoxType>> {
@@ -539,6 +549,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorMultifunctionIntegra
     const auto assemble = [](const FirstOrderInclusionCandidate& candidate, const auto&) {
         // Every leaf certified the same global axes and maps. No hull of
         // independently generated flow maps, no additional error attachment.
+        if (candidate.symbolic)
+            return PreparedSymbolicComposition::assemble_first_order(
+                candidate.maps, *candidate.symbolic, candidate.duration);
         return candidate.maps;
     };
     // This native method has no step_maximum_error and accepts prescribed

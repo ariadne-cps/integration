@@ -2117,13 +2117,16 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
         std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(clocked)),
         physical, StepSizeType(0u), request.time_step(), domain, request.bounding_box());
     if (_qualify_numerical_producer) {
-        if (previous || candidate != nullptr)
-            throw std::invalid_argument("Qualified correlated inclusion currently requires interval continuation");
-        const IntegrationDetail::PreparedNumericalStep prepared(numerical, request.initial_mapping().domain(),
-            request.inherited_parameter_partition(), request.initial_mapping(), &conditioning, &request);
+        if (candidate != nullptr || (previous && high_order))
+            throw std::invalid_argument("Qualified correlated selected inclusion currently requires interval continuation");
+        const auto observation = previous
+            ? ValidatedVectorMultivariateFunctionPatch(previous->materialize()) : request.initial_mapping();
+        const IntegrationDetail::PreparedNumericalStep prepared(numerical, observation.domain(),
+            request.inherited_parameter_partition(), observation, &conditioning, &request,
+            previous ? &*previous : nullptr);
         return this->_accept_numerical_producer(prepared, [&](ValidatedIntegrationStep& tentative) {
             if (this->directional_continuation_enabled())
-                this->_attach_directional_continuation(request, tentative);
+                this->_attach_directional_continuation(request, tentative, previous ? &*previous : nullptr);
             return true;
         });
     }
@@ -2276,8 +2279,9 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             (coordinated != nullptr ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
-                 !(symbolic_policy == nullptr && !_affine_configuration && request.has_external_conditioning() &&
-                   request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr)) ||
+                 !(!_affine_configuration && request.has_external_conditioning() &&
+                   request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr &&
+                   (symbolic_policy == nullptr || dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr))) ||
              request.has_affine_local_bound() ||
              (symbolic_policy == nullptr && request._symbolic_initial_mapping))) {
             throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");

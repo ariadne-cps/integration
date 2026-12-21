@@ -59,7 +59,7 @@ class FixedNumericalRequest {
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
                           std::shared_ptr<const SymbolicTaylorState> symbolic = nullptr)
         : FixedNumericalRequest(request) {
-        const bool conditioned_inclusion = conditioning != nullptr && !symbolic &&
+        const bool conditioned_inclusion = conditioning != nullptr &&
             request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr;
         if (request.has_initial_mapping() ||
             (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr && !conditioned_inclusion) ||
@@ -157,7 +157,7 @@ class PreparedNumericalStep {
         const SizeType n = numerical.initial().dimension();
         const auto& parameters = numerical.constant_parameter_domain();
         const SizeType np = parameters.dimension();
-        const bool conditioned_inclusion = _conditioning != nullptr && !_symbolic &&
+        const bool conditioned_inclusion = _conditioning != nullptr &&
             numerical.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr;
         if (numerical.has_initial_mapping() ||
             (numerical.field_as<ValidatedVectorMultivariateFunction>() == nullptr && !conditioned_inclusion) ||

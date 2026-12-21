@@ -688,6 +688,51 @@ void abstract_first_order_inputs(std::vector<SymbolicTaylorState>& reaches,
 }
 } // namespace
 
+IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble_first_order(
+    const NativeParameterStepMaps& polynomial_maps, const SymbolicTaylorState& previous,
+    const StepSizeType& duration) {
+    const SizeType carried = previous.argument_size();
+    const auto& endpoint = taylor_patch(polynomial_maps.endpoint);
+    if (polynomial_maps.reaches.empty() || endpoint.argument_size() < carried ||
+        endpoint.result_size() != previous.result_size() ||
+        !definitely(ExactBoxType(endpoint.domain()[range(0u, carried)]) == previous.domain()))
+        throw std::logic_error("Invalid prepared first-order symbolic endpoint chart");
+    const auto extended = endpoint.domain();
+    const SizeType time_index = extended.dimension();
+    if (polynomial_maps.time_index != time_index)
+        throw std::logic_error("Prepared first-order symbolic time must be last");
+    // Each mean velocity is independently admissible over the current
+    // step. It is not a derivative of the inherited remainder. The exact
+    // integral is enclosed by p(s)+R+elapsed*V on the proved carried fibres.
+    const auto add_history = [&](const P& polynomial) {
+        return SymbolicTaylorState(polynomial, previous.symbolic_remainder(),
+                                   previous.remainder_policy());
+    };
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(polynomial_maps.reaches.size());
+    for (const auto& map : polynomial_maps.reaches) {
+        const auto& reach = taylor_patch(map);
+        if (reach.result_size() != previous.result_size() ||
+            reach.argument_size() != time_index + 1u ||
+            !definitely(ExactBoxType(reach.domain()[range(0u, time_index)]) == extended))
+            throw std::logic_error("Incompatible prepared first-order symbolic reach chart");
+        reaches.push_back(add_history(reach));
+    }
+    auto evolved = add_history(endpoint);
+    abstract_first_order_inputs(reaches, evolved, carried);
+    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
+        SymbolicTaylorFlowStep(std::move(reaches), std::move(evolved),
+            polynomial_maps.initial_time, duration, polynomial_maps.time_offset,
+            polynomial_maps.has_explicit_time, polynomial_maps.constant_parameters));
+    List<ValidatedVectorMultivariateFunctionPatch> materialized;
+    for (const auto& reach : symbolic->reach_models())
+        materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
+    return NativeParameterStepMaps{std::move(materialized),
+        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
+        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
+        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
+}
+
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
     const ValidatedIntegrationStep& local, const SymbolicTaylorState& previous,
     const CoordinatedAccuracyTargets& targets, CoordinatedAccuracyStepRecord& record,

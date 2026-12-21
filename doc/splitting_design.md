@@ -3782,3 +3782,36 @@ preparation, coordinated retuning, additional surrogate backend
 configurations or forced refinement in the correlated scenario.
 No defaults, dependency, tolerance or benchmark changes. No local build;
 qualify via CI before further migration.
+
+## 2026-12-21 — Retain symbolic history in correlated first-order inclusion acceptance
+
+Prepare on 33c58cd, which is not yet qualified. At inspection its parent
+17d5477 had passed Ubuntu, macOS, Coverage and Sanitizers; Windows was
+still running. Do not advance main past an unqualified predecessor.
+
+Extend only the non-affine correlated TaylorMultifunctionIntegrator
+case with a symbolic carried state. The original state observation
+remains its materialized enclosure, used for the same leaf-wise
+first-order tube proof. Generate the same global mean-velocity map
+from the actual carried polynomial rather than the materialized map.
+Keep the independent velocity coordinates before time in the temporary
+symbolic reach chart. After certification, add the unchanged joint
+inherited remainder once to every branch and reuse the existing joint
+velocity-axis abstraction. The elapsed time and original chart remain
+unchanged; no new persistent velocity axis, no independent copy of the
+clock or parameters, no extra composition or numerical proof. The
+first-order velocity box intentionally includes the whole native
+conditioning rectangle. It is not sharpened by inventing a leaf-wise
+velocity model. The selected high-order symbolic and affine inclusion
+dispatches remain guarded.
+
+Add a public two-step regression starting from a zero-flow symbolic
+equation continuation with a shared generator, then evolving a
+two-component correlated-clock inclusion with a stationary neighbour.
+Verify analytic fibres for extreme inputs and shared remainder signs,
+both difference-direction support bounds, elapsed-time metadata,
+retained generator policy, the original chart and inherited STATIC
+partition. The test distinguishes retaining the inherited joint
+remainder from re-boxing the state. No changes to existing test
+scenarios, defaults, dependencies or tolerances. No local build;
+qualify through CI before further migration.
