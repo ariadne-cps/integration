@@ -3645,3 +3645,23 @@ in the fixture are exact affine maps, not uncertain conditioning maps.
 No forced splitting or cross-producer qualification in this fixture.
 No local build, dependency, default, tolerance or benchmark changes.
 Qualify via CI before further migration.
+
+## 2026-12-21 — Qualify timed symbolic affine completion across native producers
+
+Parent 6035427 passed Windows, macOS, Ubuntu, Coverage and Sanitizers.
+Reuse the existing combined timed and correlated symbolic affine fixture
+without changing its mathematical scenario, prescribed durations,
+tolerances, physical generator policy, analytic fibre checks or inherited
+STATIC covering checks. Parameterize it by an IntegratorBase prototype
+and clone separately for TRANSLATE and QR. Keep the existing Posterior
+Taylor test and register independent tests for classical SERIES, graded
+SERIES, Taylor Picard, graded Picard and Exponential SERIES, with the
+native configurations already used in the ordinary correlated regression.
+
+This checks the shared preparation and completion rather than introducing
+any producer-specific affine or splitting adapter. Native self-bounding
+SERIES and autonomous-only graded Gronwall are not applicable to this
+timed fixture. Optional compression, other affine policies, coordinated
+accuracy, uncertain conditioning maps and forced refinement remain open.
+No production, dependency, default, tolerance or benchmark changes.
+No local build; qualify these cases via CI before further migration.

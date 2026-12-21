@@ -2660,7 +2660,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Retain joint symbolic uncertainty with both kinds of affine timed coordinates.
-    void test_prepared_affine_symbolic_timed_equations() {
+    void check_prepared_affine_symbolic_timed_equations(const IntegratorBase& prototype) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const ExactBoxType parameters{{-0.25_x, 0.25_x}};
@@ -2762,7 +2762,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             }
         };
         for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
-            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(3u), TemporalOrder(3u));
+            // Isolate each frame strategy, including its numerical configuration.
+            std::unique_ptr<IntegratorBase> local(prototype.clone());
+            auto& solver = *local;
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
             solver.set_remainder_policy(policy);
             NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
@@ -2802,6 +2804,44 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    void test_prepared_affine_symbolic_timed_equations() {
+        PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(3u), TemporalOrder(3u));
+        check_prepared_affine_symbolic_timed_equations(solver);
+    }
+
+    void test_prepared_affine_symbolic_timed_classical() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator solver(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        check_prepared_affine_symbolic_timed_equations(solver);
+    }
+
+    void test_prepared_affine_symbolic_timed_graded() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        GradedTaylorSeriesIntegrator solver(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        check_prepared_affine_symbolic_timed_equations(solver);
+    }
+
+    void test_prepared_affine_symbolic_timed_picard() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorPicardIntegrator solver(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        check_prepared_affine_symbolic_timed_equations(solver);
+    }
+
+    void test_prepared_affine_symbolic_timed_graded_picard() {
+        GradedTaylorPicardIntegrator solver(StepMaximumError(1e-8), Order(4u));
+        solver.set_maximum_error_refinement_iterations(1u);
+        check_prepared_affine_symbolic_timed_equations(solver);
+    }
+
+    void test_prepared_affine_symbolic_timed_exponential() {
+        ExponentialSeriesIntegrator solver(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        check_prepared_affine_symbolic_timed_equations(solver);
     }
 
     //! \brief Affine fixed parameters and correlated maps retain different time semantics.
@@ -3769,6 +3809,11 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_classical);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_picard);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded_picard);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_exponential);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
