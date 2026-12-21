@@ -426,7 +426,7 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
 
 } // namespace
 
-NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble(
+IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble(
     const NativeParameterAdditiveMaps& points,
     const NativeParameterErrorEnvelope& correction,
     const SymbolicTaylorState& previous,

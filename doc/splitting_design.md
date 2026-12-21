@@ -3377,3 +3377,13 @@ with shared symbolic generators, a nonzero start, analytic enclosures and
 support in the difference direction; this does not force leaf refinement
 or qualify the correlated symbolic combination. No local build, format,
 dependency, tolerance or benchmark changes. CI must qualify this increment.
+
+
+## 2026-12-21 — Fix symbolic assembly return-type lookup
+
+Parent c821581 failed Clang compilation in symbolic_flow_step.cpp:
+the leading return type of the out-of-namespace definition of
+IntegrationDetail::PreparedSymbolicComposition::assemble must itself
+be qualified with IntegrationDetail. Qualify that type; the function
+body, declaration, native proofs, tests and numerical behaviour are
+unchanged. No local build; rerun the functional CI on this correction.
