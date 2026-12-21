@@ -2463,7 +2463,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(fresh.points.reaches.size(), tentative.reach_models().size());
             const auto errors = prepared_affine_fresh_errors(fresh, frame, factory);
             ARIADNE_TESTING_REQUIRE(errors.has_value());
-            return native_parameter_errors_fit(*errors, FloatDP(1e-6, dp));
+            return native_parameter_errors_fit(*errors, FloatDP(ExactDouble(1e-6), dp));
         };
         const auto result = NumericalProducerTestAccess::accept_prepared(solver, prepared, {}, complete);
         ARIADNE_TESTING_EXPECT_EQUAL(completions, 1u);

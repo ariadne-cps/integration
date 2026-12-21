@@ -3497,3 +3497,14 @@ composition or next-frame selection; those must use this scoped boundary
 rather than treating a covering correction as a global native flow. No
 coordinated retuning, default, dependency, format or benchmark changes.
 No local build; qualify via CI before the next dispatch increment.
+
+
+## 2026-12-21 — Fix explicit construction of the physical test tolerance
+
+Parent 98d22ed fails Clang compilation of test_native_parameter_step.cpp
+at the new fresh affine completion callback. FloatDP does not accept a
+raw double with a precision argument; wrap the same binary64 literal in
+ExactDouble, as required by the numerical API. The subsequent callback
+conversion and testing invoke diagnostics are cascading errors from the
+ill-formed return expression. Preserve the tolerance, test scenario and
+all checks. No production code change. No local build; qualify via CI.
