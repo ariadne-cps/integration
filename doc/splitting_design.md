@@ -3714,3 +3714,39 @@ frame's retained physical map and symbolic support. No production
 defaults, dependency changes or tolerance changes. This fixture does
 not independently qualify timed/correlated stationary equations, forced
 refinement or other producers. No local build; qualify via CI.
+
+## 2026-12-21 — Prepare stationary composition segments before native generation
+
+Parent 00331e4 fails the new stationary regression on Ubuntu and macOS:
+the reported exception is "Certified numerical covering failed prescribed
+step completion", not a native proof or partition failure. The aggregate
+message does not identify which orientation, step or downstream obligation
+failed. The broad supplied physical bound and small linear fixture make
+a temporary chart domain failure a leading hypothesis, not a confirmed
+runtime diagnosis.
+
+Source audit establishes a preparation defect independently of the
+diagnostic: the original physical remainder is exposed and normalized
+only after the numerical rectangle is fixed. Equivalent symbolic
+representations can have different outward-rounded polynomial/perturbation
+segment hulls; no inclusion of the new segments in the old rectangle
+was established. Prepare the exposed and normalized maps before native
+generation and widen the proposal rectangle by their certified segment
+hull. Reuse exactly that prepared normalization in completion. Keep the
+original carried chart, original observation map and leaf proof domains:
+the temporary axes are composition coordinates, not splitting axes.
+The scoped correction still certifies the actual original carried
+fibres, not arbitrary points of the widened rectangle. No new proof,
+retry or tolerance. Preparation currently applies to qualified symbolic
+affine equations even if the subsequent tube has no stationary row;
+measure overhead and optimize only after qualification.
+
+Preserve the common completion rejection and ordered proposal semantics,
+but report the last affine rejection reason if the transaction ultimately
+throws FlowTimeStepException. Distinguish stationary composition domain,
+fresh physical error and supplied physical bound. Identify the frame and
+first/second prescribed step in the regression, and add explicit checks
+of the prepared domain inclusions for both frames. Keep all original
+analytic, stationary equality, correlation and geometry checks, the
+prescribed duration and the supplied bound. No defaults, dependencies or
+benchmark changes. No local build; qualify via CI before further work.

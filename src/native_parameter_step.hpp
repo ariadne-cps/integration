@@ -517,13 +517,24 @@ struct PreparedSymbolicComposition {
     static SymbolicTaylorFlowStep reconstruct_physical(
         const SymbolicTaylorFlowStep& local, const PreconditionedState& frame);
 
+    //! \brief Temporary joint physical and numerical charts for stationary restoration.
+    struct StationaryPreparation {
+        SymbolicTaylorState exposed;
+        SymbolicTaylorState normalized;
+        ExactBoxType numerical_domain;
+    };
+
+    //! \brief Prepare the actual composition segments before native generation.
+    static StationaryPreparation prepare_stationary_physical(
+        const PreconditionedState& frame, const SymbolicTaylorState& original);
+
     //! \brief Reassemble a joint physical flow with exactly stationary rows.
     //! \details Use shared temporary remainder coordinates for moving and
     //! stationary rows, then abstract them before publishing the carried chart.
     static SymbolicTaylorFlowStep restore_stationary_physical(
         const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,
-        const SymbolicTaylorState& original, const Vector<Bool>& stationary,
-        const NativeParameterFreshEvidence& fresh,
+        const SymbolicTaylorState& original, const StationaryPreparation& preparation,
+        const Vector<Bool>& stationary, const NativeParameterFreshEvidence& fresh,
         const ExactBoxType& native_parameters,
         const ValidatedVectorMultivariateFunctionPatch* conditioning);
 };

@@ -2712,10 +2712,29 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
             solver.set_remainder_policy(policy);
             NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
-            const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
+            const auto chosen = precondition_state(initial.polynomial_part(), solver.function_factory(), strategy);
+            const PreconditionedState frame(chosen.centre(), chosen.linear_map(), initial);
+            const auto preparation = PreparedSymbolicComposition::prepare_stationary_physical(frame, initial);
+            ARIADNE_TESTING_PROVE(subset(frame.local_domain(), preparation.numerical_domain));
+            ARIADNE_TESTING_PROVE(subset(symbolic_flow_domain(preparation.normalized), preparation.numerical_domain));
+            const std::string orientation = strategy == AffinePreconditioningStrategy::QR ? "QR" : "TRANSLATE";
+            const auto run = [&](const ValidatedIntegrationRequest& request, const char* stage) {
+                try {
+                    return solver.step(request);
+                } catch (const FlowTimeStepException& failure) {
+                    throw std::runtime_error(orientation + " stationary " + stage + ": " + failure.what());
+                }
+            };
+            const auto first = run(ValidatedIntegrationRequest(field, initial, h, bound, start), "first step");
             ARIADNE_TESTING_REQUIRE(first.symbolic_continuation() != nullptr);
             ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
-            const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_REQUIRE(first.has_affine_continuation());
+            const auto& carried_frame = first.affine_continuation()->state;
+            const auto continued = PreparedSymbolicComposition::prepare_stationary_physical(
+                carried_frame, first.symbolic_continuation()->evolve_model());
+            ARIADNE_TESTING_PROVE(subset(carried_frame.local_domain(), continued.numerical_domain));
+            ARIADNE_TESTING_PROVE(subset(symbolic_flow_domain(continued.normalized), continued.numerical_domain));
+            const auto second = run(ValidatedIntegrationRequest(field, first, h, bound), "second step");
             ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
             for (const auto* result : {&first, &second}) {
                 ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);

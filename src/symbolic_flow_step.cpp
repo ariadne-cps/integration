@@ -520,21 +520,13 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstru
         local.has_explicit_time(), local.constant_parameter_domain());
 }
 
-SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_stationary_physical(
-    const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,
-    const SymbolicTaylorState& original, const Vector<Bool>& stationary,
-    const NativeParameterFreshEvidence& fresh,
-    const ExactBoxType& native_parameters,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+IntegrationDetail::PreparedSymbolicComposition::StationaryPreparation
+IntegrationDetail::PreparedSymbolicComposition::prepare_stationary_physical(
+    const PreconditionedState& frame, const SymbolicTaylorState& original) {
     const SizeType n = original.result_size();
-    if (frame.symbolic_mapping() == nullptr || stationary.size() != n ||
-        n != frame.centre().size() ||
-        !definitely(original.domain() == frame.parameter_domain()) ||
-        !fresh.symbolic_native_time_index ||
-        fresh.points.reaches.size() != local.reach_models().size() ||
-        !native_additive_error_envelope(fresh.points, fresh.correction)) {
-        throw std::invalid_argument("Invalid stationary symbolic reconstruction evidence");
-    }
+    if (frame.symbolic_mapping() == nullptr || n != frame.centre().size() ||
+        !definitely(original.domain() == frame.parameter_domain()))
+        throw std::invalid_argument("Invalid stationary symbolic preparation");
     const SymbolicRemainderPolicy unlimited(std::numeric_limits<SizeType>::max());
     const SymbolicTaylorState full(original.polynomial_part(), original.symbolic_remainder(), unlimited);
     // Name each original generator and nonzero independent residual
@@ -549,6 +541,37 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
     if (exposed.symbolic_remainder().number_of_generators() != 0u)
         throw std::logic_error("Stationary reconstruction did not expose every generator");
 
+    const auto normalized = local_symbolic_mapping(exposed, frame.centre(), frame.linear_map()).local;
+    // Exposing generators before normalization changes interval arithmetic.
+    // Even equivalent carried sets can have different polynomial-to-error
+    // segment hulls. Generate on a rectangle containing BOTH representations.
+    // This is a proposal domain only: leaf observations stay on the original
+    // symbolic carried map and never acquire these temporary axes.
+    const auto domain = hull(frame.local_domain(),
+        cast_exact_box(widen(UpperBoxType(symbolic_flow_domain(normalized)))));
+    return {exposed, normalized, domain};
+}
+
+SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_stationary_physical(
+    const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,
+    const SymbolicTaylorState& original, const StationaryPreparation& preparation,
+    const Vector<Bool>& stationary, const NativeParameterFreshEvidence& fresh,
+    const ExactBoxType& native_parameters,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    const SizeType n = original.result_size();
+    if (frame.symbolic_mapping() == nullptr || stationary.size() != n ||
+        n != frame.centre().size() ||
+        !definitely(original.domain() == frame.parameter_domain()) ||
+        !fresh.symbolic_native_time_index ||
+        fresh.points.reaches.size() != local.reach_models().size() ||
+        !native_additive_error_envelope(fresh.points, fresh.correction)) {
+        throw std::invalid_argument("Invalid stationary symbolic reconstruction evidence");
+    }
+    const SymbolicRemainderPolicy unlimited(std::numeric_limits<SizeType>::max());
+    const auto& exposed = preparation.exposed;
+    const auto& normalized = preparation.normalized;
+    const Raw zero(0u, dp);
+
     std::vector<SizeType> temporary;
     for (SizeType i = original.argument_size(); i != exposed.argument_size(); ++i)
         temporary.push_back(i);
@@ -558,7 +581,6 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
         const auto& map = taylor_patch(*conditioning);
         expanded_conditioning.emplace(temporary.empty() ? map : embed(map, extension));
     }
-    const auto normalized = local_symbolic_mapping(exposed, frame.centre(), frame.linear_map()).local;
     const auto branch = [&](const P& point, std::optional<SizeType> time,
                             const std::vector<FloatDP>& radii) {
         // This is a new composition of the SAME certified global point

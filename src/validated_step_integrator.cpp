@@ -2576,10 +2576,18 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                        numerical_timed, configuration.physical_maximum_error, external);
         const auto transformed = precondition_vector_field(physical_equation, state.centre(), state.linear_map());
         const auto start = external ? StepSizeType(0u) : request.initial_time();
+        // Completion may need to restore stationary rows using named shared
+        // remainder coordinates. Prepare their composition domain now, not
+        // after the native point has already been generated and certified.
+        const auto stationary_preparation = symbolic_initial
+            ? std::optional(PreparedSymbolicComposition::prepare_stationary_physical(state, *symbolic_initial))
+            : std::nullopt;
+        const auto& numerical_domain = stationary_preparation
+            ? stationary_preparation->numerical_domain : state.local_domain();
         ValidatedIntegrationRequest numerical = numerical_timed
-            ? ValidatedIntegrationRequest(transformed, state.local_domain(), start,
+            ? ValidatedIntegrationRequest(transformed, numerical_domain, start,
                                           suggest(request.time_step()), native_parameters)
-            : ValidatedIntegrationRequest(transformed, state.local_domain(), suggest(request.time_step()), start);
+            : ValidatedIntegrationRequest(transformed, numerical_domain, suggest(request.time_step()), start);
         numerical._maximum_step = request.step_size_is_maximum();
         numerical.validate();
         const auto* symbolic_frame = state.symbolic_mapping();
@@ -2587,6 +2595,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             request.inherited_parameter_partition(), state.normalised_mapping(),
             conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr,
             symbolic_frame != nullptr ? &symbolic_frame->local : nullptr);
+        std::string last_completion_rejection;
         const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
             // The maps already live on the original chart. Reconstruct them
             // there; no leaf-certified correction is ever advertised as a
@@ -2622,14 +2631,14 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 if (any_stationary) {
                     try {
                         auto restored = PreparedSymbolicComposition::restore_stationary_physical(
-                            *tentative.symbolic_continuation(), state, *symbolic_initial, stationary,
-                            fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr);
+                            *tentative.symbolic_continuation(), state, *symbolic_initial, *stationary_preparation,
+                            stationary, fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr);
                         physical = retain_symbolic_continuation(
                             std::make_shared<const SymbolicTaylorFlowStep>(std::move(restored)));
-                    } catch (const DomainException&) {
-                        // A widened temporary chart may not fit the native
-                        // point. Reject the whole tentative completion; do
-                        // not silently box the restored symbolic rows.
+                    } catch (const DomainException& failure) {
+                        // Keep the common rejection and retry semantics, but
+                        // retain the actual reason if the transaction fails.
+                        last_completion_rejection = std::string("stationary symbolic composition: ") + failure.what();
                         return false;
                     }
                 }
@@ -2637,15 +2646,19 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             // Only after joint symbolic restoration may stationary rows
             // use the same physical fresh-error rule as interval rows.
             const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory, &stationary);
-            if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp)))
+            if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp))) {
+                last_completion_rejection = "fresh physical error budget";
                 return false;
+            }
             if (symbolic_frame == nullptr)
                 physical = preserve_stationary_components(stationary, physical, state);
             if (request.has_bounding_box()) {
                 const auto bound = cast_exact_box(request.bounding_box());
                 if (!definitely(subset(cast_exact_box(physical.reach()), bound)) ||
-                    !definitely(subset(cast_exact_box(physical.evolve()), bound)))
+                    !definitely(subset(cast_exact_box(physical.evolve()), bound))) {
+                    last_completion_rejection = "supplied physical bound";
                     return false;
+                }
             }
             // Fresh native points select an orientation only. Normalize the
             // ENTIRE certified carried endpoint in that frame. In particular
@@ -2676,7 +2689,13 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             tentative = std::move(physical);
             return true;
         };
-        return this->_accept_numerical_producer(prepared, {}, complete);
+        try {
+            return this->_accept_numerical_producer(prepared, {}, complete);
+        } catch (const FlowTimeStepException& failure) {
+            if (last_completion_rejection.empty()) throw;
+            throw FlowTimeStepException(std::string(failure.what()) +
+                " | last affine completion rejection: " + last_completion_rejection);
+        }
     }
     if (coordinated != nullptr &&
         (coordinated->configuration.predict_compatible_affine || coordinated->configuration.predict_affine_scalar)) {
