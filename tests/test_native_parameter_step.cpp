@@ -26,6 +26,7 @@
  *  @brief Requested numerical duration takes precedence over temporal reduction.
  */
 
+#include <new>
 #include <stdexcept>
 #include <vector>
 
@@ -2484,8 +2485,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    //! \brief Common acceptance preserves a shared symbolic generator over two steps.
-    void test_prepared_symbolic_equation() {
+    //! \brief Identical two-step symbolic continuation fixture for each native backend.
+    void check_prepared_symbolic_equation(IntegratorBase* solver) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
@@ -2501,78 +2502,191 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType start(0.5_x), h(0.125_x);
         const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
         const Vector<X> sample(2u, X(0u, dp));
+        solver->set_remainder_policy(initial.remainder_policy());
+        NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
+        const auto first = [&]() {
+            try {
+                return solver->step(ValidatedIntegrationRequest(field, initial, suggest(h), start));
+            } catch (const std::bad_alloc&) {
+                throw std::runtime_error("Prepared symbolic equation: allocation failure during first public step");
+            }
+        }();
+        ARIADNE_TESTING_REQUIRE(first.symbolic_continuation() != nullptr);
+        const auto second = [&]() {
+            try {
+                return solver->step(ValidatedIntegrationRequest(field, first, suggest(h)));
+            } catch (const std::bad_alloc&) {
+                throw std::runtime_error("Prepared symbolic equation: allocation failure during second public step");
+            }
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
+        for (const auto* result : {&first, &second}) {
+            // A suggestion is an upper bound, not a prescribed duration.
+            // Keep the requested-duration-first obligation: if a step
+            // shortened, every larger dyadic trial must fail with the
+            // same symbolic input, native settings and inherited tree.
+            ARIADNE_TESTING_REQUIRE(result->time_step() > StepSizeType(0u));
+            ARIADNE_TESTING_REQUIRE(result->time_step() <= h);
+            const auto& prior = result == &first ? initial : first.symbolic_continuation()->evolve_model();
+            const auto inherited = result == &first ? std::optional<ParameterPartition>{} : first.parameter_partition();
+            const ValidatedVectorMultivariateFunctionPatch observation(prior.materialize());
+            auto trial_duration = h;
+            while (trial_duration > result->time_step()) {
+                const auto fixed = NumericalProducerTestAccess::fixed_request(
+                    ValidatedIntegrationRequest(field, symbolic_flow_domain(prior),
+                        suggest(trial_duration), result->initial_time()));
+                const PreparedNumericalStep prepared(fixed, chart, inherited,
+                    observation, nullptr, nullptr, &prior);
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                    NumericalProducerTestAccess::accept_prepared(*solver, prepared));
+                trial_duration = hlf(trial_duration);
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(trial_duration, result->time_step());
+            ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+            const auto* symbolic = result->symbolic_continuation();
+            ARIADNE_TESTING_REQUIRE(symbolic != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(symbolic->initial_time(), result->initial_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(symbolic->time_step(), result->time_step());
+            ARIADNE_TESTING_EXPECT_EQUAL(symbolic->final_time(), result->final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().domain(), chart);
+            const auto& remainder = symbolic->evolve_model().symbolic_remainder();
+            ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < FloatDP(0.0009765625_x, dp));
+            const auto value = symbolic->evolve_model()(sample);
+            const X elapsed(result->final_time() - start, dp);
+            for (SizeType j = 0u; j != 2u; ++j) {
+                ARIADNE_TESTING_PROVE(refines(elapsed - X(radius), value[j]));
+                ARIADNE_TESTING_PROVE(refines(elapsed + X(radius), value[j]));
+            }
+            const auto middle_time = result->initial_time() + hlf(result->time_step());
+            const auto sections = symbolic->reach_sections(middle_time);
+            ARIADNE_TESTING_REQUIRE(!sections.empty());
+            const X middle_elapsed(middle_time - start, dp);
+            for (const auto& middle : sections) {
+                ARIADNE_TESTING_PROVE(middle.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
+                const auto middle_value = middle(sample);
+                for (SizeType j = 0u; j != 2u; ++j) {
+                    ARIADNE_TESTING_PROVE(refines(middle_elapsed - X(radius), middle_value[j]));
+                    ARIADNE_TESTING_PROVE(refines(middle_elapsed + X(radius), middle_value[j]));
+                }
+            }
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+    }
+
+    void test_prepared_symbolic_classical() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         TaylorSeriesIntegrator classical(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        check_prepared_symbolic_equation(&classical);
+    }
+
+    void test_prepared_symbolic_graded() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
             MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        check_prepared_symbolic_equation(&graded);
+    }
+
+    void test_prepared_symbolic_picard() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         TaylorPicardIntegrator picard(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
             MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        check_prepared_symbolic_equation(&picard);
+    }
+
+    void test_prepared_symbolic_graded_picard() {
         GradedTaylorPicardIntegrator graded_picard(StepMaximumError(1e-8), Order(4u));
         graded_picard.set_maximum_error_refinement_iterations(1u);
+        check_prepared_symbolic_equation(&graded_picard);
+    }
+
+    void test_prepared_symbolic_posterior() {
         PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        check_prepared_symbolic_equation(&posterior);
+    }
+
+    void test_prepared_symbolic_exponential() {
         ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
             TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
             ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
-        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded),
-                                      static_cast<IntegratorBase*>(&picard), static_cast<IntegratorBase*>(&graded_picard),
-                                      static_cast<IntegratorBase*>(&posterior), static_cast<IntegratorBase*>(&exponential)}) {
-            solver->set_remainder_policy(initial.remainder_policy());
-            NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
-            const auto first = solver->step(ValidatedIntegrationRequest(field, initial, suggest(h), start));
-            const auto second = solver->step(ValidatedIntegrationRequest(field, first, suggest(h)));
-            ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
-            for (const auto* result : {&first, &second}) {
-                // A suggestion is an upper bound, not a prescribed duration.
-                // Keep the requested-duration-first obligation: if a step
-                // shortened, every larger dyadic trial must fail with the
-                // same symbolic input, native settings and inherited tree.
-                ARIADNE_TESTING_REQUIRE(result->time_step() > StepSizeType(0u));
-                ARIADNE_TESTING_REQUIRE(result->time_step() <= h);
-                const auto& prior = result == &first ? initial : first.symbolic_continuation()->evolve_model();
-                const auto inherited = result == &first ? std::optional<ParameterPartition>{} : first.parameter_partition();
-                const ValidatedVectorMultivariateFunctionPatch observation(prior.materialize());
-                auto trial_duration = h;
-                while (trial_duration > result->time_step()) {
-                    const auto fixed = NumericalProducerTestAccess::fixed_request(
-                        ValidatedIntegrationRequest(field, symbolic_flow_domain(prior),
-                            suggest(trial_duration), result->initial_time()));
-                    const PreparedNumericalStep prepared(fixed, chart, inherited,
-                        observation, nullptr, nullptr, &prior);
-                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-                        NumericalProducerTestAccess::accept_prepared(*solver, prepared));
-                    trial_duration = hlf(trial_duration);
+        check_prepared_symbolic_equation(&exponential);
+    }
+
+    //! \brief Localize the two-dimensional constant-drift proof without a carried composition.
+    //! \details The native posterior and exponential methods must be tested separately
+    //! from the new symbolic path. Reuse exactly its domain, field and configuration.
+    void check_prepared_symbolic_native_stages(IntegratorBase& solver) {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        const SymbolicTaylorState initial(Model::identity(chart, sweeper),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
+                Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
+            SymbolicRemainderPolicy(32u));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x + 1, y - y + 1});
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const ValidatedVectorMultivariateFunctionPatch observation(initial.materialize());
+        const auto fixed = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), suggest(h), start));
+        const PreparedNumericalStep prepared(fixed, chart, std::nullopt, observation, nullptr, nullptr, &initial);
+        // Keep the diagnostic stages separate. A failed native proof is not
+        // evidence of an allocation problem; it must never be assembled.
+        const auto probe = [&](const FixedNumericalRequest& numerical, bool symbolic) {
+            auto producer = NumericalProducerTestAccess::producer(solver);
+            ARIADNE_TESTING_REQUIRE(producer != nullptr);
+            const auto stage = [&](const char* message, auto operation) {
+                try {
+                    return operation();
+                } catch (const std::bad_alloc&) {
+                    throw std::runtime_error(message);
                 }
-                ARIADNE_TESTING_EXPECT_EQUAL(trial_duration, result->time_step());
-                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
-                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
-                const auto* symbolic = result->symbolic_continuation();
-                ARIADNE_TESTING_REQUIRE(symbolic != nullptr);
-                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->initial_time(), result->initial_time());
-                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->time_step(), result->time_step());
-                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->final_time(), result->final_time());
-                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().domain(), chart);
-                const auto& remainder = symbolic->evolve_model().symbolic_remainder();
-                ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < FloatDP(0.0009765625_x, dp));
-                const auto value = symbolic->evolve_model()(sample);
-                const X elapsed(result->final_time() - start, dp);
-                for (SizeType j = 0u; j != 2u; ++j) {
-                    ARIADNE_TESTING_PROVE(refines(elapsed - X(radius), value[j]));
-                    ARIADNE_TESTING_PROVE(refines(elapsed + X(radius), value[j]));
-                }
-                const auto middle_time = result->initial_time() + hlf(result->time_step());
-                const auto sections = symbolic->reach_sections(middle_time);
-                ARIADNE_TESTING_REQUIRE(!sections.empty());
-                const X middle_elapsed(middle_time - start, dp);
-                for (const auto& middle : sections) {
-                    ARIADNE_TESTING_PROVE(middle.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
-                    const auto middle_value = middle(sample);
-                    for (SizeType j = 0u; j != 2u; ++j) {
-                        ARIADNE_TESTING_PROVE(refines(middle_elapsed - X(radius), middle_value[j]));
-                        ARIADNE_TESTING_PROVE(refines(middle_elapsed + X(radius), middle_value[j]));
-                    }
+            };
+            const auto candidate = stage(symbolic
+                ? "Allocation failure in symbolic native Generate"
+                : "Allocation failure in ordinary native Generate",
+                [&]() { return producer->generate(numerical, 0u, std::nullopt); });
+            ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+            const auto domain = candidate->splitting_map().domain();
+            const auto proof = stage(symbolic
+                ? "Allocation failure in symbolic native Certify"
+                : "Allocation failure in ordinary native Certify",
+                [&]() { return producer->certify(*candidate, domain); });
+            ARIADNE_TESTING_REQUIRE(proof.has_value());
+            ARIADNE_TESTING_REQUIRE(native_parameter_proof_status(proof, producer->maximum_error(),
+                producer->strict_maximum_error()) == NativeParameterProofStatus::Certified);
+            const auto maps = stage(symbolic
+                ? "Allocation failure in symbolic native Assemble"
+                : "Allocation failure in ordinary native Assemble",
+                [&]() { return producer->assemble(*candidate, NumericalCovering{{domain, *proof}}); });
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.endpoint.domain(), domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(static_cast<bool>(maps.symbolic), symbolic);
+            const Vector<X> sample(2u, X(0u, dp));
+            const auto value = maps.endpoint(sample);
+            for (SizeType i = 0u; i != 2u; ++i) {
+                ARIADNE_TESTING_PROVE(refines(X(h, dp), value[i]));
+                if (symbolic) {
+                    ARIADNE_TESTING_PROVE(refines(X(h, dp) - X(radius), value[i]));
+                    ARIADNE_TESTING_PROVE(refines(X(h, dp) + X(radius), value[i]));
                 }
             }
-            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
-        }
+        };
+        probe(FixedNumericalRequest(fixed), false);
+        probe(prepared.fixed(fixed), true);
+    }
+
+    void test_prepared_symbolic_posterior_native_stages() {
+        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        check_prepared_symbolic_native_stages(posterior);
+    }
+
+    void test_prepared_symbolic_exponential_native_stages() {
+        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        check_prepared_symbolic_native_stages(exponential);
     }
 
     //! \brief The actual production posterior kernel supplies the native
@@ -3154,7 +3268,14 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_picard);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded_picard);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_posterior);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_posterior_native_stages);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential_native_stages);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);

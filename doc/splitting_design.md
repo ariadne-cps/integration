@@ -3412,3 +3412,29 @@ legitimate inconclusive/above-budget native proof from an avoidable adaptive
 shortening; it does not assert that a mathematically simple field must be
 proved at every duration by a finite numerical proof. No production code,
 dependency or configuration changes. No local execution; CI must qualify.
+
+
+## 2026-12-21 — Isolate symbolic allocation failure by backend and native stage
+
+Parent fe10646 reports std::bad_alloc after a completed two-step solver
+iteration, last check second.initial_time() == first.final_time(). The
+single aggregate case did not identify which subsequent backend or step
+failed. By the check count the posterior boundary is a suspect, not a
+confirmed diagnosis. Ubuntu, Sanitizers and macOS report failure; job
+logs and the GCC backtrace artifact are not readable through the current
+GitHub connector, and local checkout is unavailable.
+
+Keep the original two-step fixture, all six configurations, analytic
+checks, support checks and retry replay. Register the six invocations
+as individually named cases, with distinct first/second public-step
+allocation diagnostics and an explicit symbolic continuation prerequisite.
+Add separately registered posterior and exponential native-stage probes
+on the identical two-dimensional constant drift: ordinary generation,
+proof and assembly, then prepared symbolic generation, proof and assembly.
+Check the fixed requested duration at this simple analytic fixture; a
+failed proof is not assembled and cannot be reported as a successful
+step. This isolates an existing local kernel fault from the prepared
+symbolic adapter or common transaction. A bad_alloc remains a failing
+case, never a numerical rejection, retry or passing test. No production
+change or unverified claim of a fix; no local build. Use CI diagnostics
+before modifying a numerical kernel or advancing affine migration.
