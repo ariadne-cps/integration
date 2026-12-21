@@ -2116,6 +2116,17 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
     const ValidatedIntegrationRequest numerical(
         std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(clocked)),
         physical, StepSizeType(0u), request.time_step(), domain, request.bounding_box());
+    if (_qualify_numerical_producer) {
+        if (previous || candidate != nullptr)
+            throw std::invalid_argument("Qualified correlated inclusion currently requires interval continuation");
+        const IntegrationDetail::PreparedNumericalStep prepared(numerical, request.initial_mapping().domain(),
+            request.inherited_parameter_partition(), request.initial_mapping(), &conditioning, &request);
+        return this->_accept_numerical_producer(prepared, [&](ValidatedIntegrationStep& tentative) {
+            if (this->directional_continuation_enabled())
+                this->_attach_directional_continuation(request, tentative);
+            return true;
+        });
+    }
     if (previous) {
         if (high_order) {
             auto result = this->_symbolic_high_order_step(numerical, *policy, candidate, *previous, physical, &conditioning);
@@ -2264,7 +2275,9 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         if (_qualify_numerical_producer &&
             (coordinated != nullptr ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
-                 request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
+                 request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
+                 !(symbolic_policy == nullptr && !_affine_configuration && request.has_external_conditioning() &&
+                   request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr)) ||
              request.has_affine_local_bound() ||
              (symbolic_policy == nullptr && request._symbolic_initial_mapping))) {
             throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");

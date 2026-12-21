@@ -2896,7 +2896,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
     const auto certify = [evaluate_native](const SeriesCandidate& candidate, const ExactBoxType& domain)
         -> std::optional<NativeParameterErrorProof<LeafEvidence>> {
         const auto observed = candidate.conditioning
-            ? std::optional<ExactBoxType>(carried_conditioning_observation(*candidate.conditioning,
+            ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,
                   candidate.native_parameters, candidate.splitting_map().domain(), domain))
             : std::nullopt;
         auto proof = [&]() {

@@ -59,8 +59,10 @@ class FixedNumericalRequest {
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
                           std::shared_ptr<const SymbolicTaylorState> symbolic = nullptr)
         : FixedNumericalRequest(request) {
+        const bool conditioned_inclusion = conditioning != nullptr && !symbolic &&
+            request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr;
         if (request.has_initial_mapping() ||
-            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr && !conditioned_inclusion) ||
             mapping.result_size() != request.initial().dimension() ||
             carried_parameter_count > request.constant_parameter_domain().dimension()) {
             throw std::invalid_argument("Invalid prepared numerical subproblem");
@@ -155,8 +157,10 @@ class PreparedNumericalStep {
         const SizeType n = numerical.initial().dimension();
         const auto& parameters = numerical.constant_parameter_domain();
         const SizeType np = parameters.dimension();
+        const bool conditioned_inclusion = _conditioning != nullptr && !_symbolic &&
+            numerical.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr;
         if (numerical.has_initial_mapping() ||
-            numerical.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            (numerical.field_as<ValidatedVectorMultivariateFunction>() == nullptr && !conditioned_inclusion) ||
             mapping.result_size() != n || !definitely(mapping.domain() == _chart)) {
             throw std::invalid_argument("Prepared numerical state must retain the original chart");
         }

@@ -3750,3 +3750,35 @@ of the prepared domain inclusions for both frames. Keep all original
 analytic, stationary equality, correlation and geometry checks, the
 prescribed duration and the supplied bound. No defaults, dependencies or
 benchmark changes. No local build; qualify via CI before further work.
+
+## 2026-12-21 — Carry correlated interval inclusion coordinates through common Accept
+
+Prepare on 17d5477. Ubuntu and macOS pass the stationary symbolic
+regression; the other workflows were still running at first inspection.
+Publish this increment only after successful predecessor qualification.
+
+Reuse ClockedTimedInclusion and the existing prepared coordinate
+boundary for prescribed, non-affine, interval inclusion requests. The
+first-order producer retains its global velocity enclosure and local
+arithmetic proof; it publishes elapsed time and no independent clock
+or fixed parameter axes. Selected input approximations pass the actual
+conditioning map to their existing native surrogate producers. The
+ordinary additive proof observes the conditioned persistent prefix on
+each original leaf while keeping the complete fresh input suffix.
+The existing carried argument construction already composes the prefix
+and appends the independent input coordinates. Distinct reach/endpoint
+suffixes and intrinsic input-error accounting remain unchanged. The
+common acceptance transaction owns geometry, proof and publication.
+No nested solver, new proof, splitting or retry policy.
+
+Add one public two-step regression with first-order Taylor inclusion
+and selected Zero reach / Constant or Affine endpoint, with a carried
+clock and parameter that cancel in the exact drift. Check analytic
+fibres, prescribed duration, elapsed metadata, independent suffixes,
+explicit clock and parameter lifting, and inherited STATIC covering.
+First-order proof intentionally retains the full global mean-velocity
+enclosure. This increment does not qualify symbolic or affine inclusion
+preparation, coordinated retuning, additional surrogate backend
+configurations or forced refinement in the correlated scenario.
+No defaults, dependency, tolerance or benchmark changes. No local build;
+qualify via CI before further migration.

@@ -161,6 +161,22 @@ inline ExactBoxType carried_conditioning_observation(
     return observed;
 }
 
+//! \brief Observe a conditioned persistent prefix and retain every fresh native axis.
+//! \details Surrogate input parameters are independent of the original chart;
+//! their complete domains remain in each proof, even when clock/parameter
+//! observations shrink on a carried leaf.
+inline ExactBoxType carried_conditioning_with_suffix_observation(
+    const ValidatedVectorMultivariateFunctionPatch& conditioning,
+    const ExactBoxType& native_parameters, const ExactBoxType& chart, const ExactBoxType& leaf) {
+    const SizeType prefix = conditioning.result_size();
+    if (prefix > native_parameters.dimension())
+        throw std::invalid_argument("Conditioning prefix exceeds native parameters");
+    const auto observed = carried_conditioning_observation(conditioning,
+        ExactBoxType(native_parameters[range(0u, prefix)]), chart, leaf);
+    if (prefix == native_parameters.dimension()) return observed;
+    return product(observed, ExactBoxType(native_parameters[range(prefix, native_parameters.dimension())]));
+}
+
 //! \brief Observe the native [state, fixed parameters] chart on a carried leaf.
 //! \details Fixed parameters are exact original chart coordinates, not
 //! state-map outputs. Do not lose their correlations by reintroducing them

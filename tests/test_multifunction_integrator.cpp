@@ -1441,6 +1441,90 @@ class TestMultifunctionIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Fixed-duration inclusion on one shared carried chart.
+    //! \brief Common interval inclusion acceptance retains correlated clock/parameter maps.
+    void test_native_correlated_interval_inclusions() {
+        using namespace IntegrationDetail;
+        using X = FloatDPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}}, states{{-4, 4}};
+        const ExactBoxType inputs{{-0.125_x, 0.125_x}};
+        const UpperBoxType bound{{-2, 2}};
+        const StepSizeType h(0.03125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(sweeper));
+        const auto initial = factory.create_identity(chart);
+        const auto clock = initial.get(0u) + X(2u, dp);
+        auto parameters = factory.create_zeros(1u, chart);
+        parameters[0u] = X(1u, dp) - initial.get(0u);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
+        const auto fixed = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto input = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const ValidatedTimedInputFieldBoxAdapterDP field(
+            EffectiveVectorMultivariateFunction{time + fixed + input},
+            states, IntervalDomainType(1, 4), BoxDomainType{{0.5_x, 1.5_x}}, inputs);
+        const auto field_ref = std::cref(static_cast<const ValidatedTimedBoxMultifunctionInterface&>(field));
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
+        TaylorMultifunctionIntegrator first_order;
+        SelectedParametricMultifunctionIntegrator constant(base, InputApproximation(ZeroApproximation()), InputApproximation(ConstantApproximation()));
+        SelectedParametricMultifunctionIntegrator affine(base, InputApproximation(ZeroApproximation()), InputApproximation(AffineApproximation()));
+        const auto check = [&](IntegratorBase& solver, bool mean_velocity, SizeType fresh) {
+            solver.set_function_factory(factory);
+            NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+            const auto first = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                field_ref, initial, clock, parameters, h, bound));
+            const auto next_clock = first.endpoint_clock_map(clock);
+            const auto next_parameters = first.lift_map_to_endpoint_domain(parameters);
+            const auto second = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                field_ref, first, next_clock, next_parameters, h, bound));
+            for (const auto* result : {&first, &second}) {
+                const bool continued = result == &second;
+                const auto carried = continued ? first.evolve_model().domain() : chart;
+                const SizeType m = carried.dimension();
+                const StepSizeType before = continued ? h : StepSizeType(0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(!result->has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->constant_parameter_domain().dimension(), 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->reach_time_index().value(), m);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().argument_size(), m + fresh);
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), result->evolve_model().domain());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->endpoint_added_parameter_domain(carried).dimension(), fresh);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->reach_added_parameter_domain(0u, carried).dimension(), mean_velocity ? 1u : 0u);
+                const auto sections = result->reach_sections(hlf(h));
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const X& x0 : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                    for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                        const X w = -u;
+                        const X old_elapsed(before, dp), elapsed(h, dp), middle(hlf(h), dp);
+                        const X prior = x0 + (X(3u, dp) + u) * old_elapsed + sqr(old_elapsed) / X(2u, dp);
+                        const X drift = X(3u, dp) + old_elapsed + w;
+                        Vector<X> sample(m + fresh, X(0u, dp));
+                        sample[0u] = x0;
+                        if (continued) sample[1u] = mean_velocity ? X(3u, dp) + u + elapsed / X(2u, dp) : u;
+                        sample[m] = mean_velocity ? drift + elapsed / X(2u, dp) : w;
+                        const X exact = prior + drift * elapsed + sqr(elapsed) / X(2u, dp);
+                        ARIADNE_TESTING_PROVE(refines(exact, result->evolve_model()(sample)[0u]));
+                        Vector<X> reach_sample(m + (mean_velocity ? 1u : 0u), X(0u, dp));
+                        for (SizeType j = 0u; j != m; ++j) reach_sample[j] = sample[j];
+                        if (mean_velocity) reach_sample[m] = drift + middle / X(2u, dp);
+                        const X exact_middle = prior + drift * middle + sqr(middle) / X(2u, dp);
+                        for (const auto& section : sections)
+                            ARIADNE_TESTING_PROVE(refines(exact_middle, section(reach_sample)[0u]));
+                    }
+                }
+            }
+            const auto leaves = first.parameter_partition()->subdomains();
+            const auto continued = second.parameter_partition()->subdomains();
+            ARIADNE_TESTING_REQUIRE(continued.size() == leaves.size());
+            const auto suffix = second.endpoint_added_parameter_domain(first.evolve_model().domain());
+            for (SizeType j = 0u; j != leaves.size(); ++j)
+                ARIADNE_TESTING_EXPECT_EQUAL(continued[j], product(leaves[j], suffix));
+        };
+        check(first_order, true, 1u);
+        check(constant, false, 1u);
+        check(affine, false, 2u);
+    }
+
     Void test_native_first_order_inclusion() {
         using namespace Ariadne::IntegrationDetail;
         using X = FloatDPBounds;
@@ -1948,6 +2032,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_coordinated_inclusion_representation_equivalence);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_time_varying_selection);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_native_first_order_inclusion);
+    ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_native_correlated_interval_inclusions);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_uncertified_bound);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_reject_dimension_mismatch);
     ARIADNE_TESTING_ADD_TEST(TestMultifunctionIntegrator, test_adapter_and_preconditioner_contracts);

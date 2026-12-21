@@ -510,8 +510,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorMultifunctionIntegra
             !exact_velocities.is_bounded())
             throw std::invalid_argument("Invalid first-order inclusion velocity enclosure");
 
+        // The global velocity box already includes all conditioning values.
+        // Do not turn the carried clock/parameter maps into new output axes.
         auto maps = first_order_inclusion_maps(factory, initial, velocities, request.time_step(),
-            request.initial_time(), request.has_explicit_time(), parameters);
+            request.initial_time(), request.result_has_explicit_time(), request.result_parameter_domain());
         if (!first_order_arithmetic(maps)) return std::nullopt;
         // Report local arithmetic separately from inherited map errors.
         auto local = request.has_initial_mapping()

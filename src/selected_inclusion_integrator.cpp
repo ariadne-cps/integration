@@ -380,13 +380,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         std::shared_ptr<const NumericalCandidate> reach, endpoint;
         if (paired) {
             const auto endpoint_request = subproblem(endpoint_equation);
-            const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension()),
-                FixedNumericalRequest(endpoint_request, mapping, parameters.dimension()), proposal_index, previous);
+            const auto pair = paired->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension(), request.conditioning()),
+                FixedNumericalRequest(endpoint_request, mapping, parameters.dimension(), request.conditioning()), proposal_index, previous);
             if (!pair) return std::nullopt;
             reach = pair->first;
             endpoint = pair->second;
         } else {
-            reach = reach_backend->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension()), proposal_index, previous);
+            reach = reach_backend->generate(FixedNumericalRequest(reach_request, mapping, parameters.dimension(), request.conditioning()), proposal_index, previous);
             if (!reach) return std::nullopt;
         }
         const auto validate_candidate = [&](const NumericalCandidate& result) {
@@ -407,7 +407,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> SelectedParametricMultifun
         auto reach_intrinsic = physical_errors(reach_method);
         auto endpoint_intrinsic = same_method ? reach_intrinsic : physical_errors(endpoint_method);
         return SelectedSurrogateCandidate{duration, start, mapping, bound, velocities,
-            timed != nullptr, parameters, std::move(reach_intrinsic), std::move(endpoint_intrinsic),
+            request.result_has_explicit_time(), request.result_parameter_domain(), std::move(reach_intrinsic), std::move(endpoint_intrinsic),
             std::move(reach), std::move(endpoint)};
     };
     const auto certify = [reach_backend, endpoint_backend, paired](const SelectedSurrogateCandidate& candidate,
