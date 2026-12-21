@@ -3999,3 +3999,14 @@ do not infer it from classical SERIES. No local build or benchmark run.
 Continue consolidating interval/symbolic composition and the transaction
 controller after qualification; do not extend historical input
 parametrization solely to fill the matrix.
+
+## 2026-12-21 — Fix shadowed affine endpoint variable
+
+Parent 66614af fails compilation under GCC 13 with -Werror=shadow:
+the new reach-slab reconstruction variable in finish_preconditioned_flow
+is shadowed by the endpoint lambda's existing reconstructed variable.
+Rename only the endpoint lambda's local variable to physical_endpoint.
+Verified the exact source substitution and that the conflicting
+declaration is absent. No changes to algorithms, certificates, tests,
+tolerances, compiler flags or dependencies. No local build; CI must
+qualify the corrected consolidation and the new self-bounding tests.

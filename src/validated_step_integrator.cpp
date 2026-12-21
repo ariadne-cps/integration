@@ -1433,9 +1433,9 @@ PreconditionedFlowStep finish_preconditioned_flow(
             }
             return section;
         }
-        auto reconstructed = physical_flow_patch(local.evolve_model(), previous, factory);
-        restore_local_stationary_components(reconstructed, stationary, previous, factory);
-        return reconstructed;
+        auto physical_endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
+        restore_local_stationary_components(physical_endpoint, stationary, previous, factory);
+        return physical_endpoint;
     }();
     if (!controlled_endpoint && !definitely(endpoint.error() <= tolerance)) {
         IntegrationDetail::record_affine_profile_event(IntegrationDetail::AffineProfileEvent::PhysicalEndpointRejected);
