@@ -2655,6 +2655,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 : "Allocation failure in ordinary native Certify",
                 [&]() { return producer->certify(*candidate, domain); });
             ARIADNE_TESTING_REQUIRE(proof.has_value());
+            // Symbolic composition occurs only at assembly. The certificate
+            // must preserve the absence of an interval carried envelope.
+            ARIADNE_TESTING_EXPECT_EQUAL(proof->carried_errors.has_value(), !symbolic);
             ARIADNE_TESTING_REQUIRE(native_parameter_proof_status(proof, producer->maximum_error(),
                 producer->strict_maximum_error()) == NativeParameterProofStatus::Certified);
             const auto maps = stage(symbolic

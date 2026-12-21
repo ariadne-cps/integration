@@ -389,7 +389,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         if (!local_error) return std::nullopt;
         // The carried map can include inherited uncertainty. It must remain
         // finite, but its error is not charged to the native step budget.
-        const auto carried_error = candidate.symbolic ? std::nullopt
+        auto carried_error = candidate.symbolic ? std::nullopt
             : native_additive_error_envelope(candidate.carried, correction);
         if (!candidate.symbolic && !carried_error) return std::nullopt;
         // The native solver also requires finite corrected patch ranges.
@@ -416,7 +416,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
-        return NativeParameterErrorProof<FloatDP>{*radius, std::move(*local_error), std::move(*carried_error)};
+        return NativeParameterErrorProof<FloatDP>{*radius, std::move(*local_error), std::move(carried_error)};
     };
     const auto assemble = [radii](const Candidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates, [&](const NativeParameterErrorProof<FloatDP>& proof) {

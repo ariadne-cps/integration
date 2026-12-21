@@ -3438,3 +3438,28 @@ symbolic adapter or common transaction. A bad_alloc remains a failing
 case, never a numerical rejection, retry or passing test. No production
 change or unverified claim of a fix; no local build. Use CI diagnostics
 before modifying a numerical kernel or advancing affine migration.
+
+
+## 2026-12-21 — Preserve optional carried evidence in posterior and exponential certificates
+
+The sanitizer trace for 1ece6e0 identifies undefined behaviour in
+ExponentialSeriesIntegrator's first public symbolic step, at the return
+of the native Certify operation (exponential_series_integrator.cpp:1047).
+The symbolic path deliberately leaves the interval carried envelope
+empty, but the return expression dereferenced it to construct another
+optional. This is undefined behaviour and explains the invalid vector
+address and earlier bad_alloc. Posterior Taylor has the same source-level
+defect even though the supplied trace is from Exponential. The common
+additive SERIES/Picard path already moves the optional itself correctly.
+
+Move the optional itself in both posterior and exponential certificates,
+retaining nullopt for symbolic composition and the actual envelope for
+ordinary interval composition. The native proof and its local error
+budget are unchanged; symbolic assembly still uses the original symbolic
+state and fresh covering corrections. The type-erased certificate and
+covering already preserve optional carried evidence without dereferencing
+it. Extend the existing two stage probes to explicitly check optional
+presence in the ordinary branch and absence in the symbolic branch.
+Keep all analytic, correlation and adaptive retry checks, with no change
+to the solver configuration, dependencies or tolerances. No local build;
+require sanitizer and functional CI qualification before affine migration.

@@ -1023,7 +1023,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
             if (!correction) return std::nullopt;
             auto local = native_additive_error_envelope(candidate.local, *correction);
             if (!local) return std::nullopt;
-            const auto carried = candidate.symbolic ? std::nullopt
+            auto carried = candidate.symbolic ? std::nullopt
                 : native_additive_error_envelope(candidate.carried, *correction);
             if (!candidate.symbolic && !carried) return std::nullopt;
             // Preserve the finite corrected-range obligation without
@@ -1044,7 +1044,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
             check(candidate.local.endpoint, local->endpoint);
             if (carried) check(candidate.carried.endpoint, carried->endpoint);
             return NativeParameterErrorProof<NativeParameterErrorEnvelope>{
-                std::move(*correction), std::move(*local), std::move(*carried)};
+                std::move(*correction), std::move(*local), std::move(carried)};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
