@@ -3615,3 +3615,33 @@ start, analytic branch enclosures, physical difference-direction support,
 physical generator policy, reconstructed next symbolic frame and inherited
 STATIC geometry. No changes to defaults, dependencies or benchmarks.
 No local build; qualify via CI before further migration.
+
+
+## 2026-12-21 — Combine timed and correlated affine symbolic preparation
+
+Allow the existing prepared affine transaction to consume symbolic state
+for timed independent-parameter and externally conditioned equations.
+Use the existing symbolic conditioning domain construction when a symbolic
+state is present: the native rectangle must include the composition
+segments of the conditioning polynomial and error, not merely its value
+range. Leaf observations still use the actual carried maps and the original
+partition. Reuse the same symbolic assembly, physical reconstruction,
+fresh error check and next-frame construction. No independent clock axes
+are introduced for externally conditioned results. No new proof or retry
+mechanism. The same guard on special affine policies, coordinated trials,
+inclusions and compression remains. Exact symbolic stationary restoration
+remains deferred; do not waive its fresh physical error.
+
+Add a public two-step regression with Posterior Taylor, TRANSLATE and QR,
+independent fixed parameters and correlated clock/parameter maps, shared
+state remainder generator, analytic time-dependent common drift, absolute
+versus elapsed time metadata, original chart, inherited geometry and
+physical generator policy. Check analytic fibres at reach and endpoint,
+materialized output and the reconstructed next symbolic frame, and the
+support in the difference direction. Independent timed steps prescribe
+both durations and physical bounds; correlated steps use actual accepted
+durations and explicit clock progression. The clock and parameter maps
+in the fixture are exact affine maps, not uncertain conditioning maps.
+No forced splitting or cross-producer qualification in this fixture.
+No local build, dependency, default, tolerance or benchmark changes.
+Qualify via CI before further migration.

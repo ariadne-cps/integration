@@ -2468,13 +2468,12 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     if (_qualify_numerical_producer) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if (coordinated != nullptr ||
-            (symbolic_policy != nullptr && (request.has_explicit_time() || request.has_external_conditioning())) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
             _affine_bounder_override ||
             (graded != nullptr && graded->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)) {
-            throw std::invalid_argument("Qualified affine producer requires an interval or autonomous symbolic equation with native bounding and endpoint");
+            throw std::invalid_argument("Qualified affine producer requires an interval or symbolic equation with native bounding and endpoint");
         }
     }
     if (coordinated != nullptr) {
@@ -2555,8 +2554,10 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         // external conditioning retains the explicit carried clock and
         // parameter maps instead. Neither case adds a nested solver.
         const bool external = request.has_external_conditioning();
+        // Symbolic composition also requires the polynomial-to-error
+        // segments of the conditioning maps, not just their value hull.
         const auto conditioning = external
-            ? std::optional(prepare_conditioning(request.initial_clock(), request.parameter_mapping(), false))
+            ? std::optional(prepare_conditioning(request.initial_clock(), request.parameter_mapping(), symbolic_initial.has_value()))
             : std::nullopt;
         if (conditioning &&
             (!request.step_size_is_maximum() || request.has_bounding_box() ||
