@@ -3854,3 +3854,32 @@ and inherited STATIC geometry. No changes to existing test scenarios,
 dependencies, tolerances, defaults or benchmarks. Non-affine correlated
 symbolic inclusion only; affine, coordinated accuracy and further
 surrogate configurations remain open. No local build.
+
+## 2026-12-21 — Retire the standalone Taylor multifunction producer
+
+The standalone TaylorMultifunctionIntegrator is removed from the
+integration method set at the user's direction. SelectedParametricMultifunctionIntegrator
+remains the inclusion producer. This intentionally removes the standalone
+box-only integration capability; multifunction adapters, structured field
+providers, affine transformations and the shared tube evidence used by
+selected inclusion remain supported. No silent substitution for fields
+that lack structured data.
+
+Remove the public C++ class, Python binding, native producer and
+first-order-only prepared symbolic assembly, and the concrete dispatch
+references. Keep shared legacy composition primitives where they still
+serve the generic integration interface; their retirement is part of
+the existing common-policy consolidation, not a second solver.
+Remove tests specific to the retired numerical algorithm, preserve
+selected configurations of mixed regressions, and retain adapter
+contracts and the heterogeneous-slab directional test via its analytic
+fixture. The remaining inclusion solver is not expected to reproduce
+the retired method's mean-velocity suffix. No new defaults, tolerance
+or dependency changes. This removal is based on qualified 744a959
+rather than publishing pending first-order affine drafts. The pending
+2c8d677, 83525fc and 88f6f31 work is preserved as Git objects but its
+common affine/evidence changes must be ported to the new baseline
+without resurrecting the retired producer. The qualification matrix
+now contains the six equation families and Selected Multifunction
+only; the shared-capability roadmap and orthogonality invariant
+remain unchanged. No local build; qualify through CI.

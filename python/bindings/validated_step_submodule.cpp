@@ -159,8 +159,6 @@ Void export_validated_steps(pybind11::module& module) {
         .def(py::init([](const InputApproximationInterface& approximation) { return InputApproximation(approximation.clone()); }))
         .def("is_reach_rigorous", &InputApproximation::is_reach_rigorous);
 
-    py::class_<TaylorMultifunctionIntegrator, IntegratorBase>(module, "TaylorMultifunctionIntegrator")
-        .def(py::init<>());
     py::class_<SelectedParametricMultifunctionIntegrator, IntegratorBase>(module, "SelectedParametricMultifunctionIntegrator")
         .def(py::init<const SingleFlowIntegratorBase&, const InputApproximation&, const InputApproximation&>(),
              py::arg("integrator"), py::arg("reach_approximation"), py::arg("evolve_approximation"))

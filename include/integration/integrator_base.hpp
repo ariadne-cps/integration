@@ -254,7 +254,7 @@ class IntegratorBase : public IntegratorInterface {
   private:
     SymbolicTaylorState _symbolic_initial_state(
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
-        bool first_order_inclusion = false) const;
+        bool inclusion = false) const;
 
     struct PreparedReconditionedRequest;
     //! \brief Prepare the same numerical request for controlled and uncontrolled execution.

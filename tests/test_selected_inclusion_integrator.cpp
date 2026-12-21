@@ -430,18 +430,6 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
         }),
                                                 cast_exact_box(range))));
 
-        TaylorMultifunctionIntegrator low_order;
-        const IntegratorInterface& common = low_order;
-        auto box_step = common.step(ValidatedIntegrationRequest(field_view, ExactBoxType({
-                                                                                {0.0_x, 0.125_x}
-        }),
-                                                                StepSizeType(0.03125_x), UpperBoxType({{-1.0_x, 1.0_x}})));
-        ARIADNE_TESTING_EXPECT_EQUAL(box_step.time_step(), StepSizeType(0.03125_x));
-        ARIADNE_TESTING_PROVE(definitely(inside(box_step.reach(), ExactBoxType({
-                                                                      {-1.0_x, 1.0_x}
-        }))));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(box_step.evolve())));
-
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                                       field_view.evaluate(UpperBoxType({
                                           {-2.0_x, 2.0_x}
@@ -1203,12 +1191,6 @@ class TestSelectedInclusionIntegrator : public Ariadne::Testing::ContextFixture 
             {-1.0_x, 1.0_x}
         });
         const StepSizeType h(0.03125_x);
-        TaylorMultifunctionIntegrator first_order;
-        const IntegratorInterface& low = first_order;
-        const auto boxes = low.step(ValidatedIntegrationRequest(field_view, initial, h, bound));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.reach())));
-        ARIADNE_TESTING_PROVE(definitely(is_bounded(boxes.evolve())));
-
         TaylorSeriesIntegrator base(ThresholdSweeper<FloatDP>(dp, 1e-10),
                                     lipschitz_tolerance = 0.5_x, order = 8);
         SelectedParametricMultifunctionIntegrator high_order(

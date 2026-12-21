@@ -511,14 +511,6 @@ struct PreparedSymbolicComposition {
         SizeType native_time_index, bool native_explicit_time,
         const ExactBoxType& native_parameters, const StepSizeType& time_offset);
 
-    //! \brief Publish first-order inclusion maps built from the carried polynomial.
-    //! \details The global mean-velocity enclosure is already certified on
-    //! the accepted leaves. Add inherited uncertainty exactly once and abstract
-    //! the fresh velocity axes jointly, keeping time last in each reach branch.
-    static NativeParameterStepMaps assemble_first_order(
-        const NativeParameterStepMaps& polynomial_maps, const SymbolicTaylorState& previous,
-        const StepSizeType& duration);
-
     //! \brief Select certified symbolic surrogate branches and attach input error once.
     //! \details The surrogate numerical corrections and inherited remainder
     //! are already included. Input approximation error is independent of the
