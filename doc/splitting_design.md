@@ -3572,3 +3572,13 @@ bound. This does not force leaf refinement or qualify other producers.
 No change to the legacy dispatch, defaults, dependencies or tolerances.
 Affine symbolic, inclusions, special affine policies and coordinated
 retuning remain guarded. No local build; qualify via CI.
+
+
+## 2026-12-21 — Use the named ConditioningChart members in affine dispatch
+
+Parent 410a9fa fails compilation because the qualified affine branch
+accesses ConditioningChart as a pair. The existing aggregate has named
+members mapping and domain. Replace the two first and four second
+accesses with their corresponding named members. This fixes the reported
+six diagnostics without altering coordinate semantics, proof obligations,
+configuration or regressions. No local build; qualify via CI.

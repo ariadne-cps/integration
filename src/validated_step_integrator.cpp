@@ -2559,8 +2559,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             : std::nullopt;
         if (conditioning &&
             (!request.step_size_is_maximum() || request.has_bounding_box() ||
-             !definitely(conditioning->first.domain() == state.parameter_domain()) ||
-             conditioning->second.is_empty() || !conditioning->second.is_bounded())) {
+             !definitely(conditioning->mapping.domain() == state.parameter_domain()) ||
+             conditioning->domain.is_empty() || !conditioning->domain.is_bounded())) {
             throw std::invalid_argument("Qualified correlated affine equation requires an adaptive request on the original chart");
         }
         const auto physical_equation = external
@@ -2568,7 +2568,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             : (request.has_explicit_time()
                 ? timed_equation_field(*field, state.centre().size(), parameters.dimension())
                 : *field);
-        const auto& native_parameters = conditioning ? conditioning->second : parameters;
+        const auto& native_parameters = conditioning ? conditioning->domain : parameters;
         const bool numerical_timed = external || request.has_explicit_time();
         check_preconditioned_arguments(physical_equation, state, native_parameters,
                                        numerical_timed, configuration.physical_maximum_error, external);
@@ -2582,7 +2582,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         numerical.validate();
         const PreparedNumericalStep prepared(numerical, state.parameter_domain(),
             request.inherited_parameter_partition(), state.normalised_mapping(),
-            conditioning ? &conditioning->first : nullptr, external ? &request : nullptr);
+            conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr);
         const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
             // The maps already live on the original chart. Reconstruct them
             // there; no leaf-certified correction is ever advertised as a
@@ -2600,7 +2600,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 std::move(reaches), endpoint, tentative.initial_time(), tentative.reach_time_index(),
                 tentative.has_explicit_time(), tentative.constant_parameter_domain(), tentative.reach_time_offset());
             const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
-                conditioning ? &conditioning->second : nullptr);
+                conditioning ? &conditioning->domain : nullptr);
             const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory, &stationary);
             if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp)))
                 return false;
