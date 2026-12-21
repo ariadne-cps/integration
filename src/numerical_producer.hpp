@@ -442,7 +442,7 @@ ValidatedIntegrationStep compose_prepared_interval_flow(
 //! certificate or charge the carried mapping's error to this budget.
 std::optional<NativeParameterErrorEnvelope> prepared_affine_fresh_errors(
     const NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
-    const ValidatedFunctionPatchFactory& factory);
+    const ValidatedFunctionPatchFactory& factory, const Vector<Bool>* stationary = nullptr);
 
 //! \brief Internal regression access; not installed as a public policy API.
 struct NumericalProducerTestAccess {

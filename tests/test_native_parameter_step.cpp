@@ -2487,6 +2487,83 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(inherited->maximum_depth(), 1u);
     }
 
+    //! \brief Public affine interval continuation uses the common covering and completion.
+    void test_prepared_affine_autonomous_equation() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const auto q = coordinates.get(1u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p + q + X(2u, dp), q + X(3u, dp)}));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            EffectiveScalarMultivariateFunction::constant(2u, Real(1)),
+            EffectiveScalarMultivariateFunction::constant(2u, Real(0))});
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const UpperBoxType bound{{0, 5}, {0, 5}};
+        for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+            solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
+            NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+            const auto first = solver.step(ValidatedIntegrationRequest(field, mapping, suggest(h), start));
+            ARIADNE_TESTING_REQUIRE(first.time_step() > StepSizeType(0u));
+            ARIADNE_TESTING_REQUIRE(first.time_step() <= h);
+            ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
+            ARIADNE_TESTING_REQUIRE(first.has_affine_continuation());
+            const auto original_leaves = first.parameter_partition()->subdomains();
+            const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+            for (const auto* result : {&first, &second}) {
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->affine_continuation()->strategy, strategy);
+                const auto& next = result->affine_continuation()->state;
+                ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_domain(), chart);
+                ARIADNE_TESTING_REQUIRE(next.has_physical_mapping());
+                ARIADNE_TESTING_EXPECT_EQUAL(next.physical_mapping().domain(), chart);
+                const auto middle = result->initial_time() + hlf(result->time_step());
+                const auto sections = result->reach_sections(middle);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                    for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                        const Vector<X> sample{u, v};
+                        const X elapsed(result->final_time() - start, dp);
+                        const Vector<X> exact{u + v + X(2u, dp) + elapsed, v + X(3u, dp)};
+                        const auto value = result->evolve_model()(sample);
+                        const auto carried = next.normalised_mapping()(sample);
+                        const auto retained = next.physical_mapping()(sample);
+                        for (SizeType j = 0u; j != 2u; ++j) {
+                            X reconstructed(next.centre()[j]);
+                            for (SizeType k = 0u; k != 2u; ++k)
+                                reconstructed += X(next.linear_map()[j][k]) * carried[k];
+                            ARIADNE_TESTING_PROVE(refines(exact[j], value[j]));
+                            ARIADNE_TESTING_PROVE(refines(exact[j], retained[j]));
+                            ARIADNE_TESTING_PROVE(refines(exact[j], reconstructed));
+                        }
+                        ARIADNE_TESTING_PROVE(refines(value[1u], exact[1u]));
+                        for (const auto& section : sections) {
+                            const auto at_middle = section(sample);
+                            ARIADNE_TESTING_PROVE(refines(u + v + X(2u, dp) + X(middle - start, dp), at_middle[0u]));
+                            ARIADNE_TESTING_PROVE(refines(at_middle[1u], exact[1u]));
+                            ARIADNE_TESTING_PROVE(refines(exact[1u], at_middle[1u]));
+                        }
+                    }
+                }
+            }
+            // The same prescribed step succeeds with a generous physical
+            // bound above, but must reject a bound that excludes its drift.
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                solver.step(ValidatedIntegrationRequest(field, first, h, first.evolve())));
+            const auto unchanged = first.parameter_partition()->subdomains();
+            ARIADNE_TESTING_EXPECT_EQUAL(unchanged.size(), original_leaves.size());
+            for (SizeType j = 0u; j != unchanged.size(); ++j)
+                ARIADNE_TESTING_EXPECT_EQUAL(unchanged[j], original_leaves[j]);
+        }
+    }
+
     //! \brief Correlated clock and parameter maps share the original chart.
     void test_prepared_correlated_equation() {
         using namespace Ariadne::IntegrationDetail;
@@ -3344,6 +3421,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);

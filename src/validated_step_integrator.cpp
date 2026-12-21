@@ -2179,7 +2179,12 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
         return producer->assemble(*candidate.value, covering);
     };
-    return _certify_native_function(request, prepared.chart(), producer->minimum_duration(),
+    // Affine completion is part of the same retry transaction. Its minimum
+    // duration cannot be bypassed by the native producer's smaller minimum.
+    const auto minimum = _affine_configuration
+        ? std::max(producer->minimum_duration(), StepSizeType(_affine_configuration->minimum_step.value()))
+        : producer->minimum_duration();
+    return _certify_native_function(request, prepared.chart(), minimum,
         generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
         producer->candidate_count(), producer->strict_maximum_error(), complete, &prepared.inherited(),
         prepared.result_request(), complete_fresh);
@@ -2187,16 +2192,19 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
 
 std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail::prepared_affine_fresh_errors(
     const NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
-    const ValidatedFunctionPatchFactory& factory) {
+    const ValidatedFunctionPatchFactory& factory, const Vector<Bool>* stationary) {
     using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
     if (!native_additive_error_envelope(fresh.points, fresh.correction))
         return std::nullopt;
     const auto& A = frame.linear_map();
     const SizeType n = A.row_size();
-    if (A.column_size() != fresh.correction.endpoint.size() || n != frame.centre().size())
+    if (A.column_size() != fresh.correction.endpoint.size() || n != frame.centre().size() ||
+        (stationary != nullptr && stationary->size() != n))
         throw std::invalid_argument("Incompatible fresh affine error coordinates");
     const auto transform = [&](const Native& point) {
-        const auto mapped = physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(point), frame, factory);
+        auto mapped = physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(point), frame, factory);
+        if (stationary != nullptr)
+            restore_local_stationary_components(mapped, *stationary, frame, factory);
         const auto* native = dynamic_cast<const Native*>(mapped.raw_pointer());
         if (native == nullptr)
             throw std::invalid_argument("Fresh affine reconstruction requires native DP Taylor patches");
@@ -2205,6 +2213,10 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail
     const auto transport = [&](const std::vector<FloatDP>& radii) {
         std::vector<FloatDP> mapped(n, FloatDP(0u, dp));
         for (SizeType i = 0u; i != n; ++i) {
+            // A stationary row is proved on the complete carried physical
+            // tube. Its exact initial affine expression replaces the ODE
+            // correction on those fibres, not on the native rectangle.
+            if (stationary != nullptr && (*stationary)[i]) continue;
             FloatDPBounds sum(0u, dp);
             for (SizeType j = 0u; j != A.column_size(); ++j)
                 sum += abs(FloatDPBounds(A[i][j])) * FloatDPBounds(radii[j]);
@@ -2245,7 +2257,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         }
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
         if (_qualify_numerical_producer &&
-            (_affine_configuration || coordinated != nullptr ||
+            (coordinated != nullptr ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
              request.has_affine_local_bound() ||
@@ -2448,6 +2460,17 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* symbolic_policy,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     this->_validate_affine_request(request);
+    if (_qualify_numerical_producer) {
+        const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
+        if (symbolic_policy != nullptr || coordinated != nullptr || request.has_explicit_time() ||
+            request.has_external_conditioning() || request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
+            affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
+            _affine_bounder_override ||
+            (graded != nullptr && graded->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)) {
+            throw std::invalid_argument("Qualified affine producer currently requires an autonomous interval equation with native bounding and endpoint");
+        }
+    }
     if (coordinated != nullptr) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if ((request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
@@ -2519,6 +2542,71 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     }();
 
     const auto strategy = configuration.strategy;
+    if (_qualify_numerical_producer) {
+        using namespace IntegrationDetail;
+        // The qualification guard above restricts this increment to the
+        // autonomous interval equation. Keep the existing frame preparation
+        // and transform the field once; never call a nested adaptive solver.
+        check_preconditioned_arguments(*field, state, ExactBoxType(0u), false,
+                                       configuration.physical_maximum_error);
+        const auto transformed = precondition_vector_field(*field, state.centre(), state.linear_map());
+        ValidatedIntegrationRequest numerical(transformed, state.local_domain(), suggest(request.time_step()),
+                                               request.initial_time());
+        numerical._maximum_step = request.step_size_is_maximum();
+        numerical.validate();
+        const PreparedNumericalStep prepared(numerical, state.parameter_domain(),
+            request.inherited_parameter_partition(), state.normalised_mapping());
+        const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+            // The maps already live on the original chart. Reconstruct them
+            // there; no leaf-certified correction is ever advertised as a
+            // validated flow on the full native rectangle.
+            List<ValidatedVectorMultivariateFunctionPatch> reaches;
+            std::optional<UpperBoxType> tube;
+            for (const auto& model : tentative.reach_models()) {
+                auto physical = physical_flow_patch(model, state, patch_factory);
+                const UpperBoxType box(physical.range());
+                tube = tube ? hull(*tube, box) : box;
+                reaches.append(physical);
+            }
+            const auto endpoint = physical_flow_patch(tentative.evolve_model(), state, patch_factory);
+            ValidatedIntegrationStep physical(tentative.time_step(), *tube, UpperBoxType(endpoint.range()), {},
+                std::move(reaches), endpoint, tentative.initial_time(), tentative.reach_time_index(),
+                tentative.has_explicit_time(), tentative.constant_parameter_domain(), tentative.reach_time_offset());
+            const auto stationary = stationary_physical_components(*field, physical.reach(), physical);
+            const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory, &stationary);
+            if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp)))
+                return false;
+            physical = preserve_stationary_components(stationary, physical, state);
+            if (request.has_bounding_box()) {
+                const auto bound = cast_exact_box(request.bounding_box());
+                if (!definitely(subset(cast_exact_box(physical.reach()), bound)) ||
+                    !definitely(subset(cast_exact_box(physical.evolve()), bound)))
+                    return false;
+            }
+            // Fresh native points select an orientation only. Normalize the
+            // ENTIRE certified carried endpoint in that frame. In particular
+            // do not compose a local flow carrying a fibre-scoped correction.
+            auto seed = physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(fresh.points.endpoint),
+                                            state, patch_factory);
+            restore_local_stationary_components(seed, stationary, state, patch_factory);
+            specialize_carried_constants(seed, stationary, state, patch_factory);
+            const auto transition = factor_conditioned_endpoint(seed, patch_factory, strategy);
+            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+            const auto* carried = dynamic_cast<const Native*>(state.normalised_mapping().raw_pointer());
+            if (carried == nullptr)
+                throw std::invalid_argument("Qualified affine equation requires a native interval frame");
+            const ValidatedFunctionPatchFactory carried_factory(
+                make_taylor_function_patch_factory(carried->properties()));
+            auto next = interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+            physical._affine_continuation = std::make_shared<const AffineContinuation>(
+                AffineContinuation{strategy, std::move(next)});
+            if (this->directional_continuation_enabled())
+                this->_attach_directional_continuation(request, physical);
+            tentative = std::move(physical);
+            return true;
+        };
+        return this->_accept_numerical_producer(prepared, {}, complete);
+    }
     if (coordinated != nullptr &&
         (coordinated->configuration.predict_compatible_affine || coordinated->configuration.predict_affine_scalar)) {
         coordinated->attempt.affine_input_frame.emplace(

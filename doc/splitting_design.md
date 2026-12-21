@@ -3508,3 +3508,37 @@ ExactDouble, as required by the numerical API. The subsequent callback
 conversion and testing invoke diagnostics are cascading errors from the
 ill-formed return expression. Preserve the tolerance, test scenario and
 all checks. No production code change. No local build; qualify via CI.
+
+
+## 2026-12-21 — Route qualified autonomous interval affine equations through common Accept
+
+Use the existing affine frame preparation and transformed equation, and
+pass the normalized mapping and original inherited geometry to the common
+prepared numerical transaction. Respect prescribed versus suggested
+duration and the larger of the native and affine minimum retry durations.
+There is no nested adaptive solver in this qualified branch. The existing
+legacy dispatch is unchanged until qualification is complete.
+
+Completion reconstructs the already certified carried reach and endpoint
+in physical coordinates. Prove stationarity on the complete physical tube;
+restore the original stationary components and evaluate the fresh physical
+error on the scoped evidence, using the initial affine expression rather
+than an ODE correction for proved stationary rows. Check the supplied
+physical bound, if present, before publishing any continuation. Use the
+fresh endpoint points only as an orientation heuristic (not as a certified
+rectangular flow), then normalize the entire certified physical endpoint
+in that frame with the carried map's existing factory. Attach the next
+frame and directional data in the same transaction. The common driver
+retains ownership of retries and geometry. No outer affine retry loop.
+
+Add a public two-step regression with the posterior producer, translated
+and QR frames, nontrivial carried mapping, nonzero start, moving and
+stationary components, analytic reach/endpoint and reconstructed next
+frame. Check an exact-duration success and rejection by an insufficient
+physical bound with the predecessor's geometry unchanged. The fixture
+checks chart preservation, not forced leaf refinement. Other affine
+configurations (timed/correlated, symbolic, inclusion, original Procedure,
+physical bounding/section endpoint, custom affine bounder and coordinated
+retuning) remain guarded. Optional exponential compression still does not
+provide the required fresh evidence. No changes to defaults, dependencies,
+production tolerances or benchmarks. No local build; qualify via CI.
