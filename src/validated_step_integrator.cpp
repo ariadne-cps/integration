@@ -2615,11 +2615,28 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }();
             const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
                 conditioning ? &conditioning->domain : nullptr);
-            // Do not waive the error of stationary symbolic rows unless
-            // their full joint remainder can also be restored. The interval
-            // component replacement is not a symbolic correlation operation.
-            const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory,
-                symbolic_frame == nullptr ? &stationary : nullptr);
+            if (symbolic_frame != nullptr) {
+                bool any_stationary = false;
+                for (SizeType i = 0u; i != stationary.size(); ++i)
+                    any_stationary = any_stationary || stationary[i];
+                if (any_stationary) {
+                    try {
+                        auto restored = PreparedSymbolicComposition::restore_stationary_physical(
+                            *tentative.symbolic_continuation(), state, *symbolic_initial, stationary,
+                            fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr);
+                        physical = retain_symbolic_continuation(
+                            std::make_shared<const SymbolicTaylorFlowStep>(std::move(restored)));
+                    } catch (const DomainException&) {
+                        // A widened temporary chart may not fit the native
+                        // point. Reject the whole tentative completion; do
+                        // not silently box the restored symbolic rows.
+                        return false;
+                    }
+                }
+            }
+            // Only after joint symbolic restoration may stationary rows
+            // use the same physical fresh-error rule as interval rows.
+            const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory, &stationary);
             if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp)))
                 return false;
             if (symbolic_frame == nullptr)

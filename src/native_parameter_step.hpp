@@ -516,6 +516,16 @@ struct PreparedSymbolicComposition {
     //! transformation, retaining the original chart and independent endpoint.
     static SymbolicTaylorFlowStep reconstruct_physical(
         const SymbolicTaylorFlowStep& local, const PreconditionedState& frame);
+
+    //! \brief Reassemble a joint physical flow with exactly stationary rows.
+    //! \details Use shared temporary remainder coordinates for moving and
+    //! stationary rows, then abstract them before publishing the carried chart.
+    static SymbolicTaylorFlowStep restore_stationary_physical(
+        const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,
+        const SymbolicTaylorState& original, const Vector<Bool>& stationary,
+        const NativeParameterFreshEvidence& fresh,
+        const ExactBoxType& native_parameters,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning);
 };
 
 //! \brief Native Taylor branch with its explicit global argument mapping.
@@ -583,6 +593,10 @@ struct NativeParameterAdditiveMaps {
 struct NativeParameterFreshEvidence {
     NativeParameterAdditiveMaps points;
     NativeParameterErrorEnvelope correction;
+    // The carried symbolic tube always appends time last, which need
+    // not be the native point's time argument. Retain the native index
+    // when symbolic assembly has the information.
+    std::optional<SizeType> symbolic_native_time_index = std::nullopt;
 };
 
 //! \brief Retain the same fresh proof alongside the assembled carried maps.
@@ -590,9 +604,10 @@ struct NativeParameterFreshEvidence {
 //! explicitly establish their own evidence before offering this boundary.
 inline NativeParameterStepMaps retain_native_fresh_evidence(
     NativeParameterStepMaps maps, const NativeParameterAdditiveMaps& points,
-    const NativeParameterErrorEnvelope& correction) {
+    const NativeParameterErrorEnvelope& correction,
+    std::optional<SizeType> symbolic_native_time_index = std::nullopt) {
     maps.fresh = std::make_shared<const NativeParameterFreshEvidence>(
-        NativeParameterFreshEvidence{points, correction});
+        NativeParameterFreshEvidence{points, correction, symbolic_native_time_index});
     return maps;
 }
 

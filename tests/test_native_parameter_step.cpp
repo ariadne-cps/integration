@@ -2659,6 +2659,97 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Restore a stationary symbolic coordinate without decoupling its moving neighbour.
+    void test_prepared_affine_symbolic_stationary_equation() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const auto q = coordinates.get(1u);
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        const FloatDP centre(0.015625_x, dp), independent(0.00390625_x, dp);
+        const SymbolicRemainderPolicy policy(64u);
+        const SymbolicTaylorState initial(Model({p + q + X(2u, dp), p - q + X(3u, dp)}),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>{zero, centre},
+                Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>{zero, independent}), policy);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const auto stationary = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{y, stationary});
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const UpperBoxType bound{{0, 5}, {0, 5}};
+        const Vector<FloatDP> difference{FloatDP(1u, dp), FloatDP(-1, dp)};
+        const auto check_support = [&](const SymbolicTaylorState& state) {
+            ARIADNE_TESTING_PROVE(state.symbolic_remainder().support(difference).raw() < radius);
+            ARIADNE_TESTING_PROVE(state.symbolic_remainder().support(-difference).raw() < radius);
+        };
+        const auto check_branch = [&](const SymbolicTaylorState& branch, const X& elapsed) {
+            ARIADNE_TESTING_EXPECT_EQUAL(branch.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(branch.remainder_policy().max_generators, policy.max_generators);
+            check_support(branch);
+            for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                    const Vector<X> sample{u, v};
+                    const auto value = branch(sample);
+                    const auto before = initial(sample);
+                    ARIADNE_TESTING_PROVE(refines(before[1u], value[1u]));
+                    ARIADNE_TESTING_PROVE(refines(value[1u], before[1u]));
+                    const X x0 = u + v + X(2u, dp);
+                    const X y0 = u - v + X(3u, dp) + X(centre);
+                    for (const X& sign : {X(-1, dp), X(1u, dp)}) {
+                        for (const X& axis : {X(-1, dp), X(1u, dp)}) {
+                            const X actual_y = y0 + sign * X(radius) + axis * X(independent);
+                            const X actual_x = x0 + sign * X(radius) + elapsed * actual_y;
+                            ARIADNE_TESTING_PROVE(refines(actual_x, value[0u]));
+                            ARIADNE_TESTING_PROVE(refines(actual_y, value[1u]));
+                        }
+                    }
+                }
+            }
+        };
+        for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(3u), TemporalOrder(3u));
+            solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
+            solver.set_remainder_policy(policy);
+            NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+            const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
+            ARIADNE_TESTING_REQUIRE(first.symbolic_continuation() != nullptr);
+            ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
+            const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            for (const auto* result : {&first, &second}) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                ARIADNE_TESTING_REQUIRE(result->symbolic_continuation() != nullptr);
+                ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                const auto* symbolic = result->symbolic_continuation();
+                check_branch(symbolic->evolve_model(), X(result->final_time() - start, dp));
+                const auto middle = result->initial_time() + hlf(h);
+                const auto sections = symbolic->reach_sections(middle);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const auto& section : sections)
+                    check_branch(section, X(middle - start, dp));
+                const auto& next = result->affine_continuation()->state;
+                ARIADNE_TESTING_REQUIRE(next.symbolic_mapping() != nullptr);
+                ARIADNE_TESTING_REQUIRE(next.has_physical_mapping());
+                ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_domain(), chart);
+                check_support(next.symbolic_mapping()->local.linear_image(next.linear_map()));
+                const Vector<X> sample{X(0u, dp), X(0u, dp)};
+                const auto before = initial(sample);
+                const auto retained = next.physical_mapping()(sample);
+                ARIADNE_TESTING_PROVE(refines(before[1u], retained[1u]));
+                ARIADNE_TESTING_PROVE(refines(retained[1u], before[1u]));
+            }
+            const auto leaves = first.parameter_partition()->subdomains();
+            const auto next_leaves = second.parameter_partition()->subdomains();
+            ARIADNE_TESTING_REQUIRE(next_leaves.size() == leaves.size());
+            for (SizeType i = 0u; i != leaves.size(); ++i)
+                ARIADNE_TESTING_EXPECT_EQUAL(next_leaves[i], leaves[i]);
+        }
+    }
+
     //! \brief Retain joint symbolic uncertainty with both kinds of affine timed coordinates.
     void check_prepared_affine_symbolic_timed_equations(const IntegratorBase& prototype) {
         using namespace Ariadne::IntegrationDetail;
@@ -3808,6 +3899,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_stationary_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded);

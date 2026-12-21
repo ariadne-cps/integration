@@ -424,6 +424,27 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                                                              std::nullopt, conditioning_patch, fresh_inputs, compose_endpoint));
 }
 
+//! \brief Compose a certified additive branch with the shared symbolic state.
+//! \details The correction is valid on the covered fibres, not globally on
+//! the numerical point's rectangle.
+SymbolicTaylorState compose_prepared_symbolic_branch(
+    const P& point, const SymbolicTaylorState& previous,
+    const ExactBoxType& native_parameters, std::optional<SizeType> time,
+    const P* conditioning, const std::vector<FloatDP>& radii) {
+    const SizeType n = previous.result_size();
+    const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
+        auto composed = compose(outer, inner);
+        const Raw zero(0u, dp);
+        const Vector<Raw> errors(n, [&](SizeType j) { return radii[j]; });
+        const SymbolicTaylorState::Remainder fresh(
+            Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), errors);
+        return SymbolicTaylorState(composed.polynomial_part(),
+            composed.symbolic_remainder().minkowski_sum(fresh), previous.remainder_policy());
+    };
+    return compose_local_chart(point, previous, native_parameters, time,
+        conditioning, BoxDomainType(0u), operation);
+}
+
 } // namespace
 
 IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble(
@@ -449,17 +470,8 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
     }
     const auto branch = [&](const P& point, std::optional<SizeType> time,
                             const std::vector<FloatDP>& radii) {
-        const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
-            auto composed = compose(outer, inner);
-            const Raw zero(0u, dp);
-            const Vector<Raw> errors(n, [&](SizeType j) { return radii[j]; });
-            const SymbolicTaylorState::Remainder fresh(
-                Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), errors);
-            return SymbolicTaylorState(composed.polynomial_part(),
-                composed.symbolic_remainder().minkowski_sum(fresh), previous.remainder_policy());
-        };
-        return compose_local_chart(point, previous, native_parameters, time,
-            conditioning_patch, BoxDomainType(0u), operation);
+        return compose_prepared_symbolic_branch(point, previous, native_parameters,
+            time, conditioning_patch, radii);
     };
     std::vector<SymbolicTaylorState> reaches;
     reaches.reserve(points.reaches.size());
@@ -481,7 +493,7 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
         ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
         symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
         symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)},
-        points, correction);
+        points, correction, native_time_index);
 }
 
 SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical(
@@ -504,6 +516,97 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstru
         reaches.push_back(reconstruct(branch));
     }
     return SymbolicTaylorFlowStep(std::move(reaches), reconstruct(local.evolve_model()),
+        local.initial_time(), local.time_step(), local.reach_time_offset(),
+        local.has_explicit_time(), local.constant_parameter_domain());
+}
+
+SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_stationary_physical(
+    const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,
+    const SymbolicTaylorState& original, const Vector<Bool>& stationary,
+    const NativeParameterFreshEvidence& fresh,
+    const ExactBoxType& native_parameters,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    const SizeType n = original.result_size();
+    if (frame.symbolic_mapping() == nullptr || stationary.size() != n ||
+        n != frame.centre().size() ||
+        !definitely(original.domain() == frame.parameter_domain()) ||
+        !fresh.symbolic_native_time_index ||
+        fresh.points.reaches.size() != local.reach_models().size() ||
+        !native_additive_error_envelope(fresh.points, fresh.correction)) {
+        throw std::invalid_argument("Invalid stationary symbolic reconstruction evidence");
+    }
+    const SymbolicRemainderPolicy unlimited(std::numeric_limits<SizeType>::max());
+    const SymbolicTaylorState full(original.polynomial_part(), original.symbolic_remainder(), unlimited);
+    // Name each original generator and nonzero independent residual
+    // once. Retain the remainder centre separately, so a stationary
+    // coordinate need not incur rounding by adding it to its polynomial.
+    const auto exposed = full.expose_remainder(unlimited.max_generators);
+    const Raw zero(0u, dp);
+    for (SizeType i = 0u; i != n; ++i) {
+        if (exposed.symbolic_remainder().error()[i] != zero)
+            throw std::logic_error("Stationary reconstruction did not expose every residual axis");
+    }
+    if (exposed.symbolic_remainder().number_of_generators() != 0u)
+        throw std::logic_error("Stationary reconstruction did not expose every generator");
+
+    std::vector<SizeType> temporary;
+    for (SizeType i = original.argument_size(); i != exposed.argument_size(); ++i)
+        temporary.push_back(i);
+    const auto extension = BoxDomainType(exposed.domain()[range(original.argument_size(), exposed.argument_size())]);
+    std::optional<P> expanded_conditioning;
+    if (conditioning != nullptr) {
+        const auto& map = taylor_patch(*conditioning);
+        expanded_conditioning.emplace(temporary.empty() ? map : embed(map, extension));
+    }
+    const auto normalized = local_symbolic_mapping(exposed, frame.centre(), frame.linear_map()).local;
+    const auto branch = [&](const P& point, std::optional<SizeType> time,
+                            const std::vector<FloatDP>& radii) {
+        // This is a new composition of the SAME certified global point
+        // and covering correction, not a new local integration or proof.
+        const auto composed = compose_prepared_symbolic_branch(point, normalized,
+            native_parameters, time, expanded_conditioning ? &*expanded_conditioning : nullptr, radii);
+        const auto physical = translate_symbolic_mapping(composed.linear_image(frame.linear_map()),
+            frame.centre(), unlimited);
+        const auto initial = time ? embed(exposed.polynomial_part(), point.domain()[*time])
+                                  : exposed.polynomial_part();
+        if (!definitely(initial.domain() == physical.domain()))
+            throw std::logic_error("Stationary reconstruction changed the branch chart");
+
+        auto polynomial = physical.polynomial_part();
+        const auto& remainder = physical.symbolic_remainder();
+        auto centre = remainder.centre();
+        auto generators = remainder.generators();
+        auto residual = remainder.error();
+        for (SizeType i = 0u; i != n; ++i) {
+            if (!stationary[i]) continue;
+            // Keep the SAME named remainder coordinates in the two kinds
+            // of rows. The new arithmetic/ODE remainder has no stationary
+            // contribution, because the exact derivative was proved zero.
+            polynomial.model(i) = initial.model(i);
+            centre[i] = exposed.symbolic_remainder().centre()[i];
+            residual[i] = zero;
+            for (SizeType j = 0u; j != generators.column_size(); ++j)
+                generators[i][j] = zero;
+        }
+        SymbolicTaylorState restored(std::move(polynomial),
+            SymbolicTaylorState::Remainder(centre, generators, residual), unlimited);
+        // Abstract the temporary monomials jointly, not row by row. The
+        // original chart and branch time survive; mixed nonlinear terms
+        // become additional conservative shared directions.
+        if (!temporary.empty()) {
+            const ReconditioningPlan projection(restored.domain(), temporary, 0u);
+            restored = projection.abstract_symbolic(restored);
+        }
+        restored.reduce_remainder(original.remainder_policy().max_generators);
+        return restored;
+    };
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(fresh.points.reaches.size());
+    for (SizeType slab = 0u; slab != fresh.points.reaches.size(); ++slab)
+        reaches.push_back(branch(fresh.points.reaches[slab], fresh.symbolic_native_time_index,
+            fresh.correction.reach[slab]));
+    return SymbolicTaylorFlowStep(std::move(reaches),
+        branch(fresh.points.endpoint, std::nullopt, fresh.correction.endpoint),
         local.initial_time(), local.time_step(), local.reach_time_offset(),
         local.has_explicit_time(), local.constant_parameter_domain());
 }

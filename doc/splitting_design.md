@@ -3665,3 +3665,52 @@ timed fixture. Optional compression, other affine policies, coordinated
 accuracy, uncertain conditioning maps and forced refinement remain open.
 No production, dependency, default, tolerance or benchmark changes.
 No local build; qualify these cases via CI before further migration.
+
+## 2026-12-21 — Restore stationary physical rows by joint symbolic composition
+
+Prepare on b72676d. At inspection its macOS, Ubuntu and Coverage workflows
+passed; Windows and Sanitizers had not finished. This increment must not
+be published before the preceding qualification is complete.
+
+A stationary derivative proved over the complete carried physical tube
+justifies exact restoration of the original physical coordinate, but
+does not justify pairing columns of two independently transformed
+remainders. The Function and Geometry sources at the pinned dependency
+commits confirm that linear images may promote residual axes and add
+roundoff, Minkowski sums concatenate independent directions, and budget
+reduction may discard columns. A row-wise splice of those representations
+would therefore be unsound. Instead use the existing symbolic remainder
+exposure and joint monomial abstraction operations. Give each original
+generator and residual axis a common temporary unit coordinate, retaining
+the original remainder centre separately. Recompose the same scoped
+certified global point and correction, with the original physical state
+normalized in the existing frame. The native time index is retained in
+the private symbolic fresh evidence; do not infer it from the carried
+tube, whose time is always last. Embed any external conditioning maps
+on the extended chart without introducing new conditioning uncertainty.
+Restore the original stationary polynomial and centre on that common
+temporary chart; fresh remainder rows are zero there. Abstract only
+the temporary axes jointly, preserving their common monomials and
+retaining all original parameters and time. Apply the physical generator
+budget afterwards. Mixed monomials are conservatively abstracted; the
+temporary dimension and composition cost can grow with the number of
+generators and should be measured during qualification. A temporary
+chart that cannot be certified inside the native point rejects the
+tentative completion, without a second solver or covering proof.
+
+After successful restoration the usual physical error check can use the
+stationary mask. It still includes arithmetic of the local affine
+initial expression, conservatively as in the interval path. The native
+proof obligations, original chart, retry policy and publication remain
+owned by the same transaction. No new splitting or retry policy.
+
+Add an autonomous two-step Posterior Taylor regression with TRANSLATE
+and QR, a genuinely rotated starting chart, nonzero remainder centre,
+shared generator, independent stationary residual, and x'=y, y'=0.
+Require exact stationary fibre enclosures, analytic moving and stationary
+corners, both difference-direction support bounds (to detect boxing),
+the original carried domain and inherited STATIC geometry, and the next
+frame's retained physical map and symbolic support. No production
+defaults, dependency changes or tolerance changes. This fixture does
+not independently qualify timed/correlated stationary equations, forced
+refinement or other producers. No local build; qualify via CI.
