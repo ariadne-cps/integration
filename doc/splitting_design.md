@@ -3957,3 +3957,45 @@ Then generalize the remaining permanent algorithms within each method,
 without duplicating representation selection or common policies.
 No new numerical implementation, benchmark, dependency, tolerance or
 default changes in this restoration.
+
+## 2026-12-21 — Consolidate affine primitives; qualify the seventh permanent producer
+
+Prepare on restored 6e57c93. At initial inspection Ubuntu, macOS,
+Coverage and Sanitizers passed; Windows was running. Retain the
+sequential publication gate.
+
+Recover the representation-neutral part of the unpublished affine work,
+without enabling any new configurations of the two historical inclusion
+producers. Use one carried stationary-row restoration operation for
+interval patches, embedding the original row on the branch suffix.
+Preserve existing equation endpoint-domain checks, stationary proofs and
+stationary masks. Share the physical reach-slab reconstruction and tube
+range accumulation among qualified and legacy affine consumers.
+Centralize the four copies of the carried interval endpoint
+normalization policy (the carried map's sweeper, not the numerical
+producer's factory). These are actual shared operations, not a second
+solver or a new numerical policy. Preserve the legacy transition
+composition for paths that do not already normalize the whole accepted
+endpoint; retiring those paths requires further qualification.
+No new physical tolerance, native producer, symbolic composition or
+retry policy. Historical solver sources, bindings and tests are unchanged.
+
+Audit the seventh permanent method: TaylorSeriesBounderIntegrator has
+its own self-bounding NumericalProducer and strict native error budget;
+test_self_bounding_series_producer already checks leaf refinement,
+adaptive retry and failure atomicity without using an external bounder.
+Its producer intentionally rejects extended timed/parameter charts and
+direct supplied bounds. The qualified affine equation preparation uses
+an adaptive local request, so test the autonomous affine combination
+using the existing common fixtures. Register independent interval and
+symbolic self-bounding cases, with both TRANSLATE and QR and a restrictive
+external Euler bounder to detect accidental delegation. Clone per strategy.
+Preserve both Posterior Taylor scenarios, including analytic fibre
+checks, stationary equality, correlation support, geometry and rejection
+of an insufficient supplied physical bound; verified by exact fixture
+comparison. These are new qualifications, not new self-bounding
+implementations. Timed/correlated self-bounding remains unqualified;
+do not infer it from classical SERIES. No local build or benchmark run.
+Continue consolidating interval/symbolic composition and the transaction
+controller after qualification; do not extend historical input
+parametrization solely to fill the matrix.

@@ -2488,7 +2488,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Public affine interval continuation uses the common covering and completion.
-    void test_prepared_affine_autonomous_equation() {
+    void check_prepared_affine_autonomous_equation(const IntegratorBase& prototype) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
@@ -2502,7 +2502,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType start(0.5_x), h(0.125_x);
         const UpperBoxType bound{{0, 5}, {0, 5}};
         for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
-            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+            std::unique_ptr<IntegratorBase> local(prototype.clone());
+            auto& solver = *local;
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
             NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
             const auto first = solver.step(ValidatedIntegrationRequest(field, mapping, suggest(h), start));
@@ -2564,8 +2565,21 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    void test_prepared_affine_autonomous_equation() {
+        PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        check_prepared_affine_autonomous_equation(solver);
+    }
+
+    void test_prepared_affine_self_bounding_autonomous() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesBounderIntegrator solver(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(2u));
+        // Self-bounding must remain native under the common affine policy.
+        solver.set_bounder(EulerBounder(LipschitzTolerance(0.0009765625_x), DEFAULT_MINIMUM_STEP_SIZE));
+        check_prepared_affine_autonomous_equation(solver);
+    }
+
     //! \brief Affine symbolic continuation retains the joint physical remainder.
-    void test_prepared_affine_symbolic_equation() {
+    void check_prepared_affine_symbolic_equation(const IntegratorBase& prototype) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
@@ -2585,7 +2599,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const UpperBoxType bound{{0, 5}, {0, 5}};
         const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
         for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
-            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+            std::unique_ptr<IntegratorBase> local(prototype.clone());
+            auto& solver = *local;
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
             solver.set_remainder_policy(policy);
             NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
@@ -2657,6 +2672,19 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             for (SizeType i = 0u; i != leaves.size(); ++i)
                 ARIADNE_TESTING_EXPECT_EQUAL(second_leaves[i], leaves[i]);
         }
+    }
+
+    void test_prepared_affine_symbolic_equation() {
+        PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        check_prepared_affine_symbolic_equation(solver);
+    }
+
+    void test_prepared_affine_self_bounding_symbolic() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesBounderIntegrator solver(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(2u));
+        // Self-bounding must remain native under the common affine policy.
+        solver.set_bounder(EulerBounder(LipschitzTolerance(0.0009765625_x), DEFAULT_MINIMUM_STEP_SIZE));
+        check_prepared_affine_symbolic_equation(solver);
     }
 
     //! \brief Restore a stationary symbolic coordinate without decoupling its moving neighbour.
@@ -3917,7 +3945,9 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_symbolic);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_stationary_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_classical);

@@ -671,6 +671,31 @@ ValidatedVectorMultivariateFunctionPatch physical_flow_patch(
     return physical;
 }
 
+// Reconstruct each certified reach slab in the same frame and compute
+// its physical tube. The caller retains ownership of the time/chart
+// metadata, stationarity proof, and accuracy checks.
+struct PhysicalReachSlabs {
+    List<ValidatedVectorMultivariateFunctionPatch> maps;
+    UpperBoxType tube;
+};
+
+PhysicalReachSlabs physical_reach_slabs(
+    const ValidatedIntegrationStep& local,
+    const PreconditionedState& previous,
+    const ValidatedFunctionPatchFactory& factory) {
+    List<ValidatedVectorMultivariateFunctionPatch> maps;
+    std::optional<UpperBoxType> tube;
+    for (const auto& model : local.reach_models()) {
+        const auto physical = physical_flow_patch(model, previous, factory);
+        const UpperBoxType box(physical.range());
+        tube = tube ? hull(*tube, box) : box;
+        maps.append(physical);
+    }
+    if (!tube)
+        throw std::invalid_argument("Physical reconstruction requires a certified reach slab");
+    return {std::move(maps), std::move(*tube)};
+}
+
 void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& field,
                                     const PreconditionedState& previous,
                                     const ExactBoxType& parameters,
@@ -783,6 +808,29 @@ void specialize_carried_constants(
     }
 }
 
+// Reach and endpoint can have different appended time/input axes.
+// Preserve the original scalar map on each patch's own domain.
+void restore_carried_stationary_components(
+    ValidatedVectorMultivariateFunctionPatch& patch,
+    const Vector<Bool>& stationary,
+    const PreconditionedState& previous) {
+    if (!previous.has_physical_mapping()) {
+        return;
+    }
+    const auto& original = previous.physical_mapping();
+    const auto domain = patch.domain();
+    const SizeType m = original.argument_size();
+    if (domain.dimension() < m || !(domain[range(0u, m)] == original.domain())) {
+        throw std::invalid_argument("Original physical map has incompatible continuation domain");
+    }
+    const ExactBoxType suffix = domain[range(m, domain.dimension())];
+    for (SizeType i = 0u; i != original.result_size(); ++i) {
+        if (stationary[i]) {
+            patch[i] = suffix.dimension() ? embed(original[i], suffix) : original[i];
+        }
+    }
+}
+
 // A zero physical derivative on the complete certified tube proves that
 // the corresponding original physical map is valid at every time.
 // Do not infer this property from a local coordinate or a midpoint.
@@ -805,22 +853,12 @@ ValidatedIntegrationStep preserve_stationary_components(
         return physical;
     }
     auto endpoint = physical.evolve_model();
-    for (SizeType i = 0u; i != original.result_size(); ++i) {
-        if (stationary[i]) {
-            endpoint[i] = original[i];
-        }
-    }
+    restore_carried_stationary_components(endpoint, stationary, previous);
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
     for (const auto& model: physical.reach_models()) {
         auto reach = model;
-        const auto domain = model.domain();
-        const auto time = domain[*physical.reach_time_index()];
-        for (SizeType i = 0u; i != original.result_size(); ++i) {
-            if (stationary[i]) {
-                reach[i] = embed(original[i], time);
-            }
-        }
+        restore_carried_stationary_components(reach, stationary, previous);
         const UpperBoxType box(reach.range());
         tube = tube.has_value() ? hull(*tube, box) : box;
         reaches.append(reach);
@@ -947,6 +985,20 @@ PreconditionedState interval_endpoint_in_frame(
     }
     return PreconditionedState(frame.centre(), frame.linear_map(),
                                cast_exact_box(widen(normalized.range())), normalized, endpoint);
+}
+
+// The carried map owns the sweeper policy. This is independent of the
+// numerical producer and of the factory used to choose the orientation.
+PreconditionedState carry_interval_endpoint_in_frame(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const PreconditionedState& previous, const PreconditionedState& transition) {
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto* carried = dynamic_cast<const Native*>(previous.normalised_mapping().raw_pointer());
+    if (carried == nullptr)
+        throw std::invalid_argument("Affine continuation requires a native interval frame");
+    const ValidatedFunctionPatchFactory carried_factory(
+        make_taylor_function_patch_factory(carried->properties()));
+    return interval_endpoint_in_frame(endpoint, carried_factory, transition);
 }
 
 // Select an orientation from a fixed-parameter slice, but transform the
@@ -1142,29 +1194,6 @@ Vector<Bool> stationary_inclusion_components(
     return stationary;
 }
 
-// Reach and endpoint can have different appended time/input axes.
-// Preserve the original scalar map on each patch's own domain.
-void restore_carried_inclusion_components(
-    ValidatedVectorMultivariateFunctionPatch& patch,
-    const Vector<Bool>& stationary,
-    const PreconditionedState& previous) {
-    if (!previous.has_physical_mapping()) {
-        return;
-    }
-    const auto& original = previous.physical_mapping();
-    const auto domain = patch.domain();
-    const SizeType m = original.argument_size();
-    if (domain.dimension() < m || !(domain[range(0u, m)] == original.domain())) {
-        throw std::invalid_argument("Original physical inclusion map has incompatible continuation domain");
-    }
-    const ExactBoxType suffix = domain[range(m, domain.dimension())];
-    for (SizeType i = 0u; i != original.result_size(); ++i) {
-        if (stationary[i]) {
-            patch[i] = suffix.dimension() ? embed(original[i], suffix) : original[i];
-        }
-    }
-}
-
 //! \brief Carry the certified physical symbolic endpoint in a newly chosen frame.
 //! \details The transition contributes only its centre and orientation. Its
 //! normalized mapping is not the accepted carried enclosure. All branches
@@ -1195,15 +1224,9 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     const auto& factory = integrator.function_factory();
     const auto& old = previous.normalised_mapping();
     const auto parameters = local.constant_parameter_domain();
-    List<ValidatedVectorMultivariateFunctionPatch> raw_reaches;
-    std::optional<UpperBoxType> raw_tube;
-    for (const auto& model: local.reach_models()) {
-        const auto raw = physical_flow_patch(model, previous, factory);
-        const UpperBoxType box(raw.range());
-        raw_tube = raw_tube ? hull(*raw_tube, box) : box;
-        raw_reaches.append(raw);
-    }
-    const auto stationary = stationary_inclusion_components(field, *raw_tube, local);
+    const auto reconstructed = physical_reach_slabs(local, previous, factory);
+    const auto& raw_reaches = reconstructed.maps;
+    const auto stationary = stationary_inclusion_components(field, reconstructed.tube, local);
     if (previous.symbolic_mapping() != nullptr) {
         if (coordinated != nullptr)
             coordinated->inspect_local(local);
@@ -1251,12 +1274,12 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     for (SizeType i = 0u; i != stationary.size(); ++i) {
         carried_stationary[i] = carried_stationary[i] || stationary[i];
     }
-    restore_carried_inclusion_components(physical_endpoint, carried_stationary, previous);
+    restore_carried_stationary_components(physical_endpoint, carried_stationary, previous);
     List<ValidatedVectorMultivariateFunctionPatch> restored_reaches;
     tube.reset();
     for (const auto& model: reaches) {
         auto reach = model;
-        restore_carried_inclusion_components(reach, carried_stationary, previous);
+        restore_carried_stationary_components(reach, carried_stationary, previous);
         const UpperBoxType box(reach.range());
         tube = tube ? hull(*tube, box) : box;
         restored_reaches.append(reach);
@@ -1269,13 +1292,7 @@ PreconditionedFlowStep finish_preconditioned_inclusion(
     const auto transition = factor_conditioned_endpoint(carried_endpoint, factory, strategy);
     auto next = [&]() {
         if (coordinated != nullptr) {
-            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-            const auto* carried = dynamic_cast<const Native*>(old.raw_pointer());
-            if (carried == nullptr)
-                throw std::invalid_argument("Controlled affine inclusion requires a native interval frame");
-            const ValidatedFunctionPatchFactory carried_factory(
-                make_taylor_function_patch_factory(carried->properties()));
-            return interval_endpoint_in_frame(physical_endpoint, carried_factory, transition);
+            return carry_interval_endpoint_in_frame(physical_endpoint, previous, transition);
         }
         ValidatedVectorMultivariateFunctionPatch next_mapping(compose(transition.normalised_mapping(), arguments));
         return PreconditionedState(transition.centre(), transition.linear_map(),
@@ -1375,15 +1392,9 @@ PreconditionedFlowStep finish_preconditioned_flow(
     // radius limit must not preempt the coordinated certificate.
     const bool controlled_reach = coordinated != nullptr && coordinated->configuration.targets.reach.has_value();
     const bool controlled_endpoint = coordinated != nullptr && coordinated->configuration.targets.endpoint.has_value();
-    List<ValidatedVectorMultivariateFunctionPatch> raw_reaches;
-    std::optional<UpperBoxType> raw_tube;
-    for (const auto& model: local.reach_models()) {
-        const auto physical = physical_flow_patch(model, previous, factory);
-        const UpperBoxType box(physical.range());
-        raw_tube = raw_tube.has_value() ? hull(*raw_tube, box) : box;
-        raw_reaches.append(physical);
-    }
-    const auto stationary = stationary_physical_components(field, *raw_tube, local);
+    const auto reconstructed = physical_reach_slabs(local, previous, factory);
+    const auto& raw_reaches = reconstructed.maps;
+    const auto stationary = stationary_physical_components(field, reconstructed.tube, local);
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
     for (const auto& raw: raw_reaches) {
@@ -1472,13 +1483,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
     affine_phase.switch_to(AffineProfileStage::Transition);
     const auto transition = factor_transition();
     if (controlled_endpoint) {
-        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-        const auto* carried = dynamic_cast<const Native*>(previous.normalised_mapping().raw_pointer());
-        if (carried == nullptr)
-            throw std::invalid_argument("Controlled affine equation requires a native interval frame");
-        const ValidatedFunctionPatchFactory carried_factory(
-            make_taylor_function_patch_factory(carried->properties()));
-        auto next = interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+        auto next = carry_interval_endpoint_in_frame(physical.evolve_model(), previous, transition);
         return PreconditionedFlowStep{std::move(physical), std::move(next)};
     }
     const auto arguments = IntegrationDetail::carried_flow_arguments(
@@ -2627,17 +2632,10 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     return retain_symbolic_continuation(
                         std::make_shared<const SymbolicTaylorFlowStep>(std::move(reconstructed)));
                 }
-                List<ValidatedVectorMultivariateFunctionPatch> reaches;
-                std::optional<UpperBoxType> tube;
-                for (const auto& model : tentative.reach_models()) {
-                    auto branch = physical_flow_patch(model, state, patch_factory);
-                    const UpperBoxType box(branch.range());
-                    tube = tube ? hull(*tube, box) : box;
-                    reaches.append(branch);
-                }
+                auto reconstructed = physical_reach_slabs(tentative, state, patch_factory);
                 const auto endpoint = physical_flow_patch(tentative.evolve_model(), state, patch_factory);
-                return ValidatedIntegrationStep(tentative.time_step(), *tube, UpperBoxType(endpoint.range()), {},
-                    std::move(reaches), endpoint, tentative.initial_time(), tentative.reach_time_index(),
+                return ValidatedIntegrationStep(tentative.time_step(), reconstructed.tube, UpperBoxType(endpoint.range()), {},
+                    std::move(reconstructed.maps), endpoint, tentative.initial_time(), tentative.reach_time_index(),
                     tentative.has_explicit_time(), tentative.constant_parameter_domain(), tentative.reach_time_offset());
             }();
             const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
@@ -2691,13 +2689,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     return PreconditionedState(transition.centre(), transition.linear_map(),
                         physical.symbolic_continuation()->evolve_model());
                 }
-                using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-                const auto* carried = dynamic_cast<const Native*>(state.normalised_mapping().raw_pointer());
-                if (carried == nullptr)
-                    throw std::invalid_argument("Qualified affine equation requires a native interval frame");
-                const ValidatedFunctionPatchFactory carried_factory(
-                    make_taylor_function_patch_factory(carried->properties()));
-                return interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+                return carry_interval_endpoint_in_frame(physical.evolve_model(), state, transition);
             }();
             physical._affine_continuation = std::make_shared<const AffineContinuation>(
                 AffineContinuation{strategy, std::move(next)});
@@ -2786,13 +2778,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                 numerical, state.normalised_mapping(), conditioning, coordinated, &state, &fresh_endpoint);
                             const auto transition = factor_conditioned_endpoint(
                                 physical_flow_patch(fresh_endpoint, state, patch_factory), patch_factory, strategy);
-                            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-                            const auto* carried = dynamic_cast<const Native*>(state.normalised_mapping().raw_pointer());
-                            if (carried == nullptr)
-                                throw std::invalid_argument("Controlled affine inclusion requires a native interval frame");
-                            const ValidatedFunctionPatchFactory carried_factory(
-                                make_taylor_function_patch_factory(carried->properties()));
-                            auto next = interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+                            auto next = carry_interval_endpoint_in_frame(physical.evolve_model(), state, transition);
                             return PreconditionedFlowStep{std::move(physical), std::move(next)};
                         }
                         const auto& previous = symbolic->local;
