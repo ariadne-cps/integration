@@ -2064,8 +2064,10 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
         return this->_interval_equation_step(request, numerical, &conditioning, coordinated);
     }
     if (_qualify_numerical_producer) {
-        if (!request.step_size_is_maximum() || request.has_bounding_box() || symbolic)
-            throw std::invalid_argument("Qualified correlated equation requires an adaptive interval request");
+        if (!request.step_size_is_maximum() || request.has_bounding_box())
+            throw std::invalid_argument("Qualified correlated equation requires an adaptive request");
+        if (symbolic)
+            return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, nullptr);
         const IntegrationDetail::PreparedNumericalStep prepared(numerical, request.initial_mapping().domain(),
             request.inherited_parameter_partition(), request.initial_mapping(), &conditioning, &request);
         return this->_accept_numerical_producer(prepared, [&](ValidatedIntegrationStep& tentative) {
@@ -2198,9 +2200,11 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         }
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
         if (_qualify_numerical_producer &&
-            (_affine_configuration || symbolic_policy != nullptr || coordinated != nullptr ||
-             (request.has_external_conditioning() && request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
-             request.has_affine_local_bound() || request._symbolic_initial_mapping)) {
+            (_affine_configuration || coordinated != nullptr ||
+             ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
+                 request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) ||
+             request.has_affine_local_bound() ||
+             (symbolic_policy == nullptr && request._symbolic_initial_mapping))) {
             throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
         }
         if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {

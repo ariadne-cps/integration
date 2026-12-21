@@ -41,6 +41,7 @@ class FixedNumericalRequest {
     const ValidatedVectorMultivariateFunctionPatch* _independent_mapping = nullptr;
     SizeType _carried_parameter_count = 0u;
     const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
+    std::shared_ptr<const SymbolicTaylorState> _symbolic;
   public:
     explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request) : _request(request) {
         if (request.step_size_is_maximum())
@@ -55,7 +56,8 @@ class FixedNumericalRequest {
     FixedNumericalRequest(const ValidatedIntegrationRequest& request,
                           const ValidatedVectorMultivariateFunctionPatch& mapping,
                           SizeType carried_parameter_count = 0u,
-                          const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr)
+                          const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
+                          std::shared_ptr<const SymbolicTaylorState> symbolic = nullptr)
         : FixedNumericalRequest(request) {
         if (request.has_initial_mapping() ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
@@ -72,6 +74,11 @@ class FixedNumericalRequest {
                 throw std::invalid_argument("Invalid prepared numerical conditioning");
             }
         }
+        if (symbolic != nullptr && (symbolic->result_size() != mapping.result_size() ||
+            !definitely(symbolic->domain() == mapping.domain()))) {
+            throw std::invalid_argument("Symbolic state must retain the prepared observation chart");
+        }
+        _symbolic = std::move(symbolic);
         _conditioning = conditioning;
         _independent_mapping = &mapping;
         _carried_parameter_count = carried_parameter_count;
@@ -91,6 +98,8 @@ class FixedNumericalRequest {
     //! \details The native proof domain is unchanged; the output has no
     //! independent parameter axes corresponding to these maps.
     const ValidatedVectorMultivariateFunctionPatch* conditioning() const { return _conditioning; }
+    //! \brief The native symbolic state is retained independently of the range observation map.
+    const std::shared_ptr<const SymbolicTaylorState>& symbolic_state() const { return _symbolic; }
     ExactBoxType result_parameter_domain() const {
         return _conditioning != nullptr ? ExactBoxType(0u) : carried_parameter_domain();
     }
@@ -117,6 +126,7 @@ class PreparedNumericalStep {
     const ValidatedVectorMultivariateFunctionPatch* _mapping = nullptr;
     const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
     const ValidatedIntegrationRequest* _result_request = nullptr;
+    std::shared_ptr<const SymbolicTaylorState> _symbolic;
 
   public:
     explicit PreparedNumericalStep(const ValidatedIntegrationRequest& request)
@@ -129,16 +139,19 @@ class PreparedNumericalStep {
     //! \details Fixed native parameters are either original independent
     //! coordinates or explicit conditioning maps on the same chart.
     //! The latter retain the local elapsed-time equation's proof domain,
-    //! but publish metadata from the outer conditioned request. Symbolic
-    //! composition is not replaced by ordinary interval composition.
+    //! but publish metadata from the outer conditioned request. If a
+    //! symbolic state is supplied, the map is only its range observation;
+    //! the actual symbolic state is retained for composition.
     PreparedNumericalStep(const ValidatedIntegrationRequest& numerical,
                           const ExactBoxType& original_chart,
                           const std::optional<ParameterPartition>& inherited,
                           const ValidatedVectorMultivariateFunctionPatch& mapping,
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
-                          const ValidatedIntegrationRequest* result_request = nullptr)
+                          const ValidatedIntegrationRequest* result_request = nullptr,
+                          const SymbolicTaylorState* symbolic = nullptr)
         : _numerical(numerical), _chart(original_chart), _inherited(inherited), _mapping(&mapping),
-          _conditioning(conditioning), _result_request(result_request) {
+          _conditioning(conditioning), _result_request(result_request),
+          _symbolic(symbolic != nullptr ? std::make_shared<const SymbolicTaylorState>(*symbolic) : nullptr) {
         const SizeType n = numerical.initial().dimension();
         const auto& parameters = numerical.constant_parameter_domain();
         const SizeType np = parameters.dimension();
@@ -146,6 +159,11 @@ class PreparedNumericalStep {
             numerical.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             mapping.result_size() != n || !definitely(mapping.domain() == _chart)) {
             throw std::invalid_argument("Prepared numerical state must retain the original chart");
+        }
+        if (_symbolic != nullptr && (_symbolic->result_size() != n ||
+            !definitely(_symbolic->domain() == _chart) ||
+            !definitely(subset(symbolic_flow_domain(*_symbolic), numerical.initial())))) {
+            throw std::invalid_argument("Prepared numerical domain excludes symbolic composition segments");
         }
         if (_conditioning != nullptr) {
             if (_result_request == nullptr || !_result_request->has_external_conditioning() ||
@@ -174,7 +192,7 @@ class PreparedNumericalStep {
 
     FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request) const {
         if (_mapping != nullptr)
-            return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(), _conditioning);
+            return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(), _conditioning, _symbolic);
         return FixedNumericalRequest(request);
     }
 };
@@ -189,6 +207,20 @@ inline ValidatedVectorMultivariateFunctionPatch native_initial_mapping(const Fix
         return ValidatedVectorMultivariateFunctionPatch(Model::identity(request.initial(), sweeper));
     return ValidatedVectorMultivariateFunctionPatch(Model::projection(product(request.initial(), parameters),
         range(0u, request.initial().dimension()), sweeper));
+}
+
+//! \brief Native proposal rectangle, independent of the carried proof chart.
+//! \details The actual symbolic values are observed through the map. The
+//! polynomial-to-perturbation segments must ALSO be in the local rectangle
+//! for symbolic composition, even if the materialized map does not cover
+//! its unperturbed polynomial (e.g. a shifted remainder centre).
+inline ExactBoxType native_initial_domain(const FixedNumericalRequest& request,
+    const ValidatedVectorMultivariateFunctionPatch& mapping) {
+    if (!request.has_initial_mapping()) return request.initial();
+    const auto chart = mapping.domain();
+    const auto observed = hull(cast_exact_box(UpperBoxType(mapping.range())),
+                               carried_argument_observation(mapping, chart, chart));
+    return request.symbolic_state() ? hull(request.initial(), observed) : observed;
 }
 
 //! \brief Immutable, method-specific global candidate through a checked handle.

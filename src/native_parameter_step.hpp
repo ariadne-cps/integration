@@ -42,6 +42,7 @@
 #include "integration/bounder.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/parameter_partition.hpp"
+#include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "local_step_metadata.hpp"
@@ -473,6 +474,41 @@ struct NativeParameterStepMaps {
     ExactBoxType constant_parameters;
     StepSizeType time_offset;
     std::any representation = {};
+    std::shared_ptr<const SymbolicTaylorFlowStep> symbolic = nullptr;
+
+    //! \brief Attach the symbolic source of these materialized maps, if present.
+    //! \details Only the common assembly calls this after validating the
+    //! ordinary bounds and structured maps. No second materialization.
+    void retain_symbolic(ValidatedIntegrationStep& step) const {
+        if (symbolic != nullptr) {
+            if (symbolic->time_step() != step.time_step() ||
+                symbolic->initial_time() != step.initial_time() ||
+                symbolic->reach_time_offset() != step.reach_time_offset() ||
+                symbolic->has_explicit_time() != step.has_explicit_time() ||
+                !definitely(symbolic->constant_parameter_domain() == step.constant_parameter_domain()) ||
+                !definitely(symbolic->evolve_model().domain() == step.evolve_model().domain()) ||
+                symbolic->reach_models().size() != step.reach_models().size()) {
+                throw std::logic_error("Inconsistent assembled symbolic continuation");
+            }
+            step._symbolic_continuation = symbolic;
+        }
+    }
+};
+
+//! \brief Compose the shared numerical points on the retained symbolic state.
+//! \details The radii are proved only on the carried covering. Compose the
+//! globally defined polynomial maps (including their arithmetic errors)
+//! first, then attach those radii on the original symbolic chart. Never
+//! advertise the fibre-scoped correction as a global rectangular flow.
+struct PreparedSymbolicComposition {
+    static NativeParameterStepMaps assemble(
+        const struct NativeParameterAdditiveMaps& points,
+        const NativeParameterErrorEnvelope& correction,
+        const SymbolicTaylorState& previous,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        const StepSizeType& initial_time, const StepSizeType& duration,
+        SizeType native_time_index, bool native_explicit_time,
+        const ExactBoxType& native_parameters, const StepSizeType& time_offset);
 };
 
 //! \brief Native Taylor branch with its explicit global argument mapping.
@@ -694,6 +730,7 @@ CompletedNativeParameterStep assemble_certified_native_step(
         std::move(maps.representation), std::move(maps.reaches), std::move(maps.endpoint),
         maps.initial_time, maps.time_index, maps.has_explicit_time,
         std::move(maps.constant_parameters), maps.time_offset);
+    maps.retain_symbolic(step);
     const auto& chart = certified.partition.domain();
     (void)step.endpoint_added_parameter_domain(chart);
     for (SizeType i = 0u; i != step.reach_models().size(); ++i) {

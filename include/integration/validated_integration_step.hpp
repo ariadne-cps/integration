@@ -42,6 +42,9 @@
 namespace Ariadne {
 
 class SymbolicTaylorFlowStep;
+namespace IntegrationDetail {
+struct NativeParameterStepMaps;
+}
 
 //! \brief Geometry and temporal search hint for the next native bounding call.
 //! \details Not the persistent original parameter chart, and not a proof.
@@ -101,6 +104,7 @@ class ValidatedIntegrationStep {
     const ValidatedVectorMultivariateFunctionPatch& checked_reach_model(SizeType slab) const;
 
     friend class IntegratorBase;
+    friend struct IntegrationDetail::NativeParameterStepMaps;
     friend class ValidatedIntegrationRequest;
     friend ValidatedIntegrationStep retain_symbolic_continuation(
         std::shared_ptr<const SymbolicTaylorFlowStep>);

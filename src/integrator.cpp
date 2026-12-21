@@ -2844,6 +2844,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         StepSizeType time_offset;
         ExactBoxType native_parameters;
         std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
+        std::shared_ptr<const SymbolicTaylorState> symbolic;
+        bool native_explicit_time;
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
@@ -2857,10 +2859,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         const auto& native_parameters = request.constant_parameter_domain();
         const auto parameters = request.carried_parameter_domain();
         const auto mapping = native_initial_mapping(request);
-        const auto chart = mapping.domain();
-        const auto initial = request.has_initial_mapping()
-            ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
-            : request.initial();
+        const auto initial = native_initial_domain(request, mapping);
         const StepSizeType native_start = request.has_explicit_time() ? request.initial_time() : StepSizeType(0u);
         const StepSizeType native_end = native_start + request.time_step();
         const SeriesFlowChart reference_chart{initial, ExactIntervalType(native_start, native_end), native_parameters,
@@ -2878,7 +2877,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
             auto forward_point = restriction(point, forward_domain);
             NativeParameterAdditiveMaps local{{forward_point},
                 partial_evaluate(forward_point, time_index, native_end)};
-            auto carried = request.has_initial_mapping()
+            auto carried = request.has_initial_mapping() && !request.symbolic_state()
                 ? prepare_native_additive_maps(
                     {native_additive_branch(point, mapping, parameters, time_index, reference_chart.time, request.conditioning())},
                     native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning()))
@@ -2888,7 +2887,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
             return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), request.initial_time(),
                 carried_time, request.result_has_explicit_time(), request.result_parameter_domain(), offset,
                 native_parameters, request.conditioning() != nullptr
-                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt};
+                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
+                request.symbolic_state(), request.has_explicit_time()};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -2912,8 +2912,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         const NativeParameterErrorEnvelope correction{{radii}, radii};
         auto local_error = native_additive_error_envelope(candidate.local, correction);
         if (!local_error) return std::nullopt;
-        auto carried_error = native_additive_error_envelope(candidate.carried, correction);
-        if (!carried_error) return std::nullopt;
+        auto carried_error = candidate.symbolic ? std::nullopt
+            : native_additive_error_envelope(candidate.carried, correction);
+        if (!candidate.symbolic && !carried_error) return std::nullopt;
         return NativeParameterErrorProof<LeafEvidence>{std::move(*proof), std::move(*local_error),
             std::move(carried_error)};
     };
@@ -2923,6 +2924,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
                 const auto& radii = ordinary_native_radii(proof.native);
                 return NativeParameterErrorEnvelope{{radii}, radii};
             });
+        if (candidate.symbolic)
+            return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
+                candidate.conditioning ? &*candidate.conditioning : nullptr,
+                candidate.initial_time, candidate.time_step(), candidate.local.endpoint.result_size(),
+                candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset);
         auto maps = assemble_native_additive_maps(candidate.carried, correction, candidate.initial_time,
             candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         maps.representation = FlowStepModelType(maps.reaches[0u]);

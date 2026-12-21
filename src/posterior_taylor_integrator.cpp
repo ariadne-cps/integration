@@ -335,6 +335,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         NativeParameterAdditiveMaps carried;
         std::optional<UpperBoxType> supplied_bound;
         std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
+        std::shared_ptr<const SymbolicTaylorState> symbolic;
         const StepSizeType& time_step() const { return native.duration; }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
     };
@@ -347,10 +348,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
             throw std::invalid_argument("Invalid posterior equation chart");
         }
         const auto mapping = native_initial_mapping(request);
-        const auto chart = mapping.domain();
-        const auto initial = request.has_initial_mapping()
-            ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
-            : request.initial();
+        const auto initial = native_initial_domain(request, mapping);
         const auto supplied = request.has_bounding_box()
             ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt;
         if (supplied && !definitely(subset(initial, cast_exact_box(*supplied)))) return std::nullopt;
@@ -362,7 +360,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
             NativeParameterAdditiveMaps local{{native.point},
                 partial_evaluate(native.point, time_index, request.time_step())};
             // The local budget is measured BEFORE inherited-map composition.
-            auto carried = request.has_initial_mapping()
+            auto carried = request.has_initial_mapping() && !request.symbolic_state()
                 ? prepare_native_additive_maps(
                     {native_additive_branch(native.point, mapping, parameters, time_index,
                         ExactIntervalType(0u, request.time_step()), request.conditioning())},
@@ -370,7 +368,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
                 : local;
             return Candidate{std::move(native), mapping, std::move(local), std::move(carried), supplied,
                 request.conditioning() != nullptr
-                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt};
+                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
+                request.symbolic_state()};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -390,8 +389,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         if (!local_error) return std::nullopt;
         // The carried map can include inherited uncertainty. It must remain
         // finite, but its error is not charged to the native step budget.
-        const auto carried_error = native_additive_error_envelope(candidate.carried, correction);
-        if (!carried_error) return std::nullopt;
+        const auto carried_error = candidate.symbolic ? std::nullopt
+            : native_additive_error_envelope(candidate.carried, correction);
+        if (!candidate.symbolic && !carried_error) return std::nullopt;
         // The native solver also requires finite corrected patch ranges.
         // Observe the same global maps with the proposed errors, without
         // regenerating a candidate or applying the accuracy target here.
@@ -409,8 +409,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
                 !definitely(subset(cast_exact_box(local_tube), cast_exact_box(*candidate.supplied_bound))))
                 return std::nullopt;
             check_range(candidate.local.endpoint, local_error->endpoint);
-            check_range(candidate.carried.reaches.front(), carried_error->reach.front());
-            check_range(candidate.carried.endpoint, carried_error->endpoint);
+            if (carried_error) {
+                check_range(candidate.carried.reaches.front(), carried_error->reach.front());
+                check_range(candidate.carried.endpoint, carried_error->endpoint);
+            }
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -420,6 +422,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         const auto correction = covering_parameter_errors(certificates, [&](const NativeParameterErrorProof<FloatDP>& proof) {
             return radii(candidate, proof.native);
         });
+        if (candidate.symbolic)
+            return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
+                candidate.conditioning ? &*candidate.conditioning : nullptr,
+                candidate.native.initial_time, candidate.time_step(), candidate.local.endpoint.argument_size(),
+                candidate.native.timed, candidate.native.parameters, candidate.native.initial_time);
         return assemble_native_additive_maps(candidate.carried, correction,
             candidate.native.initial_time, candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.native.timed,
             candidate.conditioning ? ExactBoxType(0u) : candidate.native.parameters, candidate.native.initial_time);

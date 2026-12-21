@@ -3341,3 +3341,39 @@ symbolic remainder composition, affine dispatch and coordinated retuning
 remain guarded. Existing unsupported timed numerical methods stay unsupported.
 No defaults, dependency, production tolerance, benchmark or format change.
 No local build; qualify via CI before further migration.
+
+
+## 2026-12-21 — Retain symbolic state through the common numerical covering
+
+Parent 1fe513d passed Ubuntu, macOS, Windows, Coverage and Sanitizers.
+Connect non-affine symbolic equation dispatch to the same prepared context
+and acceptance transaction. Materialize the carried state only as an
+observation map for the existing leaf proofs; keep the actual symbolic
+state (including shared generators) alive independently. The native
+proposal rectangle also includes the unperturbed polynomial-to-remainder
+segments required for symbolic composition. Do not equate this larger
+rectangle with the original carried parameter chart.
+
+The common additive assembly uses the existing symbolic branch chart
+construction on the globally defined numerical point maps, with their
+arithmetic errors. Only after symbolic composition, add the covering's
+native correction radii as fresh independent output error. A correction
+certified on the union of carried leaf images is NOT a certificate of a
+flow on the full native rectangle. In particular do not present a
+fibre-certified local patch to an arbitrary downstream local solver.
+Preserve the actual symbolic result when assembling its materialized
+ordinary maps and publish it together with the original partition.
+The local native tolerance remains independent of inherited uncertainty.
+
+Both ordinary and correlated symbolic equations use this boundary; the
+existing conditioning lift retains the native clock and parameter maps.
+The exponential optional compression combination is explicitly rejected
+in qualification until its symbolic composition is integrated; no silent
+fallback or default change. Affine, coordinated, and inclusion dispatch
+remain guarded. In particular the affine transition and physical accuracy
+must consume the scoped native proof without assuming a globally certified
+local flow. Add a public two-step regression on six ordinary producers
+with shared symbolic generators, a nonzero start, analytic enclosures and
+support in the difference direction; this does not force leaf refinement
+or qualify the correlated symbolic combination. No local build, format,
+dependency, tolerance or benchmark changes. CI must qualify this increment.

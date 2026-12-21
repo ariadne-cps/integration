@@ -2484,6 +2484,63 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Common acceptance preserves a shared symbolic generator over two steps.
+    void test_prepared_symbolic_equation() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto polynomial = Model::identity(chart, sweeper);
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        const SymbolicTaylorState initial(polynomial,
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
+                Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
+            SymbolicRemainderPolicy(32u));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x + 1, y - y + 1});
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
+        const Vector<X> sample(2u, X(0u, dp));
+        TaylorSeriesIntegrator classical(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        GradedTaylorSeriesIntegrator graded(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        TaylorPicardIntegrator picard(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        GradedTaylorPicardIntegrator graded_picard(StepMaximumError(1e-8), Order(4u));
+        graded_picard.set_maximum_error_refinement_iterations(1u);
+        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&classical), static_cast<IntegratorBase*>(&graded),
+                                      static_cast<IntegratorBase*>(&picard), static_cast<IntegratorBase*>(&graded_picard),
+                                      static_cast<IntegratorBase*>(&posterior), static_cast<IntegratorBase*>(&exponential)}) {
+            solver->set_remainder_policy(initial.remainder_policy());
+            NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
+            const auto first = solver->step(ValidatedIntegrationRequest(field, initial, suggest(h), start));
+            const auto second = solver->step(ValidatedIntegrationRequest(field, first, suggest(h)));
+            for (const auto* result : {&first, &second}) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                const auto* symbolic = result->symbolic_continuation();
+                ARIADNE_TESTING_REQUIRE(symbolic != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().domain(), chart);
+                const auto& remainder = symbolic->evolve_model().symbolic_remainder();
+                ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < FloatDP(0.0009765625_x, dp));
+                const auto value = symbolic->evolve_model()(sample);
+                const X elapsed(result->final_time() - start, dp);
+                for (SizeType j = 0u; j != 2u; ++j) {
+                    ARIADNE_TESTING_PROVE(refines(elapsed - X(radius), value[j]));
+                    ARIADNE_TESTING_PROVE(refines(elapsed + X(radius), value[j]));
+                }
+                const auto middle = symbolic->reach_section(result->initial_time() + hlf(h));
+                ARIADNE_TESTING_PROVE(middle.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+        }
+    }
+
     //! \brief The actual production posterior kernel supplies the native
     //! proposal and contraction proof, with the same common transaction.
     void test_native_posterior_kernel() {
@@ -3063,6 +3120,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);

@@ -41,6 +41,7 @@
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
 #include "local_step_metadata.hpp"
+#include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
 #include "symbolic_flow_arguments.hpp"
 
@@ -424,6 +425,63 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
 }
 
 } // namespace
+
+NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble(
+    const NativeParameterAdditiveMaps& points,
+    const NativeParameterErrorEnvelope& correction,
+    const SymbolicTaylorState& previous,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    SizeType native_time_index, bool native_explicit_time,
+    const ExactBoxType& native_parameters, const StepSizeType& time_offset) {
+    // Reuse the same symbolic branch chart lifting and composition. The
+    // polynomial maps are globally defined; the new ODE correction is
+    // not. It is valid on the carried fibres covered by the accepted leaves.
+    if (!native_additive_error_envelope(points, correction))
+        throw std::logic_error("Nonfinite symbolic native correction");
+    const auto* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
+    const SizeType n = previous.result_size();
+    const SizeType np = native_parameters.dimension();
+    if (native_time_index < n || native_time_index > n + np ||
+        points.endpoint.argument_size() != n + np ||
+        points.endpoint.result_size() != n) {
+        throw std::logic_error("Invalid prepared symbolic native chart");
+    }
+    const auto branch = [&](const P& point, std::optional<SizeType> time,
+                            const std::vector<FloatDP>& radii) {
+        const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
+            auto composed = compose(outer, inner);
+            const Raw zero(0u, dp);
+            const Vector<Raw> errors(n, [&](SizeType j) { return radii[j]; });
+            const SymbolicTaylorState::Remainder fresh(
+                Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), errors);
+            return SymbolicTaylorState(composed.polynomial_part(),
+                composed.symbolic_remainder().minkowski_sum(fresh), previous.remainder_policy());
+        };
+        return compose_local_chart(point, previous, native_parameters, time,
+            conditioning_patch, BoxDomainType(0u), operation);
+    };
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(points.reaches.size());
+    for (SizeType slab = 0u; slab != points.reaches.size(); ++slab) {
+        if (points.reaches[slab].argument_size() != n + np + 1u ||
+            points.reaches[slab].result_size() != n)
+            throw std::logic_error("Invalid prepared symbolic reach chart");
+        reaches.push_back(branch(points.reaches[slab], native_time_index, correction.reach[slab]));
+    }
+    auto endpoint = branch(points.endpoint, std::nullopt, correction.endpoint);
+    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
+        SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), initial_time,
+            duration, time_offset, conditioning == nullptr && native_explicit_time,
+            conditioning != nullptr ? ExactBoxType(0u) : native_parameters));
+    List<ValidatedVectorMultivariateFunctionPatch> materialized;
+    for (const auto& reach : symbolic->reach_models())
+        materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
+    return NativeParameterStepMaps{std::move(materialized),
+        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
+        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
+        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
+}
 
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                   const SymbolicTaylorState& previous,
@@ -1480,6 +1538,20 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
     const SymbolicTaylorState& previous,
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    if (_qualify_numerical_producer && coordinated == nullptr &&
+        request.field_as<ValidatedVectorMultivariateFunction>() != nullptr) {
+        // Materialization is used ONLY to observe the actual values of
+        // each original leaf, never as the state for symbolic composition.
+        const ValidatedVectorMultivariateFunctionPatch observation(previous.materialize());
+        const IntegrationDetail::PreparedNumericalStep prepared(numerical, previous.domain(),
+            request.inherited_parameter_partition(), observation, conditioning,
+            conditioning != nullptr ? &request : nullptr, &previous);
+        return this->_accept_numerical_producer(prepared, [&](ValidatedIntegrationStep& tentative) {
+            if (this->directional_continuation_enabled())
+                this->_attach_directional_continuation(request, tentative, &previous);
+            return true;
+        });
+    }
     IntegrationDetail::CoordinatedNativeTrials trials(
         *this, coordinated, numerical.step_size_is_maximum(), StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
     for (;;) {

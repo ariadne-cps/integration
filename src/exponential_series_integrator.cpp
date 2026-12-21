@@ -917,6 +917,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         std::optional<UpperBoxType> supplied_bound;
         bool has_carried_mapping;
         std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
+        std::shared_ptr<const SymbolicTaylorState> symbolic;
         const StepSizeType& time_step() const { return reference.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
     };
@@ -930,6 +931,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                      forcing_degree, graded, first_iteration, candidate_count,
                      previous_reference = std::optional<ValidatedIntegrationStep>{}](
         const FixedNumericalRequest& request, SizeType proposal_index) mutable -> std::optional<Candidate> {
+        if (request.symbolic_state() && _compress_output)
+            throw std::invalid_argument("Symbolic native output compression is not yet qualified");
         if (proposal_index == 0u) previous_reference.reset();
         const auto iteration = first_iteration + static_cast<unsigned>(proposal_index);
         if (!graded && iteration != 0u && !previous_reference) return std::nullopt;
@@ -941,10 +944,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         if (!(reference_limit > FloatDP(0u, dp)) || !(trial_radius > FloatDP(0u, dp)))
             return std::nullopt;
         const auto mapping = native_initial_mapping(request);
-        const auto chart = mapping.domain();
-        const auto initial = request.has_initial_mapping()
-            ? hull(cast_exact_box(UpperBoxType(mapping.range())), carried_argument_observation(mapping, chart, chart))
-            : request.initial();
+        const auto initial = native_initial_domain(request, mapping);
         const SizeType n = initial.dimension();
         if (n == 0u || field->argument_size() != n + (request.has_explicit_time() ? 1u + parameters.dimension() : 0u) ||
             field->result_size() != n)
@@ -988,19 +988,20 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                 defects.push_back(prepare_reference_defect(*field, linear, forcing, native,
                     request.time_step(), coordinates, evaluation_sweeper));
                 reaches.push_back(native);
-                if (request.has_initial_mapping())
+                if (request.has_initial_mapping() && !request.symbolic_state())
                     branches.push_back(native_additive_branch(native, mapping, coordinates.parameters,
                         argument_domain.dimension(), native.domain()[argument_domain.dimension()], request.conditioning()));
             }
             NativeParameterAdditiveMaps local{std::move(reaches), native_reference(reference.evolve_model())};
-            auto carried = request.has_initial_mapping()
+            auto carried = request.has_initial_mapping() && !request.symbolic_state()
                 ? prepare_native_additive_maps(branches, native_additive_branch(local.endpoint, mapping,
                     coordinates.parameters, std::nullopt, std::nullopt, request.conditioning()))
                 : local;
             return Candidate{*field, mapping, coordinates, std::move(linear), std::move(forcing),
                 std::move(reference), std::move(defects), std::move(local), std::move(carried), supplied,
                 request.has_initial_mapping(), request.conditioning() != nullptr
-                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt};
+                    ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
+                request.symbolic_state()};
         } catch (const FlowTimeStepException&) {
             // No interpolation from a stale predecessor after a failed
             // reference/forcing construction. Graded slots are independent.
@@ -1022,8 +1023,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
             if (!correction) return std::nullopt;
             auto local = native_additive_error_envelope(candidate.local, *correction);
             if (!local) return std::nullopt;
-            const auto carried = native_additive_error_envelope(candidate.carried, *correction);
-            if (!carried) return std::nullopt;
+            const auto carried = candidate.symbolic ? std::nullopt
+                : native_additive_error_envelope(candidate.carried, *correction);
+            if (!candidate.symbolic && !carried) return std::nullopt;
             // Preserve the finite corrected-range obligation without
             // performing a tolerance comparison or publishing any maps.
             const auto check = [](P patch, const std::vector<FloatDP>& errors) {
@@ -1037,10 +1039,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                 if (candidate.supplied_bound &&
                     !definitely(subset(cast_exact_box(local_tube), cast_exact_box(*candidate.supplied_bound))))
                     return std::nullopt;
-                check(candidate.carried.reaches[i], carried->reach[i]);
+                if (carried) check(candidate.carried.reaches[i], carried->reach[i]);
             }
             check(candidate.local.endpoint, local->endpoint);
-            check(candidate.carried.endpoint, carried->endpoint);
+            if (carried) check(candidate.carried.endpoint, carried->endpoint);
             return NativeParameterErrorProof<NativeParameterErrorEnvelope>{
                 std::move(*correction), std::move(*local), std::move(*carried)};
         } catch (const FlowTimeStepException&) {
@@ -1050,6 +1052,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
     const auto assemble = [this, limit](const Candidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,
             [](const NativeParameterErrorProof<NativeParameterErrorEnvelope>& proof) { return proof.native; });
+        if (candidate.symbolic)
+            return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
+                candidate.conditioning ? &*candidate.conditioning : nullptr,
+                candidate.reference.initial_time(), candidate.time_step(), candidate.local.endpoint.argument_size(),
+                candidate.coordinates.timed, candidate.coordinates.parameters, candidate.reference.reach_time_offset());
         auto maps = assemble_native_additive_maps(candidate.carried, correction,
             candidate.reference.initial_time(), candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.coordinates.timed,
             candidate.conditioning ? ExactBoxType(0u) : candidate.coordinates.parameters, candidate.reference.reach_time_offset());
