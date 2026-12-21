@@ -510,6 +510,12 @@ struct PreparedSymbolicComposition {
         const StepSizeType& initial_time, const StepSizeType& duration,
         SizeType native_time_index, bool native_explicit_time,
         const ExactBoxType& native_parameters, const StepSizeType& time_offset);
+
+    //! \brief Reconstruct an already certified carried symbolic flow in physical coordinates.
+    //! \details Apply the physical generator policy only after the output-space
+    //! transformation, retaining the original chart and independent endpoint.
+    static SymbolicTaylorFlowStep reconstruct_physical(
+        const SymbolicTaylorFlowStep& local, const PreconditionedState& frame);
 };
 
 //! \brief Native Taylor branch with its explicit global argument mapping.

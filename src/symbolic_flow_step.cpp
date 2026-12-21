@@ -484,6 +484,30 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
         points, correction);
 }
 
+SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical(
+    const SymbolicTaylorFlowStep& local, const PreconditionedState& frame) {
+    const auto* symbolic = frame.symbolic_mapping();
+    if (symbolic == nullptr ||
+        !definitely(local.evolve_model().domain() == frame.parameter_domain()) ||
+        local.evolve_model().result_size() != frame.centre().size()) {
+        throw std::invalid_argument("Incompatible prepared symbolic affine reconstruction");
+    }
+    // Local composition and correction have retained the unreduced
+    // generators. Transform the complete symbolic remainder, not its box.
+    const auto reconstruct = [&](const SymbolicTaylorState& branch) {
+        return translate_symbolic_mapping(branch.linear_image(frame.linear_map()),
+                                          frame.centre(), symbolic->physical_policy);
+    };
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(local.reach_models().size());
+    for (const auto& branch : local.reach_models()) {
+        reaches.push_back(reconstruct(branch));
+    }
+    return SymbolicTaylorFlowStep(std::move(reaches), reconstruct(local.evolve_model()),
+        local.initial_time(), local.time_step(), local.reach_time_offset(),
+        local.has_explicit_time(), local.constant_parameter_domain());
+}
+
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,
                                                   const SymbolicTaylorState& previous,
                                                   const ValidatedVectorMultivariateFunctionPatch* conditioning) {

@@ -2467,13 +2467,14 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     this->_validate_affine_request(request);
     if (_qualify_numerical_producer) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
-        if (symbolic_policy != nullptr || coordinated != nullptr ||
+        if (coordinated != nullptr ||
+            (symbolic_policy != nullptr && (request.has_explicit_time() || request.has_external_conditioning())) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
             _affine_bounder_override ||
             (graded != nullptr && graded->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)) {
-            throw std::invalid_argument("Qualified affine producer currently requires an interval equation with native bounding and endpoint");
+            throw std::invalid_argument("Qualified affine producer requires an interval or autonomous symbolic equation with native bounding and endpoint");
         }
     }
     if (coordinated != nullptr) {
@@ -2580,31 +2581,48 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             : ValidatedIntegrationRequest(transformed, state.local_domain(), suggest(request.time_step()), start);
         numerical._maximum_step = request.step_size_is_maximum();
         numerical.validate();
+        const auto* symbolic_frame = state.symbolic_mapping();
         const PreparedNumericalStep prepared(numerical, state.parameter_domain(),
             request.inherited_parameter_partition(), state.normalised_mapping(),
-            conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr);
+            conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr,
+            symbolic_frame != nullptr ? &symbolic_frame->local : nullptr);
         const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
             // The maps already live on the original chart. Reconstruct them
             // there; no leaf-certified correction is ever advertised as a
             // validated flow on the full native rectangle.
-            List<ValidatedVectorMultivariateFunctionPatch> reaches;
-            std::optional<UpperBoxType> tube;
-            for (const auto& model : tentative.reach_models()) {
-                auto physical = physical_flow_patch(model, state, patch_factory);
-                const UpperBoxType box(physical.range());
-                tube = tube ? hull(*tube, box) : box;
-                reaches.append(physical);
-            }
-            const auto endpoint = physical_flow_patch(tentative.evolve_model(), state, patch_factory);
-            ValidatedIntegrationStep physical(tentative.time_step(), *tube, UpperBoxType(endpoint.range()), {},
-                std::move(reaches), endpoint, tentative.initial_time(), tentative.reach_time_index(),
-                tentative.has_explicit_time(), tentative.constant_parameter_domain(), tentative.reach_time_offset());
+            auto physical = [&]() -> ValidatedIntegrationStep {
+                if (symbolic_frame != nullptr) {
+                    const auto* local = tentative.symbolic_continuation();
+                    if (local == nullptr)
+                        throw std::logic_error("Prepared affine symbolic step lost its native continuation");
+                    auto reconstructed = PreparedSymbolicComposition::reconstruct_physical(*local, state);
+                    return retain_symbolic_continuation(
+                        std::make_shared<const SymbolicTaylorFlowStep>(std::move(reconstructed)));
+                }
+                List<ValidatedVectorMultivariateFunctionPatch> reaches;
+                std::optional<UpperBoxType> tube;
+                for (const auto& model : tentative.reach_models()) {
+                    auto branch = physical_flow_patch(model, state, patch_factory);
+                    const UpperBoxType box(branch.range());
+                    tube = tube ? hull(*tube, box) : box;
+                    reaches.append(branch);
+                }
+                const auto endpoint = physical_flow_patch(tentative.evolve_model(), state, patch_factory);
+                return ValidatedIntegrationStep(tentative.time_step(), *tube, UpperBoxType(endpoint.range()), {},
+                    std::move(reaches), endpoint, tentative.initial_time(), tentative.reach_time_index(),
+                    tentative.has_explicit_time(), tentative.constant_parameter_domain(), tentative.reach_time_offset());
+            }();
             const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
                 conditioning ? &conditioning->domain : nullptr);
-            const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory, &stationary);
+            // Do not waive the error of stationary symbolic rows unless
+            // their full joint remainder can also be restored. The interval
+            // component replacement is not a symbolic correlation operation.
+            const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory,
+                symbolic_frame == nullptr ? &stationary : nullptr);
             if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp)))
                 return false;
-            physical = preserve_stationary_components(stationary, physical, state);
+            if (symbolic_frame == nullptr)
+                physical = preserve_stationary_components(stationary, physical, state);
             if (request.has_bounding_box()) {
                 const auto bound = cast_exact_box(request.bounding_box());
                 if (!definitely(subset(cast_exact_box(physical.reach()), bound)) ||
@@ -2619,17 +2637,24 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             restore_local_stationary_components(seed, stationary, state, patch_factory);
             specialize_carried_constants(seed, stationary, state, patch_factory);
             const auto transition = factor_conditioned_endpoint(seed, patch_factory, strategy);
-            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-            const auto* carried = dynamic_cast<const Native*>(state.normalised_mapping().raw_pointer());
-            if (carried == nullptr)
-                throw std::invalid_argument("Qualified affine equation requires a native interval frame");
-            const ValidatedFunctionPatchFactory carried_factory(
-                make_taylor_function_patch_factory(carried->properties()));
-            auto next = interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+            auto next = [&]() -> PreconditionedState {
+                if (symbolic_frame != nullptr) {
+                    return PreconditionedState(transition.centre(), transition.linear_map(),
+                        physical.symbolic_continuation()->evolve_model());
+                }
+                using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+                const auto* carried = dynamic_cast<const Native*>(state.normalised_mapping().raw_pointer());
+                if (carried == nullptr)
+                    throw std::invalid_argument("Qualified affine equation requires a native interval frame");
+                const ValidatedFunctionPatchFactory carried_factory(
+                    make_taylor_function_patch_factory(carried->properties()));
+                return interval_endpoint_in_frame(physical.evolve_model(), carried_factory, transition);
+            }();
             physical._affine_continuation = std::make_shared<const AffineContinuation>(
                 AffineContinuation{strategy, std::move(next)});
             if (this->directional_continuation_enabled())
-                this->_attach_directional_continuation(request, physical);
+                this->_attach_directional_continuation(request, physical,
+                    symbolic_initial ? &*symbolic_initial : nullptr);
             tentative = std::move(physical);
             return true;
         };

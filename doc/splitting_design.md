@@ -3582,3 +3582,36 @@ members mapping and domain. Replace the two first and four second
 accesses with their corresponding named members. This fixes the reported
 six diagnostics without altering coordinate semantics, proof obligations,
 configuration or regressions. No local build; qualify via CI.
+
+
+## 2026-12-21 — Reconstruct autonomous affine symbolic flows inside common Completion
+
+Extend the qualified affine path to autonomous symbolic equations. Retain
+its native symbolic frame in PreparedNumericalStep; the normalized
+materialized map remains only the observation used by native leaf proofs.
+The local symbolic generator budget remains unbounded until physical
+reconstruction. Apply the validated linear image and translation to the
+already composed symbolic branches, including their covering corrections,
+then apply the physical generator policy. No corrected local rectangular
+flow is fabricated, and no correlated remainder is replaced by its box.
+The physical continuation and next frame are published with the covering
+through the same acceptance transaction. The fresh endpoint still selects
+only the frame orientation. Reuse the existing symbolic PreconditionedState
+constructor to carry the complete physical endpoint in that frame.
+
+The physical fresh-error check remains independent of inherited uncertainty.
+Do not apply the interval stationary-row replacement to symbolic branches:
+that operation cannot restore their joint remainder. In this increment
+symbolic rows must pass the full physical error budget, even if stationary;
+the stationarity proof still informs the orientation heuristic. This is
+conservative and does not qualify exact symbolic stationary restoration.
+Timed and externally conditioned affine symbolic requests stay guarded;
+qualify their combined coordinate operations separately. Compression and
+other previously guarded policies remain unchanged.
+
+Add a two-step prescribed-duration regression for Posterior Taylor with
+TRANSLATE and QR, a rotated initial Jacobian, shared generator, nonzero
+start, analytic branch enclosures, physical difference-direction support,
+physical generator policy, reconstructed next symbolic frame and inherited
+STATIC geometry. No changes to defaults, dependencies or benchmarks.
+No local build; qualify via CI before further migration.

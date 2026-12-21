@@ -2564,6 +2564,101 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Affine symbolic continuation retains the joint physical remainder.
+    void test_prepared_affine_symbolic_equation() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const auto q = coordinates.get(1u);
+        // A non-axis-aligned Jacobian gives QR an actual rotated frame.
+        const Model polynomial({p + q + X(2u, dp), p - q + X(3u, dp)});
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        const SymbolicRemainderPolicy policy(32u);
+        const SymbolicTaylorState initial(polynomial,
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
+                Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)), policy);
+        const auto one = EffectiveScalarMultivariateFunction::constant(2u, Real(1));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{one, one});
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const UpperBoxType bound{{0, 5}, {0, 5}};
+        const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
+        for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+            solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
+            solver.set_remainder_policy(policy);
+            NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+            const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
+            ARIADNE_TESTING_REQUIRE(first.symbolic_continuation() != nullptr);
+            ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
+            const auto leaves = first.parameter_partition()->subdomains();
+            const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            for (const auto* result : {&first, &second}) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->affine_continuation()->strategy, strategy);
+                const auto* symbolic = result->symbolic_continuation();
+                ARIADNE_TESTING_REQUIRE(symbolic != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->initial_time(), result->initial_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->time_step(), result->time_step());
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().remainder_policy().max_generators, policy.max_generators);
+                const auto& next = result->affine_continuation()->state;
+                ARIADNE_TESTING_REQUIRE(next.symbolic_mapping() != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(next.symbolic_mapping()->physical_policy.max_generators, policy.max_generators);
+                ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_domain(), chart);
+                ARIADNE_TESTING_REQUIRE(next.has_physical_mapping());
+                if (strategy == AffinePreconditioningStrategy::QR) {
+                    ARIADNE_TESTING_PROVE(abs(next.linear_map()[1u][0u]) > FloatDP(0.25_x, dp));
+                }
+                // Observe the next local remainder back in physical
+                // coordinates, without boxing away its shared directions.
+                const auto next_physical = next.symbolic_mapping()->local.linear_image(next.linear_map());
+                ARIADNE_TESTING_PROVE(next_physical.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
+                const auto middle = result->initial_time() + hlf(h);
+                const auto sections = symbolic->reach_sections(middle);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                const auto check_branch = [&](const SymbolicTaylorState& branch, const X& elapsed) {
+                    ARIADNE_TESTING_PROVE(branch.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
+                    for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                        for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                            const Vector<X> sample{u, v};
+                            const Vector<X> exact{u + v + X(2u, dp) + elapsed, u - v + X(3u, dp) + elapsed};
+                            const auto value = branch(sample);
+                            for (SizeType j = 0u; j != 2u; ++j) {
+                                ARIADNE_TESTING_PROVE(refines(exact[j] - X(radius), value[j]));
+                                ARIADNE_TESTING_PROVE(refines(exact[j] + X(radius), value[j]));
+                            }
+                        }
+                    }
+                };
+                check_branch(symbolic->evolve_model(), X(result->final_time() - start, dp));
+                for (const auto& section : sections)
+                    check_branch(section, X(middle - start, dp));
+                const auto retained = next.physical_mapping()(Vector<X>{X(0u, dp), X(0u, dp)});
+                const auto carried = next_physical(Vector<X>{X(0u, dp), X(0u, dp)});
+                const X elapsed(result->final_time() - start, dp);
+                for (SizeType j = 0u; j != 2u; ++j) {
+                    const X exact = X(2u + j, dp) + elapsed;
+                    const X reconstructed = X(next.centre()[j]) + carried[j];
+                    ARIADNE_TESTING_PROVE(refines(exact - X(radius), retained[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact + X(radius), retained[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact - X(radius), reconstructed));
+                    ARIADNE_TESTING_PROVE(refines(exact + X(radius), reconstructed));
+                }
+            }
+            const auto second_leaves = second.parameter_partition()->subdomains();
+            ARIADNE_TESTING_REQUIRE(second_leaves.size() == leaves.size());
+            for (SizeType i = 0u; i != leaves.size(); ++i)
+                ARIADNE_TESTING_EXPECT_EQUAL(second_leaves[i], leaves[i]);
+        }
+    }
+
     //! \brief Affine fixed parameters and correlated maps retain different time semantics.
     void test_prepared_affine_timed_equations() {
         using namespace Ariadne::IntegrationDetail;
@@ -3527,6 +3622,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
