@@ -477,10 +477,11 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
     List<ValidatedVectorMultivariateFunctionPatch> materialized;
     for (const auto& reach : symbolic->reach_models())
         materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
-    return NativeParameterStepMaps{std::move(materialized),
+    return retain_native_fresh_evidence(NativeParameterStepMaps{std::move(materialized),
         ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
         symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
-        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
+        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)},
+        points, correction);
 }
 
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,

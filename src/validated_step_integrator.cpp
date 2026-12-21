@@ -2158,7 +2158,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical
 }
 
 ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
-    const std::function<bool(ValidatedIntegrationStep&)>& complete) const {
+    const std::function<bool(ValidatedIntegrationStep&)>& complete,
+    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh) const {
     using namespace IntegrationDetail;
     const auto producer = _numerical_producer();
     if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
@@ -2181,7 +2182,51 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     return _certify_native_function(request, prepared.chart(), producer->minimum_duration(),
         generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
         producer->candidate_count(), producer->strict_maximum_error(), complete, &prepared.inherited(),
-        prepared.result_request());
+        prepared.result_request(), complete_fresh);
+}
+
+std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail::prepared_affine_fresh_errors(
+    const NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
+    const ValidatedFunctionPatchFactory& factory) {
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    if (!native_additive_error_envelope(fresh.points, fresh.correction))
+        return std::nullopt;
+    const auto& A = frame.linear_map();
+    const SizeType n = A.row_size();
+    if (A.column_size() != fresh.correction.endpoint.size() || n != frame.centre().size())
+        throw std::invalid_argument("Incompatible fresh affine error coordinates");
+    const auto transform = [&](const Native& point) {
+        const auto mapped = physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(point), frame, factory);
+        const auto* native = dynamic_cast<const Native*>(mapped.raw_pointer());
+        if (native == nullptr)
+            throw std::invalid_argument("Fresh affine reconstruction requires native DP Taylor patches");
+        return *native;
+    };
+    const auto transport = [&](const std::vector<FloatDP>& radii) {
+        std::vector<FloatDP> mapped(n, FloatDP(0u, dp));
+        for (SizeType i = 0u; i != n; ++i) {
+            FloatDPBounds sum(0u, dp);
+            for (SizeType j = 0u; j != A.column_size(); ++j)
+                sum += abs(FloatDPBounds(A[i][j])) * FloatDPBounds(radii[j]);
+            mapped[i] = sum.upper_raw();
+        }
+        return mapped;
+    };
+    NativeParameterAdditiveMaps points{{}, transform(fresh.points.endpoint)};
+    NativeParameterErrorEnvelope correction{{}, transport(fresh.correction.endpoint)};
+    for (SizeType slab = 0u; slab != fresh.points.reaches.size(); ++slab) {
+        points.reaches.push_back(transform(fresh.points.reaches[slab]));
+        correction.reach.push_back(transport(fresh.correction.reach[slab]));
+    }
+    const auto finite = [](const std::vector<FloatDP>& radii) {
+        for (const auto& radius : radii)
+            if (!is_finite(radius) || radius < FloatDP(0u, dp)) return false;
+        return true;
+    };
+    if (!finite(correction.endpoint)) return std::nullopt;
+    for (const auto& radii : correction.reach)
+        if (!finite(radii)) return std::nullopt;
+    return native_additive_error_envelope(points, correction);
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {

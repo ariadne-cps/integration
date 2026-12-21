@@ -475,6 +475,7 @@ struct NativeParameterStepMaps {
     StepSizeType time_offset;
     std::any representation = {};
     std::shared_ptr<const SymbolicTaylorFlowStep> symbolic = nullptr;
+    std::shared_ptr<const NativeParameterFreshEvidence> fresh = nullptr;
 
     //! \brief Attach the symbolic source of these materialized maps, if present.
     //! \details Only the common assembly calls this after validating the
@@ -566,6 +567,28 @@ struct NativeParameterAdditiveMaps {
     std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> reaches;
     ValidatedVectorMultivariateTaylorFunctionModelDP endpoint;
 };
+
+//! \brief Fresh native point maps and their covering-scoped correction.
+//! \details The point maps have ordinary validated arithmetic on their
+//! full numerical domain. The correction covers only the carried fibres
+//! of the accepted partition; it is NOT a rectangular flow certificate.
+//! This private evidence is available to downstream completion, not
+//! published as the representation of the accepted step.
+struct NativeParameterFreshEvidence {
+    NativeParameterAdditiveMaps points;
+    NativeParameterErrorEnvelope correction;
+};
+
+//! \brief Retain the same fresh proof alongside the assembled carried maps.
+//! \details Optional output representations that modify these maps must
+//! explicitly establish their own evidence before offering this boundary.
+inline NativeParameterStepMaps retain_native_fresh_evidence(
+    NativeParameterStepMaps maps, const NativeParameterAdditiveMaps& points,
+    const NativeParameterErrorEnvelope& correction) {
+    maps.fresh = std::make_shared<const NativeParameterFreshEvidence>(
+        NativeParameterFreshEvidence{points, correction});
+    return maps;
+}
 
 //! \brief Compose one global native branch, retaining validated arithmetic.
 //! \pre The explicit argument map lies in the native point's domain.
@@ -692,6 +715,7 @@ struct CompletedNativeParameterStep {
     ParameterPartition partition;
     SizeType temporal_retries;
     NativeParameterProofCounts proof_counts;
+    std::shared_ptr<const NativeParameterFreshEvidence> fresh = nullptr;
 };
 
 //! \brief Assemble the covering proof through one method-independent boundary.
@@ -736,7 +760,8 @@ CompletedNativeParameterStep assemble_certified_native_step(
     for (SizeType i = 0u; i != step.reach_models().size(); ++i) {
         (void)step.reach_added_parameter_domain(i, chart);
     }
-    return {std::move(step), certified.partition, certified.temporal_retries, certified.proof_counts};
+    return {std::move(step), certified.partition, certified.temporal_retries, certified.proof_counts,
+        std::move(maps.fresh)};
 }
 
 //! \brief Uniform numerical transaction with optional downstream completion.
@@ -776,7 +801,10 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count, bool strict_maximum_error,
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
     const std::optional<ParameterPartition>* inherited_geometry,
-    const ValidatedIntegrationRequest* result_request) const {
+    const ValidatedIntegrationRequest* result_request,
+    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh) const {
+    if (complete && complete_fresh)
+        throw std::invalid_argument("Numerical transaction requires one completion operation");
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
@@ -815,9 +843,13 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         }
         const auto suffix = tentative.step.endpoint_added_parameter_domain(chart);
         tentative.step._parameter_partition = tentative.partition.lift_independent_suffix(suffix);
-        if (complete) {
+        if (complete || complete_fresh) {
             const auto duration = tentative.step.time_step();
-            if (!complete(tentative.step)) return false;
+            if (complete_fresh) {
+                if (!tentative.fresh)
+                    throw std::invalid_argument("Numerical output does not provide scoped fresh evidence");
+                if (!complete_fresh(tentative.step, *tentative.fresh)) return false;
+            } else if (!complete(tentative.step)) return false;
             // Completion can replace the result representation (e.g. after
             // changing physical coordinates), but cannot silently replace
             // the original chart, duration or independent endpoint suffix.

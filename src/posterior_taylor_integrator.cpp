@@ -427,9 +427,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
                 candidate.conditioning ? &*candidate.conditioning : nullptr,
                 candidate.native.initial_time, candidate.time_step(), candidate.local.endpoint.argument_size(),
                 candidate.native.timed, candidate.native.parameters, candidate.native.initial_time);
-        return assemble_native_additive_maps(candidate.carried, correction,
+        auto maps = assemble_native_additive_maps(candidate.carried, correction,
             candidate.native.initial_time, candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.native.timed,
             candidate.conditioning ? ExactBoxType(0u) : candidate.native.parameters, candidate.native.initial_time);
+        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction);
     };
     return make_numerical_producer<Candidate, FloatDP>(StepSizeType(_minimum_step.value()),
         limit, SizeType(64u), generate, certify, assemble);

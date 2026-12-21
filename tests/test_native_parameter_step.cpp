@@ -2414,6 +2414,79 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(inherited->maximum_depth(), 1u);
     }
 
+    //! \brief Physical error completion consumes only the accepted fresh evidence.
+    void test_prepared_affine_fresh_completion() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const ExactBoxType native_box{{-1, 1}};
+        const StepSizeType h(0.125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto coordinates = Model::identity(chart, sweeper);
+        const auto p = coordinates.get(0u);
+        const auto q = coordinates.get(1u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p + q}));
+        const PreconditionedState frame(Vector<FloatDP>(1u, FloatDP(2u, dp)),
+            Matrix<FloatDP>(1u, 1u, FloatDP(-4, dp)), native_box, mapping);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x + 1});
+        const auto numerical = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, native_box, suggest(h)));
+        const auto inherited = ParameterPartition(chart).certify(mapping, 1u,
+            [&](const ExactBoxType& leaf) { return !definitely(leaf == chart); },
+            ParameterPartitionPolicy::STATIC);
+        ARIADNE_TESTING_REQUIRE(inherited.has_value());
+        const PreparedNumericalStep prepared(numerical, chart, inherited, mapping);
+        PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(sweeper));
+
+        // Independent exact point maps check absolute-matrix transport
+        // and distinct reach and endpoint radii.
+        const auto endpoint = Model::identity(native_box, sweeper);
+        const auto reach = embed(endpoint, ExactIntervalType(0u, h));
+        const NativeParameterFreshEvidence fixture{{{reach}, endpoint},
+            {{{FloatDP(0.125_x, dp)}}, {FloatDP(0.0625_x, dp)}}};
+        const auto physical = prepared_affine_fresh_errors(fixture, frame, factory);
+        ARIADNE_TESTING_REQUIRE(physical.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(physical->reach[0u][0u], FloatDP(0.5_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(physical->endpoint[0u], FloatDP(0.25_x, dp));
+        ARIADNE_TESTING_PROVE(!native_parameter_errors_fit(*physical, FloatDP(0.375_x, dp)));
+        ARIADNE_TESTING_PROVE(native_parameter_errors_fit(*physical, FloatDP(0.5_x, dp)));
+
+        SizeType completions = 0u;
+        const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+            ++completions;
+            ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(tentative.parameter_partition()->maximum_depth(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(tentative.evolve_model().domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points.endpoint.argument_size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points.reaches.size(), tentative.reach_models().size());
+            const auto errors = prepared_affine_fresh_errors(fresh, frame, factory);
+            ARIADNE_TESTING_REQUIRE(errors.has_value());
+            return native_parameter_errors_fit(*errors, FloatDP(1e-6, dp));
+        };
+        const auto result = NumericalProducerTestAccess::accept_prepared(solver, prepared, {}, complete);
+        ARIADNE_TESTING_EXPECT_EQUAL(completions, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 1u);
+        for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+            for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(u + v + X(h, dp), result.evolve_model()(Vector<X>{u, v})[0u]));
+            }
+        }
+        SizeType rejected = 0u;
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            NumericalProducerTestAccess::accept_prepared(solver, prepared, {},
+                [&](ValidatedIntegrationStep&, const NativeParameterFreshEvidence& fresh) {
+                    ++rejected;
+                    ARIADNE_TESTING_PROVE(prepared_affine_fresh_errors(fresh, frame, factory).has_value());
+                    return false;
+                }));
+        ARIADNE_TESTING_EXPECT_EQUAL(rejected, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(inherited->maximum_depth(), 1u);
+    }
+
     //! \brief Correlated clock and parameter maps share the original chart.
     void test_prepared_correlated_equation() {
         using namespace Ariadne::IntegrationDetail;
@@ -3270,6 +3343,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);

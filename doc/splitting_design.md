@@ -3463,3 +3463,37 @@ presence in the ordinary branch and absence in the symbolic branch.
 Keep all analytic, correlation and adaptive retry checks, with no change
 to the solver configuration, dependencies or tolerances. No local build;
 require sanitizer and functional CI qualification before affine migration.
+
+
+## 2026-12-21 — Expose covering-scoped fresh evidence to affine completion
+
+Parent e5aa6ef passed all five workflows, including Sanitizers. Begin the
+native affine integration at the completion boundary: a fresh additive
+certificate retains the original point maps and covering correction,
+separately from the assembled carried interval or symbolic result. The
+common transaction transports this evidence privately to a completion
+operation, alongside the tentative accepted partition. Ordinary completion
+and evidence-aware completion are mutually exclusive; both are owned by the
+same acceptance driver. Rejection discards tentative geometry and evidence.
+The evidence does not become a public step representation, and no corrected
+local patch is represented as a globally validated rectangular flow.
+
+Add a physical fresh-error primitive using existing affine point
+reconstruction and outward absolute-matrix transport of the covering
+correction for every slab and independent endpoint. Reconstruction
+arithmetic on the native points is included; inherited carried error is
+not a fresh numerical budget. Nonfinite corrections cannot certify. The
+six uncompressed additive equation producers (including symbolic assembly)
+retain their evidence; optional exponential compression deliberately does
+not promise this evidence. No new proof, partition or retry policy.
+
+Add a signed affine scale fixture with distinct reach and endpoint radii,
+and exercise evidence-aware completion with the real posterior producer
+on a different original chart and inherited STATIC covering. Check
+analytic endpoint, native versus carried arguments, physical error
+acceptance and downstream rejection/rollback. This increment does not yet
+change public affine dispatch, stationary restoration, physical output
+composition or next-frame selection; those must use this scoped boundary
+rather than treating a covering correction as a global native flow. No
+coordinated retuning, default, dependency, format or benchmark changes.
+No local build; qualify via CI before the next dispatch increment.

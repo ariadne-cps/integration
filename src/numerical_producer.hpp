@@ -435,6 +435,15 @@ ValidatedIntegrationStep compose_prepared_interval_flow(
     const ValidatedIntegrationStep& local, const ValidatedVectorMultivariateFunctionPatch& mapping,
     const ValidatedVectorMultivariateFunctionPatch* conditioning);
 
+//! \brief Fresh physical errors before composition with inherited uncertainty.
+//! \details Transform the globally defined point maps using the existing
+//! physical reconstruction. Transport only the covering-scoped correction
+//! by the absolute affine matrix. Do not construct a rectangular flow
+//! certificate or charge the carried mapping's error to this budget.
+std::optional<NativeParameterErrorEnvelope> prepared_affine_fresh_errors(
+    const NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
+    const ValidatedFunctionPatchFactory& factory);
+
 //! \brief Internal regression access; not installed as a public policy API.
 struct NumericalProducerTestAccess {
     //! \brief Exercise an exact-duration transaction without supplying a state bound.
@@ -451,8 +460,9 @@ struct NumericalProducerTestAccess {
     }
     static ValidatedIntegrationStep accept_prepared(const IntegratorBase& integrator,
         const PreparedNumericalStep& prepared,
-        const std::function<bool(ValidatedIntegrationStep&)>& complete = {}) {
-        return integrator._accept_numerical_producer(prepared, complete);
+        const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
+        const std::function<bool(ValidatedIntegrationStep&, const NativeParameterFreshEvidence&)>& complete_fresh = {}) {
+        return integrator._accept_numerical_producer(prepared, complete, complete_fresh);
     }
     static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
         integrator._qualify_numerical_producer = true;

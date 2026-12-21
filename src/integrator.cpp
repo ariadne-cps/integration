@@ -2932,7 +2932,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         auto maps = assemble_native_additive_maps(candidate.carried, correction, candidate.initial_time,
             candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         maps.representation = FlowStepModelType(maps.reaches[0u]);
-        return maps;
+        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction);
     };
     // This is the common requested-duration-first qualification path;
     // the existing adaptive native flow_step remains unchanged.

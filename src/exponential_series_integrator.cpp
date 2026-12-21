@@ -1060,7 +1060,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         auto maps = assemble_native_additive_maps(candidate.carried, correction,
             candidate.reference.initial_time(), candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.coordinates.timed,
             candidate.conditioning ? ExactBoxType(0u) : candidate.coordinates.parameters, candidate.reference.reach_time_offset());
-        if (!_compress_output) return maps;
+        if (!_compress_output)
+            return retain_native_fresh_evidence(std::move(maps), candidate.local, correction);
 
         // Compression is optional validated arithmetic on the accepted
         // LOCAL output. Never spend the local budget on inherited error,
