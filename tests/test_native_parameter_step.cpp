@@ -2564,6 +2564,111 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Affine fixed parameters and correlated maps retain different time semantics.
+    void test_prepared_affine_timed_equations() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType states{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const ExactBoxType parameters{{-0.25_x, 0.25_x}};
+        const auto timed_chart = product(states, parameters);
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const UpperBoxType bound{{-1, 5}, {-1, 5}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto timed_coordinates = Model::identity(timed_chart, sweeper);
+        const auto correlated_coordinates = Model::identity(states, sweeper);
+        const auto p = correlated_coordinates.get(0u);
+        const auto q = correlated_coordinates.get(1u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({
+            p + q + X(2u, dp), q + X(3u, dp)}));
+        const ValidatedScalarMultivariateFunctionPatch clock(p + X(1u, dp));
+        const ValidatedVectorMultivariateFunctionPatch correlated_parameters(Model({p + q}));
+        const ValidatedVectorMultivariateFunctionPatch timed_mapping(Model({
+            timed_coordinates.get(0u) + timed_coordinates.get(2u) + X(2u, dp),
+            timed_coordinates.get(1u) + X(3u, dp)}));
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
+        const auto a = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
+        const auto zero = EffectiveScalarMultivariateFunction::constant(4u, Real(0));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + a, zero});
+
+        for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(3u), TemporalOrder(3u));
+            solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
+            NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+
+            const auto check_result = [&](const ValidatedIntegrationStep& result, const ExactBoxType& chart,
+                const ExactBoxType& fixed, bool timed, const StepSizeType& expected_start,
+                const StepSizeType& elapsed_before, const Vector<X>& sample,
+                const X& x0, const X& y0, const X& clock0, const X& parameter) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), expected_start);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.has_explicit_time(), timed);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.constant_parameter_domain(), fixed);
+                ARIADNE_TESTING_REQUIRE(result.time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_REQUIRE(result.time_step() <= h);
+                ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                ARIADNE_TESTING_REQUIRE(result.has_affine_continuation());
+                ARIADNE_TESTING_EXPECT_EQUAL(result.affine_continuation()->strategy, strategy);
+                const auto& next = result.affine_continuation()->state;
+                ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_domain(), chart);
+                ARIADNE_TESTING_REQUIRE(next.has_physical_mapping());
+                const auto exact_x = [&](const X& elapsed) {
+                    return x0 + (clock0 + parameter) * elapsed + hlf(sqr(elapsed));
+                };
+                const X end(elapsed_before + result.time_step(), dp);
+                const auto value = result.evolve_model()(sample);
+                const auto retained = next.physical_mapping()(sample);
+                const auto carried = next.normalised_mapping()(sample);
+                const Vector<X> exact{exact_x(end), y0};
+                for (SizeType j = 0u; j != 2u; ++j) {
+                    X reconstructed(next.centre()[j]);
+                    for (SizeType k = 0u; k != 2u; ++k)
+                        reconstructed += X(next.linear_map()[j][k]) * carried[k];
+                    ARIADNE_TESTING_PROVE(refines(exact[j], value[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact[j], retained[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact[j], reconstructed));
+                }
+                ARIADNE_TESTING_PROVE(refines(value[1u], y0));
+                for (SizeType slab = 0u; slab != result.reach_models().size(); ++slab)
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.reach_parameter_domain(slab), chart);
+                const auto sections = result.reach_sections(expected_start + hlf(result.time_step()));
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                const X middle(elapsed_before + hlf(result.time_step()), dp);
+                for (const auto& section : sections) {
+                    const auto v = section(sample);
+                    ARIADNE_TESTING_PROVE(refines(exact_x(middle), v[0u]));
+                    ARIADNE_TESTING_PROVE(refines(y0, v[1u]));
+                    ARIADNE_TESTING_PROVE(refines(v[1u], y0));
+                }
+            };
+
+            const auto first = solver.step(ValidatedIntegrationRequest(field, timed_mapping, start, suggest(h), parameters));
+            const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+            const auto correlated_first = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                field, mapping, clock, correlated_parameters, suggest(h)));
+            const auto next_clock = correlated_first.endpoint_clock_map(clock);
+            const auto correlated_second = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                field, correlated_first, next_clock, correlated_parameters, suggest(h)));
+            for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                    for (const X& fixed : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                        const Vector<X> sample{u, v, fixed};
+                        check_result(first, timed_chart, parameters, true, start, StepSizeType(0u),
+                            sample, u + fixed + X(2u, dp), v + X(3u, dp), X(start, dp), fixed);
+                        check_result(second, timed_chart, parameters, true, first.final_time(), first.time_step(),
+                            sample, u + fixed + X(2u, dp), v + X(3u, dp), X(start, dp), fixed);
+                    }
+                    const Vector<X> sample{u, v};
+                    check_result(correlated_first, states, ExactBoxType(0u), false, StepSizeType(0u), StepSizeType(0u),
+                        sample, u + v + X(2u, dp), v + X(3u, dp), u + X(1u, dp), u + v);
+                    check_result(correlated_second, states, ExactBoxType(0u), false, StepSizeType(0u), correlated_first.time_step(),
+                        sample, u + v + X(2u, dp), v + X(3u, dp), u + X(1u, dp), u + v);
+                    ARIADNE_TESTING_PROVE(refines(u + X(1u, dp) + X(correlated_first.time_step(), dp), next_clock(sample)));
+                }
+            }
+        }
+    }
+
     //! \brief Correlated clock and parameter maps share the original chart.
     void test_prepared_correlated_equation() {
         using namespace Ariadne::IntegrationDetail;
@@ -3422,6 +3527,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);

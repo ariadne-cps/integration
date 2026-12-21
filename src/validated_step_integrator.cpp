@@ -675,14 +675,15 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
                                     const PreconditionedState& previous,
                                     const ExactBoxType& parameters,
                                     bool timed,
-                                    const ExactDouble& tolerance) {
+                                    const ExactDouble& tolerance,
+                                    bool external_conditioning = false) {
     const SizeType n = previous.centre().size();
     const SizeType np = parameters.dimension();
     const auto& mapping = previous.normalised_mapping();
     if (n == 0u || field.result_size() != n ||
         field.argument_size() != n + (timed ? 1u + np : 0u) ||
         mapping.result_size() != n ||
-        (np != 0u && mapping.argument_size() < n + np) ||
+        (!external_conditioning && np != 0u && mapping.argument_size() < n + np) ||
         previous.local_domain().dimension() != n ||
         previous.linear_map().row_size() != n || previous.linear_map().column_size() != n ||
         !(tolerance > 0.0_x)) {
@@ -692,7 +693,7 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
         throw std::invalid_argument("Carried preconditioned map exceeds its local initial domain");
     }
     const auto domain = mapping.domain();
-    for (SizeType j = 0u; j != np; ++j) {
+    for (SizeType j = 0u; !external_conditioning && j != np; ++j) {
         if (!(domain[n + j] == parameters[j])) {
             throw std::invalid_argument("Preconditioning must retain the original fixed parameter domain");
         }
@@ -703,11 +704,15 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
 Vector<Bool> stationary_physical_components(
     const ValidatedVectorMultivariateFunction& field,
     const UpperBoxType& tube,
-    const ValidatedIntegrationStep& step) {
-    const auto domain = step.has_explicit_time()
+    const ValidatedIntegrationStep& step,
+    const ExactBoxType* conditioning_domain = nullptr) {
+    // A conditioned result exposes elapsed time only, but the clocked
+    // equation still consumes elapsed time and the fixed clock/parameter
+    // box. Prove stationarity on that entire physical argument enclosure.
+    const auto domain = step.has_explicit_time() || conditioning_domain != nullptr
                           ? product(product(cast_exact_box(tube),
                                             ExactIntervalType(step.initial_time(), step.final_time())),
-                                    step.constant_parameter_domain())
+                                    conditioning_domain != nullptr ? *conditioning_domain : step.constant_parameter_domain())
                           : cast_exact_box(tube);
     const auto ranges = apply(field, domain);
     Vector<Bool> stationary(tube.dimension(), false);
@@ -2462,13 +2467,13 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     this->_validate_affine_request(request);
     if (_qualify_numerical_producer) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
-        if (symbolic_policy != nullptr || coordinated != nullptr || request.has_explicit_time() ||
-            request.has_external_conditioning() || request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+        if (symbolic_policy != nullptr || coordinated != nullptr ||
+            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
             _affine_bounder_override ||
             (graded != nullptr && graded->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)) {
-            throw std::invalid_argument("Qualified affine producer currently requires an autonomous interval equation with native bounding and endpoint");
+            throw std::invalid_argument("Qualified affine producer currently requires an interval equation with native bounding and endpoint");
         }
     }
     if (coordinated != nullptr) {
@@ -2544,18 +2549,40 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     const auto strategy = configuration.strategy;
     if (_qualify_numerical_producer) {
         using namespace IntegrationDetail;
-        // The qualification guard above restricts this increment to the
-        // autonomous interval equation. Keep the existing frame preparation
-        // and transform the field once; never call a nested adaptive solver.
-        check_preconditioned_arguments(*field, state, ExactBoxType(0u), false,
-                                       configuration.physical_maximum_error);
-        const auto transformed = precondition_vector_field(*field, state.centre(), state.linear_map());
-        ValidatedIntegrationRequest numerical(transformed, state.local_domain(), suggest(request.time_step()),
-                                               request.initial_time());
+        // Keep the existing frame preparation and transform the equation
+        // once. Independent fixed parameters retain their original axes;
+        // external conditioning retains the explicit carried clock and
+        // parameter maps instead. Neither case adds a nested solver.
+        const bool external = request.has_external_conditioning();
+        const auto conditioning = external
+            ? std::optional(prepare_conditioning(request.initial_clock(), request.parameter_mapping(), false))
+            : std::nullopt;
+        if (conditioning &&
+            (!request.step_size_is_maximum() || request.has_bounding_box() ||
+             !definitely(conditioning->first.domain() == state.parameter_domain()) ||
+             conditioning->second.is_empty() || !conditioning->second.is_bounded())) {
+            throw std::invalid_argument("Qualified correlated affine equation requires an adaptive request on the original chart");
+        }
+        const auto physical_equation = external
+            ? conditioned_equation_field(*field, state.centre().size(), request.parameter_mapping().result_size())
+            : (request.has_explicit_time()
+                ? timed_equation_field(*field, state.centre().size(), parameters.dimension())
+                : *field);
+        const auto& native_parameters = conditioning ? conditioning->second : parameters;
+        const bool numerical_timed = external || request.has_explicit_time();
+        check_preconditioned_arguments(physical_equation, state, native_parameters,
+                                       numerical_timed, configuration.physical_maximum_error, external);
+        const auto transformed = precondition_vector_field(physical_equation, state.centre(), state.linear_map());
+        const auto start = external ? StepSizeType(0u) : request.initial_time();
+        ValidatedIntegrationRequest numerical = numerical_timed
+            ? ValidatedIntegrationRequest(transformed, state.local_domain(), start,
+                                          suggest(request.time_step()), native_parameters)
+            : ValidatedIntegrationRequest(transformed, state.local_domain(), suggest(request.time_step()), start);
         numerical._maximum_step = request.step_size_is_maximum();
         numerical.validate();
         const PreparedNumericalStep prepared(numerical, state.parameter_domain(),
-            request.inherited_parameter_partition(), state.normalised_mapping());
+            request.inherited_parameter_partition(), state.normalised_mapping(),
+            conditioning ? &conditioning->first : nullptr, external ? &request : nullptr);
         const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
             // The maps already live on the original chart. Reconstruct them
             // there; no leaf-certified correction is ever advertised as a
@@ -2572,7 +2599,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             ValidatedIntegrationStep physical(tentative.time_step(), *tube, UpperBoxType(endpoint.range()), {},
                 std::move(reaches), endpoint, tentative.initial_time(), tentative.reach_time_index(),
                 tentative.has_explicit_time(), tentative.constant_parameter_domain(), tentative.reach_time_offset());
-            const auto stationary = stationary_physical_components(*field, physical.reach(), physical);
+            const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
+                conditioning ? &conditioning->second : nullptr);
             const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory, &stationary);
             if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp)))
                 return false;

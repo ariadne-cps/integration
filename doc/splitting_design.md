@@ -3542,3 +3542,33 @@ physical bounding/section endpoint, custom affine bounder and coordinated
 retuning) remain guarded. Optional exponential compression still does not
 provide the required fresh evidence. No changes to defaults, dependencies,
 production tolerances or benchmarks. No local build; qualify via CI.
+
+
+## 2026-12-21 — Extend qualified affine interval acceptance to timed and correlated equations
+
+Parent 63ed9c7 passed Ubuntu, macOS, Windows, Coverage and Sanitizers.
+Reuse the qualified affine interval transaction, with the existing timed
+field lift or correlated elapsed-time field and joined conditioning map.
+Fixed independent parameters keep their original axes and absolute-time
+metadata. External clock/parameter maps are composed on the original
+chart and retain elapsed-time output metadata; the native parameter box
+is only a proof domain. No nested adaptive solver or new retry policy.
+
+Physical completion uses the same reconstruction, fresh error transport,
+stationarity restoration, physical-bound check and next-frame selection.
+For external conditioning, the stationary derivative proof evaluates the
+clocked physical field on the physical tube, elapsed time and complete
+conditioning box, not on the elapsed-time output's empty parameter domain.
+For fixed parameters, retain the absolute-time and independent parameter
+metadata. The native point endpoint still selects only the next frame;
+the complete certified physical endpoint is normalized in that frame.
+
+Add a public two-step regression for both kinds of timed coordinates,
+with Posterior Taylor, TRANSLATE and QR, correlated initial state, moving
+and stationary rows, analytic reach/endpoint, next-frame reconstruction,
+clock progression and independent parameter versus elapsed-time metadata.
+The second independent timed step prescribes its duration and physical
+bound. This does not force leaf refinement or qualify other producers.
+No change to the legacy dispatch, defaults, dependencies or tolerances.
+Affine symbolic, inclusions, special affine policies and coordinated
+retuning remain guarded. No local build; qualify via CI.
