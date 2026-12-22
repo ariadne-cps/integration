@@ -2914,6 +2914,149 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Real mandatory Horner tails reject the coarsened and restored
+    //! coverings before the common transaction reduces the time cap.
+    void test_prepared_horner_rollback_retry() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType h(0.25_x), smaller(0.125_x);
+        const FloatDP zero(0u, dp), budget(0.0029296875_x, dp);
+        const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 1u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(chart, carried_sweeper));
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const auto stationary = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
+        const ValidatedVectorMultivariateFunction zero_field(EffectiveVectorMultivariateFunction{stationary, stationary});
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(y), stationary});
+
+        // An exact-polynomial producer fixture isolates the common driver
+        // from bounder/order heuristics. The controlled candidate is the
+        // analytical flow (x+t*y^2,y), not a manufactured rejection.
+        struct ExactCandidate {
+            StepSizeType duration;
+            StepSizeType start;
+            ValidatedVectorMultivariateFunctionPatch mapping;
+            NativeParameterAdditiveMaps points;
+            std::shared_ptr<const NativeParameterAdditiveComposition> operands;
+            const StepSizeType& time_step() const { return duration; }
+            const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+        };
+        bool seed = true;
+        std::vector<StepSizeType> generations;
+        std::vector<ExactBoxType> proofs;
+        std::vector<SizeType> covering_sizes;
+        const auto generate = [&](const FixedNumericalRequest& request) {
+            const auto dt = request.time_step();
+            if (!seed) generations.push_back(dt);
+            const auto time = ExactIntervalType(0u, dt);
+            const auto coordinates = Model::identity(chart, native_sweeper);
+            const auto tube_coordinates = Model::identity(product(chart, ExactBoxType{time}), native_sweeper);
+            const auto p = coordinates.get(0u), q = coordinates.get(1u);
+            const auto u = tube_coordinates.get(0u), v = tube_coordinates.get(1u), t = tube_coordinates.get(2u);
+            const Model endpoint({seed ? p : p + sqr(q) * X(dt, dp), q});
+            const Model reach({seed ? u : u + t * sqr(v), v});
+            const auto& carried = request.initial_mapping();
+            auto operands = std::make_shared<const NativeParameterAdditiveComposition>(
+                NativeParameterAdditiveComposition{{native_additive_branch(reach, carried,
+                    ExactBoxType(0u), 2u, time)}, native_additive_branch(endpoint, carried,
+                    ExactBoxType(0u), std::nullopt, std::nullopt)});
+            return std::optional(ExactCandidate{dt, request.initial_time(), carried,
+                NativeParameterAdditiveMaps{{reach}, endpoint}, std::move(operands)});
+        };
+        const auto certify = [&](const ExactCandidate&, const ExactBoxType& leaf)
+            -> std::optional<NativeParameterErrorProof<SizeType>> {
+            if (!seed) proofs.push_back(leaf);
+            // Seed geometry with a deliberately conservative root proof
+            // of the exact identity, but exact child proofs. In the actual
+            // Horner experiment every local polynomial is exact.
+            const auto radius = seed && definitely(leaf == chart) ? FloatDP(0.25_x, dp) : zero;
+            return NativeParameterErrorProof<SizeType>{0u, {{{radius, zero}}, {radius, zero}}};
+        };
+        const auto assemble = [&](const ExactCandidate& candidate, const auto& covering) {
+            if (!seed) covering_sizes.push_back(covering.size());
+            const auto correction = covering_parameter_errors(covering,
+                [](const auto& proof) { return proof.errors; });
+            auto maps = assemble_native_additive_maps(prepare_native_additive_maps(*candidate.operands),
+                correction, candidate.start, 2u, false, ExactBoxType(0u), candidate.start);
+            return retain_native_fresh_evidence(std::move(maps), candidate.points, correction,
+                std::nullopt, candidate.operands);
+        };
+        AlternativeProducerFixture<ExactCandidate, decltype(generate), decltype(certify), decltype(assemble)>
+            fixture(generate, certify, assemble, 1u);
+        NumericalProducerTestAccess::enable(fixture, 1u, ParameterPartitionPolicy::STATIC);
+        const auto initial = NumericalProducerTestAccess::accept_prepared(fixture,
+            PreparedNumericalStep(ValidatedIntegrationRequest(zero_field, mapping, suggest(smaller))));
+        ARIADNE_TESTING_REQUIRE(initial.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(initial.parameter_partition()->maximum_depth(), 1u);
+        const auto original_leaves = initial.parameter_partition()->subdomains();
+        seed = false;
+        NumericalProducerTestAccess::enable(fixture, 1u, ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION);
+        const auto request = ValidatedIntegrationRequest(field, initial, suggest(h));
+        const CoordinatedAccuracyConfiguration settings{
+            {std::nullopt, std::vector<FloatDP>{budget, zero}}, 1u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{FloatDP(0.125_x, dp), 1u, false, std::nullopt, false}};
+        CoordinatedAccuracyController controller(settings);
+        const auto check_result = [&](const ValidatedIntegrationStep& result, const auto& report) {
+            ARIADNE_TESTING_PROVE(report.accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), smaller);
+            ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->domain(), chart);
+            ARIADNE_TESTING_REQUIRE(report.rejected_steps.size() == 1u);
+            const auto& rejected = report.rejected_steps.front();
+            ARIADNE_TESTING_PROVE(rejected.reason == CompositionAccuracyFailure::HornerError);
+            ARIADNE_TESTING_PROVE(rejected.retry == CoordinatedAccuracyRetry::ShorterDuration);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.output, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.duration, h);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.next_cap, smaller);
+            ARIADNE_TESTING_REQUIRE(rejected.record.endpoint.has_value());
+            const auto& failed = *rejected.record.endpoint;
+            ARIADNE_TESTING_PROVE(!failed.accepted);
+            ARIADNE_TESTING_REQUIRE(failed.composition.failed_output.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(*failed.composition.failed_output, 0u);
+            ARIADNE_TESTING_REQUIRE(!failed.composition.attempts.empty());
+            ARIADNE_TESTING_REQUIRE(!failed.composition.attempts[0u].empty());
+            ARIADNE_TESTING_PROVE(failed.composition.attempts[0u].back().raw() > failed.allocation.horner_targets[0u]);
+            ARIADNE_TESTING_REQUIRE(report.record.endpoint.has_value());
+            ARIADNE_TESTING_PROVE(composition_certificate(*report.record.endpoint).complete());
+            ARIADNE_TESTING_PROVE(report.record.endpoint->certified_scalar_errors[0u] <= budget);
+            ARIADNE_TESTING_PROVE(report.record.reaches.empty());
+            for (const X& p : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& q : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                    const auto value = result.evolve_model()(Vector<X>{p, q});
+                    ARIADNE_TESTING_PROVE(refines(p + X(smaller, dp) * sqr(q), value[0u]));
+                    ARIADNE_TESTING_PROVE(refines(q, value[1u]));
+                }
+            }
+        };
+        const auto result = controller.step(fixture, request);
+        check_result(result, controller.last_attempt());
+        ARIADNE_TESTING_REQUIRE(generations.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations[0u], h);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations[1u], smaller);
+        ARIADNE_TESTING_REQUIRE(covering_sizes.size() == 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(covering_sizes[0u], 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(covering_sizes[1u], 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(covering_sizes[2u], 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs.size(), 6u);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(initial.parameter_partition()->subdomains().size(), original_leaves.size());
+        for (SizeType i = 0u; i != original_leaves.size(); ++i)
+            ARIADNE_TESTING_EXPECT_EQUAL(initial.parameter_partition()->subdomains()[i], original_leaves[i]);
+
+        // Exercise the same physical equation through an actual numerical
+        // producer; the inherited geometry and hard degree cap are identical.
+        TaylorSeriesIntegrator solver(StepMaximumError(0.01), native_sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION);
+        auto native_settings = settings;
+        native_settings.local->retry_limit = 0u;
+        CoordinatedAccuracyController native_controller(native_settings);
+        const auto actual = native_controller.step(solver, request);
+        check_result(actual, native_controller.last_attempt());
+        ARIADNE_TESTING_EXPECT_EQUAL(actual.parameter_partition()->maximum_depth(), 0u);
+    }
+
     //! \brief Certify fresh composition while retaining a shared inherited direction.
     void test_prepared_symbolic_composition_budget() {
         using namespace IntegrationDetail;
@@ -4734,6 +4877,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_interval_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_horner_rollback_retry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
