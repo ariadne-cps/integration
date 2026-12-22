@@ -2760,6 +2760,62 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Physical error completion consumes only the accepted fresh evidence.
     //! \brief The common controller consumes final covering evidence, not carried errors.
+    //! \brief Every permanent equation producer honors the same immutable tolerance contract.
+    void test_common_producer_retuning_contract() {
+        using namespace IntegrationDetail;
+        const StepMaximumError tolerance(0.125);
+        const FloatDP target(0.0009765625_x, dp);
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator series(tolerance, exact, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        TaylorSeriesBounderIntegrator bounder(tolerance, exact, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        GradedTaylorSeriesIntegrator graded(tolerance, exact,
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumSpacialOrder(2u), MinimumTemporalOrder(4u),
+            MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        TaylorPicardIntegrator picard(tolerance, exact, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        GradedTaylorPicardIntegrator graded_picard(tolerance, Order(4u));
+        PosteriorTaylorIntegrator posterior(tolerance, SpacialOrder(2u), TemporalOrder(2u));
+        ExponentialSeriesIntegrator exponential(tolerance, SpacialOrder(4u));
+        for (const IntegratorBase* solver : std::vector<const IntegratorBase*>{
+                 &series, &bounder, &graded, &picard, &graded_picard, &posterior, &exponential}) {
+            const auto before = solver->local_accuracy_settings();
+            ARIADNE_TESTING_REQUIRE(before && before->step_maximum_error);
+            const auto original = NumericalProducerTestAccess::producer(*solver);
+            ARIADNE_TESTING_REQUIRE(original != nullptr);
+            ARIADNE_TESTING_REQUIRE(original->maximum_error().has_value());
+            const auto original_limit = *original->maximum_error();
+            ARIADNE_TESTING_EXPECT_EQUAL(original_limit, FloatDP(0.125_x, dp));
+            LocalAccuracyProposal proposal;
+            proposal.step_maximum_error = ExactDouble(target.get_d());
+            const auto trial = solver->with_local_accuracy(proposal);
+            const auto after = trial->local_accuracy_settings();
+            ARIADNE_TESTING_REQUIRE(after && after->step_maximum_error);
+            ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(*after->step_maximum_error, dp), target);
+            const auto producer = NumericalProducerTestAccess::producer(*trial);
+            ARIADNE_TESTING_REQUIRE(producer != nullptr && producer->maximum_error().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(*producer->maximum_error(), target);
+            ARIADNE_TESTING_EXPECT_EQUAL(producer->minimum_duration(), original->minimum_duration());
+            ARIADNE_TESTING_PROVE(producer->maximum_temporal_retries() == original->maximum_temporal_retries());
+            ARIADNE_TESTING_EXPECT_EQUAL(producer->strict_maximum_error(), original->strict_maximum_error());
+            ARIADNE_TESTING_PROVE(after->sweeper.hard_degree_cap() == before->sweeper.hard_degree_cap());
+            ARIADNE_TESTING_PROVE(after->sweeper.absolute_sweep_threshold().has_value() ==
+                                  before->sweeper.absolute_sweep_threshold().has_value());
+            ARIADNE_TESTING_PROVE(after->sweeper.ordinary_sweep_budget().has_value() ==
+                                  before->sweeper.ordinary_sweep_budget().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(*solver->local_accuracy_settings()->step_maximum_error, dp), original_limit);
+        }
+        // Fixed arithmetic policies may not be silently replaced by the
+        // local controller, even though their scalar tolerance is retunable.
+        for (const IntegratorBase* solver : std::vector<const IntegratorBase*>{&posterior, &exponential}) {
+            LocalAccuracyProposal unsupported;
+            unsupported.absolute_sweep_threshold = target;
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->with_local_accuracy(unsupported));
+            unsupported.absolute_sweep_threshold.reset();
+            unsupported.ordinary_sweep_budget = target;
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->with_local_accuracy(unsupported));
+        }
+    }
+
     void test_prepared_local_accuracy_controller() {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
@@ -5692,6 +5748,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_coordinated_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_retuning_contract);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_interval_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_composition_chart);

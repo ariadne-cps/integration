@@ -177,6 +177,20 @@ PosteriorTaylorIntegrator* PosteriorTaylorIntegrator::clone() const {
     return new PosteriorTaylorIntegrator(*this);
 }
 
+std::optional<LocalAccuracySettings> PosteriorTaylorIntegrator::_local_accuracy_settings() const {
+    // The point arithmetic has no adjustable sweeping parameter. The
+    // residual evaluation has its own fixed degree derived from the orders.
+    return LocalAccuracySettings{cast_exact(_tolerance.value()), TrivialSweeper<FloatDP>(dp)};
+}
+
+Void PosteriorTaylorIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                                      const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (sweeper)
+        throw std::invalid_argument("Posterior Taylor does not support local sweeping retuning");
+    if (tolerance)
+        _tolerance = StepMaximumError(FloatDP(*tolerance, dp).get_d());
+}
+
 OutputStream& PosteriorTaylorIntegrator::_write(OutputStream& os) const {
     os << "PosteriorTaylorIntegrator(tolerance=" << _tolerance.value()
        << ", spatial_degree=" << static_cast<unsigned>(_spatial_degree.value())
