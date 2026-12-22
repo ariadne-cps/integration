@@ -4207,3 +4207,51 @@ that current evidence is rebuilt and the original solver and inherited
 geometry remain unchanged. This is not qualification of physical Horner
 budgets or of a new integrator. Existing test assertions are retained.
 No local build, dependency or default change.
+
+## 2026-12-22 — Allocate a covering-scoped correction before Horner composition
+
+The coordinated restart adapter 4b963a2 is green on Ubuntu, macOS,
+Windows, Sanitizers and Coverage. Begin the composition-budget migration
+at the common allocator, not in any of the numerical methods.
+
+The existing rectangular composition path reserves the error of its
+outer Taylor patch. A leaf-certified additive producer instead exposes a
+globally defined numerical point (with its validated arithmetic error)
+and an independent correction valid only on the accepted carried fibres.
+Reserve the upward-rounded sum of the point error and the maximum
+correction of those fibres, per output and branch. Use the existing
+downward-rounded residual allowance and Function's existing Horner
+budget mechanism. Compose only the global point, then attach the scoped
+correction using the caller's validated representation operation. Do not
+inflate the rectangular point with a fibre-only correction, pass such a
+patch off as a globally valid local flow, or include inherited inner
+uncertainty in the fresh budget. The ordinary and scoped forms use one
+allocation/certification implementation. Affine allocation also reads
+point radii via the same extraction primitive; its physical certificate
+is unchanged. An accepted ordinary certificate is published only after
+the representation attachment succeeds. Its fresh scalar error is the
+upward-rounded sum of reserved radii and certified Horner charge; the
+existing distinction from enclosure assembly inflation is retained.
+
+Add tests using actual interval and symbolic Horner composition of
+identity maps, nonzero point arithmetic and scoped correction, and larger
+inherited uncertainty. Check zero residual allowance, inclusion,
+unchanged rectangular point and carried state, typed local and mandatory
+Horner rejection, malformed correction and propagation of attachment
+failure without accepted evidence. Existing test assertions remain.
+
+This is the allocator boundary, not the completed prepared-producer
+migration. The public prepared composition-target gate stays closed.
+Next expose the exact native branch points, time slabs and carried
+arguments to a common post-covering composition operation. In particular
+the classical additive adapter currently composes a symmetric reach
+point with forward-time arguments while its local evidence retains a
+forward-restricted point: do not infer identical arithmetic provenance
+from their matching mathematical flow. Share the prepared symbolic and
+interval attachment mechanisms, retain independently certified reach
+and endpoint budgets, and avoid recomposing an already materialized
+carried patch as if it were the native point. The affine path must also
+certify mapped fresh correction and physical output arithmetic, not
+just append a native radius to an existing physical certificate.
+Do not enable prediction or remove legacy paths before these operations
+are qualified. No local build, dependency or default changes.

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "function/taylor_remainder_policy.hpp"
@@ -48,31 +49,63 @@ inline void validate_composition_accuracy_targets(
     }
 }
 
-//! \brief Reserve the actual certified local radius before assigning Horner allowances.
+//! \brief Read point arithmetic and, optionally, a covering-scoped correction.
+//! \details The point is valid on its numerical rectangle; the correction
+//! is not a rectangular-flow certificate. This operation only accounts for
+//! its radius, without modifying or advertising the point as a flow.
+template<class Patch>
+std::vector<FloatDP> composition_local_errors(
+    const Patch& point, const std::vector<FloatDP>* correction = nullptr) {
+    if (correction != nullptr && correction->size() != point.result_size())
+        throw std::invalid_argument("Invalid scoped composition correction dimensions");
+    const FloatDP zero(0u, dp);
+    std::vector<FloatDP> radii;
+    radii.reserve(point.result_size());
+    for (SizeType i = 0u; i != point.result_size(); ++i) {
+        auto radius = point.model(i).error().raw();
+        if (!is_finite(radius) || radius < zero)
+            throw std::invalid_argument("Invalid local scalar error certificate");
+        if (correction != nullptr) {
+            const auto extra = (*correction)[i];
+            if (!is_finite(extra) || extra < zero)
+                throw std::invalid_argument("Invalid scoped composition correction");
+            radius = (FloatDPBounds(radius) + FloatDPBounds(extra)).upper_raw();
+            if (!is_finite(radius))
+                throw std::invalid_argument("Nonfinite scoped local scalar error");
+        }
+        radii.push_back(radius);
+    }
+    return radii;
+}
+
+//! \brief Reserve certified local radii before assigning Horner allowances.
 //! \details Round the residual downward. An exact zero residual is admissible:
 //! the composition must then independently certify zero new Horner error.
-template<class Patch>
-CompositionAccuracyAllocation allocate_composition_accuracy(
-    const Patch& outer, const std::vector<FloatDP>& total_targets) {
-    validate_composition_accuracy_targets(outer.result_size(), total_targets);
+inline CompositionAccuracyAllocation allocate_composition_accuracy_from_radii(
+    const std::vector<FloatDP>& local_errors, const std::vector<FloatDP>& total_targets) {
+    validate_composition_accuracy_targets(local_errors.size(), total_targets);
     const FloatDP zero(0u, dp);
     CompositionAccuracyAllocation allocation;
     allocation.total_targets = total_targets;
-    allocation.local_errors.reserve(total_targets.size());
+    allocation.local_errors = local_errors;
     allocation.horner_targets.reserve(total_targets.size());
     for (std::size_t i = 0u; i != total_targets.size(); ++i) {
-        const FloatDP radius = outer.model(i).error().raw();
-        if (!is_finite(radius) || radius < zero) {
+        const auto radius = local_errors[i];
+        if (!is_finite(radius) || radius < zero)
             throw std::invalid_argument("Invalid local scalar error certificate");
-        }
-        if (radius > total_targets[i]) {
+        if (radius > total_targets[i])
             throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, i);
-        }
-        allocation.local_errors.push_back(radius);
         allocation.horner_targets.push_back(
             (FloatDPBounds(total_targets[i]) - FloatDPBounds(radius)).lower_raw());
     }
     return allocation;
+}
+
+//! \brief Allocate an ordinary rectangular outer certificate.
+template<class Patch>
+CompositionAccuracyAllocation allocate_composition_accuracy(
+    const Patch& outer, const std::vector<FloatDP>& total_targets) {
+    return allocate_composition_accuracy_from_radii(composition_local_errors(outer), total_targets);
 }
 
 //! \brief Retain the allocation and all scalar attempts for a single composition.
@@ -92,35 +125,68 @@ struct CompositionAccuracyRecord {
     throw;
 }
 
-//! \brief Compose an ordinary physical patch under independent total scalar budgets.
-//! \details Local radii are not charged twice. Function performs its existing
-//! Horner retries and affine transport. An accepted Horner radius plus the
-//! reserved local radius is bounded by the total target. Keep the sum rounded
-//! upward for consumers of the certificate.
-template<class Patch, class State>
-State compose_with_allocated_accuracy(
-    const Patch& outer, const State& inner, const std::vector<FloatDP>& total_targets,
-    CompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions = {}) {
+//! \brief One ordinary composition and fresh scalar certificate transaction.
+//! \details A scoped correction, if present, is reserved before Horner
+//! and attached only after composition by the caller's validated
+//! representation operation. The same allocator and Horner retries serve
+//! interval and symbolic states and ordinary rectangular outer maps.
+//! Neither inherited uncertainty nor enclosure assembly inflation is
+//! counted again as a fresh scalar error.
+template<class Patch, class State, class Attach>
+State certify_allocated_composition(
+    const Patch& point, const State& inner, const std::vector<FloatDP>& total_targets,
+    CompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions,
+    const std::vector<FloatDP>* correction, const Attach& attach) {
     record = CompositionAccuracyRecord{};
-    record.allocation = allocate_composition_accuracy(outer, total_targets);
-    const auto result = [&] {
+    record.allocation = allocate_composition_accuracy_from_radii(
+        composition_local_errors(point, correction), total_targets);
+    auto result = [&] {
         try {
-            return compose_with_budget(outer, inner, record.allocation.horner_targets,
+            return compose_with_budget(point, inner, record.allocation.horner_targets,
                                        record.composition, suggestions);
         } catch (const std::runtime_error&) {
             rethrow_composition_failure(record.composition.failed_output);
         }
     }();
-    record.certified_scalar_errors.reserve(total_targets.size());
+    std::vector<FloatDP> totals;
+    totals.reserve(total_targets.size());
     for (std::size_t i = 0u; i != total_targets.size(); ++i) {
         const FloatDP horner = record.composition.attempts.at(i).back().raw();
-        // Horner is bounded by the downward-rounded difference. Even rounded
-        // upward, the sum is no greater than the representable total target.
-        record.certified_scalar_errors.push_back(
-            (FloatDPBounds(record.allocation.local_errors[i]) + FloatDPBounds(horner)).upper_raw());
+        const auto total = (FloatDPBounds(record.allocation.local_errors[i]) + FloatDPBounds(horner)).upper_raw();
+        if (!is_finite(total) || total > total_targets[i])
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, i);
+        totals.push_back(total);
     }
+    // A failure in representation assembly is not a Horner failure and
+    // must not expose an accepted certificate.
+    auto completed = attach(std::move(result));
+    record.certified_scalar_errors = std::move(totals);
     record.accepted = true;
-    return result;
+    return completed;
+}
+
+//! \brief Compose an ordinary rectangular outer map under scalar budgets.
+template<class Patch, class State>
+State compose_with_allocated_accuracy(
+    const Patch& outer, const State& inner, const std::vector<FloatDP>& total_targets,
+    CompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions = {}) {
+    return certify_allocated_composition(outer, inner, total_targets, record, suggestions,
+        nullptr, [](State result) { return result; });
+}
+
+//! \brief Compose the global point, then attach a certified fibre correction.
+//! \pre The correction covers every argument value of the carried chart.
+//! The caller's attachment must preserve that enclosure and the chart;
+//! it does not select a new candidate or perform another numerical solve.
+//! \details This is deliberately not composition of a corrected native
+//! patch: its correction has only been proved on the selected covering.
+template<class Patch, class State, class Attach>
+State compose_with_scoped_accuracy(
+    const Patch& point, const State& inner, const std::vector<FloatDP>& correction,
+    const std::vector<FloatDP>& total_targets, CompositionAccuracyRecord& record,
+    const Attach& attach, const std::vector<FloatDP>& suggestions = {}) {
+    return certify_allocated_composition(point, inner, total_targets, record, suggestions,
+        &correction, [&](State result) { return attach(std::move(result), correction); });
 }
 
 //! \brief Allocation and independent physical certificate for one affine branch.
@@ -160,13 +226,7 @@ void allocate_affine_composition_accuracy(
         maximum_target = max(maximum_target, target);
     }
     record.native_horner_targets.assign(outer.result_size(), maximum_target);
-    for (SizeType j = 0u; j != outer.result_size(); ++j) {
-        const FloatDP radius = outer.model(j).error().raw();
-        if (!is_finite(radius) || radius < zero) {
-            throw std::invalid_argument("Invalid native affine local error");
-        }
-        record.native_local_errors.push_back(radius);
-    }
+    record.native_local_errors = composition_local_errors(outer);
     for (SizeType i = 0u; i != output.row_size(); ++i) {
         FloatDPBounds local(zero), row_sum(zero);
         for (SizeType j = 0u; j != output.column_size(); ++j) {

@@ -459,6 +459,112 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(record.certified_scalar_errors.empty());
     }
 
+    //! \brief Reserve a covering-scoped correction without changing the
+    //! rectangular point or charging inherited uncertainty.
+    void test_scoped_composition_accuracy() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), one(1u, dp);
+        const FloatDP point_radius(0.00390625_x, dp);
+        const FloatDP correction_radius(0.0078125_x, dp);
+        const FloatDP total(0.01171875_x, dp);
+        const FloatDP inherited_radius(0.03125_x, dp);
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 2u,
+            GradedSweepMode::Threshold, FloatDP(0.0009765625_x, dp));
+        const auto initial = initial_state();
+        auto polynomial = initial.polynomial_part();
+        polynomial.set_properties(graded);
+        const SymbolicTaylorState state(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const auto interval = state.materialize();
+        const BoxDomainType domain{{-1, 1}, {-1, 1}};
+        auto point = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        point.model(0u).set_error(P::ErrorType(point_radius));
+        const std::vector<FloatDP> correction{correction_radius, zero};
+        const std::vector<FloatDP> budgets{total, zero};
+        const Vector<X> centre(2u, X(0u, dp));
+        SizeType attachments = 0u;
+        const auto attach_interval = [&](P result, const std::vector<FloatDP>& radii) {
+            ++attachments;
+            for (SizeType i = 0u; i != result.result_size(); ++i)
+                result.model(i).error() += P::ErrorType(radii[i]);
+            return result;
+        };
+        const auto attach_symbolic = [&](SymbolicTaylorState result, const std::vector<FloatDP>& radii) {
+            ++attachments;
+            const SizeType n = result.result_size();
+            const SymbolicTaylorState::Remainder extra(Vector<FloatDP>(n, zero),
+                Matrix<FloatDP>(n, 0u, zero), Vector<FloatDP>(n, [&](SizeType i) { return radii[i]; }));
+            return SymbolicTaylorState(result.polynomial_part(), result.symbolic_remainder().minkowski_sum(extra),
+                                       result.remainder_policy());
+        };
+        CompositionAccuracyRecord record;
+        const auto check = [&](const auto& result) {
+            ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+            ARIADNE_TESTING_EXPECT_EQUAL(record.allocation.local_errors[0u], total);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.allocation.local_errors[1u], zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.allocation.horner_targets[0u], zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.certified_scalar_errors[0u], total);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.certified_scalar_errors[1u], zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.domain(), state.domain());
+            const auto enclosure = result(centre);
+            const auto expected = (X(inherited_radius) + X(total)).upper_raw();
+            ARIADNE_TESTING_PROVE(enclosure[0u].lower_raw() <= -expected);
+            ARIADNE_TESTING_PROVE(enclosure[0u].upper_raw() >= expected);
+            ARIADNE_TESTING_PROVE(enclosure[1u].lower_raw() <= -inherited_radius);
+            ARIADNE_TESTING_PROVE(enclosure[1u].upper_raw() >= inherited_radius);
+        };
+        check(compose_with_scoped_accuracy(point, interval, correction, budgets, record, attach_interval));
+        check(compose_with_scoped_accuracy(point, state, correction, budgets, record, attach_symbolic));
+        ARIADNE_TESTING_EXPECT_EQUAL(attachments, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(point.model(0u).error().raw(), point_radius);
+        ARIADNE_TESTING_EXPECT_EQUAL(point.model(1u).error().raw(), zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(state.symbolic_remainder().generators()[0u][0u], inherited_radius);
+
+        // A local failure is detected before running Horner or attaching.
+        ARIADNE_TESTING_EXPECT_THROWS_PAYLOAD(CompositionAccuracyExceeded,
+            compose_with_scoped_accuracy(point, state, correction, (std::vector<FloatDP>{correction_radius, zero}),
+                                         record, attach_symbolic),
+            [](const CompositionAccuracyExceeded& failure) {
+                return failure.reason() == CompositionAccuracyFailure::LocalError && failure.output() == 0u;
+            }, true);
+        ARIADNE_TESTING_PROVE(!record.accepted);
+        ARIADNE_TESTING_PROVE(record.composition.attempts.empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(attachments, 2u);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            compose_with_scoped_accuracy(point, interval, (std::vector<FloatDP>{one}), budgets, record, attach_interval));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            compose_with_scoped_accuracy(point, interval, (std::vector<FloatDP>{-one, zero}),
+                                         budgets, record, attach_interval));
+        ARIADNE_TESTING_PROVE(!record.accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(attachments, 2u);
+
+        // A mandatory degree tail fails the remaining (zero) Horner
+        // allowance. It is not a local-error or attachment rejection.
+        polynomial.set_properties(GradedPolicySweeper<FloatDP>(dp, 1u,
+            GradedSweepMode::Threshold, FloatDP(0.0009765625_x, dp)));
+        const SymbolicTaylorState capped(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const auto coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        const P quadratic({sqr(coordinates[0u])});
+        ARIADNE_TESTING_EXPECT_THROWS_PAYLOAD(CompositionAccuracyExceeded,
+            compose_with_scoped_accuracy(quadratic, capped, (std::vector<FloatDP>{zero}),
+                                         (std::vector<FloatDP>{zero}), record, attach_symbolic),
+            [](const CompositionAccuracyExceeded& failure) {
+                return failure.reason() == CompositionAccuracyFailure::HornerError && failure.output() == 0u;
+            }, true);
+        ARIADNE_TESTING_PROVE(!record.accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(attachments, 2u);
+
+        // Even a successful Horner attempt cannot mark a result accepted
+        // if the representation attachment itself fails.
+        const auto broken_attachment = [](P, const std::vector<FloatDP>&) -> P {
+            throw std::logic_error("Scoped attachment failed");
+        };
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::logic_error,
+            compose_with_scoped_accuracy(point, interval, correction, budgets, record, broken_attachment),
+            "Scoped attachment failed");
+        ARIADNE_TESTING_PROVE(!record.accepted);
+        ARIADNE_TESTING_PROVE(record.certified_scalar_errors.empty());
+    }
+
     //! \brief Common outer trial state preserves adaptive and prescribed semantics.
     void test_coordinated_native_trial_state() {
         using namespace IntegrationDetail;
@@ -3586,6 +3692,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_trial_state);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
