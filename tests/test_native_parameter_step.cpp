@@ -3357,12 +3357,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         check_prepared_symbolic_composition_budget(solver, true, true);
     }
 
-    //! \brief One finite ordinary-composition matrix for all seven permanent methods.
-    //! \details Each producer sees the same carried interval and symbolic
-    //! fixtures, with reach-only, endpoint-only and joint targets. The
-    //! existing classical cases above additionally isolate prediction and
-    //! recovery. No method-specific relaxation of the shared assertions.
-    void test_common_producer_composition_matrix() {
+    //! \brief Identical solver prototypes for the cross-method composition matrices.
+    template<class Check>
+    void for_each_common_equation_producer(Check&& check) {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const StepMaximumError tolerance(0.01);
         TaylorSeriesIntegrator series(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
@@ -3379,9 +3376,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
         for (const IntegratorBase* solver : std::vector<const IntegratorBase*>{
                  &series, &bounder, &graded, &picard, &graded_picard, &posterior, &exponential}) {
-            check_prepared_interval_composition_budget(*solver, false);
-            check_prepared_symbolic_composition_budget(*solver, false);
+            check(*solver);
         }
+    }
+
+    //! \brief Seven methods, two remainder policies and three target selections.
+    void test_common_producer_composition_matrix() {
+        for_each_common_equation_producer([&](const IntegratorBase& solver) {
+            check_prepared_interval_composition_budget(solver, false);
+            check_prepared_symbolic_composition_budget(solver, false);
+        });
     }
 
     void test_prepared_affine_fresh_completion() {
@@ -3536,10 +3540,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Physical composition targets are certified in the prepared
     //! affine completion, including exact stationary-row restoration.
-    void test_prepared_affine_interval_composition_budget() {
+    void check_prepared_affine_interval_composition_budget(const IntegratorBase& prototype) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
-        const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
         const auto coordinates = Model::identity(chart, carried_sweeper);
@@ -3558,11 +3561,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             for (bool control_reach : {false, true}) {
                 for (bool control_endpoint : {false, true}) {
                     if (!control_reach && !control_endpoint) continue;
-                    TaylorSeriesIntegrator solver(StepMaximumError(0.01), native_sweeper,
-                        DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                    std::unique_ptr<IntegratorBase> local(prototype.clone());
+                    auto& solver = *local;
                     solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
                     NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
-                    const auto baseline = solver.step_maximum_error();
+                    const auto baseline = solver.local_accuracy_settings();
+                    ARIADNE_TESTING_REQUIRE(baseline && baseline->step_maximum_error);
                     const CoordinatedAccuracyConfiguration settings{
                         {control_reach ? std::optional(std::vector<FloatDP>{reach_budget, zero}) : std::nullopt,
                          control_endpoint ? std::optional(std::vector<FloatDP>{endpoint_budget, zero}) : std::nullopt},
@@ -3614,7 +3618,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                 for (const auto& section : sections) check_map(section, middle);
                             }
                         }
-                        ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                        ARIADNE_TESTING_PROVE(solver.local_accuracy_settings()->step_maximum_error == baseline->step_maximum_error);
                     };
                     const auto first = controller.step(solver, ValidatedIntegrationRequest(field, mapping, suggest(h), start));
                     check_step(first);
@@ -3629,6 +3633,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    void test_prepared_affine_interval_composition_budget() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        check_prepared_affine_interval_composition_budget(solver);
     }
 
     void test_prepared_affine_autonomous_equation() {
@@ -3741,10 +3752,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Physical symbolic budgets with and without stationary rows.
-    void test_prepared_affine_symbolic_composition_budget() {
+    void check_prepared_affine_symbolic_composition_budget(const IntegratorBase& prototype) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
-        const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
         const auto coordinates = Model::identity(chart, carried_sweeper);
@@ -3767,12 +3777,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 for (bool control_reach : {false, true}) {
                     for (bool control_endpoint : {false, true}) {
                         if (!control_reach && !control_endpoint) continue;
-                        TaylorSeriesIntegrator solver(StepMaximumError(0.01), native_sweeper,
-                            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                        std::unique_ptr<IntegratorBase> local(prototype.clone());
+                        auto& solver = *local;
                         solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
                         solver.set_remainder_policy(policy);
                         NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
-                        const auto baseline = solver.step_maximum_error();
+                        const auto baseline = solver.local_accuracy_settings();
+                        ARIADNE_TESTING_REQUIRE(baseline && baseline->step_maximum_error);
                         const CoordinatedAccuracyConfiguration settings{
                             {control_reach ? std::optional(std::vector<FloatDP>{reach_budget, stationary ? zero : reach_budget}) : std::nullopt,
                              control_endpoint ? std::optional(std::vector<FloatDP>{endpoint_budget, stationary ? zero : endpoint_budget}) : std::nullopt},
@@ -3836,7 +3847,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                             for (const auto& section : sections) check_branch(section, middle);
                             const auto next_physical = next.symbolic_mapping()->local.linear_image(next.linear_map());
                             ARIADNE_TESTING_PROVE(next_physical.symbolic_remainder().support(difference).raw() < reach_budget);
-                            ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                            ARIADNE_TESTING_PROVE(solver.local_accuracy_settings()->step_maximum_error == baseline->step_maximum_error);
                         };
                         const auto first = controller.step(solver, ValidatedIntegrationRequest(field, initial, h, bound, start));
                         check_step(first);
@@ -3847,6 +3858,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    void test_prepared_affine_symbolic_composition_budget() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        check_prepared_affine_symbolic_composition_budget(solver);
+    }
+
+    //! \brief All seven methods use the same physical composition certificates.
+    //! \details Both orientations and all three target selections; the
+    //! symbolic fixture exercises moving and stationary physical rows.
+    void test_common_producer_affine_composition_matrix() {
+        for_each_common_equation_producer([&](const IntegratorBase& solver) {
+            check_prepared_affine_interval_composition_budget(solver);
+            check_prepared_affine_symbolic_composition_budget(solver);
+        });
     }
 
     //! \brief Transfer only compatible native history, or a scalar tolerance across rotations.
@@ -5803,6 +5831,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_affine_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_prediction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_local_prediction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_symbolic);
