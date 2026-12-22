@@ -4502,11 +4502,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Controlled external clock and parameter maps retain their original chart.
-    void test_prepared_correlated_composition_budget() {
+    void check_prepared_correlated_composition_budget(const IntegratorBase& prototype,
+                                                       bool supports_extended_chart) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const StepSizeType h(0.125_x);
-        const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
         const auto coordinates = Model::identity(chart, carried_sweeper);
@@ -4520,8 +4520,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const FloatDP budget(0.0009765625_x, dp);
         for (bool symbolic : {false, true}) {
             for (bool affine : {false, true}) {
-                TaylorSeriesIntegrator solver(StepMaximumError(0.01), native_sweeper,
-                    DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                std::unique_ptr<IntegratorBase> local(prototype.clone());
+                auto& solver = *local;
                 if (symbolic) solver.set_remainder_policy(SymbolicRemainderPolicy(32u));
                 if (affine) solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
                 NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
@@ -4529,9 +4529,38 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     {std::vector<FloatDP>{budget}, std::vector<FloatDP>{budget}}, 0u, false, std::nullopt,
                     CoordinatedLocalAccuracyConfiguration{FloatDP(0.000000059604644775390625_x, dp), 0u, false, std::nullopt, false}};
                 CoordinatedAccuracyController controller(settings);
+                const auto baseline = solver.local_accuracy_settings();
+                ARIADNE_TESTING_REQUIRE(baseline && baseline->step_maximum_error);
+                const auto request = ValidatedIntegrationRequest::with_conditioning(
+                    field, mapping, clock, parameters, suggest(h));
+                if (!supports_extended_chart) {
+                    // This is a numerical-method capability, not a second
+                    // orchestration path or permission to substitute a solver.
+                    ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+                        controller.step(solver, request),
+                        "Unsupported additive numerical producer chart or supplied bound");
+                    ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
+                    ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
+                    ARIADNE_TESTING_PROVE(!controller.local_suggestion());
+                    ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty());
+                    ARIADNE_TESTING_PROVE(controller.suggestions().endpoint.empty());
+                    ARIADNE_TESTING_PROVE(solver.local_accuracy_settings()->step_maximum_error ==
+                                          baseline->step_maximum_error);
+                    continue;
+                }
                 const auto check = [&](const ValidatedIntegrationStep& result, const StepSizeType& offset) {
                     const auto& report = controller.last_attempt();
                     ARIADNE_TESTING_PROVE(report.accepted);
+                    ARIADNE_TESTING_REQUIRE(report.local.has_value());
+                    ARIADNE_TESTING_REQUIRE(report.local->endpoint.size() == 1u);
+                    ARIADNE_TESTING_PROVE(report.local->endpoint[0u] <= settings.local->maximum_error);
+                    ARIADNE_TESTING_REQUIRE(report.local->reaches.size() == result.reach_models().size());
+                    for (const auto& radii : report.local->reaches) {
+                        ARIADNE_TESTING_REQUIRE(radii.size() == 1u);
+                        ARIADNE_TESTING_PROVE(radii[0u] <= settings.local->maximum_error);
+                    }
+                    ARIADNE_TESTING_PROVE(solver.local_accuracy_settings()->step_maximum_error ==
+                                          baseline->step_maximum_error);
                     ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
                     ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), StepSizeType(0u));
                     ARIADNE_TESTING_PROVE(!result.has_explicit_time());
@@ -4575,8 +4604,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         }
                     }
                 };
-                const auto first = controller.step(solver, ValidatedIntegrationRequest::with_conditioning(
-                    field, mapping, clock, parameters, suggest(h)));
+                const auto first = controller.step(solver, request);
                 check(first, StepSizeType(0u));
                 const auto next_clock = first.endpoint_clock_map(clock);
                 ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), chart);
@@ -4590,6 +4618,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 check(second, h);
             }
         }
+    }
+
+    void test_prepared_correlated_composition_budget() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        check_prepared_correlated_composition_budget(solver, true);
+    }
+
+    //! \brief Shared conditioning coverage, including explicit unsupported charts.
+    void test_common_producer_correlated_composition_matrix() {
+        for_each_common_equation_producer([&](const IntegratorBase& solver) {
+            // Expected capability of the current native proof, asserted
+            // only in the regression, never in the common dispatch.
+            const bool extended = dynamic_cast<const TaylorSeriesBounderIntegrator*>(&solver) == nullptr;
+            check_prepared_correlated_composition_budget(solver, extended);
+        });
     }
 
     //! \brief Identical two-step symbolic continuation fixture for each native backend.
@@ -5845,6 +5890,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_correlated_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_picard);
