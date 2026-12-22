@@ -1609,6 +1609,36 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(dynamic_cast<const TrivialSweeper<FloatDP>*>(handle.raw_const_pointer()) != nullptr);
     }
 
+    //! \brief Retune the numerical tolerance without changing degree or the caller's solver.
+    void test_local_accuracy_retuning() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExponentialSeriesIntegrator solver(StepMaximumError(0.0009765625), SpacialOrder(4u));
+        const auto initial = solver.local_accuracy_settings();
+        ARIADNE_TESTING_REQUIRE(initial && initial->step_maximum_error);
+        ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(*initial->step_maximum_error, dp), FloatDP(0.0009765625_x, dp));
+        ARIADNE_TESTING_PROVE(!initial->sweeper.absolute_sweep_threshold());
+        ARIADNE_TESTING_PROVE(!initial->sweeper.ordinary_sweep_budget());
+        LocalAccuracyProposal proposal;
+        proposal.step_maximum_error = ExactDouble(0.000244140625);
+        const auto retuned = solver.with_local_accuracy(proposal);
+        ARIADNE_TESTING_REQUIRE(dynamic_cast<const ExponentialSeriesIntegrator*>(retuned.get()) != nullptr);
+        const auto settings = retuned->local_accuracy_settings();
+        ARIADNE_TESTING_REQUIRE(settings && settings->step_maximum_error);
+        const FloatDP target(0.000244140625_x, dp);
+        ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(*settings->step_maximum_error, dp), target);
+        const auto producer = NumericalProducerTestAccess::producer(*retuned);
+        ARIADNE_TESTING_REQUIRE(producer->maximum_error().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(*producer->maximum_error(), target);
+        const auto original = NumericalProducerTestAccess::producer(solver);
+        ARIADNE_TESTING_EXPECT_EQUAL(*original->maximum_error(), FloatDP(0.0009765625_x, dp));
+        ARIADNE_TESTING_PROVE(settings->sweeper.hard_degree_cap() == initial->sweeper.hard_degree_cap());
+        proposal.absolute_sweep_threshold = FloatDP(0.00000095367431640625_x, dp);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.with_local_accuracy(proposal));
+        proposal.absolute_sweep_threshold.reset();
+        proposal.ordinary_sweep_budget = FloatDP(0.00000095367431640625_x, dp);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.with_local_accuracy(proposal));
+    }
+
     //! \brief Compress a validated flow without losing its independent endpoint.
     void test_output_compression_flow() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -2012,6 +2042,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_nonfinite_step_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_request_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_budget);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_local_accuracy_retuning);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_output_compression_flow);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_profile);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);

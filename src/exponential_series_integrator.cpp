@@ -741,6 +741,21 @@ ExponentialSeriesIntegrator* ExponentialSeriesIntegrator::clone() const {
     return new ExponentialSeriesIntegrator(*this);
 }
 
+std::optional<LocalAccuracySettings> ExponentialSeriesIntegrator::_local_accuracy_settings() const {
+    // The method uses fixed-degree arithmetic, not an adjustable local
+    // coefficient threshold. Optional output compression is independent.
+    return LocalAccuracySettings{cast_exact(_tolerance.value()),
+                                 GradedSweeper<FloatDP>(dp, _spatial_degree.value())};
+}
+
+Void ExponentialSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                                                       const std::optional<Sweeper<FloatDP>>& sweeper) {
+    if (sweeper)
+        throw std::invalid_argument("Exponential series does not support local sweeping retuning");
+    if (tolerance)
+        _tolerance = StepMaximumError(FloatDP(*tolerance, dp).get_d());
+}
+
 OutputStream& ExponentialSeriesIntegrator::_write(OutputStream& os) const {
     os << "ExponentialSeriesIntegrator(tolerance=" << _tolerance.value()
        << ", spatial_degree=" << static_cast<unsigned>(_spatial_degree.value())

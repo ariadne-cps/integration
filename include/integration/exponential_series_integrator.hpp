@@ -134,6 +134,9 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
     OutputStream& _write(OutputStream& os) const override;
 
   private:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                              const std::optional<Sweeper<FloatDP>>& sweeper) override;
     std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
     //! \brief Shared single-valued solver with explicit-time metadata.
