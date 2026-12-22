@@ -49,6 +49,28 @@
 
 namespace Ariadne::IntegrationDetail {
 
+//! \brief Numerical settings for restarting an exhausted completion trial.
+//! \details Same-duration restart permits retuning even for a prescribed
+//! step. A shorter restart consumes the common temporal retry budget.
+struct NativeParameterRestartPlan {
+    StepSizeType duration;
+    std::optional<FloatDP> maximum_error;
+    SizeType candidate_count;
+    bool strict_maximum_error;
+};
+
+//! \brief Optional, bounded policy at the exhausted completion boundary.
+//! \details Called only after a certified covering failed completion and
+//! all current proposal slots were exhausted. The old candidates and
+//! tentative results are already destroyed. A caller may replace its
+//! private producer here and supply its new numerical settings. No plan
+//! preserves the existing native temporal retry. A typed terminal failure
+//! may propagate. The driver validates every requested restart.
+struct NativeParameterRestartPolicy {
+    SizeType maximum_restarts;
+    std::function<std::optional<NativeParameterRestartPlan>(const StepSizeType&)> restart;
+};
+
 //! \brief One numerical request; the partition policy is independent of the method.
 //! \details The duration is the requested duration, not a shorter step returned
 //! by an adaptive backend. The minimum applies to retries only, so a caller
@@ -65,6 +87,7 @@ struct NativeParameterStepTrial {
     std::optional<SizeType> maximum_temporal_retries = std::nullopt;
     SizeType candidate_count = 1u; //!< Finite ordered native proposal slots per duration.
     bool strict_maximum_error = false; //!< Preserve the native strict error inequality when required.
+    const NativeParameterRestartPolicy* restart_policy = nullptr; //!< Borrowed for this transaction only.
 };
 
 //! \brief Optional assembly primitive for proofs expressed as additive errors.
@@ -328,16 +351,32 @@ auto certify_native_parameter_step(
 
     auto duration = trial.requested_duration;
     SizeType temporal_retries = 0u;
+    SizeType completion_restarts = 0u;
     NativeParameterProofCounts proof_counts;
-    if (trial.maximum_error.has_value()) {
-        if (!is_finite(*trial.maximum_error) || *trial.maximum_error < FloatDP(0u, dp))
+    auto maximum_error = trial.maximum_error;
+    auto candidate_count = trial.candidate_count;
+    auto strict_maximum_error = trial.strict_maximum_error;
+    const auto validate_budget = [](const std::optional<FloatDP>& limit) {
+        if (limit && (!is_finite(*limit) || *limit < FloatDP(0u, dp)))
             throw std::invalid_argument("Invalid native local error budget");
-    }
+    };
+    validate_budget(maximum_error);
+    if (trial.restart_policy != nullptr && !trial.restart_policy->restart)
+        throw std::invalid_argument("Missing native completion restart operation");
+    const auto advance_duration = [&](const StepSizeType& smaller) {
+        if (!trial.adaptive || !(smaller > zero_duration) ||
+            !(smaller < duration) || smaller < trial.minimum_duration)
+            throw std::invalid_argument("Invalid native retry duration");
+        if (trial.maximum_temporal_retries && temporal_retries >= *trial.maximum_temporal_retries)
+            throw FlowTimeStepException("Native parameter trial exhausted its temporal retry limit");
+        duration = smaller;
+        ++temporal_retries;
+    };
     for (;;) {
         bool prepared_any = false;
         bool completion_rejected = false;
         std::optional<NativeProposalFeedback> previous;
-        for (SizeType proposal_index = 0u; proposal_index != trial.candidate_count; ++proposal_index) {
+        for (SizeType proposal_index = 0u; proposal_index != candidate_count; ++proposal_index) {
             std::optional<Candidate> prepared(NativeParameterStepDetail::prepare_candidate(
                 prepare, std::as_const(duration), proposal_index, previous));
             previous.emplace();
@@ -356,8 +395,8 @@ auto certify_native_parameter_step(
                 [&](const ExactBoxType& leaf_domain) {
                     if (proven.find(leaf_domain) != proven.end()) return true;
                     auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
-                    const auto status = native_parameter_proof_status(evidence, trial.maximum_error, trial.strict_maximum_error);
-                    if (proposal_index + 1u < trial.candidate_count && definitely(leaf_domain == chart)) {
+                    const auto status = native_parameter_proof_status(evidence, maximum_error, strict_maximum_error);
+                    if (proposal_index + 1u < candidate_count && definitely(leaf_domain == chart)) {
                         previous->root_status = status;
                         previous->root_errors = NativeParameterStepDetail::proposal_errors(evidence);
                     }
@@ -401,6 +440,30 @@ auto certify_native_parameter_step(
                 return certified;
             }
         }
+        // A completion restart is neither another proposal of the old
+        // producer nor a refinement of a previously proved leaf. All
+        // proposal slots above have left scope; reconstruct from input.
+        if (completion_rejected && trial.restart_policy != nullptr) {
+            if (const auto plan = trial.restart_policy->restart(duration)) {
+                if (completion_restarts >= trial.restart_policy->maximum_restarts)
+                    throw FlowTimeStepException("Native parameter trial exhausted its completion restart limit");
+                if (!(plan->duration > zero_duration) || plan->duration > duration ||
+                    plan->candidate_count == 0u)
+                    throw std::invalid_argument("Invalid native completion restart plan");
+                if constexpr (!NativeParameterStepDetail::indexed_preparation<Prepare, StepSizeType>) {
+                    if (plan->candidate_count != 1u)
+                        throw std::invalid_argument("Alternative proposals require indexed preparation");
+                }
+                validate_budget(plan->maximum_error);
+                if (plan->duration != duration)
+                    advance_duration(plan->duration);
+                maximum_error = plan->maximum_error;
+                candidate_count = plan->candidate_count;
+                strict_maximum_error = plan->strict_maximum_error;
+                ++completion_restarts;
+                continue;
+            }
+        }
         if (!trial.adaptive) {
             if (!prepared_any) {
                 throw FlowTimeStepException("Cannot prepare a global candidate at the prescribed numerical duration");
@@ -421,8 +484,7 @@ auto certify_native_parameter_step(
                 throw FlowTimeStepException("Certified numerical covering failed completion at the minimum duration");
             throw FlowTimeStepException("Parameter partition exhausted the minimum numerical duration");
         }
-        duration = smaller;
-        ++temporal_retries;
+        advance_duration(smaller);
     }
 }
 

@@ -2311,6 +2311,98 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             covering_parameter_errors(invalid, [](const auto& proof) { return proof; }));
     }
 
+    //! \brief Retune or shorten an exhausted transaction without reusing its proofs.
+    void test_common_completion_restart() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType h(0.5_x), smaller(0.25_x), floor_duration(0.0625_x);
+        const auto limit = FloatDP(0.1875_x, dp);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        SizeType epoch = 0u;
+        std::vector<std::pair<SizeType, SizeType>> slots;
+        std::vector<ExactBoxType> observations;
+        std::vector<StepSizeType> completions;
+        const auto prepare = [&](const StepSizeType& duration, SizeType slot,
+                                 const std::optional<NativeProposalFeedback>& feedback) -> std::optional<Candidate> {
+            slots.emplace_back(epoch, slot);
+            ARIADNE_TESTING_EXPECT_EQUAL(feedback.has_value(), slot != 0u);
+            if (epoch == 1u && slot == 0u) return std::nullopt;
+            return make_candidate(duration, chart);
+        };
+        const auto prove = [&](const Candidate& candidate, const ExactBoxType& leaf)
+            -> std::optional<NativeParameterErrorProof<FloatDP>> {
+            observations.push_back(leaf);
+            const auto radius = certify_correction(candidate, leaf);
+            if (!radius) return std::nullopt;
+            return NativeParameterErrorProof<FloatDP>{*radius, {{{*radius}}, {*radius}}};
+        };
+        const auto assemble = [&](const Candidate& candidate, const auto& certificates) {
+            const auto errors = covering_parameter_errors(certificates, [](const auto& proof) { return proof.errors; });
+            auto endpoint = Model::identity(chart, sweeper);
+            auto reach = embed(endpoint, ExactIntervalType(0u, candidate.duration));
+            reach.model(0u).set_error(reach.model(0u).error() + FloatDPError(errors.reach[0u][0u]));
+            endpoint.model(0u).set_error(endpoint.model(0u).error() + FloatDPError(errors.endpoint[0u]));
+            List<ValidatedVectorMultivariateFunctionPatch> reaches;
+            reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
+            return NativeParameterStepMaps{std::move(reaches), ValidatedVectorMultivariateFunctionPatch(endpoint),
+                StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u)};
+        };
+        const auto finish = [&](CompletedNativeParameterStep& tentative) {
+            completions.push_back(tentative.step.time_step());
+            return epoch == 2u;
+        };
+        const NativeParameterRestartPolicy restart{2u, [&](const StepSizeType& duration)
+            -> std::optional<NativeParameterRestartPlan> {
+            ARIADNE_TESTING_EXPECT_EQUAL(duration, h);
+            ++epoch;
+            return NativeParameterRestartPlan{epoch == 1u ? h : smaller, limit,
+                epoch == 1u ? SizeType(2u) : SizeType(1u), true};
+        }};
+        NativeParameterStepTrial trial{h, floor_duration, true, 1u, ParameterPartitionPolicy::STATIC};
+        trial.restart_policy = &restart;
+        trial.maximum_temporal_retries = 1u;
+        const auto accepted = certify_and_assemble_native_step(chart, std::nullopt, trial, prepare, prove, assemble, finish);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.step.time_step(), smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.temporal_retries, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.partition.maximum_depth(), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(epoch, 2u);
+        ARIADNE_TESTING_REQUIRE(slots.size() == 4u);
+        ARIADNE_TESTING_EXPECT_EQUAL(slots[0u].first, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(slots[1u].second, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(slots[2u].second, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(slots[3u].second, 0u);
+        ARIADNE_TESTING_REQUIRE(completions.size() == 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(completions[0u], h);
+        ARIADNE_TESTING_EXPECT_EQUAL(completions[1u], h);
+        ARIADNE_TESTING_EXPECT_EQUAL(completions[2u], smaller);
+        // Both long trials must certify from the original root, and the
+        // shorter one must not inherit either tentative refined covering.
+        ARIADNE_TESTING_REQUIRE(observations.size() == 7u);
+        for (SizeType i : {0u, 3u, 6u})
+            ARIADNE_TESTING_EXPECT_EQUAL(observations[i], chart);
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType{{0.5625_x, 0.5625_x}},
+            accepted.step.endpoint_range(ExactBoxType{{0.5_x, 0.5_x}})));
+
+        // A prescribed duration may restart in place but cannot shorten.
+        epoch = 0u;
+        trial.adaptive = false;
+        const auto accept_retuned = [&](CompletedNativeParameterStep&) { return epoch == 1u; };
+        const auto prescribed = certify_and_assemble_native_step(chart, std::nullopt, trial,
+            prepare, prove, assemble, accept_retuned);
+        ARIADNE_TESTING_EXPECT_EQUAL(prescribed.step.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(prescribed.temporal_retries, 0u);
+        epoch = 0u;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            certify_and_assemble_native_step(chart, std::nullopt, trial, prepare, prove, assemble, finish));
+
+        // The restart budget is independent of the native proposal count.
+        epoch = 0u;
+        const NativeParameterRestartPolicy exhausted{0u, restart.restart};
+        trial.restart_policy = &exhausted;
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_and_assemble_native_step(chart, std::nullopt, trial, prepare, prove, assemble, finish));
+    }
+
     //! \brief Directional completion uses the same ordinary dispatch for native producers.
     void test_native_directional_completion() {
         using namespace Ariadne::IntegrationDetail;
@@ -4014,6 +4106,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_completion_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);

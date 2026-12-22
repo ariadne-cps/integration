@@ -4083,3 +4083,43 @@ covering-derived local evidence and check the analytic fibres, carried
 error, chart and immutable solver settings. Historical inclusion
 algorithms and their qualification scope are unchanged. No local build,
 dependency, tolerance default or benchmark changes.
+
+## 2026-12-22 — Common restart boundary for exhausted completion trials
+
+Prepare on 346a7d9. At initial inspection macOS passed, and the other
+four workflows were running. Preserve the sequential publication gate.
+
+Extend the existing native covering driver, not the controller's outer
+loop. A bounded optional NativeParameterRestartPolicy may request a new
+duration and native numerical settings only after an entire certified
+covering failed completion and the current proposal sequence is exhausted.
+It runs after destruction of the rejected candidates, so a private
+producer can be replaced safely. Same-duration retuning restarts at
+proposal slot zero and is permitted even for a prescribed step.
+Shorter restarts use the common temporal counter, minimum and retry
+limit; prescribed durations cannot be shortened. Geometry and proof
+data always restart from the last accepted input, including STATIC
+policy. The ordinary no-policy path is unchanged, and the existing
+completion boolean still means rejection, not an inconclusive leaf.
+
+This is the generic restart boundary needed to migrate
+CoordinatedNativeTrials without a second acceptance loop. It is not
+yet wired to coordinated accuracy rejection: the current production
+qualification guard remains local-only/no coordinated retries.
+In particular, an inconclusive numerical proof, exhausted native
+accuracy allowance and typed composition failure are not equivalent;
+do not infer a retuning benefit from the absence of a certificate.
+The controller must request a restart only from its existing typed
+retry decision and preserve terminal failure diagnostics. Native
+producer construction and reconfiguration will remain private.
+
+Add test_common_completion_restart using the existing certified
+analytic posterior correction (not a new numerical algorithm).
+Exercise same-duration restart, reconfiguration of proposal count and
+strict allowance, a subsequent shorter restart, fresh root
+observations, independent endpoint soundness, prescribed-duration
+retuning, refusal to shorten a prescribed step and restart exhaustion.
+Existing tests are unchanged. No historical solver, public API,
+dependency, tolerance default or benchmark change. No local build;
+new restart mechanism requires CI qualification before wiring it to
+the controller and controlled composition.
