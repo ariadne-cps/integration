@@ -665,7 +665,8 @@ struct PreparedSymbolicComposition {
         const SymbolicTaylorState& original, const StationaryPreparation& preparation,
         const Vector<Bool>& stationary, const NativeParameterFreshEvidence& fresh,
         const ExactBoxType& native_parameters,
-        const ValidatedVectorMultivariateFunctionPatch* conditioning);
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        CoordinatedAccuracyCandidate* coordinated = nullptr);
 };
 
 //! \brief Native Taylor branch with its explicit global argument mapping.

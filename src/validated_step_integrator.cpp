@@ -2193,21 +2193,11 @@ ValidatedIntegrationStep complete_prepared_interval_composition(
     // A stationary physical row is the original carried map, not an
     // approximation to the native flow. Suppress its fresh charge only
     // when the original map is available for exact restoration below.
-    std::optional<Matrix<FloatDPBounds>> output;
-    std::optional<Vector<FloatDP>> offset;
+    std::optional<PreparedAffineOutput> output;
     if (frame != nullptr) {
-        if (stationary == nullptr || stationary->size() != frame->centre().size())
+        if (stationary == nullptr)
             throw std::logic_error("Missing prepared affine stationarity evidence");
-        output.emplace(frame->linear_map());
-        offset.emplace(frame->centre());
-        if (frame->has_physical_mapping()) {
-            for (SizeType i = 0u; i != output->row_size(); ++i) {
-                if (!(*stationary)[i]) continue;
-                (*offset)[i] = FloatDP(0u, dp);
-                for (SizeType j = 0u; j != output->column_size(); ++j)
-                    (*output)[i][j] = FloatDPBounds(0u, dp);
-            }
-        }
+        output.emplace(*frame, *stationary, frame->has_physical_mapping());
     }
     const auto branch = [&](const NativeParameterAdditiveBranch& operand,
                             const ValidatedVectorMultivariateFunctionPatch& original,
@@ -2219,7 +2209,7 @@ ValidatedIntegrationStep complete_prepared_interval_composition(
         if (frame != nullptr) {
             auto result = coordinated.compose_scoped_affine_branch(reach,
                 [&](const auto& budget, auto& record, const auto& suggestions) {
-                    return compose_affine_with_scoped_accuracy(*output, *offset,
+                    return compose_affine_with_scoped_accuracy(output->linear, output->offset,
                         operand.point, operand.arguments, radii, budget, record, suggestions);
                 });
             ValidatedVectorMultivariateFunctionPatch physical(result);
@@ -2265,7 +2255,6 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     // common driver must not apply the ordinary native-chart composition.
     const bool controlled_affine_completion = coordinated != nullptr &&
         coordinated->supports_prepared_composition() && _affine_configuration &&
-        std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
         prepared.conditioning() == nullptr && complete_fresh;
     if (coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
         !controlled_composition && !controlled_affine_completion)
@@ -2461,7 +2450,6 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             ((coordinated != nullptr &&
               ((!coordinated->supports_prepared_local_only() &&
                 !(coordinated->supports_prepared_composition() &&
-                  (!_affine_configuration || symbolic_policy == nullptr) &&
                   (symbolic_policy != nullptr || request.has_initial_mapping()) && !request.has_external_conditioning())) ||
                request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)) ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
@@ -2673,8 +2661,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     if (_qualify_numerical_producer) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if ((coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
-             !(coordinated->supports_prepared_composition() && symbolic_policy == nullptr &&
-               request.has_initial_mapping() && !request.has_external_conditioning())) ||
+             !(coordinated->supports_prepared_composition() &&
+               (symbolic_policy != nullptr || request.has_initial_mapping()) && !request.has_external_conditioning())) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
@@ -2828,11 +2816,13 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 bool any_stationary = false;
                 for (SizeType i = 0u; i != stationary.size(); ++i)
                     any_stationary = any_stationary || stationary[i];
-                if (any_stationary) {
+                const bool controlled = coordinated != nullptr && coordinated->supports_prepared_composition();
+                if (any_stationary || controlled) {
                     try {
                         auto restored = PreparedSymbolicComposition::restore_stationary_physical(
                             *tentative.symbolic_continuation(), state, *symbolic_initial, *stationary_preparation,
-                            stationary, fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr);
+                            stationary, fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
+                            controlled ? coordinated : nullptr);
                         physical = retain_symbolic_continuation(
                             std::make_shared<const SymbolicTaylorFlowStep>(std::move(restored)));
                     } catch (const DomainException& failure) {

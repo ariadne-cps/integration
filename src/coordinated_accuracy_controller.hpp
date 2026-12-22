@@ -165,6 +165,29 @@ struct CoordinatedAccuracyHistory {
     }
 };
 
+//! \brief Physical output map for a fresh composition.
+//! \details Only rows that the caller will exactly restore from the carried
+//! state may be masked. Their inherited uncertainty is not a fresh charge.
+struct PreparedAffineOutput {
+    Matrix<FloatDPBounds> linear;
+    Vector<FloatDP> offset;
+
+    PreparedAffineOutput(const PreconditionedState& frame, const Vector<Bool>& stationary,
+                         bool restore_stationary)
+        : linear(frame.linear_map()), offset(frame.centre()) {
+        if (stationary.size() != offset.size())
+            throw std::logic_error("Missing prepared affine stationarity evidence");
+        if (restore_stationary) {
+            for (SizeType i = 0u; i != linear.row_size(); ++i) {
+                if (!stationary[i]) continue;
+                offset[i] = FloatDP(0u, dp);
+                for (SizeType j = 0u; j != linear.column_size(); ++j)
+                    linear[i][j] = FloatDPBounds(0u, dp);
+            }
+        }
+    }
+};
+
 //! \brief Borrowed context for a single candidate loop.
 //! \details The integrator can write attempt evidence, but cannot mutate
 //! configuration or accepted history. This object never survives a step.
