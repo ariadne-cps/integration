@@ -424,6 +424,50 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
                                                              std::nullopt, conditioning_patch, fresh_inputs, compose_endpoint));
 }
 
+//! \brief Add an independent certified error to a symbolic branch.
+//! \details Numerical corrections and intrinsic model errors remain separate
+//! at the caller. Only this operation constructs, maps and adds their
+//! independent remainder, with the selected carried generator policy.
+SymbolicTaylorState attach_independent_symbolic_error(
+    const SymbolicTaylorState& state, const Vector<Raw>& radii, SymbolicRemainderPolicy policy,
+    const PreconditionedState* frame = nullptr, std::vector<FloatDP>* evidence = nullptr) {
+    const SizeType n = state.result_size();
+    if (radii.size() != n)
+        throw std::invalid_argument("Invalid independent symbolic error dimension");
+    const Raw zero(0u, state.precision());
+    const SymbolicTaylorState::Remainder local_error(
+        Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), radii);
+    const auto extra = frame != nullptr
+        ? local_error.linear_image(Matrix<X>(frame->linear_map())) : local_error;
+    auto result = SymbolicTaylorState(state.polynomial_part(),
+        state.symbolic_remainder().minkowski_sum(extra), policy);
+    if (evidence != nullptr) {
+        const auto box = extra.bounding_box();
+        std::vector<FloatDP> physical_radii;
+        physical_radii.reserve(n);
+        for (SizeType i = 0u; i != n; ++i) {
+            const X enclosure = cast_singleton(box[i]);
+            physical_radii.push_back(max(-enclosure.lower_raw(), enclosure.upper_raw()));
+        }
+        *evidence = std::move(physical_radii);
+    }
+    return result;
+}
+
+//! \brief Materialize the public interval views of a prepared symbolic result.
+//! \details Retain the authoritative joint state and metadata unchanged;
+//! numerical evidence is attached separately by the producer.
+IntegrationDetail::NativeParameterStepMaps prepared_symbolic_views(
+    std::shared_ptr<const SymbolicTaylorFlowStep> symbolic) {
+    List<ValidatedVectorMultivariateFunctionPatch> materialized;
+    for (const auto& reach : symbolic->reach_models())
+        materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
+    return IntegrationDetail::NativeParameterStepMaps{std::move(materialized),
+        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
+        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
+        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
+}
+
 //! \brief Compose a certified additive branch with the shared symbolic state.
 //! \details The correction is valid on the covered fibres, not globally on
 //! the numerical point's rectangle.
@@ -433,13 +477,9 @@ SymbolicTaylorState compose_prepared_symbolic_branch(
     const P* conditioning, const std::vector<FloatDP>& radii) {
     const SizeType n = previous.result_size();
     const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
-        auto composed = compose(outer, inner);
-        const Raw zero(0u, dp);
+        const auto composed = compose(outer, inner);
         const Vector<Raw> errors(n, [&](SizeType j) { return radii[j]; });
-        const SymbolicTaylorState::Remainder fresh(
-            Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), errors);
-        return SymbolicTaylorState(composed.polynomial_part(),
-            composed.symbolic_remainder().minkowski_sum(fresh), previous.remainder_policy());
+        return attach_independent_symbolic_error(composed, errors, previous.remainder_policy());
     };
     // A selected inclusion surrogate may append independent input axes
     // after the conditioned persistent prefix. They are not conditioning
@@ -498,13 +538,7 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
         SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), initial_time,
             duration, time_offset, conditioning == nullptr && native_explicit_time,
             conditioning != nullptr ? ExactBoxType(0u) : native_parameters));
-    List<ValidatedVectorMultivariateFunctionPatch> materialized;
-    for (const auto& reach : symbolic->reach_models())
-        materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
-    return retain_native_fresh_evidence(NativeParameterStepMaps{std::move(materialized),
-        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
-        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
-        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)},
+    return retain_native_fresh_evidence(prepared_symbolic_views(std::move(symbolic)),
         points, correction, native_time_index);
 }
 
@@ -527,10 +561,7 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
                 throw std::logic_error("Nonfinite selected symbolic intrinsic error");
             return radius;
         });
-        const SymbolicTaylorState::Remainder fresh(
-            Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), radii);
-        return SymbolicTaylorState(branch.polynomial_part(),
-            branch.symbolic_remainder().minkowski_sum(fresh), branch.remainder_policy());
+        return attach_independent_symbolic_error(branch, radii, branch.remainder_policy());
     };
     std::vector<SymbolicTaylorState> reaches;
     reaches.reserve(reach.reach_models().size());
@@ -540,15 +571,9 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
         SymbolicTaylorFlowStep(std::move(reaches), attach(endpoint.evolve_model(), endpoint_intrinsic),
             reach.initial_time(), reach.time_step(), reach.reach_time_offset(),
             reach.has_explicit_time(), reach.constant_parameter_domain()));
-    List<ValidatedVectorMultivariateFunctionPatch> materialized;
-    for (const auto& slab : symbolic->reach_models())
-        materialized.append(ValidatedVectorMultivariateFunctionPatch(slab.materialize()));
     // Do not publish the surrogate's fresh ODE evidence as evidence of the
     // physical inclusion: the independent input theorem has now been added.
-    return NativeParameterStepMaps{std::move(materialized),
-        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
-        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
-        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
+    return prepared_symbolic_views(std::move(symbolic));
 }
 
 SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical(
@@ -779,13 +804,7 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
         SymbolicTaylorFlowStep(std::move(reaches), std::move(evolved),
             polynomial_maps.initial_time, duration, polynomial_maps.time_offset,
             polynomial_maps.has_explicit_time, polynomial_maps.constant_parameters));
-    List<ValidatedVectorMultivariateFunctionPatch> materialized;
-    for (const auto& reach : symbolic->reach_models())
-        materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
-    return NativeParameterStepMaps{std::move(materialized),
-        ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
-        symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
-        symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
+    return prepared_symbolic_views(std::move(symbolic));
 }
 
 SymbolicTaylorFlowStep IntegrationDetail::CoordinatedSymbolicComposition::compose(
@@ -1675,27 +1694,8 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_high_order_step(
         if (errors.size() != n) {
             throw std::invalid_argument("Invalid inclusion approximation error dimension");
         }
-        const Vector<Raw> zero(n, Raw(0u, dp));
-        const Matrix<Raw> generators(n, 0u, Raw(0u, dp));
         const Vector<Raw> radii(n, [&](SizeType i) { return errors[i].raw(); });
-        const SymbolicTaylorState::Remainder local_error(zero, generators, radii);
-        const auto extra = frame != nullptr
-                             ? local_error.linear_image(Matrix<X>(frame->linear_map()))
-                             : local_error;
-        auto result = SymbolicTaylorState(state.polynomial_part(),
-                                          state.symbolic_remainder().minkowski_sum(extra), policy);
-        // Reporting is optional; the same intrinsic error is always added.
-        if (evidence != nullptr) {
-            const auto box = extra.bounding_box();
-            std::vector<FloatDP> physical_radii;
-            physical_radii.reserve(n);
-            for (SizeType i = 0u; i != n; ++i) {
-                const X enclosure = cast_singleton(box[i]);
-                physical_radii.push_back(max(-enclosure.lower_raw(), enclosure.upper_raw()));
-            }
-            *evidence = std::move(physical_radii);
-        }
-        return result;
+        return attach_independent_symbolic_error(state, radii, policy, frame, evidence);
     };
     if (frame != nullptr && candidate != nullptr)
         candidate->attempt.affine_record.emplace();

@@ -4010,3 +4010,40 @@ Verified the exact source substitution and that the conflicting
 declaration is absent. No changes to algorithms, certificates, tests,
 tolerances, compiler flags or dependencies. No local build; CI must
 qualify the corrected consolidation and the new self-bounding tests.
+
+## 2026-12-22 — Consolidate carried branch composition and symbolic error attachment
+
+Parent 7f0c8cf passed all five workflows. The autonomous affine
+interval and symbolic self-bounding SERIES fixtures are now qualified
+with TRANSLATE and QR. This does not qualify extended timed charts.
+
+Unify the ordinary and conditioned interval flow traversal in
+compose_interval_flow_step, preserving their coordinate checks,
+elapsed versus absolute metadata, reach and endpoint treatment, and
+existing profiling scope. The conditioned wrapper now delegates to the
+same traversal. A single interval_branch_chart chooses ordinary or
+controlled chart lifting, and all interval equation and inclusion
+branches use the same compose_interval_branch operation. The controller
+still selects its existing allocator only when the corresponding
+target is present. Distinct inclusion suffixes remain independent.
+
+Use one independent symbolic error attachment operation for the
+prepared native correction, selected intrinsic error and historical
+high-order intrinsic error, including optional physical linear image
+and reporting. Preserve the categories of evidence and the order of
+attachment, generator reduction and physical reconstruction. No change
+to the mathematical error formulas, or to the native producer proof.
+Use one prepared_symbolic_views operation for the three prepared
+symbolic result families. This removes duplicate materialization code,
+not the intermediate materialization cost itself. The ordinary and
+controlled symbolic branch composition already share compose_local_chart;
+do not change their allocation ordering in this increment.
+
+No new historical solver configurations, tests, dependencies,
+tolerances, defaults or benchmarks. Existing regressions are the
+qualification gate for this behavior-preserving refactoring. No local
+build. The remaining substantive consolidation is the prepared
+composition/evidence contract for the controller, including native
+retuning, physical error accounting and rejection in the common Accept
+transaction; the legacy transaction paths still exist. Do not mark the
+orthogonal policies fully consolidated until those paths are retired.

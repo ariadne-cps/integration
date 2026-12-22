@@ -553,47 +553,70 @@ ValidatedVectorMultivariateFunctionPatch compose_interval_branch(
     return ValidatedVectorMultivariateFunctionPatch(compose(physical_outer, arguments));
 }
 
+//! \brief Prepare one carried branch, independent of the field and the controller.
+IntervalCompositionChart interval_branch_chart(
+    const ValidatedVectorMultivariateFunctionPatch& physical_outer,
+    const ValidatedVectorMultivariateFunctionPatch& native_outer,
+    const ValidatedVectorMultivariateFunctionPatch& previous,
+    const ExactBoxType& parameters, const std::optional<SizeType>& time,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    const IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) {
+    if (controls_interval_branch(coordinated, time.has_value()))
+        return prepare_interval_composition_chart(native_outer, previous, parameters, time, conditioning);
+    return IntervalCompositionChart{native_outer, IntegrationDetail::carried_flow_arguments(
+        previous, physical_outer.domain(), parameters, time, conditioning)};
+}
+
 ValidatedIntegrationStep compose_interval_flow_step(
     const ValidatedIntegrationStep& local,
     const ValidatedVectorMultivariateFunctionPatch& previous,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
     const PreconditionedState* frame = nullptr,
-    const ValidatedIntegrationStep* native_local = nullptr) {
+    const ValidatedIntegrationStep* native_local = nullptr,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
     const SizeType n = previous.result_size();
     const auto parameters = local.constant_parameter_domain();
     const SizeType np = parameters.dimension();
     const auto local_time = local.reach_time_index();
     if (!local.has_reach_models() || !local.has_evolve_model() || !local_time.has_value()) {
-        throw std::invalid_argument("Ordinary continuation requires local reach and endpoint maps");
+        throw std::invalid_argument("Interval continuation requires local reach and endpoint maps");
     }
     const SizeType index = local_time.value();
-    if (index < n || index > n + np || (np != 0u && previous.argument_size() < n + np)) {
-        throw std::invalid_argument("Ordinary continuation has incompatible argument coordinates");
-    }
-    const auto previous_domain = previous.domain();
-    for (SizeType j = 0u; j != np; ++j) {
-        if (not(previous_domain[n + j] == parameters[j])) {
-            throw std::invalid_argument("Ordinary continuation has an incompatible fixed-parameter domain");
+    const auto& endpoint = local.evolve_model();
+    if (conditioning != nullptr) {
+        if (index < n || index > n + np ||
+            endpoint.argument_size() != n + np ||
+            conditioning->result_size() != np ||
+            !(previous.domain() == conditioning->domain())) {
+            throw std::invalid_argument("Incompatible external conditioning coordinates");
+        }
+    } else {
+        if (index < n || index > n + np || (np != 0u && previous.argument_size() < n + np)) {
+            throw std::invalid_argument("Ordinary continuation has incompatible argument coordinates");
+        }
+        const auto previous_domain = previous.domain();
+        for (SizeType j = 0u; j != np; ++j) {
+            if (not(previous_domain[n + j] == parameters[j])) {
+                throw std::invalid_argument("Ordinary continuation has an incompatible fixed-parameter domain");
+            }
+        }
+        if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
+            throw std::invalid_argument("Local endpoint has incompatible state or parameter coordinates");
         }
     }
-    const auto& endpoint = local.evolve_model();
-    if (endpoint.result_size() != n || endpoint.argument_size() != n + np) {
-        throw std::invalid_argument("Local endpoint has incompatible state or parameter coordinates");
-    }
-    auto* profile = ScopedFlowCompositionProfile::current();
+    // Preserve the established profiling scope: the previous conditioned
+    // entry point did not contribute to the ordinary composition profile.
+    auto* profile = conditioning == nullptr ? ScopedFlowCompositionProfile::current() : nullptr;
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     std::optional<UpperBoxType> tube;
     for (const auto& model: local.reach_models()) {
-        if (model.result_size() != n || model.argument_size() != n + np + 1u) {
+        if ((conditioning == nullptr && model.result_size() != n) || model.argument_size() != n + np + 1u) {
             throw std::invalid_argument("Local reach has incompatible state, time or parameter coordinates");
         }
-        const auto domain = model.domain();
         const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
         const auto chart = measured_composition_operation(
             profile ? &profile->reach.arguments_seconds : nullptr, [&] {
-                if (controls_interval_branch(coordinated, true))
-                    return prepare_interval_composition_chart(native, previous, parameters, index, nullptr);
-                return IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, domain, parameters, index)};
+                return interval_branch_chart(model, native, previous, parameters, index, conditioning, coordinated);
             });
         const auto& arguments = chart.arguments;
         const auto reach = measured_composition_operation(
@@ -616,9 +639,7 @@ ValidatedIntegrationStep compose_interval_flow_step(
     const auto& native = native_local != nullptr ? native_local->evolve_model() : endpoint;
     const auto chart = measured_composition_operation(
         profile ? &profile->endpoint.arguments_seconds : nullptr, [&] {
-            if (controls_interval_branch(coordinated, false))
-                return prepare_interval_composition_chart(native, previous, parameters, std::nullopt, nullptr);
-            return IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, endpoint.domain(), parameters, std::nullopt)};
+            return interval_branch_chart(endpoint, native, previous, parameters, std::nullopt, conditioning, coordinated);
         });
     const auto& arguments = chart.arguments;
     const auto evolve = measured_composition_operation(
@@ -636,8 +657,10 @@ ValidatedIntegrationStep compose_interval_flow_step(
         observe_composition_shape(*profile, "endpoint result", evolve);
     }
     return ValidatedIntegrationStep(local.time_step(), tube.value(), endpoint_box,
-                                    {}, std::move(reaches), evolve, local.initial_time(), previous.argument_size(),
-                                    local.has_explicit_time(), parameters, local.reach_time_offset());
+                                    {}, std::move(reaches), evolve,
+                                    conditioning != nullptr ? StepSizeType(0u) : local.initial_time(), previous.argument_size(),
+                                    conditioning == nullptr && local.has_explicit_time(),
+                                    conditioning != nullptr ? ExactBoxType(0u) : parameters, local.reach_time_offset());
 }
 
 } // namespace
@@ -927,41 +950,7 @@ ValidatedIntegrationStep compose_conditioned_flow(
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
     const PreconditionedState* frame = nullptr,
     const ValidatedIntegrationStep* native_local = nullptr) {
-    const SizeType n = previous.result_size(), np = conditioning.result_size();
-    if (!local.has_reach_models() || !local.has_evolve_model() || !local.reach_time_index()) {
-        throw std::invalid_argument("Conditioned equation requires structured local certificates");
-    }
-    const SizeType index = *local.reach_time_index();
-    if (index < n || index > n + np ||
-        local.evolve_model().argument_size() != n + np ||
-        local.constant_parameter_domain().dimension() != np ||
-        !(previous.domain() == conditioning.domain())) {
-        throw std::invalid_argument("Incompatible external conditioning coordinates");
-    }
-    List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    std::optional<UpperBoxType> tube;
-    for (const auto& model: local.reach_models()) {
-        if (model.argument_size() != n + np + 1u) {
-            throw std::invalid_argument("Incompatible conditioned reach coordinates");
-        }
-        const auto domain = model.domain();
-        const auto& native = native_local != nullptr ? native_local->reach_models()[reaches.size()] : model;
-        const auto chart = controls_interval_branch(coordinated, true)
-                             ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), index, &conditioning)
-                             : IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, domain, local.constant_parameter_domain(), index, &conditioning)};
-        const auto reach = compose_interval_branch(model, chart.outer, chart.arguments, true, coordinated, frame);
-        const UpperBoxType box(reach.range());
-        tube = tube ? hull(*tube, box) : box;
-        reaches.append(reach);
-    }
-    const auto& native = native_local != nullptr ? native_local->evolve_model() : local.evolve_model();
-    const auto chart = controls_interval_branch(coordinated, false)
-                         ? prepare_interval_composition_chart(native, previous, local.constant_parameter_domain(), std::nullopt, &conditioning)
-                         : IntervalCompositionChart{native, IntegrationDetail::carried_flow_arguments(previous, local.evolve_model().domain(), local.constant_parameter_domain(), std::nullopt, &conditioning)};
-    const auto endpoint = compose_interval_branch(local.evolve_model(), chart.outer, chart.arguments, false, coordinated, frame);
-    return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
-                                    std::move(reaches), endpoint, StepSizeType(0u), previous.argument_size(),
-                                    false, ExactBoxType(0u), local.reach_time_offset());
+    return compose_interval_flow_step(local, previous, coordinated, frame, native_local, &conditioning);
 }
 
 // Transform the complete physical endpoint in a chosen frame. The
@@ -1046,13 +1035,9 @@ ValidatedVectorMultivariateFunctionPatch compose_interval_inclusion_branch(
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
     const PreconditionedState* frame = nullptr) {
-    if (controls_interval_branch(coordinated, time.has_value())) {
-        const auto chart = prepare_interval_composition_chart(native_outer, previous, parameters, time, conditioning);
-        return compose_interval_branch(physical_outer, chart.outer, chart.arguments,
-                                       time.has_value(), coordinated, frame);
-    }
-    const auto arguments = IntegrationDetail::carried_flow_arguments(previous, physical_outer.domain(), parameters, time, conditioning);
-    return ValidatedVectorMultivariateFunctionPatch(compose(physical_outer, arguments));
+    const auto chart = interval_branch_chart(physical_outer, native_outer, previous, parameters, time, conditioning, coordinated);
+    return compose_interval_branch(physical_outer, chart.outer, chart.arguments,
+                                   time.has_value(), coordinated, frame);
 }
 
 void check_inclusion_geometry(
