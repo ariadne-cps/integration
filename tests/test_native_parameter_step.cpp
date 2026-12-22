@@ -3146,6 +3146,103 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Physical composition targets are certified in the prepared
+    //! affine completion, including exact stationary-row restoration.
+    void test_prepared_affine_interval_composition_budget() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
+        const auto coordinates = Model::identity(chart, carried_sweeper);
+        const auto p = coordinates.get(0u), q = coordinates.get(1u);
+        auto polynomial = Model({p + q + X(2u, dp), q + X(3u, dp)});
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        polynomial.model(0u).set_error(Model::ErrorType(radius));
+        const ValidatedVectorMultivariateFunctionPatch mapping(polynomial);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            EffectiveScalarMultivariateFunction::constant(2u, Real(1)),
+            EffectiveScalarMultivariateFunction::constant(2u, Real(0))});
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const UpperBoxType bound{{0, 5}, {0, 5}};
+        const FloatDP reach_budget(0.0009765625_x, dp), endpoint_budget(0.00048828125_x, dp);
+        for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+            for (bool control_reach : {false, true}) {
+                for (bool control_endpoint : {false, true}) {
+                    if (!control_reach && !control_endpoint) continue;
+                    TaylorSeriesIntegrator solver(StepMaximumError(0.01), native_sweeper,
+                        DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                    solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
+                    NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+                    const auto baseline = solver.step_maximum_error();
+                    const CoordinatedAccuracyConfiguration settings{
+                        {control_reach ? std::optional(std::vector<FloatDP>{reach_budget, zero}) : std::nullopt,
+                         control_endpoint ? std::optional(std::vector<FloatDP>{endpoint_budget, zero}) : std::nullopt},
+                        0u, false, std::nullopt,
+                        CoordinatedLocalAccuracyConfiguration{FloatDP(0.000000059604644775390625_x, dp), 0u, false, std::nullopt, false}};
+                    CoordinatedAccuracyController controller(settings);
+                    const auto check_step = [&](const ValidatedIntegrationStep& step) {
+                        const auto& report = controller.last_attempt();
+                        ARIADNE_TESTING_PROVE(report.accepted);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                        ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->domain(), chart);
+                        ARIADNE_TESTING_REQUIRE(step.has_affine_continuation());
+                        const auto& next = step.affine_continuation()->state;
+                        ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_domain(), chart);
+                        ARIADNE_TESTING_REQUIRE(next.has_physical_mapping());
+                        ARIADNE_TESTING_REQUIRE(report.affine_record.has_value());
+                        ARIADNE_TESTING_PROVE(report.record.reaches.empty() && !report.record.endpoint);
+                        const auto& physical = *report.affine_record;
+                        ARIADNE_TESTING_EXPECT_EQUAL(physical.reaches.size(),
+                            control_reach ? step.reach_models().size() : SizeType(0u));
+                        ARIADNE_TESTING_EXPECT_EQUAL(physical.endpoint.has_value(), control_endpoint);
+                        const auto check = [&](const auto& record, const FloatDP& budget) {
+                            ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+                            ARIADNE_TESTING_REQUIRE(record.composition.physical_total_error.size() == 2u);
+                            ARIADNE_TESTING_PROVE(record.composition.physical_total_error[0u] <= budget);
+                            ARIADNE_TESTING_EXPECT_EQUAL(record.composition.physical_total_error[1u], zero);
+                            ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_scoped_correction[1u], zero);
+                        };
+                        for (const auto& record : physical.reaches) check(record, reach_budget);
+                        if (physical.endpoint) check(*physical.endpoint, endpoint_budget);
+                        const auto middle = step.initial_time() + hlf(h);
+                        const auto sections = step.reach_sections(middle);
+                        ARIADNE_TESTING_REQUIRE(!sections.empty());
+                        for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                            for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                                const Vector<X> sample{u, v};
+                                const auto check_map = [&](const auto& map, const StepSizeType& time) {
+                                    const auto actual = map(sample);
+                                    const auto nominal = u + v + X(2u, dp) + X(time - start, dp);
+                                    const auto stationary = v + X(3u, dp);
+                                    ARIADNE_TESTING_PROVE(refines(nominal - X(radius), actual[0u]));
+                                    ARIADNE_TESTING_PROVE(refines(nominal + X(radius), actual[0u]));
+                                    ARIADNE_TESTING_PROVE(refines(actual[1u], stationary));
+                                    ARIADNE_TESTING_PROVE(refines(stationary, actual[1u]));
+                                };
+                                check_map(step.evolve_model(), step.final_time());
+                                check_map(next.physical_mapping(), step.final_time());
+                                for (const auto& section : sections) check_map(section, middle);
+                            }
+                        }
+                        ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                    };
+                    const auto first = controller.step(solver, ValidatedIntegrationRequest(field, mapping, suggest(h), start));
+                    check_step(first);
+                    const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, h, bound));
+                    check_step(second);
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                    // An impossible physical bound still prevents acceptance
+                    // after successful composition, without changing history.
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                        controller.step(solver, ValidatedIntegrationRequest(field, first, h, first.evolve())));
+                    ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
+                }
+            }
+        }
+    }
+
     void test_prepared_affine_autonomous_equation() {
         PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
         check_prepared_affine_autonomous_equation(solver);
@@ -4531,6 +4628,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_symbolic);

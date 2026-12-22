@@ -210,7 +210,7 @@ struct CoordinatedAccuracyCandidate {
 
     //! \brief Transitional qualification of prepared mapped composition.
     //! \details The caller must additionally establish an ordinary mapped
-    //! equation without affine reconstruction or external conditioning.
+    //! equation in a qualified representation, without external conditioning.
     //! Prediction and recovery remain independently qualified work.
     bool supports_prepared_composition() const {
         return configuration.local.has_value() &&
@@ -232,6 +232,20 @@ struct CoordinatedAccuracyCandidate {
         auto& record = reach ? attempt.record.reaches.emplace_back() : attempt.record.endpoint.emplace();
         const auto& suggestions = reach ? history.suggestions.reach : history.suggestions.endpoint;
         return compose_with_scoped_accuracy(point, inner, correction, *target, record, attach, suggestions);
+    }
+
+    //! \brief Select a physical target and its native-column/physical-row record.
+    //! \details Both remainder representations use this policy; the caller
+    //! supplies only the representation-specific affine composition operation.
+    template<class Compose>
+    auto compose_scoped_affine_branch(bool reach, const Compose& operation) {
+        const auto& target = reach ? configuration.targets.reach : configuration.targets.endpoint;
+        if (!target) throw std::logic_error("Missing prepared affine composition target");
+        if (!attempt.affine_record) attempt.affine_record.emplace();
+        auto& step = *attempt.affine_record;
+        auto& record = reach ? step.reaches.emplace_back() : step.endpoint.emplace();
+        const auto& suggestions = reach ? history.suggestions.reach : history.suggestions.endpoint;
+        return operation(*target, record, suggestions);
     }
 
     //! \brief Shared bounded accuracy retry decision for ordinary and affine paths.

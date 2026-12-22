@@ -2176,7 +2176,9 @@ namespace {
 ValidatedIntegrationStep complete_prepared_interval_composition(
     const ValidatedIntegrationStep& tentative,
     const IntegrationDetail::NativeParameterFreshEvidence& fresh,
-    IntegrationDetail::CoordinatedAccuracyCandidate& coordinated) {
+    IntegrationDetail::CoordinatedAccuracyCandidate& coordinated,
+    const PreconditionedState* frame = nullptr,
+    const Vector<Bool>* stationary = nullptr) {
     using namespace IntegrationDetail;
     using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
     if (!fresh.interval_composition || tentative.symbolic_continuation() != nullptr)
@@ -2188,6 +2190,25 @@ ValidatedIntegrationStep complete_prepared_interval_composition(
         !native_additive_error_envelope(fresh.points, fresh.correction) ||
         !tentative.reach_time_index())
         throw std::logic_error("Inconsistent prepared interval branch evidence");
+    // A stationary physical row is the original carried map, not an
+    // approximation to the native flow. Suppress its fresh charge only
+    // when the original map is available for exact restoration below.
+    std::optional<Matrix<FloatDPBounds>> output;
+    std::optional<Vector<FloatDP>> offset;
+    if (frame != nullptr) {
+        if (stationary == nullptr || stationary->size() != frame->centre().size())
+            throw std::logic_error("Missing prepared affine stationarity evidence");
+        output.emplace(frame->linear_map());
+        offset.emplace(frame->centre());
+        if (frame->has_physical_mapping()) {
+            for (SizeType i = 0u; i != output->row_size(); ++i) {
+                if (!(*stationary)[i]) continue;
+                (*offset)[i] = FloatDP(0u, dp);
+                for (SizeType j = 0u; j != output->column_size(); ++j)
+                    (*output)[i][j] = FloatDPBounds(0u, dp);
+            }
+        }
+    }
     const auto branch = [&](const NativeParameterAdditiveBranch& operand,
                             const ValidatedVectorMultivariateFunctionPatch& original,
                             const std::vector<FloatDP>& radii, bool reach) {
@@ -2195,6 +2216,18 @@ ValidatedIntegrationStep complete_prepared_interval_composition(
         if (!target) return original;
         if (!definitely(operand.arguments.domain() == original.domain()))
             throw std::logic_error("Prepared composition changed the carried branch chart");
+        if (frame != nullptr) {
+            auto result = coordinated.compose_scoped_affine_branch(reach,
+                [&](const auto& budget, auto& record, const auto& suggestions) {
+                    return compose_affine_with_scoped_accuracy(*output, *offset,
+                        operand.point, operand.arguments, radii, budget, record, suggestions);
+                });
+            ValidatedVectorMultivariateFunctionPatch physical(result);
+            // Restore the exact proved stationary rows before constructing
+            // any public bounds. No fresh arithmetic is performed on them.
+            restore_carried_stationary_components(physical, *stationary, *frame);
+            return physical;
+        }
         const auto result = coordinated.compose_scoped_branch(operand.point, operand.arguments,
             radii, reach, [](Native composed, const std::vector<FloatDP>& correction) {
                 for (SizeType i = 0u; i != composed.result_size(); ++i)
@@ -2228,7 +2261,14 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         prepared.conditioning() == nullptr &&
         ((std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) && request.has_initial_mapping()) ||
          (std::holds_alternative<SymbolicRemainderPolicy>(_remainder_policy) && prepared.symbolic_state() != nullptr));
-    if (coordinated != nullptr && !coordinated->supports_prepared_local_only() && !controlled_composition)
+    // The affine completion owns the physical reconstruction, so the
+    // common driver must not apply the ordinary native-chart composition.
+    const bool controlled_affine_completion = coordinated != nullptr &&
+        coordinated->supports_prepared_composition() && _affine_configuration &&
+        std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
+        prepared.conditioning() == nullptr && complete_fresh;
+    if (coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
+        !controlled_composition && !controlled_affine_completion)
         throw std::invalid_argument("Unsupported prepared controller composition configuration");
     if (complete && complete_fresh)
         throw std::invalid_argument("Numerical transaction requires one completion operation");
@@ -2420,7 +2460,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         if (_qualify_numerical_producer &&
             ((coordinated != nullptr &&
               ((!coordinated->supports_prepared_local_only() &&
-                !(coordinated->supports_prepared_composition() && !_affine_configuration &&
+                !(coordinated->supports_prepared_composition() &&
+                  (!_affine_configuration || symbolic_policy == nullptr) &&
                   (symbolic_policy != nullptr || request.has_initial_mapping()) && !request.has_external_conditioning())) ||
                request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)) ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
@@ -2631,7 +2672,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     this->_validate_affine_request(request);
     if (_qualify_numerical_producer) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
-        if ((coordinated != nullptr && !coordinated->supports_prepared_local_only()) ||
+        if ((coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
+             !(coordinated->supports_prepared_composition() && symbolic_policy == nullptr &&
+               request.has_initial_mapping() && !request.has_external_conditioning())) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
@@ -2807,8 +2850,12 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 last_completion_rejection = "fresh physical error budget";
                 return false;
             }
-            if (symbolic_frame == nullptr)
+            if (symbolic_frame == nullptr) {
                 physical = preserve_stationary_components(stationary, physical, state);
+                if (coordinated != nullptr && coordinated->supports_prepared_composition())
+                    physical = complete_prepared_interval_composition(physical, fresh, *coordinated,
+                        &state, &stationary);
+            }
             if (request.has_bounding_box()) {
                 const auto bound = cast_exact_box(request.bounding_box());
                 if (!definitely(subset(cast_exact_box(physical.reach()), bound)) ||
