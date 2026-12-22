@@ -3220,12 +3220,13 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 solver->set_affine_preconditioning(*orientation, ExactDouble(1e-5));
             }
             const bool elapsed_chart = solver == &exponential || solver == &posterior;
+            const bool retunable = solver != &posterior;
             const auto baseline = solver->local_accuracy_settings();
-            ARIADNE_TESTING_PROVE(baseline.has_value() == !elapsed_chart);
+            ARIADNE_TESTING_PROVE(baseline.has_value() == retunable);
             auto settings = configuration;
-            if (elapsed_chart) {
-                // These solvers have their own native accuracy certificate,
-                // but no local retuning capability in the shared controller.
+            if (!retunable) {
+                // Posterior has its own native accuracy certificate but does
+                // not yet implement the common local retuning contract.
                 settings.local.reset();
             }
             CoordinatedAccuracyController controller(settings);
@@ -3293,7 +3294,7 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_PROVE(step.has_affine_continuation() == orientation.has_value());
                     ARIADNE_TESTING_PROVE(attempt.affine_record.has_value() == orientation.has_value());
                     ARIADNE_TESTING_EXPECT_EQUAL(attempt.record.reaches.size(), orientation ? 0u : step.reach_models().size());
-                    ARIADNE_TESTING_PROVE(attempt.local.has_value() == !elapsed_chart);
+                    ARIADNE_TESTING_PROVE(attempt.local.has_value() == retunable);
                     const auto check_record = [&](const CompositionAccuracyRecord& record, const FloatDP& limit) {
                         const auto native_radius = record.allocation.local_errors.at(0u);
                         const auto horner = record.composition.attempts.at(0u).back().raw();
@@ -3361,12 +3362,12 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                                       step.initial_time() + hlf(step.time_step()));
                         check_section(symbolic->evolve_model(), step.final_time());
                     }
-                    ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value() == (!orientation && !elapsed_chart));
+                    ARIADNE_TESTING_PROVE(controller.local_suggestion().has_value() == (!orientation && retunable));
                     ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), orientation ? 0u : 1u);
                     ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), orientation ? 0u : 1u);
                 };
                 const ValidatedIntegrationRequest fixed(field, initial, start, h, parameters, bound);
-                if (elapsed_chart) {
+                if (!retunable) {
                     CoordinatedAccuracyController unsupported(configuration);
                     ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, unsupported.step(*solver, fixed));
                     ARIADNE_TESTING_PROVE(!unsupported.last_attempt().accepted);
@@ -3392,7 +3393,19 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 if (baseline) {
                     const auto after = solver->local_accuracy_settings().value();
                     ARIADNE_TESTING_PROVE(after.step_maximum_error.value() == baseline->step_maximum_error.value());
-                    ARIADNE_TESTING_PROVE(after.sweeper.absolute_sweep_threshold().value() == baseline->sweeper.absolute_sweep_threshold().value());
+                    const auto before_threshold = baseline->sweeper.absolute_sweep_threshold();
+                    const auto after_threshold = after.sweeper.absolute_sweep_threshold();
+                    ARIADNE_TESTING_PROVE(after_threshold.has_value() == before_threshold.has_value());
+                    if (before_threshold && after_threshold) {
+                        ARIADNE_TESTING_PROVE(*after_threshold == *before_threshold);
+                    }
+                    const auto before_budget = baseline->sweeper.ordinary_sweep_budget();
+                    const auto after_budget = after.sweeper.ordinary_sweep_budget();
+                    ARIADNE_TESTING_PROVE(after_budget.has_value() == before_budget.has_value());
+                    if (before_budget && after_budget) {
+                        ARIADNE_TESTING_PROVE(*after_budget == *before_budget);
+                    }
+                    ARIADNE_TESTING_PROVE(after.sweeper.hard_degree_cap() == baseline->sweeper.hard_degree_cap());
                 }
             }
         }
