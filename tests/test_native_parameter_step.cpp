@@ -2998,8 +2998,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         for (const X& x : {X(-0.125_x, dp), X(0.125_x, dp)}) {
                             for (const X& p : {X(0.25_x, dp), X(0.5_x, dp)}) {
                                 const auto sample = timed ? Vector<X>{x, p} : Vector<X>{x};
-                                const auto exact = [&](const StepSizeType& time) {
-                                    const X elapsed(time - start, dp);
+                                const auto exact = [&](const StepSizeType& instant) {
+                                    const X elapsed(instant - start, dp);
                                     return timed ? x + (X(start, dp) + p) * elapsed + sqr(elapsed) / X(2u, dp)
                                                  : x + elapsed;
                                 };
