@@ -11,6 +11,7 @@
 #define ARIADNE_COORDINATED_ACCURACY_ALLOCATION_HPP
 
 #include <cstddef>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -199,6 +200,7 @@ struct AffineCompositionAccuracyRecord {
     std::vector<FloatDP> physical_targets;
     std::vector<FloatDP> native_local_errors;
     std::vector<FloatDP> mapped_local_errors;
+    std::vector<FloatDP> mapped_scoped_correction; //!< Additional physical radii from the covering, empty for rectangular proofs.
     std::vector<FloatDP> native_horner_targets;
     TaylorRemainderDetail::PhysicalCompositionBudgetReport<FloatDP::PrecisionType> composition;
     bool accepted = false;
@@ -210,10 +212,14 @@ struct AffineCompositionAccuracyRecord {
 //! Take the smallest row proposal affecting each native output. This is a
 //! deliberately conservative initial allocation, not an optimal allocation
 //! or a certificate for output arithmetic. All sums are rounded outward.
+using ScopedAffineRemainder = AffineRemainder<FloatDP::PrecisionType>;
+
+//! \brief The optional returned remainder is the actual mapped covering correction.
 template<class Patch>
-void allocate_affine_composition_accuracy(
+std::optional<ScopedAffineRemainder> allocate_affine_composition_accuracy(
     const Matrix<FloatDPBounds>& output, const Patch& outer,
-    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record) {
+    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
+    const std::vector<FloatDP>* correction = nullptr) {
     record = AffineCompositionAccuracyRecord{};
     validate_composition_accuracy_targets(output.row_size(), targets);
     if (output.column_size() != outer.result_size() || output.row_size() == 0u) {
@@ -226,19 +232,40 @@ void allocate_affine_composition_accuracy(
         maximum_target = max(maximum_target, target);
     }
     record.native_horner_targets.assign(outer.result_size(), maximum_target);
-    record.native_local_errors = composition_local_errors(outer);
+    const auto point_errors = composition_local_errors(outer);
+    record.native_local_errors = correction != nullptr
+        ? composition_local_errors(outer, correction) : point_errors;
     for (SizeType i = 0u; i != output.row_size(); ++i) {
-        FloatDPBounds local(zero), row_sum(zero);
         for (SizeType j = 0u; j != output.column_size(); ++j) {
             const FloatDPBounds entry = output[i][j];
             if (!is_finite(entry.lower_raw()) || !is_finite(entry.upper_raw()) ||
                 entry.lower_raw() > entry.upper_raw()) {
                 throw std::invalid_argument("Invalid affine accuracy matrix entry");
             }
-            const auto weight = abs(entry);
-            row_sum += weight;
-            local += weight * FloatDPBounds(record.native_local_errors[j]);
         }
+    }
+    std::optional<ScopedAffineRemainder> mapped_correction;
+    if (correction != nullptr) {
+        // Map the independent native correction once using Geometry.
+        // Reserve the actual outward bounding radii of the resulting
+        // physical remainder, including its validated mapping arithmetic.
+        const SizeType n = outer.result_size();
+        const ScopedAffineRemainder native(Vector<FloatDP>(n, zero), Matrix<FloatDP>(n, 0u, zero),
+            Vector<FloatDP>(n, [&](SizeType j) { return (*correction)[j]; }));
+        mapped_correction.emplace(native.linear_image(output));
+        const auto box = mapped_correction->bounding_box();
+        for (SizeType i = 0u; i != output.row_size(); ++i)
+            record.mapped_scoped_correction.push_back(abs(cast_singleton(box[i])).upper_raw());
+    }
+    for (SizeType i = 0u; i != output.row_size(); ++i) {
+        FloatDPBounds local(zero), row_sum(zero);
+        for (SizeType j = 0u; j != output.column_size(); ++j) {
+            const auto weight = abs(output[i][j]);
+            row_sum += weight;
+            local += weight * FloatDPBounds(point_errors[j]);
+        }
+        if (mapped_correction)
+            local += FloatDPBounds(record.mapped_scoped_correction[i]);
         const FloatDP mapped = local.upper_raw();
         record.mapped_local_errors.push_back(mapped);
         if (!is_finite(mapped) || mapped > targets[i]) {
@@ -259,11 +286,12 @@ void allocate_affine_composition_accuracy(
             }
         }
     }
+    return mapped_correction;
 }
 
 //! \brief Validate the physical evidence independently of the numerical candidate type.
-inline void accept_allocated_affine_certificate(const std::vector<FloatDP>& targets,
-                                                AffineCompositionAccuracyRecord& record) {
+inline void check_allocated_affine_certificate(const std::vector<FloatDP>& targets,
+                                                const AffineCompositionAccuracyRecord& record) {
     if (!record.composition.physical_certified ||
         record.composition.physical_total_error.size() != targets.size()) {
         throw std::logic_error("Incomplete affine physical accuracy certificate");
@@ -275,6 +303,12 @@ inline void accept_allocated_affine_certificate(const std::vector<FloatDP>& targ
                                               CompositionAccuracyCoordinates::Physical);
         }
     }
+}
+
+//! \brief Mark a complete checked physical certificate accepted.
+inline void accept_allocated_affine_certificate(const std::vector<FloatDP>& targets,
+                                                AffineCompositionAccuracyRecord& record) {
+    check_allocated_affine_certificate(targets, record);
     record.accepted = true;
 }
 
@@ -282,21 +316,53 @@ inline void accept_allocated_affine_certificate(const std::vector<FloatDP>& targ
 //! \details The actual mapped combined scalar charge and validated output
 //! arithmetic are supplied by Function. The inherited transported remainder
 //! is not counted again. No local or temporal retry is owned here.
-template<class Patch, class Composition>
-auto certify_allocated_affine_composition(
+template<class Patch, class Composition, class Attach>
+auto certify_affine_composition(
     const Matrix<FloatDPBounds>& output, const Patch& outer,
     const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
-    const Composition& compose_candidate) {
-    allocate_affine_composition_accuracy(output, outer, targets, record);
-    const auto result = [&] {
+    const Composition& compose_candidate, const std::vector<FloatDP>* correction,
+    const Attach& attach) {
+    const auto mapped = allocate_affine_composition_accuracy(output, outer, targets, record, correction);
+    auto result = [&] {
         try {
             return compose_candidate(record.native_horner_targets, record.composition);
         } catch (const std::runtime_error&) {
             rethrow_composition_failure(record.composition.local.failed_output);
         }
     }();
-    accept_allocated_affine_certificate(targets, record);
-    return result;
+    if (mapped) {
+        // Function certified the point composition and physical output
+        // arithmetic without the fibre-only correction. Augment its
+        // physical fresh charges using the SAME remainder reserved above.
+        auto& report = record.composition;
+        const SizeType n = targets.size();
+        if (!report.physical_certified || report.physical_total_error.size() != n ||
+            report.physical_local_error.size() != n || report.physical_mapped_scalar_error.size() != n)
+            throw std::logic_error("Incomplete affine physical accuracy certificate");
+        for (SizeType i = 0u; i != n; ++i) {
+            const FloatDPBounds extra(record.mapped_scoped_correction[i]);
+            report.physical_local_error[i] = (FloatDPBounds(report.physical_local_error[i]) + extra).upper_raw();
+            report.physical_mapped_scalar_error[i] = (FloatDPBounds(report.physical_mapped_scalar_error[i]) + extra).upper_raw();
+            report.physical_total_error[i] = (FloatDPBounds(report.physical_total_error[i]) + extra).upper_raw();
+        }
+    }
+    check_allocated_affine_certificate(targets, record);
+    // A representation attachment must finish before the scoped result
+    // can expose a complete certificate. On failure keep diagnostic data.
+    record.composition.physical_certified = false;
+    auto completed = attach(std::move(result), mapped, record.mapped_scoped_correction);
+    record.composition.physical_certified = true;
+    record.accepted = true;
+    return completed;
+}
+
+template<class Patch, class Composition>
+auto certify_allocated_affine_composition(
+    const Matrix<FloatDPBounds>& output, const Patch& outer,
+    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
+    const Composition& compose_candidate) {
+    return certify_affine_composition(output, outer, targets, record, compose_candidate,
+        nullptr, [](auto result, const auto&, const auto&) { return result; });
 }
 
 //! \brief Symbolic affine composition using the common physical allocator.
@@ -325,6 +391,43 @@ Patch compose_affine_with_allocated_accuracy(
                                                     return compose_affine_with_budget(output, offset, outer, inner,
                                                                                       allowances, report, suggestions);
                                                 });
+}
+
+//! \brief Scoped affine composition, with a joint physical symbolic correction.
+//! \details The point remains valid on its numerical rectangle. The
+//! correction is mapped and reserved before Horner, then attached only
+//! on the carried result. Its correlation is not replaced by a box.
+template<class Patch, class State>
+State compose_affine_with_scoped_accuracy(
+    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Patch& point, const State& inner, SymbolicRemainderPolicy physical_policy,
+    const std::vector<FloatDP>& correction, const std::vector<FloatDP>& targets,
+    AffineCompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions = {}) {
+    return certify_affine_composition(output, point, targets, record,
+        [&](const auto& allowances, auto& report) {
+            return compose_affine_with_budget(output, offset, point, inner,
+                allowances, physical_policy, report, suggestions);
+        }, &correction, [&](State result, const auto& mapped, const auto&) {
+            return State(result.polynomial_part(), result.symbolic_remainder().minkowski_sum(*mapped),
+                physical_policy);
+        });
+}
+
+//! \brief Scoped affine interval composition with the identical physical budget.
+template<class Patch>
+Patch compose_affine_with_scoped_accuracy(
+    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Patch& point, const Patch& inner,
+    const std::vector<FloatDP>& correction, const std::vector<FloatDP>& targets,
+    AffineCompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions = {}) {
+    return certify_affine_composition(output, point, targets, record,
+        [&](const auto& allowances, auto& report) {
+            return compose_affine_with_budget(output, offset, point, inner, allowances, report, suggestions);
+        }, &correction, [](Patch result, const auto&, const std::vector<FloatDP>& radii) {
+            for (SizeType i = 0u; i != result.result_size(); ++i)
+                result.model(i).error() += typename Patch::ErrorType(radii[i]);
+            return result;
+        });
 }
 
 //! \brief Read-only numerical evidence of one controlled composition branch.

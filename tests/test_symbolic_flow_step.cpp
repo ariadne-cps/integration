@@ -565,6 +565,105 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(record.certified_scalar_errors.empty());
     }
 
+    //! \brief Charge a mapped covering correction and actual output arithmetic
+    //! without losing the joint inherited or fresh symbolic directions.
+    void test_scoped_affine_composition_accuracy() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), one(1u, dp);
+        const FloatDP point_radius(0.00390625_x, dp), correction_radius(0.0078125_x, dp);
+        const FloatDP local_total(0.01171875_x, dp), inherited_radius(0.03125_x, dp);
+        const BoxDomainType domain{{-1, 1}, {-1, 1}};
+        const Sweeper<FloatDP> graded = GradedPolicySweeper<FloatDP>(dp, 2u,
+            GradedSweepMode::Threshold, FloatDP(0.0009765625_x, dp));
+        const auto initial = initial_state();
+        auto polynomial = initial.polynomial_part();
+        polynomial.set_properties(graded);
+        const SymbolicTaylorState state(polynomial, initial.symbolic_remainder(), initial.remainder_policy());
+        const auto interval = state.materialize();
+        auto point = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        point.model(0u).set_error(P::ErrorType(point_radius));
+        const std::vector<FloatDP> correction{correction_radius, zero};
+        // Both physical rows depend on the first native component; the
+        // signs differ. The second native component remains independent.
+        Matrix<X> output(2u, 2u, X(zero));
+        output[0u][0u] = X(2u, dp);
+        output[0u][1u] = X(1u, dp);
+        output[1u][0u] = X(-4, dp);
+        output[1u][1u] = X(1u, dp);
+        const Vector<FloatDP> offset{one, -one};
+        const std::vector<FloatDP> budgets{FloatDP(0.0234375_x, dp), FloatDP(0.046875_x, dp)};
+        const Vector<X> centre(2u, X(zero));
+        AffineCompositionAccuracyRecord record;
+        const auto check = [&](const auto& result) {
+            ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+            ARIADNE_TESTING_EXPECT_EQUAL(record.native_local_errors[0u], local_total);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.native_local_errors[1u], zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_scoped_correction[0u], FloatDP(0.015625_x, dp));
+            ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_scoped_correction[1u], FloatDP(0.03125_x, dp));
+            for (SizeType i = 0u; i != 2u; ++i) {
+                ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_local_errors[i], budgets[i]);
+                ARIADNE_TESTING_EXPECT_EQUAL(record.native_horner_targets[i], zero);
+                ARIADNE_TESTING_EXPECT_EQUAL(record.composition.physical_local_error[i], budgets[i]);
+                ARIADNE_TESTING_EXPECT_EQUAL(record.composition.physical_total_error[i], budgets[i]);
+                ARIADNE_TESTING_EXPECT_EQUAL(record.composition.physical_output_arithmetic[i], zero);
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(result.domain(), state.domain());
+            // Use an actual admissible inherited state, rather than a
+            // fictitious combination of independent component extrema.
+            const auto nominal = polynomial(centre);
+            const auto enclosure = result(centre);
+            for (const X& sign : {X(-1, dp), X(1u, dp)}) {
+                const Vector<X> sample{nominal[0u] + sign * X(inherited_radius),
+                                       nominal[1u] + sign * X(inherited_radius)};
+                const auto physical = output * sample;
+                for (SizeType i = 0u; i != 2u; ++i) {
+                    const auto value = physical[i] + X(offset[i]);
+                    ARIADNE_TESTING_PROVE(refines(value - X(budgets[i]), enclosure[i]));
+                    ARIADNE_TESTING_PROVE(refines(value + X(budgets[i]), enclosure[i]));
+                }
+            }
+        };
+        check(compose_affine_with_scoped_accuracy(output, offset, point, interval, correction, budgets, record));
+        const auto joint = compose_affine_with_scoped_accuracy(output, offset, point, state,
+            state.remainder_policy(), correction, budgets, record);
+        check(joint);
+        ARIADNE_TESTING_EXPECT_EQUAL(point.model(0u).error().raw(), point_radius);
+        ARIADNE_TESTING_EXPECT_EQUAL(state.symbolic_remainder().generators()[0u][0u], inherited_radius);
+        // The fresh direction (2,-4) cancels in the observable (2,1).
+        // The original shared inherited direction maps to (3,-3).
+        const Vector<FloatDP> direction{FloatDP(2u, dp), one};
+        ARIADNE_TESTING_EXPECT_EQUAL(joint.symbolic_remainder().support(direction).raw(), FloatDP(0.09375_x, dp));
+
+        const std::vector<FloatDP> insufficient{FloatDP(0.015625_x, dp), budgets[1u]};
+        ARIADNE_TESTING_EXPECT_THROWS_PAYLOAD(CompositionAccuracyExceeded,
+            compose_affine_with_scoped_accuracy(output, offset, point, interval, correction, insufficient, record),
+            [](const CompositionAccuracyExceeded& failure) {
+                return failure.reason() == CompositionAccuracyFailure::LocalError &&
+                       failure.coordinates() == CompositionAccuracyCoordinates::Physical && failure.output() == 0u;
+            }, true);
+        ARIADNE_TESTING_PROVE(!record.accepted);
+        ARIADNE_TESTING_PROVE(record.composition.local.attempts.empty());
+
+        // The local correction fits exactly, but the physical translation
+        // of a constant by 2^53 incurs a separate arithmetic charge.
+        const auto coordinates = P::identity(domain, TrivialSweeper<FloatDP>(dp));
+        const P constant({coordinates[0u] * X(zero) + X(one), coordinates[1u] * X(zero)});
+        const Matrix<X> identity(Matrix<FloatDP>::identity(2u, dp));
+        const Vector<FloatDP> large_offset{FloatDP(9007199254740992.0_x, dp), zero};
+        const std::vector<FloatDP> exact_budget{correction_radius, zero};
+        ARIADNE_TESTING_EXPECT_THROWS_PAYLOAD(CompositionAccuracyExceeded,
+            compose_affine_with_scoped_accuracy(identity, large_offset, constant, state,
+                state.remainder_policy(), correction, exact_budget, record),
+            [](const CompositionAccuracyExceeded& failure) {
+                return failure.reason() == CompositionAccuracyFailure::PhysicalError &&
+                       failure.coordinates() == CompositionAccuracyCoordinates::Physical && failure.output() == 0u;
+            }, true);
+        ARIADNE_TESTING_PROVE(!record.accepted);
+        ARIADNE_TESTING_PROVE(record.composition.physical_certified);
+        ARIADNE_TESTING_PROVE(record.composition.physical_output_arithmetic[0u] > zero);
+        ARIADNE_TESTING_PROVE(record.composition.physical_total_error[0u] > correction_radius);
+    }
+
     //! \brief Common outer trial state preserves adaptive and prescribed semantics.
     void test_coordinated_native_trial_state() {
         using namespace IntegrationDetail;
@@ -3693,6 +3792,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_trial_state);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
