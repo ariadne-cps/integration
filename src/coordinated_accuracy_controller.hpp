@@ -182,13 +182,11 @@ struct CoordinatedAccuracyCandidate {
              retry, std::move(attempt.local), failure.coordinates(), std::move(attempt.affine_record),
              std::move(attempt.reach_input_approximation_errors),
              std::move(attempt.endpoint_input_approximation_errors)});
-        attempt.record = CoordinatedAccuracyStepRecord{};
-        attempt.affine_record.reset();
-        attempt.local.reset();
-        attempt.local_duration.reset();
-        attempt.reach_input_approximation_errors.clear();
-        attempt.endpoint_input_approximation_errors.clear();
+        clear_completion_evidence();
     }
+
+    //! \brief Discard current covering evidence and samples, not accepted history.
+    void clear_completion_evidence();
 
     //! \brief Shared native trial proposal (absent without a local configuration).
     std::optional<LocalAccuracyProposal> initial_proposal(const IntegratorBase& integrator) const;
@@ -202,12 +200,10 @@ struct CoordinatedAccuracyCandidate {
                               const std::vector<FloatDP>& endpoint);
 
     //! \brief Transitional qualification of the common local-only controller.
-    //! \details Native proposal retries remain in Accept. Coordinated retuning
-    //! after rejection and composition targets require a later migration.
+    //! \details Native and coordinated retries share Accept. Composition
+    //! targets and affine prediction still require their certificate migration.
     bool supports_prepared_local_only() const {
         return configuration.local.has_value() &&
-               configuration.local->retry_limit == 0u &&
-               configuration.retry_limit == 0u &&
                !configuration.targets.reach && !configuration.targets.endpoint &&
                !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
     }
@@ -258,8 +254,14 @@ class CoordinatedNativeTrials {
 
     //! \brief Retry only a typed accuracy failure, preserving both counters.
     bool retry(const CompositionAccuracyExceeded& failure, StepSizeType& cap) {
+        return retry_at_boundary(failure, cap, _minimum, true);
+    }
+
+    //! \brief Use the common transaction's actual minimum and remaining temporal budget.
+    bool retry_at_boundary(const CompositionAccuracyExceeded& failure, StepSizeType& cap,
+                           const StepSizeType& minimum, bool temporal_retry_available) {
         return _candidate != nullptr &&
-               _candidate->retry_accuracy(failure, cap, _minimum, _retry_limit,
+               _candidate->retry_accuracy(failure, cap, minimum, temporal_retry_available ? _retry_limit : 0u,
                                           _retries, _local_retries, _proposal);
     }
 };

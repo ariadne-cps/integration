@@ -4173,3 +4173,37 @@ propagation. This isolates the generic transaction and does not
 claim a qualified physical Horner budget. The controller's typed
 rejection connection and actual composition certificates remain
 to be implemented. No local build, dependency or default changes.
+
+## 2026-12-22 — Connect coordinated retries to the common completion boundary
+
+The preceding recombination rollback commit c1de7a8 passed Coverage,
+Ubuntu, macOS, Windows and Sanitizers. Connect CoordinatedNativeTrials
+once, in IntegratorBase::_accept_numerical_producer. Only an explicit
+CompositionAccuracyExceeded at completion becomes a tentative rejection;
+unexpected exceptions remain errors. The common driver still owns the
+proposal slots, covering rollback, and native temporal counter. The
+controller decides retuning or shortening only after those slots and
+any rollback have been exhausted. It receives the actual failed duration,
+the effective minimum and the remaining native temporal allowance. A
+prescribed duration may retune; a shorter restart spends the native
+counter as well as the coordinated counter. Preserve typed terminal
+failure when the controller cannot retry. A restart recreates the private
+producer and clone, preserving the native temporal contract and refreshing
+its numerical limits. No proof crosses a restart. No outer loop is added.
+
+Reset current covering evidence and symbolic composition samples before
+each assembly, including rollback; retain accepted history and rejected
+attempt diagnostics separately. The public controller still publishes
+history only after full dispatch and assembly. Keep the local-only
+qualification gate, now allowing its retry settings. Actual controlled
+composition targets and affine prediction remain gated until their
+certificate migration. Uncontrolled splitting is unchanged.
+
+Add a focused prepared-acceptance adapter regression with conservative
+identity-flow certificates and explicit typed downstream rejection. It
+isolates same-duration retuning at depth zero, temporal retry, prescribed
+and exhausted terminal failure, and rollback before any retry. Verify
+that current evidence is rebuilt and the original solver and inherited
+geometry remain unchanged. This is not qualification of physical Horner
+budgets or of a new integrator. Existing test assertions are retained.
+No local build, dependency or default change.

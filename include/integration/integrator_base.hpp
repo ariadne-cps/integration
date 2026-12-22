@@ -51,6 +51,7 @@ class CoordinatedAccuracyController;
 class NumericalProducer;
 class PreparedNumericalStep;
 struct NativeParameterFreshEvidence;
+struct NativeParameterRestartPolicy;
 struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
 } // namespace IntegrationDetail
@@ -217,7 +218,8 @@ class IntegratorBase : public IntegratorInterface {
         const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
         const std::optional<ParameterPartition>* inherited_geometry = nullptr,
         const ValidatedIntegrationRequest* result_request = nullptr,
-        const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh = {}) const;
+        const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh = {},
+        const IntegrationDetail::NativeParameterRestartPolicy* restart_policy = nullptr) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.

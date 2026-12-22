@@ -465,8 +465,9 @@ struct NumericalProducerTestAccess {
     static ValidatedIntegrationStep accept_prepared(const IntegratorBase& integrator,
         const PreparedNumericalStep& prepared,
         const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
-        const std::function<bool(ValidatedIntegrationStep&, const NativeParameterFreshEvidence&)>& complete_fresh = {}) {
-        return integrator._accept_numerical_producer(prepared, complete, complete_fresh);
+        const std::function<bool(ValidatedIntegrationStep&, const NativeParameterFreshEvidence&)>& complete_fresh = {},
+        CoordinatedAccuracyCandidate* coordinated = nullptr) {
+        return integrator._accept_numerical_producer(prepared, complete, complete_fresh, coordinated);
     }
     static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
         integrator._qualify_numerical_producer = true;

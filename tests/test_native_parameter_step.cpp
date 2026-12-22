@@ -111,6 +111,7 @@ class AlternativeProducerFixture final : public IntegratorBase {
     Certify _certify;
     Assemble _assemble;
     SizeType _count;
+    ExactDouble _tolerance = ExactDouble(0.125);
   public:
     AlternativeProducerFixture(Generate generate, Certify certify, Assemble assemble, SizeType count)
         : _generate(std::move(generate)), _certify(std::move(certify)), _assemble(std::move(assemble)), _count(count) {
@@ -119,9 +120,17 @@ class AlternativeProducerFixture final : public IntegratorBase {
     AlternativeProducerFixture* clone() const override { return new AlternativeProducerFixture(*this); }
     OutputStream& _write(OutputStream& os) const override { return os << "AlternativeProducerFixture"; }
   protected:
+    std::optional<LocalAccuracySettings> _local_accuracy_settings() const override {
+        return LocalAccuracySettings{_tolerance, TrivialSweeper<FloatDP>(dp)};
+    }
+    Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
+                               const std::optional<Sweeper<FloatDP>>& sweeper) override {
+        if (sweeper) throw std::logic_error("Unexpected fixture sweep retuning");
+        if (tolerance) _tolerance = *tolerance;
+    }
     std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override {
         return IntegrationDetail::make_numerical_producer<CandidateType, SizeType>(
-            StepSizeType(0.0625_x), FloatDP(0.125_x, dp), SizeType(1u),
+            StepSizeType(0.0625_x), FloatDP(_tolerance, dp), SizeType(1u),
             _generate, _certify, _assemble, _count);
     }
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest&) const override {
@@ -2336,7 +2345,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             return definitely(X(native_test_error(tentative.step.evolve_model())) + X(reserved) <= X(total));
         };
         const NativeParameterRestartPolicy unexpected_restart{1u,
-            [](const StepSizeType&) -> std::optional<NativeParameterRestartPlan> {
+            [](const StepSizeType&, bool) -> std::optional<NativeParameterRestartPlan> {
                 throw std::logic_error("Recombination rollback must precede restart");
             }};
         NativeParameterStepTrial budget_trial{smaller, floor_duration, false, 1u};
@@ -2428,7 +2437,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             completions.push_back(tentative.step.time_step());
             return epoch == 2u;
         };
-        const NativeParameterRestartPolicy restart{2u, [&](const StepSizeType& duration)
+        const NativeParameterRestartPolicy restart{2u, [&](const StepSizeType& duration, bool)
             -> std::optional<NativeParameterRestartPlan> {
             ARIADNE_TESTING_EXPECT_EQUAL(duration, h);
             ++epoch;
@@ -2478,6 +2487,157 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         trial.restart_policy = &exhausted;
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
             certify_and_assemble_native_step(chart, std::nullopt, trial, prepare, prove, assemble, finish));
+    }
+
+    //! \brief Exercise the actual prepared controller/restart adapter with a
+    //! conservative identity-flow certificate and explicit completion rejection.
+    void test_prepared_coordinated_restart() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType h(0.25_x), smaller(0.125_x);
+        const FloatDP root_radius(0.0625_x, dp), leaf_radius(0.03125_x, dp);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto identity = Model::identity(chart, sweeper);
+        const ValidatedVectorMultivariateFunctionPatch mapping(identity);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
+        std::vector<StepSizeType> generations;
+        std::vector<ExactBoxType> proofs;
+        const auto generate = [&](const FixedNumericalRequest& request) {
+            generations.push_back(request.time_step());
+            return std::optional(BoundingCandidate{request.time_step(), mapping});
+        };
+        const auto prove = [&](const BoundingCandidate&, const ExactBoxType& leaf)
+            -> std::optional<NativeParameterErrorProof<SizeType>> {
+            proofs.push_back(leaf);
+            // The exact flow is the identity; both radii are sound
+            // conservative certificates on their respective domains.
+            const auto radius = definitely(leaf == chart) ? root_radius : leaf_radius;
+            return NativeParameterErrorProof<SizeType>{0u, {{{radius}}, {radius}}};
+        };
+        const auto assemble = [&](const BoundingCandidate& candidate, const auto& covering) {
+            const auto errors = covering_parameter_errors(covering, [](const auto& proof) { return proof.errors; });
+            const NativeParameterAdditiveMaps maps{{embed(identity, ExactIntervalType(0u, candidate.time_step()))}, identity};
+            return assemble_native_additive_maps(maps, errors, StepSizeType(0u), 1u, false,
+                ExactBoxType(0u), StepSizeType(0u));
+        };
+        AlternativeProducerFixture<BoundingCandidate, decltype(generate), decltype(prove), decltype(assemble)>
+            solver(generate, prove, assemble, 1u);
+        const auto baseline = solver.local_accuracy_settings()->step_maximum_error;
+        NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+        const auto adaptive = ValidatedIntegrationRequest(field, chart, suggest(h));
+        const auto prescribed = NumericalProducerTestAccess::fixed_request(adaptive);
+        const PreparedNumericalStep fixed(prescribed);
+        const PreparedNumericalStep variable(adaptive);
+        CoordinatedAccuracyConfiguration settings{{}, 1u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{FloatDP(0.125_x, dp), 1u, false, std::nullopt, false}};
+        const CoordinatedAccuracyHistory history;
+        CoordinatedAccuracyAttemptReport attempt;
+        CoordinatedAccuracyCandidate coordinated{settings, history, attempt};
+        SizeType completions = 0u;
+        const auto reject_once = [&](ValidatedIntegrationStep& tentative) {
+            ++completions;
+            ARIADNE_TESTING_REQUIRE(attempt.local.has_value());
+            ARIADNE_TESTING_REQUIRE(attempt.local->endpoint.size() == 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(attempt.local->endpoint[0u], root_radius);
+            ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors.empty());
+            ARIADNE_TESTING_PROVE(!attempt.accepted);
+            if (completions == 1u) {
+                attempt.reach_input_approximation_errors.push_back(root_radius);
+                throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, 0u);
+            }
+            ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(tentative.parameter_partition()->maximum_depth(), 0u);
+            return true;
+        };
+        const auto retained = NumericalProducerTestAccess::accept_prepared(solver, fixed, reject_once, {}, &coordinated);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(completions, 2u);
+        ARIADNE_TESTING_REQUIRE(generations.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations[0u], h);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations[1u], h);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs.size(), 2u);
+        ARIADNE_TESTING_REQUIRE(attempt.rejected_steps.size() == 1u);
+        ARIADNE_TESTING_PROVE(attempt.rejected_steps[0u].retry == CoordinatedAccuracyRetry::LocalRetuning);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps[0u].duration, h);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps[0u].next_cap, h);
+        ARIADNE_TESTING_REQUIRE(attempt.local.has_value());
+        ARIADNE_TESTING_REQUIRE(attempt.local->proposal.step_maximum_error.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(*attempt.local->proposal.step_maximum_error, dp), root_radius);
+        ARIADNE_TESTING_PROVE(!history.local.has_value());
+        ARIADNE_TESTING_PROVE(!attempt.accepted);
+        ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp), retained.evolve_model()(Vector<X>{X(0.5_x, dp)})[0u]));
+
+        // Without local retuning, the same common boundary may shorten an
+        // adaptive step. A prescribed step or an exhausted counter may not.
+        settings.local->retry_limit = 0u;
+        attempt = CoordinatedAccuracyAttemptReport{};
+        generations.clear();
+        proofs.clear();
+        completions = 0u;
+        const auto reduced = NumericalProducerTestAccess::accept_prepared(solver, variable, reject_once, {}, &coordinated);
+        ARIADNE_TESTING_EXPECT_EQUAL(reduced.time_step(), smaller);
+        ARIADNE_TESTING_REQUIRE(generations.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations[0u], h);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations[1u], smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs.size(), 2u);
+        ARIADNE_TESTING_REQUIRE(attempt.rejected_steps.size() == 1u);
+        ARIADNE_TESTING_PROVE(attempt.rejected_steps[0u].retry == CoordinatedAccuracyRetry::ShorterDuration);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps[0u].next_cap, smaller);
+        const auto reject = [](ValidatedIntegrationStep&) -> bool {
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, 0u);
+        };
+        attempt = CoordinatedAccuracyAttemptReport{};
+        ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+            NumericalProducerTestAccess::accept_prepared(solver, fixed, reject, {}, &coordinated));
+        ARIADNE_TESTING_PROVE(attempt.rejected_steps.empty());
+        attempt = CoordinatedAccuracyAttemptReport{};
+        settings.retry_limit = 2u; // the producer has only one temporal retry
+        ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+            NumericalProducerTestAccess::accept_prepared(solver, variable, reject, {}, &coordinated));
+        ARIADNE_TESTING_REQUIRE(attempt.rejected_steps.size() == 1u);
+        ARIADNE_TESTING_PROVE(!attempt.accepted);
+
+        // A coarsened covering can fail the completion allowance while
+        // its original children fit. Restore them before spending a retry.
+        const auto inherited = ParameterPartition(chart).certify(mapping, 1u,
+            [&](const ExactBoxType& leaf) { return !definitely(leaf == chart); },
+            ParameterPartitionPolicy::STATIC);
+        ARIADNE_TESTING_REQUIRE(inherited.has_value());
+        NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION);
+        const PreparedNumericalStep partitioned(prescribed, chart, inherited, mapping);
+        settings.local->retry_limit = 1u;
+        attempt = CoordinatedAccuracyAttemptReport{};
+        generations.clear();
+        proofs.clear();
+        std::vector<SizeType> depths;
+        const auto budget_finish = [&](ValidatedIntegrationStep& tentative) {
+            ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
+            depths.push_back(tentative.parameter_partition()->maximum_depth());
+            ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors.empty());
+            ARIADNE_TESTING_REQUIRE(attempt.local.has_value());
+            if (attempt.local->endpoint[0u] > leaf_radius) {
+                attempt.reach_input_approximation_errors.push_back(root_radius);
+                throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, 0u);
+            }
+            return true;
+        };
+        const auto restored = NumericalProducerTestAccess::accept_prepared(solver, partitioned, budget_finish, {}, &coordinated);
+        ARIADNE_TESTING_EXPECT_EQUAL(restored.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs.size(), 3u);
+        ARIADNE_TESTING_REQUIRE(depths.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(depths[0u], 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(depths[1u], 1u);
+        ARIADNE_TESTING_REQUIRE(restored.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(restored.parameter_partition()->maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(inherited->maximum_depth(), 1u);
+        ARIADNE_TESTING_REQUIRE(attempt.local.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(attempt.local->endpoint[0u], leaf_radius);
+        ARIADNE_TESTING_PROVE(attempt.rejected_steps.empty());
+        ARIADNE_TESTING_PROVE(attempt.reach_input_approximation_errors.empty());
+        ARIADNE_TESTING_PROVE(!attempt.accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(solver.local_accuracy_settings()->step_maximum_error.value(), dp), FloatDP(baseline.value(), dp));
     }
 
     //! \brief Directional completion uses the same ordinary dispatch for native producers.
@@ -4184,6 +4344,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_completion_restart);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_coordinated_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);

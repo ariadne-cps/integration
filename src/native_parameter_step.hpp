@@ -65,10 +65,12 @@ struct NativeParameterRestartPlan {
 //! tentative results are already destroyed. A caller may replace its
 //! private producer here and supply its new numerical settings. No plan
 //! preserves the existing native temporal retry. A typed terminal failure
-//! may propagate. The driver validates every requested restart.
+//! may propagate. The second argument reports whether the common temporal
+//! retry counter permits a shorter restart (the policy still checks the
+//! minimum duration). The driver validates every requested restart.
 struct NativeParameterRestartPolicy {
     SizeType maximum_restarts;
-    std::function<std::optional<NativeParameterRestartPlan>(const StepSizeType&)> restart;
+    std::function<std::optional<NativeParameterRestartPlan>(const StepSizeType&, bool)> restart;
 };
 
 //! \brief One numerical request; the partition policy is independent of the method.
@@ -482,7 +484,9 @@ auto certify_native_parameter_step(
         // producer nor a refinement of a previously proved leaf. All
         // proposal slots above have left scope; reconstruct from input.
         if (completion_rejected && trial.restart_policy != nullptr) {
-            if (const auto plan = trial.restart_policy->restart(duration)) {
+            const bool temporal_retry_available = trial.adaptive &&
+                (!trial.maximum_temporal_retries || temporal_retries < *trial.maximum_temporal_retries);
+            if (const auto plan = trial.restart_policy->restart(duration, temporal_retry_available)) {
                 if (completion_restarts >= trial.restart_policy->maximum_restarts)
                     throw FlowTimeStepException("Native parameter trial exhausted its completion restart limit");
                 if (!(plan->duration > zero_duration) || plan->duration > duration ||
@@ -954,7 +958,8 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
     const std::optional<ParameterPartition>* inherited_geometry,
     const ValidatedIntegrationRequest* result_request,
-    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh) const {
+    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
+    const IntegrationDetail::NativeParameterRestartPolicy* restart_policy) const {
     if (complete && complete_fresh)
         throw std::invalid_argument("Numerical transaction requires one completion operation");
     // All ordinary numerical configuration remains in the producer's
@@ -980,7 +985,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const IntegrationDetail::NativeParameterStepTrial trial{
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
         _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
-        candidate_count, strict_maximum_error};
+        candidate_count, strict_maximum_error, restart_policy};
     const auto& output = result_request != nullptr ? *result_request : request;
     const auto finish = [&](IntegrationDetail::CompletedNativeParameterStep& tentative) {
         IntegrationDetail::validate_local_step_metadata(

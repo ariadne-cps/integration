@@ -2173,15 +2173,17 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     using namespace IntegrationDetail;
     const auto& request = prepared.numerical();
     if (coordinated != nullptr && !coordinated->supports_prepared_local_only())
-        throw std::invalid_argument("Prepared controller qualification currently supports local accuracy without coordinated retries");
+        throw std::invalid_argument("Prepared controller qualification currently supports local accuracy without composition targets");
+    if (complete && complete_fresh)
+        throw std::invalid_argument("Numerical transaction requires one completion operation");
     // Retune only the numerical producer, never the carried state or frame.
     // The existing controller owns the proposal and the native transaction
     // owns the covering, alternatives and duration. No outer trial loop.
     CoordinatedNativeTrials trials(*this, coordinated, request.step_size_is_maximum(),
                                    StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
     trials.record_proposal();
-    const auto tuned = trials.retuned_clone(*this);
-    const auto producer = tuned ? tuned->_numerical_producer() : _numerical_producer();
+    auto tuned = trials.retuned_clone(*this);
+    auto producer = tuned ? tuned->_numerical_producer() : _numerical_producer();
     if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
@@ -2195,24 +2197,92 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
         return producer->certify(*candidate.value, domain);
     };
+    std::optional<NativeParameterErrorEnvelope> local_errors;
+    std::optional<CompositionAccuracyExceeded> completion_failure;
     const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
+        if (coordinated != nullptr) {
+            // Every covering, including recombination rollback, is a new
+            // completion. Do not mix its records or samples with the previous one.
+            coordinated->clear_completion_evidence();
+            trials.record_proposal();
+            completion_failure.reset();
+            local_errors.reset();
+        }
         auto maps = producer->assemble(*candidate.value, covering);
         if (coordinated != nullptr) {
-            const auto errors = covering_parameter_errors(covering,
+            local_errors = covering_parameter_errors(covering,
                 [](const NumericalCertificate& certificate) { return certificate.errors; });
-            coordinated->inspect_local_errors(candidate.time_step(), errors.reach, errors.endpoint);
         }
         return maps;
     };
+    // Translate only the controller's typed accuracy rejection at the
+    // completion boundary. The native driver can first restore the children
+    // or exhaust its remaining proposal slots. Other exceptions propagate.
+    const auto complete_trial = [&](ValidatedIntegrationStep& tentative, const auto& operation) {
+        try {
+            if (!local_errors) throw std::logic_error("Missing coordinated covering evidence");
+            coordinated->inspect_local_errors(tentative.time_step(), local_errors->reach, local_errors->endpoint);
+            return operation();
+        } catch (const CompositionAccuracyExceeded& failure) {
+            completion_failure = failure;
+            return false;
+        }
+    };
+    auto finish = complete;
+    auto finish_fresh = complete_fresh;
+    if (coordinated != nullptr) {
+        if (complete_fresh) {
+            finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+                return complete_trial(tentative, [&] { return complete_fresh(tentative, fresh); });
+            };
+        } else {
+            finish = [&](ValidatedIntegrationStep& tentative) {
+                return complete_trial(tentative, [&] { return !complete || complete(tentative); });
+            };
+        }
+    }
     // Affine completion is part of the same retry transaction. Its minimum
     // duration cannot be bypassed by the native producer's smaller minimum.
+    const auto producer_minimum = producer->minimum_duration();
+    const auto temporal_limit = producer->maximum_temporal_retries();
     const auto minimum = _affine_configuration
-        ? std::max(producer->minimum_duration(), StepSizeType(_affine_configuration->minimum_step.value()))
-        : producer->minimum_duration();
+        ? std::max(producer_minimum, StepSizeType(_affine_configuration->minimum_step.value()))
+        : producer_minimum;
+    const auto native_limit = [&]() -> std::optional<FloatDP> {
+        if (const auto limit = producer->maximum_error()) return limit;
+        if (const auto settings = (tuned ? *tuned : *this).local_accuracy_settings()) {
+            if (settings->step_maximum_error) return FloatDP(*settings->step_maximum_error, dp);
+        }
+        return std::nullopt;
+    };
+    const NativeParameterRestartPolicy restart{
+        coordinated != nullptr ? SizeType(coordinated->configuration.local->retry_limit +
+                                           coordinated->configuration.retry_limit) : SizeType(0u),
+        [&](const StepSizeType& duration, bool temporal_retry_available) -> std::optional<NativeParameterRestartPlan> {
+            if (!completion_failure) return std::nullopt;
+            auto cap = duration;
+            if (!trials.retry_at_boundary(*completion_failure, cap, minimum, temporal_retry_available))
+                throw *completion_failure;
+            // All old candidates and proofs have already left scope. Rebuild
+            // even for a shorter-duration retry so the producer's proposal
+            // cursor cannot retain data from the rejected transaction.
+            auto replacement = trials.retuned_clone(*this);
+            auto next = replacement ? replacement->_numerical_producer() : _numerical_producer();
+            if (!next || next->minimum_duration() != producer_minimum ||
+                next->maximum_temporal_retries() != temporal_limit)
+                throw std::logic_error("Retuning changed the native temporal contract");
+            producer = std::move(next); // destroy old producer before its clone
+            tuned = std::move(replacement);
+            completion_failure.reset();
+            local_errors.reset();
+            trials.record_proposal();
+            return NativeParameterRestartPlan{cap, native_limit(), producer->candidate_count(),
+                                              producer->strict_maximum_error()};
+        }};
     return _certify_native_function(request, prepared.chart(), minimum,
-        generate, certify, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
-        producer->candidate_count(), producer->strict_maximum_error(), complete, &prepared.inherited(),
-        prepared.result_request(), complete_fresh);
+        generate, certify, assemble, native_limit(), temporal_limit,
+        producer->candidate_count(), producer->strict_maximum_error(), finish, &prepared.inherited(),
+        prepared.result_request(), finish_fresh, coordinated != nullptr ? &restart : nullptr);
 }
 
 std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail::prepared_affine_fresh_errors(

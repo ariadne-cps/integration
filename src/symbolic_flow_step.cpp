@@ -1228,6 +1228,19 @@ void IntegrationDetail::CoordinatedAccuracyCandidate::inspect_local_errors(
     }
 }
 
+void IntegrationDetail::CoordinatedAccuracyCandidate::clear_completion_evidence() {
+    attempt.record = CoordinatedAccuracyStepRecord{};
+    attempt.affine_record.reset();
+    attempt.local.reset();
+    attempt.local_duration.reset();
+    attempt.reach_input_approximation_errors.clear();
+    attempt.endpoint_input_approximation_errors.clear();
+    if (auto* profile = ScopedSweepingStepProfile::current()) {
+        profile->composition(SweepingStage::Reach).symbolic_samples.clear();
+        profile->composition(SweepingStage::Endpoint).symbolic_samples.clear();
+    }
+}
+
 bool IntegrationDetail::CoordinatedAccuracyCandidate::retry_accuracy(
     const CompositionAccuracyExceeded& failure, StepSizeType& cap, const StepSizeType& minimum,
     unsigned retry_limit, unsigned& retries, unsigned& local_retries,
@@ -1250,12 +1263,6 @@ bool IntegrationDetail::CoordinatedAccuracyCandidate::retry_accuracy(
             cap = smaller;
             ++retries;
             retry = true;
-        }
-    }
-    if (retry) {
-        if (auto* profile = ScopedSweepingStepProfile::current()) {
-            profile->composition(SweepingStage::Reach).symbolic_samples.clear();
-            profile->composition(SweepingStage::Endpoint).symbolic_samples.clear();
         }
     }
     return retry;
