@@ -2309,6 +2309,83 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         };
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
             covering_parameter_errors(invalid, [](const auto& proof) { return proof; }));
+
+        // A certified parent may consume too much of a later shared
+        // accuracy allowance. Use real posterior certificates and an
+        // illustrative downstream scalar budget with a fixed reserved
+        // composition charge; this is not a Horner-error regression.
+        // Recover the certified children before changing the candidate.
+        const FloatDP total(0.125_x, dp), reserved(0.03125_x, dp);
+        const auto root_radius = certify_correction(make_candidate(smaller, chart), chart);
+        ARIADNE_TESTING_REQUIRE(root_radius.has_value());
+        ARIADNE_TESTING_PROVE(X(*root_radius) + X(reserved) > X(total));
+        for (const auto& leaf : complete.partition.subdomains()) {
+            const auto leaf_radius = certify_correction(make_candidate(smaller, chart), leaf);
+            ARIADNE_TESTING_REQUIRE(leaf_radius.has_value());
+            ARIADNE_TESTING_PROVE(X(*leaf_radius) + X(reserved) <= X(total));
+        }
+        observations.clear();
+        SizeType preparations = 0u;
+        std::vector<SizeType> completion_depths;
+        const auto counted_prepare = [&](const StepSizeType& duration) {
+            ++preparations;
+            return make_candidate(duration, chart);
+        };
+        const auto budget_finish = [&](CompletedNativeParameterStep& tentative) {
+            completion_depths.push_back(tentative.partition.maximum_depth());
+            return definitely(X(native_test_error(tentative.step.evolve_model())) + X(reserved) <= X(total));
+        };
+        const NativeParameterRestartPolicy unexpected_restart{1u,
+            [](const StepSizeType&) -> std::optional<NativeParameterRestartPlan> {
+                throw std::logic_error("Recombination rollback must precede restart");
+            }};
+        NativeParameterStepTrial budget_trial{smaller, floor_duration, false, 1u};
+        budget_trial.restart_policy = &unexpected_restart;
+        const SizeType previous_assemblies = assemblies;
+        const auto retained = certify_and_assemble_native_step(chart, complete.partition, budget_trial,
+            counted_prepare, observe, assemble, budget_finish);
+        ARIADNE_TESTING_EXPECT_EQUAL(preparations, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(assemblies, previous_assemblies + 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.temporal_retries, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.step.time_step(), smaller);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(complete.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_REQUIRE(completion_depths.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(completion_depths[0u], 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(completion_depths[1u], 1u);
+        ARIADNE_TESTING_REQUIRE(observations.size() == 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[0u], chart.split(0u).first);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[1u], chart.split(0u).second);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations[2u], chart);
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType{{0.5625_x, 0.5625_x}},
+            retained.step.endpoint_range(middle)));
+
+        // If neither covering completes, propagate the normal prescribed
+        // step rejection. Unexpected completion exceptions do not permit
+        // a fallback. The accepted inherited partition is immutable.
+        budget_trial.restart_policy = nullptr;
+        observations.clear();
+        completion_depths.clear();
+        const auto reject_both = [&](CompletedNativeParameterStep& tentative) {
+            completion_depths.push_back(tentative.partition.maximum_depth());
+            return false;
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_and_assemble_native_step(chart, complete.partition, budget_trial,
+                counted_prepare, observe, assemble, reject_both));
+        ARIADNE_TESTING_EXPECT_EQUAL(completion_depths.size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(observations.size(), 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(complete.partition.maximum_depth(), 1u);
+        completion_depths.clear();
+        const auto broken_completion = [&](CompletedNativeParameterStep& tentative) -> bool {
+            completion_depths.push_back(tentative.partition.maximum_depth());
+            throw std::runtime_error("Unexpected completion failure");
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::runtime_error,
+            certify_and_assemble_native_step(chart, complete.partition, budget_trial,
+                counted_prepare, observe, assemble, broken_completion));
+        ARIADNE_TESTING_EXPECT_EQUAL(completion_depths.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(complete.partition.maximum_depth(), 1u);
     }
 
     //! \brief Retune or shorten an exhausted transaction without reusing its proofs.

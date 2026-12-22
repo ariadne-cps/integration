@@ -4123,3 +4123,53 @@ Existing tests are unchanged. No historical solver, public API,
 dependency, tolerance default or benchmark change. No local build;
 new restart mechanism requires CI qualification before wiring it to
 the controller and controlled composition.
+
+## 2026-12-22 — Preserve certified children when recombination spends the completion allowance
+
+Prepared after 9698f1e, which is not yet published at initial
+inspection (346a7d9 is green on four workflows, Windows running).
+The user's discussion of splitting and the budget controller exposed
+a coupled acceptance issue: a parent may pass the native numerical
+limit while increasing a uniform fresh radius enough to fail later
+physical composition. Do not spend a retuning or temporal retry
+solely because an optional recombination was too expensive in error.
+
+Keep the same three geometry policies and one numerical transaction.
+A complete covering with fewer leaves than its inherited input under
+REACTIVE_ONE_LEVEL_RECOMBINATION can only arise by successful parent
+certification after ALL inherited leaves certified. If explicit
+completion rejects that covering, move its certificates back into
+the transaction-local proof cache, recover the inherited geometry
+using the current cached leaf proofs and the same refinement-only
+certification primitive, and try completion ONCE on those leaves.
+The native candidate and duration are unchanged; no new generation,
+leaf numerical proof, split, or second acceptance loop. Only the
+assembly/completion is repeated. No proof survives a different
+candidate or duration. Move evidence rather than requiring it to be
+copyable. Retain the certified-candidate marker even if the input
+geometry was replayed on a new chart. Refined coverings, STATIC and
+refinement-only cannot enter this fallback. No exception is
+interpreted as a budget rejection.
+
+This is a conservative all-or-nothing coarsening fallback, not an
+optimization of individual sibling merges or refinement of already
+certified leaves for a tighter downstream target. Both rejected
+coverings lead to the normal alternative/restart/duration decision.
+In the future controller migration, clear attempt-local composition
+records and profile samples before each completion, preserve typed
+terminal failure and publish history only after full acceptance.
+Do not charge the budget per leaf or sum alternative parameter errors.
+Each branch/component takes the maximum over its final covering;
+physical affine transport and carried composition remain separate.
+
+Extend test_common_posterior_assembly without changing existing
+assertions: use actual domain-sensitive posterior correction proofs
+and an illustrative reserved downstream scalar allowance for which
+the parent fails and the children pass. Check one generation,
+three proofs (two leaves and parent), two assemblies, no restart,
+no temporal retry, prescribed duration, exact inherited geometry,
+analytic endpoint inclusion, double rejection and exception
+propagation. This isolates the generic transaction and does not
+claim a qualified physical Horner budget. The controller's typed
+rejection connection and actual composition certificates remain
+to be implemented. No local build, dependency or default changes.

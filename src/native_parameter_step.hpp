@@ -416,23 +416,61 @@ auto certify_native_parameter_step(
                     return true;
                 }, trial.policy);
             if (partition) {
-                const auto leaves = partition->subdomains();
-                std::vector<NativeParameterLeafCertificate<Evidence>> certificates;
-                certificates.reserve(leaves.size());
-                for (const auto& leaf_domain: leaves) {
-                    const auto proof = proven.find(leaf_domain);
-                    if (proof == proven.end()) {
-                        throw std::logic_error("Final native partition leaf has no current certificate");
+                // Move certificates for the selected covering into the
+                // tentative result, leaving all other current proofs in
+                // the cache. Evidence need not be copyable.
+                const auto collect = [&](const ParameterPartition& covering) {
+                    const auto leaves = covering.subdomains();
+                    std::vector<NativeParameterLeafCertificate<Evidence>> certificates;
+                    certificates.reserve(leaves.size());
+                    for (const auto& leaf_domain: leaves) {
+                        const auto proof = proven.find(leaf_domain);
+                        if (proof == proven.end()) {
+                            throw std::logic_error("Final native partition leaf has no current certificate");
+                        }
+                        certificates.push_back({leaf_domain, std::move(proof->second)});
+                        proven.erase(proof);
                     }
-                    certificates.push_back({leaf_domain, std::move(proof->second)});
-                }
+                    return certificates;
+                };
+                auto certificates = collect(*partition);
                 Result certified{duration, std::move(candidate), std::move(*partition),
                                  std::move(certificates), temporal_retries, proof_counts};
                 if constexpr (!std::is_same_v<std::decay_t<Complete>, std::nullptr_t>) {
-                    // A complete numerical covering may still fail a
-                    // downstream obligation. Do not refine a proved leaf
-                    // or carry this unpublished geometry to another trial.
+                    // Completion may depend on the uniform numerical
+                    // radii of the selected covering. Recombination can
+                    // increase those radii even though every parent fits
+                    // the native tolerance. Only explicit rejection,
+                    // never an exception, permits a second completion.
                     if (!std::invoke(complete, std::as_const(certified))) {
+                        if (trial.policy == ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION &&
+                            certified.certificates.size() < input.subdomains().size()) {
+                            // A smaller leaf count can only come from the
+                            // all-inherited-leaves-certified coarsening
+                            // branch. Restore moved proofs, including
+                            // unchanged leaves, and recover the original
+                            // geometry with its current certification
+                            // marker. No numerical proof is recomputed.
+                            for (auto& leaf : certified.certificates) {
+                                if (!proven.emplace(leaf.domain, std::move(leaf.evidence)).second)
+                                    throw std::logic_error("Duplicate native proof during recombination rollback");
+                            }
+                            auto original = input.certify(certified.candidate.splitting_map(),
+                                trial.maximum_partition_depth,
+                                [&](const ExactBoxType& leaf_domain) {
+                                    if (proven.find(leaf_domain) == proven.end())
+                                        throw std::logic_error("Recombination lost a certified inherited leaf");
+                                    return true;
+                                }, ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY);
+                            if (!original)
+                                throw std::logic_error("Cannot recover certified inherited geometry");
+                            certified.certificates = collect(*original);
+                            certified.partition = std::move(*original);
+                            // Assemble again from the same immutable
+                            // candidate, not from the rejected result.
+                            if (std::invoke(complete, std::as_const(certified)))
+                                return certified;
+                        }
                         completion_rejected = true;
                         continue;
                     }
@@ -877,8 +915,12 @@ CompletedNativeParameterStep assemble_certified_native_step(
 //! \brief Uniform numerical transaction with optional downstream completion.
 //! \details Assembly runs once per complete covering. Completion may
 //! inspect or finish the tentative step, returning false for a downstream
-//! numerical rejection. Exceptions remain errors, never splitting triggers.
-//! Only the existing driver owns alternatives, duration and geometry.
+//! numerical rejection. A rejected coarsened covering may be followed by
+//! one assembly of the original certified leaves of the SAME candidate.
+//! Completion must rebuild attempt-local evidence for each invocation;
+//! neither invocation may publish accepted history. Exceptions remain
+//! errors, never splitting triggers. Only the existing driver owns
+//! alternatives, duration and geometry.
 template<class Prepare, class Certify, class Assemble, class Complete = std::nullptr_t>
 CompletedNativeParameterStep certify_and_assemble_native_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
