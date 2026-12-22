@@ -2437,8 +2437,40 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
 }
 
 ValidatedIntegrationStep IntegratorBase::_dispatch_step(
-    const ValidatedIntegrationRequest& request,
+    const ValidatedIntegrationRequest& source,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    // A box-only controlled first step needs an actual carried chart for
+    // Horner composition, not the producer's internal trivial observation.
+    // Take its policy from the original configured factory, before any
+    // numerical retuning. Never replace a caller's explicit map or policy.
+    std::optional<ValidatedIntegrationRequest> prepared_initial;
+    if (_qualify_numerical_producer && coordinated != nullptr &&
+        coordinated->supports_prepared_composition() &&
+        source.field_as<ValidatedVectorMultivariateFunction>() != nullptr &&
+        !source.has_initial_mapping() && !source._symbolic_initial_mapping &&
+        !source.has_external_conditioning() && !source.has_affine_local_bound()) {
+        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const auto chart = product(source.initial(), source.constant_parameter_domain());
+        auto mapping = this->function_factory().create_projection(chart,
+            range(0u, source.initial().dimension()));
+        const auto* native = dynamic_cast<const Native*>(mapping.raw_pointer());
+        if (native == nullptr)
+            throw std::invalid_argument("Controlled implicit initial map requires a native Taylor factory");
+        const auto properties = native->properties();
+        if (!properties.supports_graded_threshold_trials() ||
+            !properties.hard_degree_cap() || !properties.absolute_sweep_threshold())
+            throw std::invalid_argument("Composition budget requires a carried sweeper supporting graded threshold trials");
+        if (!definitely(mapping.domain() == chart))
+            throw std::logic_error("Implicit initial projection changed the carried chart");
+        for (SizeType i = 0u; i != native->result_size(); ++i) {
+            if (native->model(i).error().raw().get_d() != 0.0)
+                throw std::invalid_argument("Controlled implicit initial projection must be exact");
+        }
+        prepared_initial.emplace(source);
+        prepared_initial->_initial_mapping = std::move(mapping);
+        prepared_initial->validate();
+    }
+    const auto& request = prepared_initial ? *prepared_initial : source;
     // All internal synchronous local solver calls belong to the same
     // top-level numerical transaction. Only its returned result may
     // publish a bounding hint. No mutable integrator/clone history.
