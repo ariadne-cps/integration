@@ -333,6 +333,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         ValidatedVectorMultivariateFunctionPatch mapping;
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
+        std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition;
         std::optional<UpperBoxType> supplied_bound;
         std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
         std::shared_ptr<const SymbolicTaylorState> symbolic;
@@ -360,13 +361,14 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
             NativeParameterAdditiveMaps local{{native.point},
                 partial_evaluate(native.point, time_index, request.time_step())};
             // The local budget is measured BEFORE inherited-map composition.
-            auto carried = request.has_initial_mapping() && !request.symbolic_state()
-                ? prepare_native_additive_maps(
+            const auto composition = request.has_initial_mapping() && !request.symbolic_state()
+                ? std::make_shared<const NativeParameterAdditiveComposition>(NativeParameterAdditiveComposition{
                     {native_additive_branch(native.point, mapping, parameters, time_index,
                         ExactIntervalType(0u, request.time_step()), request.conditioning())},
-                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning()))
-                : local;
-            return Candidate{std::move(native), mapping, std::move(local), std::move(carried), supplied,
+                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning())})
+                : nullptr;
+            auto carried = composition ? prepare_native_additive_maps(*composition) : local;
+            return Candidate{std::move(native), mapping, std::move(local), std::move(carried), composition, supplied,
                 request.conditioning() != nullptr
                     ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
                 request.symbolic_state()};
@@ -430,7 +432,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         auto maps = assemble_native_additive_maps(candidate.carried, correction,
             candidate.native.initial_time, candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.native.timed,
             candidate.conditioning ? ExactBoxType(0u) : candidate.native.parameters, candidate.native.initial_time);
-        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction);
+        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
+            std::nullopt, candidate.interval_composition);
     };
     return make_numerical_producer<Candidate, FloatDP>(StepSizeType(_minimum_step.value()),
         limit, SizeType(64u), generate, certify, assemble);

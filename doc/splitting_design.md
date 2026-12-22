@@ -4255,3 +4255,11 @@ certify mapped fresh correction and physical output arithmetic, not
 just append a native radius to an existing physical certificate.
 Do not enable prediction or remove legacy paths before these operations
 are qualified. No local build, dependency or default changes.
+
+## 2026-12-22 — Retain exact composition operands and connect mapped interval completion
+
+The scoped allocator commit 8a2b4b1 passed all five CI workflows. Retain the actual interval point and argument maps in a common immutable NativeParameterAdditiveComposition, separately from local budget points. The ordinary additive, posterior and exponential producers expose these operands without owning any accuracy policy. The classical symmetric point and its forward-restricted local certificate remain distinct. Compressed outputs do not advertise uncompressed operands as their provenance.
+
+For ordinary mapped interval equations, the common completion adapter now uses the scoped allocator on the retained operands, with independent reach and endpoint targets. The correction is attached after Horner composition, and uncontrolled branches retain their original maps. The common materialization routine rebuilds bounds and metadata; the native transaction retains geometry and owns rejection, rollback and retry. A replaced map does not retain stale method-specific representation. The initial gate requires a local accuracy configuration, no external conditioning or affine/symbolic reconstruction, and no prediction/recovery. Unsupported evidence is rejected rather than inferred from the carried result.
+
+The regression exercises real TaylorSeries mapped continuation with inherited uncertainty, independent reach/endpoint targets and all three nonempty target combinations. Existing assertions remain unchanged. This is a staged migration, not full cross-producer qualification. Controlled symbolic composition, structural normalization of retained interval operands, first-step unmapped targets, external conditioning, compression, affine physical certificates, prediction and recovery remain to be qualified. No dependency or numerical-default change; no local build.

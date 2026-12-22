@@ -669,6 +669,15 @@ struct NativeParameterAdditiveBranch {
     ValidatedVectorMultivariateTaylorFunctionModelDP arguments;
 };
 
+//! \brief Exact interval composition operands of one immutable numerical candidate.
+//! \details The point's native chart can differ from the locally restricted
+//! budget patch. The argument map retains the actual forward slab and
+//! carried chart. Never reconstruct these operands from the composed result.
+struct NativeParameterAdditiveComposition {
+    std::vector<NativeParameterAdditiveBranch> reaches;
+    NativeParameterAdditiveBranch endpoint;
+};
+
 //! \brief Use the production carried-coordinate construction for a native point.
 //! \details No new coordinate convention is defined by the additive adapter.
 //! The native point may live on a larger auxiliary time chart than the
@@ -728,6 +737,9 @@ struct NativeParameterFreshEvidence {
     // not be the native point's time argument. Retain the native index
     // when symbolic assembly has the information.
     std::optional<SizeType> symbolic_native_time_index = std::nullopt;
+    // Present only when the interval result is assembled from these exact
+    // operands. It belongs to this candidate and accepted covering only.
+    std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition = nullptr;
 };
 
 //! \brief Retain the same fresh proof alongside the assembled carried maps.
@@ -736,9 +748,12 @@ struct NativeParameterFreshEvidence {
 inline NativeParameterStepMaps retain_native_fresh_evidence(
     NativeParameterStepMaps maps, const NativeParameterAdditiveMaps& points,
     const NativeParameterErrorEnvelope& correction,
-    std::optional<SizeType> symbolic_native_time_index = std::nullopt) {
+    std::optional<SizeType> symbolic_native_time_index = std::nullopt,
+    std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition = nullptr) {
+    if (interval_composition && interval_composition->reaches.size() != points.reaches.size())
+        throw std::logic_error("Inconsistent native interval composition evidence");
     maps.fresh = std::make_shared<const NativeParameterFreshEvidence>(
-        NativeParameterFreshEvidence{points, correction, symbolic_native_time_index});
+        NativeParameterFreshEvidence{points, correction, symbolic_native_time_index, std::move(interval_composition)});
     return maps;
 }
 
@@ -749,16 +764,37 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP compose_native_parameter
     return compose(branch.point, branch.arguments);
 }
 
+//! \brief Traverse the exact independent reach and endpoint operands.
+//! \details The supplied operation may compose a global point or perform
+//! budgeted composition after the covering has been certified. It receives
+//! the chronological reach index, or no index for the independent endpoint.
+template<class Compose>
+NativeParameterAdditiveMaps compose_native_additive_branches(
+    const std::vector<NativeParameterAdditiveBranch>& reaches,
+    const NativeParameterAdditiveBranch& endpoint, const Compose& operation) {
+    if (reaches.empty()) throw std::invalid_argument("Missing native additive reach branches");
+    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> composed;
+    composed.reserve(reaches.size());
+    for (SizeType i = 0u; i != reaches.size(); ++i)
+        composed.push_back(operation(reaches[i], std::optional<SizeType>(i)));
+    return {std::move(composed), operation(endpoint, std::optional<SizeType>{})};
+}
+
 //! \brief Compose each branch ONCE per candidate, before the leaf proofs.
 //! \details No leaf chart is used and no path correction is assumed.
 inline NativeParameterAdditiveMaps prepare_native_additive_maps(
     const std::vector<NativeParameterAdditiveBranch>& reaches,
     const NativeParameterAdditiveBranch& endpoint) {
-    if (reaches.empty()) throw std::invalid_argument("Missing native additive reach branches");
-    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> composed;
-    composed.reserve(reaches.size());
-    for (const auto& branch : reaches) composed.push_back(compose_native_parameter_branch(branch));
-    return {std::move(composed), compose_native_parameter_branch(endpoint)};
+    return compose_native_additive_branches(reaches, endpoint,
+        [](const NativeParameterAdditiveBranch& branch, std::optional<SizeType>) {
+            return compose_native_parameter_branch(branch);
+        });
+}
+
+//! \brief Compose the candidate's retained interval operands.
+inline NativeParameterAdditiveMaps prepare_native_additive_maps(
+    const NativeParameterAdditiveComposition& composition) {
+    return prepare_native_additive_maps(composition.reaches, composition.endpoint);
 }
 
 namespace NativeParameterStepDetail {
@@ -870,6 +906,26 @@ struct CompletedNativeParameterStep {
     std::shared_ptr<const NativeParameterFreshEvidence> fresh = nullptr;
 };
 
+//! \brief Build validated structured bounds from completed native maps.
+//! \details Use the same metadata and range checks for the original
+//! assembly and for a downstream replacement of a carried representation.
+inline ValidatedIntegrationStep materialize_native_step_maps(
+    const StepSizeType& duration, NativeParameterStepMaps& maps) {
+    if (maps.reaches.empty()) throw std::logic_error("Missing native reach maps");
+    std::optional<UpperBoxType> tube;
+    for (const auto& reach : maps.reaches) {
+        const UpperBoxType box(reach.range());
+        tube = tube ? hull(*tube, box) : box;
+    }
+    const UpperBoxType endpoint_box(maps.endpoint.range());
+    ValidatedIntegrationStep step(duration, *tube, endpoint_box,
+        std::move(maps.representation), std::move(maps.reaches), std::move(maps.endpoint),
+        maps.initial_time, maps.time_index, maps.has_explicit_time,
+        std::move(maps.constant_parameters), maps.time_offset);
+    maps.retain_symbolic(step);
+    return step;
+}
+
 //! \brief Assemble the covering proof through one method-independent boundary.
 //! \param assemble Construct global reach/endpoint maps from the immutable
 //! candidate and its final certificates, without choosing another duration
@@ -895,18 +951,7 @@ CompletedNativeParameterStep assemble_certified_native_step(
         }
     }
     auto maps = std::invoke(assemble, certified.candidate, certified.certificates);
-    if (maps.reaches.empty()) throw std::logic_error("Missing native reach maps");
-    std::optional<UpperBoxType> tube;
-    for (const auto& reach : maps.reaches) {
-        const UpperBoxType box(reach.range());
-        tube = tube ? hull(*tube, box) : box;
-    }
-    const UpperBoxType endpoint_box(maps.endpoint.range());
-    ValidatedIntegrationStep step(certified.duration, *tube, endpoint_box,
-        std::move(maps.representation), std::move(maps.reaches), std::move(maps.endpoint),
-        maps.initial_time, maps.time_index, maps.has_explicit_time,
-        std::move(maps.constant_parameters), maps.time_offset);
-    maps.retain_symbolic(step);
+    auto step = materialize_native_step_maps(certified.duration, maps);
     const auto& chart = certified.partition.domain();
     (void)step.endpoint_added_parameter_domain(chart);
     for (SizeType i = 0u; i != step.reach_models().size(); ++i) {

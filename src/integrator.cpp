@@ -2837,6 +2837,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         NativeCandidate native;
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
+        std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition;
         StepSizeType initial_time;
         SizeType time_index;
         bool explicit_time;
@@ -2877,14 +2878,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
             auto forward_point = restriction(point, forward_domain);
             NativeParameterAdditiveMaps local{{forward_point},
                 partial_evaluate(forward_point, time_index, native_end)};
-            auto carried = request.has_initial_mapping() && !request.symbolic_state()
-                ? prepare_native_additive_maps(
+            const auto composition = request.has_initial_mapping() && !request.symbolic_state()
+                ? std::make_shared<const NativeParameterAdditiveComposition>(NativeParameterAdditiveComposition{
                     {native_additive_branch(point, mapping, parameters, time_index, reference_chart.time, request.conditioning())},
-                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning()))
-                : local;
+                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning())})
+                : nullptr;
+            auto carried = composition ? prepare_native_additive_maps(*composition) : local;
             const SizeType carried_time = request.has_initial_mapping() ? mapping.argument_size() : time_index;
             const StepSizeType offset = request.has_explicit_time() ? StepSizeType(0u) : request.initial_time();
-            return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), request.initial_time(),
+            return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), composition, request.initial_time(),
                 carried_time, request.result_has_explicit_time(), request.result_parameter_domain(), offset,
                 native_parameters, request.conditioning() != nullptr
                     ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
@@ -2932,7 +2934,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         auto maps = assemble_native_additive_maps(candidate.carried, correction, candidate.initial_time,
             candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         maps.representation = FlowStepModelType(maps.reaches[0u]);
-        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction);
+        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
+            std::nullopt, candidate.interval_composition);
     };
     // This is the common requested-duration-first qualification path;
     // the existing adaptive native flow_step remains unchanged.

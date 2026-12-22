@@ -2166,14 +2166,73 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical
     return nullptr;
 }
 
+namespace {
+
+//! \brief Complete controlled interval branches on the certified carried chart.
+//! \details The operands are those of this candidate, not its materialized
+//! carried result or the possibly differently restricted local budget patch.
+//! Uncontrolled branches retain their existing assembled maps exactly.
+//! No geometry, time, solver or retry policy is owned here.
+ValidatedIntegrationStep complete_prepared_interval_composition(
+    const ValidatedIntegrationStep& tentative,
+    const IntegrationDetail::NativeParameterFreshEvidence& fresh,
+    IntegrationDetail::CoordinatedAccuracyCandidate& coordinated) {
+    using namespace IntegrationDetail;
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    if (!fresh.interval_composition || tentative.symbolic_continuation() != nullptr)
+        throw std::invalid_argument("Controlled prepared interval composition requires retained interval operands");
+    const auto& operands = *fresh.interval_composition;
+    const auto& targets = coordinated.configuration.targets;
+    if (operands.reaches.size() != tentative.reach_models().size() ||
+        operands.reaches.size() != fresh.correction.reach.size() ||
+        !native_additive_error_envelope(fresh.points, fresh.correction) ||
+        !tentative.reach_time_index())
+        throw std::logic_error("Inconsistent prepared interval branch evidence");
+    const auto branch = [&](const NativeParameterAdditiveBranch& operand,
+                            const ValidatedVectorMultivariateFunctionPatch& original,
+                            const std::vector<FloatDP>& radii, bool reach) {
+        const auto& target = reach ? targets.reach : targets.endpoint;
+        if (!target) return original;
+        if (!definitely(operand.arguments.domain() == original.domain()))
+            throw std::logic_error("Prepared composition changed the carried branch chart");
+        auto& record = reach ? coordinated.attempt.record.reaches.emplace_back()
+                             : coordinated.attempt.record.endpoint.emplace();
+        const auto& suggestions = reach ? coordinated.history.suggestions.reach
+                                        : coordinated.history.suggestions.endpoint;
+        const auto result = compose_with_scoped_accuracy(operand.point, operand.arguments,
+            radii, *target, record, [](Native composed, const std::vector<FloatDP>& correction) {
+                for (SizeType i = 0u; i != composed.result_size(); ++i)
+                    composed.model(i).error() += Native::ErrorType(correction[i]);
+                return composed;
+            }, suggestions);
+        return ValidatedVectorMultivariateFunctionPatch(result);
+    };
+    List<ValidatedVectorMultivariateFunctionPatch> reaches;
+    for (SizeType i = 0u; i != operands.reaches.size(); ++i)
+        reaches.append(branch(operands.reaches[i], tentative.reach_models()[i], fresh.correction.reach[i], true));
+    auto endpoint = branch(operands.endpoint, tentative.evolve_model(), fresh.correction.endpoint, false);
+    NativeParameterStepMaps maps{std::move(reaches), std::move(endpoint), tentative.initial_time(),
+        *tentative.reach_time_index(), tentative.has_explicit_time(), tentative.constant_parameter_domain(),
+        tentative.reach_time_offset()};
+    // The old method-specific representation describes the previous
+    // assembly, not the new certified maps. Do not retain it.
+    return materialize_native_step_maps(tentative.time_step(), maps);
+}
+
+} // namespace
+
 ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
     const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     using namespace IntegrationDetail;
     const auto& request = prepared.numerical();
-    if (coordinated != nullptr && !coordinated->supports_prepared_local_only())
-        throw std::invalid_argument("Prepared controller qualification currently supports local accuracy without composition targets");
+    const bool controlled_composition = coordinated != nullptr &&
+        coordinated->supports_prepared_interval_composition() && !_affine_configuration &&
+        std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
+        request.has_initial_mapping() && prepared.conditioning() == nullptr;
+    if (coordinated != nullptr && !coordinated->supports_prepared_local_only() && !controlled_composition)
+        throw std::invalid_argument("Unsupported prepared controller composition configuration");
     if (complete && complete_fresh)
         throw std::invalid_argument("Numerical transaction requires one completion operation");
     // Retune only the numerical producer, never the carried state or frame.
@@ -2231,7 +2290,15 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     auto finish = complete;
     auto finish_fresh = complete_fresh;
     if (coordinated != nullptr) {
-        if (complete_fresh) {
+        if (controlled_composition) {
+            finish = {};
+            finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+                return complete_trial(tentative, [&] {
+                    tentative = complete_prepared_interval_composition(tentative, fresh, *coordinated);
+                    return complete_fresh ? complete_fresh(tentative, fresh) : (!complete || complete(tentative));
+                });
+            };
+        } else if (complete_fresh) {
             finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
                 return complete_trial(tentative, [&] { return complete_fresh(tentative, fresh); });
             };
@@ -2353,7 +2420,9 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
         if (_qualify_numerical_producer &&
             ((coordinated != nullptr &&
-              (!coordinated->supports_prepared_local_only() ||
+              ((!coordinated->supports_prepared_local_only() &&
+                !(coordinated->supports_prepared_interval_composition() && !_affine_configuration &&
+                  symbolic_policy == nullptr && request.has_initial_mapping() && !request.has_external_conditioning())) ||
                request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)) ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&

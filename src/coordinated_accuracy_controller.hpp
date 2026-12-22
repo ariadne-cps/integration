@@ -208,6 +208,18 @@ struct CoordinatedAccuracyCandidate {
                !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
     }
 
+    //! \brief Transitional qualification of prepared mapped interval composition.
+    //! \details The caller must additionally establish an ordinary mapped
+    //! equation without affine or symbolic reconstruction. Prediction and
+    //! recovery remain independently qualified work.
+    bool supports_prepared_interval_composition() const {
+        return configuration.local.has_value() &&
+               (configuration.targets.reach || configuration.targets.endpoint) &&
+               !configuration.predict_thresholds && !configuration.local->predict &&
+               !configuration.local->recover &&
+               !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
+    }
+
     //! \brief Shared bounded accuracy retry decision for ordinary and affine paths.
     bool retry_accuracy(const CompositionAccuracyExceeded& failure, StepSizeType& cap,
                         const StepSizeType& minimum, unsigned retry_limit,

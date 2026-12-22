@@ -914,6 +914,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
         std::vector<P> defects;
         NativeParameterAdditiveMaps local;
         NativeParameterAdditiveMaps carried;
+        std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition;
         std::optional<UpperBoxType> supplied_bound;
         bool has_carried_mapping;
         std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
@@ -993,12 +994,14 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                         argument_domain.dimension(), native.domain()[argument_domain.dimension()], request.conditioning()));
             }
             NativeParameterAdditiveMaps local{std::move(reaches), native_reference(reference.evolve_model())};
-            auto carried = request.has_initial_mapping() && !request.symbolic_state()
-                ? prepare_native_additive_maps(branches, native_additive_branch(local.endpoint, mapping,
-                    coordinates.parameters, std::nullopt, std::nullopt, request.conditioning()))
-                : local;
+            const auto composition = request.has_initial_mapping() && !request.symbolic_state()
+                ? std::make_shared<const NativeParameterAdditiveComposition>(NativeParameterAdditiveComposition{
+                    std::move(branches), native_additive_branch(local.endpoint, mapping,
+                        coordinates.parameters, std::nullopt, std::nullopt, request.conditioning())})
+                : nullptr;
+            auto carried = composition ? prepare_native_additive_maps(*composition) : local;
             return Candidate{*field, mapping, coordinates, std::move(linear), std::move(forcing),
-                std::move(reference), std::move(defects), std::move(local), std::move(carried), supplied,
+                std::move(reference), std::move(defects), std::move(local), std::move(carried), composition, supplied,
                 request.has_initial_mapping(), request.conditioning() != nullptr
                     ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
                 request.symbolic_state()};
@@ -1061,7 +1064,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
             candidate.reference.initial_time(), candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.coordinates.timed,
             candidate.conditioning ? ExactBoxType(0u) : candidate.coordinates.parameters, candidate.reference.reach_time_offset());
         if (!_compress_output)
-            return retain_native_fresh_evidence(std::move(maps), candidate.local, correction);
+            return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
+            std::nullopt, candidate.interval_composition);
 
         // Compression is optional validated arithmetic on the accepted
         // LOCAL output. Never spend the local budget on inherited error,
