@@ -189,6 +189,7 @@ class PreparedNumericalStep {
     }
 
     const ValidatedIntegrationRequest& numerical() const { return _numerical; }
+    const SymbolicTaylorState* symbolic_state() const { return _symbolic.get(); }
     const ExactBoxType& chart() const { return _chart; }
     const std::optional<ParameterPartition>& inherited() const { return _inherited; }
     const ValidatedVectorMultivariateFunctionPatch* conditioning() const { return _conditioning; }

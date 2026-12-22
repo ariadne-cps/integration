@@ -2914,6 +2914,88 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Certify fresh composition while retaining a shared inherited direction.
+    void test_prepared_symbolic_composition_budget() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
+        const FloatDP zero(0u, dp), radius(0.03125_x, dp);
+        const FloatDP reach_budget(0.0009765625_x, dp), endpoint_budget(0.00048828125_x, dp);
+        const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
+        const SymbolicRemainderPolicy policy(16u);
+        const SymbolicTaylorState initial(Model::identity(chart, carried_sweeper),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
+                Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)), policy);
+        const auto one = EffectiveScalarMultivariateFunction::constant(2u, Real(1));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{one, one});
+        const StepSizeType h(0.03125_x), start(0.5_x);
+        const Vector<FloatDP> difference{FloatDP(1u, dp), FloatDP(-1, dp)};
+        const Vector<FloatDP> sum{FloatDP(1u, dp), FloatDP(1u, dp)};
+        for (bool control_reach : {false, true}) {
+            for (bool control_endpoint : {false, true}) {
+                if (!control_reach && !control_endpoint) continue;
+                TaylorSeriesIntegrator solver(StepMaximumError(0.01), native_sweeper,
+                    DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                solver.set_remainder_policy(policy);
+                NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+                const auto baseline = solver.step_maximum_error();
+                const CoordinatedAccuracyConfiguration settings{
+                    {control_reach ? std::optional(std::vector<FloatDP>(2u, reach_budget)) : std::nullopt,
+                     control_endpoint ? std::optional(std::vector<FloatDP>(2u, endpoint_budget)) : std::nullopt},
+                    0u, false, std::nullopt,
+                    CoordinatedLocalAccuracyConfiguration{reach_budget, 0u, false, std::nullopt, false}};
+                CoordinatedAccuracyController controller(settings);
+                const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& elapsed) {
+                    const auto& report = controller.last_attempt();
+                    ARIADNE_TESTING_PROVE(report.accepted);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                    ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->domain(), chart);
+                    const auto* symbolic = step.symbolic_continuation();
+                    ARIADNE_TESTING_REQUIRE(symbolic != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(symbolic->evolve_model().remainder_policy().max_generators, policy.max_generators);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.record.endpoint.has_value(), control_endpoint);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.record.reaches.size(),
+                        control_reach ? step.reach_models().size() : SizeType(0u));
+                    const auto check_record = [&](const auto& record, const FloatDP& budget) {
+                        ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+                        ARIADNE_TESTING_REQUIRE(record.certified_scalar_errors.size() == 2u);
+                        for (const auto& error : record.certified_scalar_errors)
+                            ARIADNE_TESTING_PROVE(error <= budget);
+                    };
+                    for (const auto& reach : report.record.reaches) check_record(reach, reach_budget);
+                    if (report.record.endpoint) check_record(*report.record.endpoint, endpoint_budget);
+                    const auto check_branch = [&](const SymbolicTaylorState& branch, const StepSizeType& drift) {
+                        ARIADNE_TESTING_PROVE(branch.properties().supports_graded_threshold_trials());
+                        const auto& remainder = branch.symbolic_remainder();
+                        // A coordinate hull would destroy the cancellation
+                        // of the shared inherited generator in this direction.
+                        ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < reach_budget);
+                        ARIADNE_TESTING_PROVE(remainder.support(sum).raw() >= FloatDP(0.0625_x, dp));
+                        const Vector<X> sample{X(-0.125_x, dp), X(0.125_x, dp)};
+                        const auto enclosure = branch(sample);
+                        for (SizeType i = 0u; i != 2u; ++i) {
+                            ARIADNE_TESTING_PROVE(refines(sample[i] + X(drift, dp) - X(radius), enclosure[i]));
+                            ARIADNE_TESTING_PROVE(refines(sample[i] + X(drift, dp) + X(radius), enclosure[i]));
+                        }
+                    };
+                    check_branch(symbolic->evolve_model(), elapsed);
+                    const auto sections = symbolic->reach_sections(step.initial_time() + hlf(h));
+                    ARIADNE_TESTING_REQUIRE(!sections.empty());
+                    for (const auto& section : sections) check_branch(section, elapsed - hlf(h));
+                    ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                };
+                const auto first = controller.step(solver, ValidatedIntegrationRequest(field, initial, suggest(h), start));
+                check_step(first, h);
+                const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(h)));
+                check_step(second, h + h);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            }
+        }
+    }
+
     void test_prepared_affine_fresh_completion() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
@@ -4446,6 +4528,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_interval_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);

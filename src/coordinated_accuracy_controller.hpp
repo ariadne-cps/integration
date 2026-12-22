@@ -208,16 +208,30 @@ struct CoordinatedAccuracyCandidate {
                !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
     }
 
-    //! \brief Transitional qualification of prepared mapped interval composition.
+    //! \brief Transitional qualification of prepared mapped composition.
     //! \details The caller must additionally establish an ordinary mapped
-    //! equation without affine or symbolic reconstruction. Prediction and
-    //! recovery remain independently qualified work.
-    bool supports_prepared_interval_composition() const {
+    //! equation without affine reconstruction or external conditioning.
+    //! Prediction and recovery remain independently qualified work.
+    bool supports_prepared_composition() const {
         return configuration.local.has_value() &&
                (configuration.targets.reach || configuration.targets.endpoint) &&
                !configuration.predict_thresholds && !configuration.local->predict &&
                !configuration.local->recover &&
                !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
+    }
+
+    //! \brief One controlled prepared branch, independent of remainder representation.
+    //! \pre The caller has selected a targeted branch and supplied the exact
+    //! native point and carried arguments of the accepted covering.
+    template<class Patch, class State, class Attach>
+    State compose_scoped_branch(const Patch& point, const State& inner,
+                                const std::vector<FloatDP>& correction, bool reach,
+                                const Attach& attach) {
+        const auto& target = reach ? configuration.targets.reach : configuration.targets.endpoint;
+        if (!target) throw std::logic_error("Missing prepared composition target");
+        auto& record = reach ? attempt.record.reaches.emplace_back() : attempt.record.endpoint.emplace();
+        const auto& suggestions = reach ? history.suggestions.reach : history.suggestions.endpoint;
+        return compose_with_scoped_accuracy(point, inner, correction, *target, record, attach, suggestions);
     }
 
     //! \brief Shared bounded accuracy retry decision for ordinary and affine paths.

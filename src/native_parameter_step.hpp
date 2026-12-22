@@ -615,6 +615,15 @@ struct PreparedSymbolicComposition {
         SizeType native_time_index, bool native_explicit_time,
         const ExactBoxType& native_parameters, const StepSizeType& time_offset);
 
+    //! \brief Replace targeted symbolic branches after covering certification.
+    //! \details Reuse the original symbolic state, native branch points and
+    //! scoped corrections; retain untargeted branches without recomposition.
+    static ValidatedIntegrationStep complete_controlled(
+        const ValidatedIntegrationStep& tentative,
+        const NativeParameterFreshEvidence& fresh,
+        const SymbolicTaylorState& previous,
+        CoordinatedAccuracyCandidate& coordinated);
+
     //! \brief Publish first-order inclusion maps built from the carried polynomial.
     //! \details The global mean-velocity enclosure is already certified on
     //! the accepted leaves. Add inherited uncertainty exactly once and abstract

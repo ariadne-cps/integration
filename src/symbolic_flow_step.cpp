@@ -474,12 +474,17 @@ IntegrationDetail::NativeParameterStepMaps prepared_symbolic_views(
 SymbolicTaylorState compose_prepared_symbolic_branch(
     const P& point, const SymbolicTaylorState& previous,
     const ExactBoxType& native_parameters, std::optional<SizeType> time,
-    const P* conditioning, const std::vector<FloatDP>& radii) {
+    const P* conditioning, const std::vector<FloatDP>& radii,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) {
     const SizeType n = previous.result_size();
-    const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
-        const auto composed = compose(outer, inner);
-        const Vector<Raw> errors(n, [&](SizeType j) { return radii[j]; });
+    const auto attach = [&](SymbolicTaylorState composed, const std::vector<FloatDP>& correction) {
+        const Vector<Raw> errors(n, [&](SizeType j) { return correction[j]; });
         return attach_independent_symbolic_error(composed, errors, previous.remainder_policy());
+    };
+    const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
+        if (coordinated != nullptr)
+            return coordinated->compose_scoped_branch(outer, inner, radii, time.has_value(), attach);
+        return attach(compose(outer, inner), radii);
     };
     // A selected inclusion surrogate may append independent input axes
     // after the conditioned persistent prefix. They are not conditioning
@@ -540,6 +545,43 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
             conditioning != nullptr ? ExactBoxType(0u) : native_parameters));
     return retain_native_fresh_evidence(prepared_symbolic_views(std::move(symbolic)),
         points, correction, native_time_index);
+}
+
+ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complete_controlled(
+    const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
+    const SymbolicTaylorState& previous, CoordinatedAccuracyCandidate& coordinated) {
+    const auto* original = tentative.symbolic_continuation();
+    if (original == nullptr || !fresh.symbolic_native_time_index || fresh.interval_composition ||
+        !native_additive_error_envelope(fresh.points, fresh.correction) ||
+        fresh.points.reaches.size() != original->reach_models().size() ||
+        !definitely(previous.domain() == original->evolve_model().domain())) {
+        throw std::logic_error("Inconsistent prepared symbolic composition evidence");
+    }
+    const auto& targets = coordinated.configuration.targets;
+    const auto& parameters = original->constant_parameter_domain();
+    const auto controlled = [&](const P& point, std::optional<SizeType> time,
+                                const std::vector<FloatDP>& radii,
+                                const SymbolicTaylorState& unchanged) {
+        const auto& target = time ? targets.reach : targets.endpoint;
+        if (!target) return unchanged;
+        auto result = compose_prepared_symbolic_branch(point, previous, parameters,
+            time, nullptr, radii, &coordinated);
+        if (!definitely(result.domain() == unchanged.domain()))
+            throw std::logic_error("Prepared symbolic composition changed the carried branch chart");
+        return result;
+    };
+    std::vector<SymbolicTaylorState> reaches;
+    reaches.reserve(fresh.points.reaches.size());
+    for (SizeType i = 0u; i != fresh.points.reaches.size(); ++i)
+        reaches.push_back(controlled(fresh.points.reaches[i], fresh.symbolic_native_time_index,
+            fresh.correction.reach[i], original->reach_models()[i]));
+    auto endpoint = controlled(fresh.points.endpoint, std::nullopt, fresh.correction.endpoint,
+                               original->evolve_model());
+    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
+        SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), original->initial_time(),
+            original->time_step(), original->reach_time_offset(), original->has_explicit_time(), parameters));
+    auto maps = prepared_symbolic_views(std::move(symbolic));
+    return materialize_native_step_maps(tentative.time_step(), maps);
 }
 
 IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble_selected(

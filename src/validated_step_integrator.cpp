@@ -2195,16 +2195,12 @@ ValidatedIntegrationStep complete_prepared_interval_composition(
         if (!target) return original;
         if (!definitely(operand.arguments.domain() == original.domain()))
             throw std::logic_error("Prepared composition changed the carried branch chart");
-        auto& record = reach ? coordinated.attempt.record.reaches.emplace_back()
-                             : coordinated.attempt.record.endpoint.emplace();
-        const auto& suggestions = reach ? coordinated.history.suggestions.reach
-                                        : coordinated.history.suggestions.endpoint;
-        const auto result = compose_with_scoped_accuracy(operand.point, operand.arguments,
-            radii, *target, record, [](Native composed, const std::vector<FloatDP>& correction) {
+        const auto result = coordinated.compose_scoped_branch(operand.point, operand.arguments,
+            radii, reach, [](Native composed, const std::vector<FloatDP>& correction) {
                 for (SizeType i = 0u; i != composed.result_size(); ++i)
                     composed.model(i).error() += Native::ErrorType(correction[i]);
                 return composed;
-            }, suggestions);
+            });
         return ValidatedVectorMultivariateFunctionPatch(result);
     };
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
@@ -2228,9 +2224,10 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     using namespace IntegrationDetail;
     const auto& request = prepared.numerical();
     const bool controlled_composition = coordinated != nullptr &&
-        coordinated->supports_prepared_interval_composition() && !_affine_configuration &&
-        std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
-        request.has_initial_mapping() && prepared.conditioning() == nullptr;
+        coordinated->supports_prepared_composition() && !_affine_configuration &&
+        prepared.conditioning() == nullptr &&
+        ((std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) && request.has_initial_mapping()) ||
+         (std::holds_alternative<SymbolicRemainderPolicy>(_remainder_policy) && prepared.symbolic_state() != nullptr));
     if (coordinated != nullptr && !coordinated->supports_prepared_local_only() && !controlled_composition)
         throw std::invalid_argument("Unsupported prepared controller composition configuration");
     if (complete && complete_fresh)
@@ -2294,7 +2291,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             finish = {};
             finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
                 return complete_trial(tentative, [&] {
-                    tentative = complete_prepared_interval_composition(tentative, fresh, *coordinated);
+                    tentative = prepared.symbolic_state() != nullptr
+                        ? PreparedSymbolicComposition::complete_controlled(tentative, fresh, *prepared.symbolic_state(), *coordinated)
+                        : complete_prepared_interval_composition(tentative, fresh, *coordinated);
                     return complete_fresh ? complete_fresh(tentative, fresh) : (!complete || complete(tentative));
                 });
             };
@@ -2421,8 +2420,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         if (_qualify_numerical_producer &&
             ((coordinated != nullptr &&
               ((!coordinated->supports_prepared_local_only() &&
-                !(coordinated->supports_prepared_interval_composition() && !_affine_configuration &&
-                  symbolic_policy == nullptr && request.has_initial_mapping() && !request.has_external_conditioning())) ||
+                !(coordinated->supports_prepared_composition() && !_affine_configuration &&
+                  (symbolic_policy != nullptr || request.has_initial_mapping()) && !request.has_external_conditioning())) ||
                request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)) ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
