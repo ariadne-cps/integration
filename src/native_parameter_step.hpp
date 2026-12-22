@@ -695,10 +695,12 @@ struct NativeParameterAdditiveComposition {
 //! The native point may live on a larger auxiliary time chart than the
 //! slab actually being certified. Require the precise forward slab for
 //! every reach branch, in the point's own time coordinates, and no time
-//! interval for the independent endpoint. Keep the point and its original
-//! scaling unchanged; only the global argument map uses the smaller slab.
-//! The proof must cover all these arguments on the carried leaves.
-//! No implicit chart normalization or extrapolation occurs in this helper.
+//! interval for the independent endpoint. The original scaling is retained
+//! except for exact structural normalization of matching independent axes.
+//! A proper forward subinterval never reinterprets the native coefficients.
+//! The proof must cover all these physical arguments on the carried leaves.
+//! Retain the normalized point and arguments together, with unchanged
+//! coefficients and native error; do not normalize the separate local proof.
 inline NativeParameterAdditiveBranch native_additive_branch(
     const ValidatedVectorMultivariateTaylorFunctionModelDP& point,
     const ValidatedVectorMultivariateFunctionPatch& previous,
@@ -717,14 +719,20 @@ inline NativeParameterAdditiveBranch native_additive_branch(
         }
         argument_domain[*time_index] = *forward_time;
     }
+    // Start from the point's FULL chart, not the appended forward slab.
+    // structural_flow_coordinate can only reinterpret matching independent
+    // axes, so a symmetric-time point is never rescaled to a proper slab.
+    auto composition_chart = point.domain();
     const auto arguments = carried_flow_arguments(
-        previous, argument_domain, parameters, time_index, conditioning);
+        previous, argument_domain, parameters, time_index, conditioning, &composition_chart);
     using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
     const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
     if (native == nullptr) {
         throw std::invalid_argument("Native additive composition requires native DP Taylor arguments");
     }
-    return {point, *native};
+    if (composition_chart == point.domain())
+        return {point, *native};
+    return {Native(composition_chart, point.models()), *native};
 }
 
 //! \brief Global composed branches before attaching any new proof radii.

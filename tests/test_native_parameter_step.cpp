@@ -4982,6 +4982,89 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             native_additive_branch(point, mapping, parameters, std::nullopt, forward));
     }
 
+    //! \brief Retain exact structural operands on rounded independent axes.
+    void test_native_additive_structural_coordinates() {
+        using namespace IntegrationDetail;
+        const FloatDP zero(0u, dp), threshold(0.00000095367431640625_x, dp);
+        const FloatDP budget(0.0000152587890625_x, dp);
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, threshold);
+        const StepSizeType start(FloatDP(ExactDouble(0.5302289774309308), dp));
+        const StepSizeType finish(FloatDP(ExactDouble(0.5453434661463962), dp));
+        const ExactIntervalType clock(start, finish);
+        const ExactBoxType states{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{
+            IntervalDomainType(FloatDP(0.5_x, dp), FloatDP(ExactDouble(0.7500000000000001), dp))};
+        const auto chart = product(states, parameters);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model::projection(chart, range(0u, 1u), carried));
+        const auto check = [&](const NativeParameterAdditiveBranch& branch, const auto& original,
+                               bool reach, const ExactBoxType& domain) {
+            ARIADNE_TESTING_EXPECT_EQUAL(branch.arguments.domain(), domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(branch.point.model(0u).error().raw(), original.model(0u).error().raw());
+            const auto ordinary = compose_native_parameter_branch(branch);
+            CompositionAccuracyRecord record;
+            const auto controlled = compose_with_scoped_accuracy(branch.point, branch.arguments,
+                std::vector<FloatDP>{threshold}, std::vector<FloatDP>{budget}, record,
+                [](Model result, const std::vector<FloatDP>& correction) {
+                    result.model(0u).error() += Model::ErrorType(correction[0u]);
+                    return result;
+                });
+            ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+            ARIADNE_TESTING_PROVE(record.certified_scalar_errors[0u] <= budget);
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.domain(), domain);
+            ARIADNE_TESTING_EXPECT_EQUAL(controlled.domain(), domain);
+            for (const X& x : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& p : {X(0.5_x, dp), X(FloatDP(ExactDouble(0.7500000000000001), dp))}) {
+                    for (const auto& instant : {start, finish}) {
+                        const Vector<X> sample = reach ? Vector<X>{x, p, X(instant, dp)} : Vector<X>{x, p};
+                        const X expected = x + X((reach ? instant : finish) - start, dp) * p;
+                        ARIADNE_TESTING_PROVE(refines(expected, ordinary(sample)[0u]));
+                        ARIADNE_TESTING_PROVE(refines(expected, controlled(sample)[0u]));
+                    }
+                }
+            }
+        };
+        // Full matching time and fixed-parameter intervals require exact
+        // unit coordinates; their physical projections round outwards.
+        const auto native_chart = product(product(states, clock), parameters);
+        const auto coordinates = Model::identity(native_chart, exact);
+        ARIADNE_TESTING_PROVE(coordinates.model(1u).error().raw() > zero);
+        ARIADNE_TESTING_PROVE(coordinates.model(2u).error().raw() > zero);
+        const Model point({coordinates[0u] + (coordinates[1u] - X(start, dp)) * coordinates[2u]});
+        const auto reach = native_additive_branch(point, mapping, parameters, 1u, clock);
+        ARIADNE_TESTING_PROVE(reach.point.domain()[1u] == ExactIntervalType(-1, 1));
+        ARIADNE_TESTING_PROVE(reach.point.domain()[2u] == ExactIntervalType(-1, 1));
+        ARIADNE_TESTING_PROVE(reach.arguments.model(1u).error().raw() == zero);
+        ARIADNE_TESTING_PROVE(reach.arguments.model(2u).error().raw() == zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(point.domain(), native_chart);
+        check(reach, point, true, product(chart, clock));
+
+        const auto endpoint_coordinates = Model::identity(chart, exact);
+        const Model endpoint({endpoint_coordinates[0u] + X(finish - start, dp) * endpoint_coordinates[1u]});
+        const auto end = native_additive_branch(endpoint, mapping, parameters, std::nullopt, std::nullopt);
+        ARIADNE_TESTING_PROVE(end.point.domain()[1u] == ExactIntervalType(-1, 1));
+        check(end, endpoint, false, chart);
+
+        // A proper forward subinterval must NOT reinterpret the original
+        // time scaling. Only the matching parameter axis is normalized.
+        const auto wider_chart = product(product(states, ExactIntervalType(0u, 1u)), parameters);
+        const auto wider = Model::identity(wider_chart, exact);
+        const Model wider_point({wider[0u] + (wider[1u] - X(start, dp)) * wider[2u]});
+        const auto restricted = native_additive_branch(wider_point, mapping, parameters, 1u, clock);
+        ARIADNE_TESTING_PROVE(restricted.point.domain()[1u] == wider_chart[1u]);
+        ARIADNE_TESTING_PROVE(restricted.point.domain()[2u] == ExactIntervalType(-1, 1));
+        check(restricted, wider_point, true, product(chart, clock));
+
+        // An explicitly conditioned parameter is a physical map, even
+        // when its domain coincides with the native parameter interval.
+        const auto conditioned = ValidatedVectorMultivariateFunctionPatch(
+            Model({endpoint_coordinates[0u] * X(zero) + X(0.625_x, dp)}));
+        const auto fixed = native_additive_branch(endpoint, mapping, parameters, std::nullopt, std::nullopt, &conditioned);
+        ARIADNE_TESTING_EXPECT_EQUAL(fixed.point.domain(), endpoint.domain());
+        ARIADNE_TESTING_EXPECT_EQUAL(compose_native_parameter_branch(fixed).domain(), chart);
+    }
+
     //! \brief Distinct slabs and endpoint keep their pre-existing errors.
     void test_common_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -5121,6 +5204,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_carried_argument_observation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_error_proof_status);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
