@@ -2821,8 +2821,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     void test_prepared_interval_composition_budget() {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        // The carried map owns the Horner policy, independently of the
+        // native numerical producer's sweeper. Function's budgeted
+        // composition requires a graded threshold with a hard degree cap.
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        auto polynomial = Model::identity(chart, sweeper);
+        const FloatDP threshold(0.00000095367431640625_x, dp);
+        const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, threshold);
+        auto polynomial = Model::identity(chart, carried_sweeper);
         const FloatDP radius(0.03125_x, dp), reach_budget(0.0009765625_x, dp),
                       endpoint_budget(0.00048828125_x, dp);
         polynomial.model(0u).set_error(Model::ErrorType(radius));
@@ -2831,6 +2837,28 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             EffectiveScalarMultivariateFunction::constant(1u, Real(1))});
         const StepSizeType h(0.03125_x);
         const auto request = ValidatedIntegrationRequest(field, mapping, suggest(h));
+
+        // Unsupported carried properties are an explicit contract error,
+        // not an accuracy rejection that may consume a numerical retry.
+        // Keep this case separate from the valid composition regression.
+        auto unsupported = Model::identity(chart, sweeper);
+        unsupported.model(0u).set_error(Model::ErrorType(radius));
+        const ValidatedVectorMultivariateFunctionPatch unsupported_mapping(unsupported);
+        TaylorSeriesIntegrator unsupported_solver(StepMaximumError(0.01), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        NumericalProducerTestAccess::enable(unsupported_solver, 1u, ParameterPartitionPolicy::STATIC);
+        const CoordinatedAccuracyConfiguration unsupported_settings{
+            {std::nullopt, std::vector<FloatDP>{endpoint_budget}}, 1u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{reach_budget, 1u, false, std::nullopt, false}};
+        CoordinatedAccuracyController unsupported_controller(unsupported_settings);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+            unsupported_controller.step(unsupported_solver,
+                ValidatedIntegrationRequest(field, unsupported_mapping, suggest(h))),
+            "Composition budget requires a carried sweeper supporting graded threshold trials");
+        ARIADNE_TESTING_PROVE(!unsupported_controller.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(unsupported_controller.last_attempt().rejected_steps.empty());
+        ARIADNE_TESTING_PROVE(!unsupported.properties().supports_graded_threshold_trials());
+
         for (const bool control_reach : {false, true}) {
             for (const bool control_endpoint : {false, true}) {
                 if (!control_reach && !control_endpoint) continue;
@@ -2875,6 +2903,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
                 ARIADNE_TESTING_PROVE(native_test_error(accepted.evolve_model()) >= radius);
                 ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                const auto* carried = dynamic_cast<const Model*>(accepted.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(carried != nullptr);
+                ARIADNE_TESTING_PROVE(carried->properties().supports_graded_threshold_trials());
+                ARIADNE_TESTING_REQUIRE(carried->properties().absolute_sweep_threshold().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(*carried->properties().absolute_sweep_threshold(), threshold);
+                ARIADNE_TESTING_REQUIRE(carried->properties().hard_degree_cap().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(*carried->properties().hard_degree_cap(), DegreeType(4u));
             }
         }
     }
