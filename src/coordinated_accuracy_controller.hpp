@@ -225,13 +225,12 @@ struct CoordinatedAccuracyCandidate {
                               const std::vector<std::vector<FloatDP>>& reaches,
                               const std::vector<FloatDP>& endpoint);
 
-    //! \brief Transitional qualification of the common local-only controller.
-    //! \details Native and coordinated retries share Accept. Composition
-    //! targets and affine prediction still require their certificate migration.
+    //! \brief Qualification of the common local-only controller.
+    //! \details Native and coordinated retries share Accept; the same
+    //! accepted affine frame history applies without composition targets.
     bool supports_prepared_local_only() const {
         return configuration.local.has_value() &&
-               !configuration.targets.reach && !configuration.targets.endpoint &&
-               !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
+               !configuration.targets.reach && !configuration.targets.endpoint;
     }
 
     //! \brief Transitional qualification of prepared mapped composition.

@@ -3752,7 +3752,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Transfer only compatible native history, or a scalar tolerance across rotations.
-    void test_prepared_affine_prediction() {
+    void check_prepared_affine_prediction(bool composition_targets) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
         const StepSizeType h(0.125_x), start(0.5_x);
@@ -3779,8 +3779,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
                 const auto baseline = solver.step_maximum_error();
                 CoordinatedAccuracyConfiguration settings{
-                    {std::vector<FloatDP>(2u, budget), std::vector<FloatDP>(2u, budget)},
-                    2u, true, std::nullopt,
+                    composition_targets
+                        ? CoordinatedAccuracyTargets{std::vector<FloatDP>(2u, budget), std::vector<FloatDP>(2u, budget)}
+                        : CoordinatedAccuracyTargets{},
+                    2u, composition_targets, std::nullopt,
                     CoordinatedLocalAccuracyConfiguration{FloatDP(ExactDouble(1e-6), dp), 2u, true}};
                 settings.predict_compatible_affine = !scalar_only;
                 settings.predict_affine_scalar = scalar_only;
@@ -3794,16 +3796,29 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->domain(), chart);
                     ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
                     ARIADNE_TESTING_EXPECT_EQUAL(step.symbolic_continuation() != nullptr, joint);
-                    ARIADNE_TESTING_REQUIRE(report.affine_input_frame && report.affine_record && report.local);
-                    ARIADNE_TESTING_REQUIRE(report.affine_record->endpoint);
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.affine_record->reaches.size(), step.reach_models().size());
-                    const auto check_record = [&](const auto& record) {
-                        ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
-                        for (const auto& radius : record.composition.physical_total_error)
-                            ARIADNE_TESTING_PROVE(radius <= budget);
+                    ARIADNE_TESTING_REQUIRE(report.affine_input_frame && report.local);
+                    ARIADNE_TESTING_PROVE(report.record.reaches.empty() && !report.record.endpoint);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.affine_record.has_value(), composition_targets);
+                    ARIADNE_TESTING_REQUIRE(report.local->endpoint.size() == 2u);
+                    ARIADNE_TESTING_REQUIRE(!report.local->reaches.empty());
+                    const auto check_local = [&](const auto& radii) {
+                        ARIADNE_TESTING_REQUIRE(radii.size() == 2u);
+                        for (const auto& radius : radii)
+                            ARIADNE_TESTING_PROVE(radius <= settings.local->maximum_error);
                     };
-                    check_record(*report.affine_record->endpoint);
-                    for (const auto& reach : report.affine_record->reaches) check_record(reach);
+                    check_local(report.local->endpoint);
+                    for (const auto& reach : report.local->reaches) check_local(reach);
+                    if (composition_targets) {
+                        ARIADNE_TESTING_REQUIRE(report.affine_record->endpoint);
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.affine_record->reaches.size(), step.reach_models().size());
+                        const auto check_record = [&](const auto& record) {
+                            ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+                            for (const auto& radius : record.composition.physical_total_error)
+                                ARIADNE_TESTING_PROVE(radius <= budget);
+                        };
+                        check_record(*report.affine_record->endpoint);
+                        for (const auto& reach : report.affine_record->reaches) check_record(reach);
+                    }
                     const auto check_map = [&](const auto& map, const StepSizeType& instant) {
                         const Vector<X> sample{X(0.125_x, dp), X(zero)};
                         const X elapsed(instant - start, dp);
@@ -3837,8 +3852,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty() && controller.suggestions().endpoint.empty());
                     ARIADNE_TESTING_PROVE(!prior.absolute_sweep_threshold && !prior.ordinary_sweep_budget);
                 } else {
-                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), 2u);
-                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(),
+                        composition_targets ? SizeType(2u) : SizeType(0u));
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(),
+                        composition_targets ? SizeType(2u) : SizeType(0u));
+                    ARIADNE_TESTING_REQUIRE(prior.absolute_sweep_threshold);
                 }
                 auto fork = controller;
                 const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(h)));
@@ -3862,6 +3880,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty() && controller.suggestions().endpoint.empty());
             }
         }
+    }
+
+    void test_prepared_affine_prediction() {
+        check_prepared_affine_prediction(true);
+    }
+
+    //! \brief The same frame-history contract without composition targets.
+    void test_prepared_affine_local_prediction() {
+        check_prepared_affine_prediction(false);
     }
 
     void test_prepared_affine_symbolic_equation() {
@@ -5677,6 +5704,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_prediction);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_local_prediction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_symbolic);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_stationary_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);
