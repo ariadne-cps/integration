@@ -143,6 +143,9 @@ struct CoordinatedAccuracyAttemptReport {
     std::vector<FloatDP> reach_input_approximation_errors;
     //! \brief Independent endpoint input radii, published only after assembly.
     std::vector<FloatDP> endpoint_input_approximation_errors;
+    //! \brief Optional representation trials, not numerical retries.
+    SizeType output_compression_trials = 0u;
+    SizeType output_compression_fallbacks = 0u;
 };
 
 //! \brief Accepted proposals only; copied transactionally before publication.

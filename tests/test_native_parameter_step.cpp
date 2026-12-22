@@ -5144,6 +5144,120 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(inner.model(0u).error().raw(), FloatDP(0.125_x, dp));
     }
 
+    //! \brief Reject an actual optional sweep at completion, not the numerical proof.
+    void test_prepared_compression_fallback() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType h(0.25_x);
+        const FloatDP zero(0u, dp), threshold(0.015625_x, dp), limit(0.125_x, dp);
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, zero);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(chart, carried));
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const auto stationary = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(y), stationary});
+        struct ExactCandidate {
+            StepSizeType duration;
+            StepSizeType start;
+            ValidatedVectorMultivariateFunctionPatch mapping;
+            NativeParameterAdditiveMaps points;
+            std::shared_ptr<const NativeParameterAdditiveComposition> operands;
+            const StepSizeType& time_step() const { return duration; }
+            const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+        };
+        SizeType generations = 0u, proofs = 0u, assemblies = 0u;
+        const auto generate = [&](const FixedNumericalRequest& request) {
+            ++generations;
+            const auto dt = request.time_step();
+            const auto slab = ExactIntervalType(0u, dt);
+            const auto coordinates = Model::identity(chart, exact);
+            const auto tube = Model::identity(product(chart, ExactBoxType{slab}), exact);
+            const Model endpoint({coordinates[0u] + sqr(coordinates[1u]) * X(dt, dp), coordinates[1u]});
+            const Model reach({tube[0u] + tube[2u] * sqr(tube[1u]), tube[1u]});
+            const auto& initial = request.initial_mapping();
+            auto operands = std::make_shared<const NativeParameterAdditiveComposition>(
+                NativeParameterAdditiveComposition{{native_additive_branch(reach, initial,
+                    ExactBoxType(0u), 2u, slab)}, native_additive_branch(endpoint, initial,
+                    ExactBoxType(0u), std::nullopt, std::nullopt)});
+            return std::optional(ExactCandidate{dt, request.initial_time(), initial,
+                NativeParameterAdditiveMaps{{reach}, endpoint}, std::move(operands)});
+        };
+        const auto certify = [&](const ExactCandidate&, const ExactBoxType&)
+            -> std::optional<NativeParameterErrorProof<SizeType>> {
+            ++proofs;
+            // Exact flow x+t*y^2, y on a dyadic chart.
+            return NativeParameterErrorProof<SizeType>{0u, {{{zero, zero}}, {zero, zero}}};
+        };
+        const auto assemble = [&](const ExactCandidate& candidate, const auto& covering) {
+            ++assemblies;
+            const auto correction = covering_parameter_errors(covering,
+                [](const auto& proof) { return proof.errors; });
+            auto maps = assemble_native_additive_maps(prepare_native_additive_maps(*candidate.operands),
+                correction, candidate.start, 2u, false, ExactBoxType(0u), candidate.start);
+            return retain_native_fresh_evidence(std::move(maps), candidate.points, correction,
+                std::nullopt, candidate.operands, NativeParameterOutputCompression{threshold, limit});
+        };
+        AlternativeProducerFixture<ExactCandidate, decltype(generate), decltype(certify), decltype(assemble)>
+            fixture(generate, certify, assemble, 1u);
+        NumericalProducerTestAccess::enable(fixture, 0u, ParameterPartitionPolicy::STATIC);
+        // Zero endpoint target: the exact unswept polynomial fits, but
+        // removal of its nonzero dyadic y^2 term necessarily exceeds it.
+        const CoordinatedAccuracyConfiguration settings{
+            {std::nullopt, std::vector<FloatDP>{zero, zero}}, 0u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{limit, 0u, false, std::nullopt, false}};
+        CoordinatedAccuracyController controller(settings);
+        const auto result = controller.step(fixture, ValidatedIntegrationRequest(field, mapping, suggest(h)));
+        const auto& report = controller.last_attempt();
+        ARIADNE_TESTING_PROVE(report.accepted);
+        ARIADNE_TESTING_EXPECT_EQUAL(report.output_compression_trials, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(report.output_compression_fallbacks, 1u);
+        ARIADNE_TESTING_PROVE(report.rejected_steps.empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
+        ARIADNE_TESTING_REQUIRE(report.record.endpoint && report.local);
+        ARIADNE_TESTING_PROVE(composition_certificate(*report.record.endpoint).complete());
+        ARIADNE_TESTING_EXPECT_EQUAL(report.record.endpoint->certified_scalar_errors[0u], zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(report.local->endpoint[0u], zero);
+        for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            const auto value = result.evolve_model()(Vector<X>{X(0u, dp), sample});
+            ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
+            ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
+        }
+
+        // The very same optional sweep must be retained when the actual
+        // composition allowance permits it, with its increased fresh error.
+        generations = proofs = assemblies = 0u;
+        auto permissive = settings;
+        permissive.targets.endpoint = std::vector<FloatDP>{limit, limit};
+        CoordinatedAccuracyController permissive_controller(permissive);
+        const auto sparse = permissive_controller.step(fixture,
+            ValidatedIntegrationRequest(field, mapping, suggest(h)));
+        const auto& accepted = permissive_controller.last_attempt();
+        ARIADNE_TESTING_PROVE(accepted.accepted && accepted.rejected_steps.empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.output_compression_trials, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.output_compression_fallbacks, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(accepted.record.endpoint && accepted.local);
+        ARIADNE_TESTING_PROVE(composition_certificate(*accepted.record.endpoint).complete());
+        ARIADNE_TESTING_PROVE(accepted.local->endpoint[0u] > zero);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.record.endpoint->allocation.local_errors[0u],
+            accepted.local->endpoint[0u]);
+        ARIADNE_TESTING_PROVE(accepted.record.endpoint->certified_scalar_errors[0u] <= limit);
+        for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            const auto value = sparse.evolve_model()(Vector<X>{X(0u, dp), sample});
+            ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
+            ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
+        }
+    }
+
     //! \brief No implicit adaptive backend call or exhausted retry can publish a partition.
     void test_native_error_proof_status() {
         using namespace IntegrationDetail;
@@ -5258,6 +5372,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_error_proof_status);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);

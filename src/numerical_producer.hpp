@@ -434,12 +434,6 @@ std::unique_ptr<NumericalProducer> make_numerical_producer(
         candidate_count, strict_maximum_error);
 }
 
-//! \brief Compose an optional validated output representation on the prepared interval chart.
-//! \details Used by native output compression; shares existing dispatch composition.
-ValidatedIntegrationStep compose_prepared_interval_flow(
-    const ValidatedIntegrationStep& local, const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning);
-
 //! \brief Fresh physical errors before composition with inherited uncertainty.
 //! \details Transform the globally defined point maps using the existing
 //! physical reconstruction. Transport only the covering-scoped correction

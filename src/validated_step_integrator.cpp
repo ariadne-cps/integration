@@ -19,6 +19,7 @@
 #include "flow_argument_coordinates.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
+#include "integration/exponential_integration_profile.hpp"
 #include "integration/flow_composition_profile.hpp"
 #include "integration/integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
@@ -2027,14 +2028,6 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 
 } // namespace
 
-ValidatedIntegrationStep IntegrationDetail::compose_prepared_interval_flow(
-    const ValidatedIntegrationStep& local, const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
-    if (conditioning != nullptr)
-        return compose_conditioned_flow(local, mapping, *conditioning);
-    return compose_validated_flow_step(local, mapping);
-}
-
 ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
     const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
@@ -2284,6 +2277,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     };
     std::optional<NativeParameterErrorEnvelope> local_errors;
     std::optional<CompositionAccuracyExceeded> completion_failure;
+    std::shared_ptr<const NativeParameterFreshEvidence> compression_source;
     const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
         if (coordinated != nullptr) {
             // Every covering, including recombination rollback, is a new
@@ -2294,6 +2288,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             local_errors.reset();
         }
         auto maps = producer->assemble(*candidate.value, covering);
+        compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
         if (coordinated != nullptr) {
             local_errors = covering_parameter_errors(covering,
                 [](const NumericalCertificate& certificate) { return certificate.errors; });
@@ -2336,6 +2331,74 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
                 return complete_trial(tentative, [&] { return !complete || complete(tentative); });
             };
         }
+    }
+    // Optional interval compression is a representation trial INSIDE the
+    // same covering completion. Run the existing completion on the exact
+    // compressed operands; a refusal restores the original evidence before
+    // the original completion runs. No new leaf, proposal or retry is used.
+    const auto finish_optional = [&](ValidatedIntegrationStep& tentative,
+                                     const NativeParameterFreshEvidence* fresh,
+                                     const auto& operation) {
+        if (compression_source) {
+            const auto original_errors = local_errors;
+            bool attempted = false;
+            try {
+                // Preserve the existing opt-in profiler's compression stage
+                // for this shared arithmetic operation. It owns no policy.
+                auto maps = [&] {
+                    ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
+                    return compressed_native_interval_maps(tentative, *compression_source, request);
+                }();
+                if (maps) {
+                    const auto compressed_fresh = maps->fresh;
+                    auto compressed = materialize_native_step_maps(tentative.time_step(), *maps);
+                    compressed._parameter_partition = tentative._parameter_partition;
+                    attempted = true;
+                    if (coordinated != nullptr) {
+                        ++coordinated->attempt.output_compression_trials;
+                        local_errors = native_additive_error_envelope(compressed_fresh->points,
+                            compressed_fresh->correction);
+                        if (!local_errors) throw FlowTimeStepException("Nonfinite compressed local evidence");
+                    }
+                    if (operation(compressed, compressed_fresh.get()) &&
+                        cast_exact_box(compressed.reach()).is_bounded() &&
+                        cast_exact_box(compressed.evolve()).is_bounded() &&
+                        (!request.has_bounding_box() || _affine_configuration ||
+                         (definitely(subset(cast_exact_box(compressed.reach()), cast_exact_box(request.bounding_box()))) &&
+                          definitely(subset(cast_exact_box(compressed.evolve()), cast_exact_box(request.bounding_box())))))) {
+                        tentative = std::move(compressed);
+                        return true;
+                    }
+                }
+            } catch (const FlowTimeStepException&) {
+                // Optional numerical representation failure, not a solver retry.
+            } catch (const DomainException&) {
+                // Optional composition domain failure, keep the original maps.
+            }
+            local_errors = original_errors;
+            completion_failure.reset();
+            if (attempted && coordinated != nullptr) {
+                ++coordinated->attempt.output_compression_fallbacks;
+                coordinated->clear_completion_evidence();
+                trials.record_proposal();
+            }
+        }
+        return operation(tentative, fresh);
+    };
+    if (finish_fresh) {
+        const auto original_finish = finish_fresh;
+        finish_fresh = [&, original_finish](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+            return finish_optional(tentative, &fresh, [&](auto& value, const NativeParameterFreshEvidence* evidence) {
+                return original_finish(value, *evidence);
+            });
+        };
+    } else {
+        const auto original_finish = finish;
+        finish = [&, original_finish](ValidatedIntegrationStep& tentative) {
+            return finish_optional(tentative, nullptr, [&](auto& value, const NativeParameterFreshEvidence*) {
+                return !original_finish || original_finish(value);
+            });
+        };
     }
     // Affine completion is part of the same retry transaction. Its minimum
     // duration cannot be bypassed by the native producer's smaller minimum.
