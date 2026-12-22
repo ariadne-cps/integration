@@ -2838,6 +2838,14 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     }();
 
     const auto strategy = configuration.strategy;
+    // Record the actual prepared input frame once for either numerical
+    // path. The controller alone decides whether the accepted outgoing
+    // frame permits native-column or scalar-only history transfer.
+    if (coordinated != nullptr &&
+        (coordinated->configuration.predict_compatible_affine || coordinated->configuration.predict_affine_scalar)) {
+        coordinated->attempt.affine_input_frame.emplace(
+            IntegrationDetail::AffinePredictionFrame::from(strategy, state));
+    }
     if (_qualify_numerical_producer) {
         using namespace IntegrationDetail;
         // Keep the existing frame preparation and transform the equation
@@ -2980,11 +2988,6 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             throw FlowTimeStepException(std::string(failure.what()) +
                 " | last affine completion rejection: " + last_completion_rejection);
         }
-    }
-    if (coordinated != nullptr &&
-        (coordinated->configuration.predict_compatible_affine || coordinated->configuration.predict_affine_scalar)) {
-        coordinated->attempt.affine_input_frame.emplace(
-            IntegrationDetail::AffinePredictionFrame::from(strategy, state));
     }
     auto duration = coordinated != nullptr ? coordinated->attempt.dispatched_duration.value() : request.time_step();
     IntegrationDetail::CoordinatedNativeTrials trials(

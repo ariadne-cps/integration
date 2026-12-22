@@ -3751,6 +3751,119 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Transfer only compatible native history, or a scalar tolerance across rotations.
+    void test_prepared_affine_prediction() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType h(0.125_x), start(0.5_x);
+        const FloatDP zero(0u, dp), threshold(0.00000095367431640625_x, dp);
+        const FloatDP budget(0.0009765625_x, dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, threshold);
+        const SymbolicRemainderPolicy policy(16u);
+        const auto initial = SymbolicTaylorState::identity(chart, carried, policy);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(chart, carried));
+        const auto one = EffectiveScalarMultivariateFunction::constant(2u, Real(1));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        for (bool joint : {false, true}) {
+            for (bool scalar_only : {false, true}) {
+                const auto strategy = scalar_only ? AffinePreconditioningStrategy::QR
+                                                  : AffinePreconditioningStrategy::TRANSLATE;
+                const ValidatedVectorMultivariateFunction field(scalar_only
+                    ? EffectiveVectorMultivariateFunction{-x, x}
+                    : EffectiveVectorMultivariateFunction{one, one});
+                TaylorSeriesIntegrator solver(StepMaximumError(1e-8), carried,
+                    DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
+                solver.set_affine_preconditioning(strategy, ExactDouble(1e-5));
+                if (joint) solver.set_remainder_policy(policy);
+                NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+                const auto baseline = solver.step_maximum_error();
+                CoordinatedAccuracyConfiguration settings{
+                    {std::vector<FloatDP>(2u, budget), std::vector<FloatDP>(2u, budget)},
+                    2u, true, std::nullopt,
+                    CoordinatedLocalAccuracyConfiguration{FloatDP(ExactDouble(1e-6), dp), 2u, true}};
+                settings.predict_compatible_affine = !scalar_only;
+                settings.predict_affine_scalar = scalar_only;
+                CoordinatedAccuracyController controller(settings);
+                const auto check_step = [&](const ValidatedIntegrationStep& step,
+                                            const CoordinatedAccuracyController& active) {
+                    const auto& report = active.last_attempt();
+                    ARIADNE_TESTING_PROVE(report.accepted);
+                    ARIADNE_TESTING_REQUIRE(step.has_affine_continuation());
+                    ARIADNE_TESTING_REQUIRE(step.parameter_partition());
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.symbolic_continuation() != nullptr, joint);
+                    ARIADNE_TESTING_REQUIRE(report.affine_input_frame && report.affine_record && report.local);
+                    ARIADNE_TESTING_REQUIRE(report.affine_record->endpoint);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.affine_record->reaches.size(), step.reach_models().size());
+                    const auto check_record = [&](const auto& record) {
+                        ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+                        for (const auto& radius : record.composition.physical_total_error)
+                            ARIADNE_TESTING_PROVE(radius <= budget);
+                    };
+                    check_record(*report.affine_record->endpoint);
+                    for (const auto& reach : report.affine_record->reaches) check_record(reach);
+                    const auto check_map = [&](const auto& map, const StepSizeType& instant) {
+                        const Vector<X> sample{X(0.125_x, dp), X(zero)};
+                        const X elapsed(instant - start, dp);
+                        const X decay = X(0.125_x, dp) * exp(-elapsed);
+                        const auto value = map(sample);
+                        ARIADNE_TESTING_PROVE(refines(scalar_only ? decay : sample[0u] + elapsed, value[0u]));
+                        ARIADNE_TESTING_PROVE(refines(scalar_only ? sample[0u] - decay : elapsed, value[1u]));
+                    };
+                    check_map(step.evolve_model(), step.final_time());
+                    const auto middle = step.initial_time() + hlf(step.time_step());
+                    const auto sections = step.reach_sections(middle);
+                    ARIADNE_TESTING_REQUIRE(!sections.empty());
+                    for (const auto& section : sections) check_map(section, middle);
+                    ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                };
+                const auto first = controller.step(solver, joint
+                    ? ValidatedIntegrationRequest(field, initial, suggest(h), start)
+                    : ValidatedIntegrationRequest(field, mapping, suggest(h), start));
+                check_step(first, controller);
+                const auto& first_report = controller.last_attempt();
+                ARIADNE_TESTING_PROVE(!first_report.reused_affine_prediction && !first_report.reused_affine_scalar);
+                const auto outgoing = AffinePredictionFrame::from(strategy, first.affine_continuation()->state);
+                ARIADNE_TESTING_PROVE(first_report.affine_input_frame->same_context(outgoing));
+                ARIADNE_TESTING_EXPECT_EQUAL(first_report.affine_input_frame->compatible(outgoing), !scalar_only);
+                ARIADNE_TESTING_EXPECT_EQUAL(first_report.published_affine_prediction, !scalar_only);
+                ARIADNE_TESTING_EXPECT_EQUAL(first_report.published_affine_scalar, scalar_only);
+                ARIADNE_TESTING_REQUIRE(controller.local_suggestion());
+                const auto prior = *controller.local_suggestion();
+                ARIADNE_TESTING_REQUIRE(prior.step_maximum_error);
+                if (scalar_only) {
+                    ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty() && controller.suggestions().endpoint.empty());
+                    ARIADNE_TESTING_PROVE(!prior.absolute_sweep_threshold && !prior.ordinary_sweep_budget);
+                } else {
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(), 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(), 2u);
+                }
+                auto fork = controller;
+                const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(h)));
+                check_step(second, controller);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                const auto& second_report = controller.last_attempt();
+                ARIADNE_TESTING_EXPECT_EQUAL(second_report.reused_affine_prediction, !scalar_only);
+                ARIADNE_TESTING_EXPECT_EQUAL(second_report.reused_affine_scalar, scalar_only);
+                ARIADNE_TESTING_PROVE(second_report.affine_input_frame->compatible(outgoing));
+                ARIADNE_TESTING_PROVE(second_report.rejected_steps.empty());
+                ARIADNE_TESTING_PROVE(second_report.local->proposal.step_maximum_error == prior.step_maximum_error);
+                // Equal clock and physical map do not establish frame identity.
+                const auto restarted = fork.step(solver, joint
+                    ? ValidatedIntegrationRequest(field, first.symbolic_continuation()->evolve_model(), suggest(h), first.final_time())
+                    : ValidatedIntegrationRequest(field, first.evolve_model(), suggest(h), first.final_time()));
+                check_step(restarted, fork);
+                ARIADNE_TESTING_PROVE(!fork.last_attempt().reused_affine_prediction && !fork.last_attempt().reused_affine_scalar);
+                ARIADNE_TESTING_EXPECT_EQUAL(restarted.initial_time(), first.final_time());
+                controller.reset_history();
+                ARIADNE_TESTING_PROVE(!controller.local_suggestion());
+                ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty() && controller.suggestions().endpoint.empty());
+            }
+        }
+    }
+
     void test_prepared_affine_symbolic_equation() {
         PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
         check_prepared_affine_symbolic_equation(solver);
@@ -5563,6 +5676,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_prediction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_symbolic);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_stationary_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);

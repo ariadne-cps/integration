@@ -237,12 +237,11 @@ struct CoordinatedAccuracyCandidate {
     //! \brief Transitional qualification of prepared mapped composition.
     //! \details The caller must additionally establish an ordinary mapped
     //! equation in a qualified representation with its actual carried operands.
-    //! Ordinary threshold prediction and local recovery use the existing
-    //! accepted history. Explicit affine history transfer remains gated.
+    //! Ordinary and affine prediction and local recovery use the existing
+    //! accepted history; affine compatibility is determined by the controller.
     bool supports_prepared_composition() const {
         return configuration.local.has_value() &&
-               (configuration.targets.reach || configuration.targets.endpoint) &&
-               !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
+               (configuration.targets.reach || configuration.targets.endpoint);
     }
 
     //! \brief One controlled prepared branch, independent of remainder representation.
