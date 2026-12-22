@@ -5093,6 +5093,57 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             native_additive_errors_fit(maps, malformed, FloatDP(1u, dp)));
     }
 
+    //! \brief Optional point compression reserves, but does not absorb, fibre correction.
+    void test_scoped_output_compression() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-1, 1}};
+        const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, FloatDP(0.0009765625_x, dp));
+        const FloatDP small(0.0078125_x, dp), original_error(0.00390625_x, dp);
+        const FloatDP correction(0.015625_x, dp), limit(0.02734375_x, dp);
+        const auto coordinates = Model::identity(chart, exact);
+        auto endpoint = Model({coordinates[0u] + sqr(coordinates[0u]) * X(small)});
+        endpoint.model(0u).set_error(Model::ErrorType(original_error));
+        const auto reach = embed(endpoint, ExactIntervalType(0u, 1u));
+        const NativeParameterAdditiveMaps points{{reach}, endpoint};
+        const NativeParameterErrorEnvelope radii{{{correction}}, {correction}};
+        const FloatDP threshold(0.015625_x, dp);
+        ARIADNE_TESTING_PROVE(!compress_native_additive_points(points, radii, threshold,
+            FloatDP(0.0234375_x, dp)).has_value());
+        const auto compressed = compress_native_additive_points(points, radii, threshold, limit);
+        ARIADNE_TESTING_REQUIRE(compressed.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed->endpoint.model(0u).number_of_terms(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed->endpoint.model(0u).error().raw(), FloatDP(0.01171875_x, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).error().raw(), original_error);
+        ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).number_of_terms(), 2u);
+        ARIADNE_TESTING_PROVE(native_additive_errors_fit(*compressed, radii, limit));
+        auto inner = Model::identity(chart, carried);
+        // Keep the carried map inside the point domain, even with inherited error.
+        inner = Model({inner[0u] * X(0.5_x, dp)});
+        inner.model(0u).set_error(Model::ErrorType(FloatDP(0.125_x, dp)));
+        CompositionAccuracyRecord record;
+        const auto result = compose_with_scoped_accuracy(compressed->endpoint, inner,
+            radii.endpoint, std::vector<FloatDP>{limit}, record,
+            [](Model composed, const std::vector<FloatDP>& extra) {
+                composed.model(0u).error() += Model::ErrorType(extra[0u]);
+                return composed;
+            });
+        ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+        ARIADNE_TESTING_EXPECT_EQUAL(record.certified_scalar_errors[0u], limit);
+        for (const X& sample : {X(-1, dp), X(1u, dp)}) {
+            const auto nominal = sample * X(0.5_x, dp);
+            const auto enclosure = result(Vector<X>{sample})[0u];
+            for (const X& sign : {X(-1, dp), X(1u, dp)}) {
+                const auto actual = nominal + sign * X(0.125_x, dp);
+                const auto value = actual + sqr(actual) * X(small);
+                ARIADNE_TESTING_PROVE(refines(value - X(correction), enclosure));
+                ARIADNE_TESTING_PROVE(refines(value + X(correction), enclosure));
+            }
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(inner.model(0u).error().raw(), FloatDP(0.125_x, dp));
+    }
+
     //! \brief No implicit adaptive backend call or exhausted retry can publish a partition.
     void test_native_error_proof_status() {
         using namespace IntegrationDetail;
@@ -5206,6 +5257,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_carried_argument_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_error_proof_status);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);

@@ -35,7 +35,7 @@
 
 #include "algebra/matrix_semigroup.hpp"
 #include "exponential_coefficient_matrix.hpp"
-#include "exponential_output_compression.hpp"
+#include "output_compression.hpp"
 #include "function/taylor_function.hpp"
 #include "graded_flow_candidate.hpp"
 #include "numerical_producer.hpp"
@@ -328,7 +328,7 @@ ValidatedIntegrationStep compress_certified_output(
         auto result = native_reference(patch);
         bool changed = false;
         for (SizeType i = 0u; i != result.result_size(); ++i) {
-            if (IntegrationDetail::compress_exponential_output_model(result.model(i), threshold, limit)) {
+            if (IntegrationDetail::compress_output_model(result.model(i), threshold, limit)) {
                 changed = true;
             }
         }

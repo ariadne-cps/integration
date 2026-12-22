@@ -28,7 +28,7 @@
 
 #include "../src/directional_flow_chart.hpp"
 #include "../src/exponential_coefficient_matrix.hpp"
-#include "../src/exponential_output_compression.hpp"
+#include "../src/output_compression.hpp"
 #include "../src/exponential_temporal_polynomial.hpp"
 #include "../src/numerical_producer.hpp"
 #include "integration/exponential_integration_profile.hpp"
@@ -1570,18 +1570,18 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         model.set_error(M::ErrorType(FloatDP(0.03125_x, dp)));
         const auto original = model;
         const FloatDP threshold(0.03125_x, dp);
-        const bool rejected = IntegrationDetail::compress_exponential_output_model(
+        const bool rejected = IntegrationDetail::compress_output_model(
             model, threshold, FloatDP(0.046875_x, dp));
         ARIADNE_TESTING_PROVE(!rejected);
         ARIADNE_TESTING_EXPECT_EQUAL(model.number_of_terms(), original.number_of_terms());
         ARIADNE_TESTING_EXPECT_EQUAL(model.error().raw(), original.error().raw());
         ARIADNE_TESTING_EXPECT_EQUAL((model[{0, 3}]), FloatDP(-0.0078125_x, dp));
-        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_output_model(
             model, FloatDP(0u, dp), FloatDP(0.0625_x, dp)));
         // A sweep that removes no term leaves the model untouched.
         M incompressible(1u, trivial);
         incompressible._append(MultiIndex{0}, FloatDP(1u, dp));
-        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_output_model(
             incompressible, FloatDP(0.5_x, dp), FloatDP(1u, dp)));
         ARIADNE_TESTING_EXPECT_EQUAL(incompressible.number_of_terms(), 1u);
         // Both coefficients are below the threshold, but their combined charge overflows.
@@ -1589,13 +1589,13 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         M huge(2u, trivial);
         huge._append(MultiIndex{0u, 1u}, large_coefficient);
         huge._append(MultiIndex{0u, 0u}, large_coefficient);
-        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_exponential_output_model(
+        ARIADNE_TESTING_PROVE(!IntegrationDetail::compress_output_model(
             huge, FloatDP::max(dp), FloatDP::max(dp)));
         ARIADNE_TESTING_EXPECT_EQUAL(huge.number_of_terms(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL((huge[{0u, 1u}]), large_coefficient);
         ARIADNE_TESTING_EXPECT_EQUAL((huge[{0u, 0u}]), large_coefficient);
         ARIADNE_TESTING_EXPECT_EQUAL(huge.error().raw(), FloatDP(0u, dp));
-        const bool accepted = IntegrationDetail::compress_exponential_output_model(
+        const bool accepted = IntegrationDetail::compress_output_model(
             model, threshold, FloatDP(0.0625_x, dp));
         ARIADNE_TESTING_PROVE(accepted);
         ARIADNE_TESTING_EXPECT_EQUAL(model.number_of_terms(), 2u);

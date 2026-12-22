@@ -46,6 +46,7 @@
 #include "integration/validated_integration_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "local_step_metadata.hpp"
+#include "output_compression.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
@@ -890,6 +891,31 @@ inline bool native_additive_errors_fit(const NativeParameterAdditiveMaps& maps,
             if (!is_finite(error.raw()) || error.raw() > limit) accepted = false;
         });
     return accepted;
+}
+
+//! \brief Optional common compression of global points after covering certification.
+//! \details No new numerical proof or budget policy. Reserve the existing
+//! covering radii, sweep only the global point copies, and never incorporate
+//! inherited carried uncertainty. A no-op or insufficient local allowance
+//! is not a numerical rejection and leaves the original candidate unchanged.
+//! The caller must compose and attach from these exact new points, check
+//! the final bounds and controlled budgets, and retain the original result
+//! if optional compression cannot be accepted.
+inline std::optional<NativeParameterAdditiveMaps> compress_native_additive_points(
+    const NativeParameterAdditiveMaps& points, const NativeParameterErrorEnvelope& correction,
+    const FloatDP& threshold, const FloatDP& limit) {
+    if (!native_additive_errors_fit(points, correction, limit))
+        return std::nullopt;
+    auto compressed = points;
+    bool changed = false;
+    NativeParameterStepDetail::visit_native_additive_errors(points, correction,
+        [&](std::optional<SizeType> slab, SizeType j, const FloatDPError&) {
+            auto& point = slab ? compressed.reaches[*slab] : compressed.endpoint;
+            const auto radius = slab ? correction.reach[*slab][j] : correction.endpoint[j];
+            changed = compress_output_model(point.model(j), threshold, limit, radius) || changed;
+        });
+    if (!changed) return std::nullopt;
+    return compressed;
 }
 
 //! \brief Attach already proved covering radii to copies of the shared maps.
