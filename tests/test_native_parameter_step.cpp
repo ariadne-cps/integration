@@ -3179,7 +3179,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Certify fresh composition while retaining a shared inherited direction.
-    void test_prepared_symbolic_composition_budget() {
+    void check_prepared_symbolic_composition_budget(bool predict) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
         const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
@@ -3207,8 +3207,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const CoordinatedAccuracyConfiguration settings{
                     {control_reach ? std::optional(std::vector<FloatDP>(2u, reach_budget)) : std::nullopt,
                      control_endpoint ? std::optional(std::vector<FloatDP>(2u, endpoint_budget)) : std::nullopt},
-                    0u, false, std::nullopt,
-                    CoordinatedLocalAccuracyConfiguration{reach_budget, 0u, false, std::nullopt, false}};
+                    0u, predict, std::nullopt,
+                    CoordinatedLocalAccuracyConfiguration{reach_budget, 0u, predict, std::nullopt, false}};
                 CoordinatedAccuracyController controller(settings);
                 const auto check_step = [&](const ValidatedIntegrationStep& step, const StepSizeType& elapsed) {
                     const auto& report = controller.last_attempt();
@@ -3250,6 +3250,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_REQUIRE(!sections.empty());
                     for (const auto& section : sections) check_branch(section, elapsed - hlf(h));
                     ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.local_suggestion().has_value(), predict);
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().reach.size(),
+                        predict && control_reach ? SizeType(2u) : SizeType(0u));
+                    ARIADNE_TESTING_EXPECT_EQUAL(controller.suggestions().endpoint.size(),
+                        predict && control_endpoint ? SizeType(2u) : SizeType(0u));
                 };
                 const auto first = controller.step(solver, ValidatedIntegrationRequest(field, initial, suggest(h), start));
                 check_step(first, h);
@@ -3258,6 +3263,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
             }
         }
+    }
+
+    //! \brief Retain the nonpredictive cases and exercise accepted history on the same symbolic paths.
+    void test_prepared_symbolic_composition_budget() {
+        check_prepared_symbolic_composition_budget(false);
+        check_prepared_symbolic_composition_budget(true);
     }
 
     void test_prepared_affine_fresh_completion() {
@@ -5256,6 +5267,62 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
             ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
         }
+
+        // Prediction must consume only the accepted UNSWEPT completion.
+        // The carried cap removes the exact quadratic term in the first
+        // Horner trial; a zero target requires the degree-only fallback.
+        const Sweeper<FloatDP> predictive_sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, threshold);
+        const ValidatedVectorMultivariateFunctionPatch predictive_mapping(
+            Model::identity(chart, predictive_sweeper));
+        auto predictive_settings = settings;
+        predictive_settings.predict_thresholds = true;
+        predictive_settings.local->predict = true;
+        CoordinatedAccuracyController predictive(predictive_settings);
+        const auto predictive_request = ValidatedIntegrationRequest(field, predictive_mapping, suggest(h));
+        generations = proofs = assemblies = 0u;
+        const auto first_prediction = predictive.step(fixture, predictive_request);
+        const auto first_report = predictive.last_attempt();
+        ARIADNE_TESTING_PROVE(first_report.accepted && first_report.rejected_steps.empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(first_report.output_compression_fallbacks, 1u);
+        ARIADNE_TESTING_REQUIRE(first_report.record.endpoint && first_report.local);
+        const auto& first_endpoint = *first_report.record.endpoint;
+        ARIADNE_TESTING_PROVE(composition_certificate(first_endpoint).complete());
+        ARIADNE_TESTING_REQUIRE(first_endpoint.composition.thresholds[0u].size() > 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(first_endpoint.composition.thresholds[0u].front(), threshold);
+        ARIADNE_TESTING_EXPECT_EQUAL(first_endpoint.composition.thresholds[0u].back(), zero);
+        ARIADNE_TESTING_REQUIRE(predictive.suggestions().endpoint.size() == 2u);
+        const auto suggestion = predictive.suggestions().endpoint[0u];
+        ARIADNE_TESTING_EXPECT_EQUAL(suggestion, (X(threshold) * X(0.5_x, dp)).lower_raw());
+        ARIADNE_TESTING_REQUIRE(predictive.local_suggestion().has_value());
+        const auto previous_tolerance = predictive.local_suggestion()->step_maximum_error;
+        auto fork = predictive;
+        const auto second_prediction = predictive.step(fixture, predictive_request);
+        const auto& second_report = predictive.last_attempt();
+        ARIADNE_TESTING_PROVE(second_report.accepted && second_report.rejected_steps.empty());
+        ARIADNE_TESTING_EXPECT_EQUAL(second_report.output_compression_fallbacks, 1u);
+        ARIADNE_TESTING_REQUIRE(second_report.record.endpoint && second_report.local);
+        const auto& second_endpoint = *second_report.record.endpoint;
+        ARIADNE_TESTING_PROVE(composition_certificate(second_endpoint).complete());
+        ARIADNE_TESTING_PROVE(second_endpoint.composition.suggested_start[0u]);
+        ARIADNE_TESTING_EXPECT_EQUAL(second_endpoint.composition.thresholds[0u].front(), suggestion);
+        ARIADNE_TESTING_PROVE(second_report.local->proposal.step_maximum_error == previous_tolerance);
+        ARIADNE_TESTING_EXPECT_EQUAL(fork.suggestions().endpoint[0u], suggestion);
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 2u);
+        for (const auto* step : {&first_prediction, &second_prediction}) {
+            ARIADNE_TESTING_EXPECT_EQUAL(step->time_step(), h);
+            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+                const auto value = step->evolve_model()(Vector<X>{X(0u, dp), sample});
+                ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
+                ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
+            }
+        }
+        predictive.reset_history();
+        ARIADNE_TESTING_PROVE(predictive.suggestions().endpoint.empty());
+        ARIADNE_TESTING_PROVE(!predictive.local_suggestion());
+        ARIADNE_TESTING_EXPECT_EQUAL(fork.suggestions().endpoint[0u], suggestion);
     }
 
     //! \brief No implicit adaptive backend call or exhausted retry can publish a partition.
