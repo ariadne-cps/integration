@@ -30,6 +30,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/native_parameter_step.hpp"
 #include "../src/numerical_producer.hpp"
 #include "../src/affine_step_profile.hpp"
@@ -2415,6 +2416,78 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Physical error completion consumes only the accepted fresh evidence.
+    //! \brief The common controller consumes final covering evidence, not carried errors.
+    void test_prepared_local_accuracy_controller() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        auto polynomial = Model::identity(chart, sweeper);
+        const FloatDP radius(0.03125_x, dp), limit(0.0009765625_x, dp), zero(0u, dp);
+        const SymbolicRemainderPolicy policy(16u);
+        const SymbolicTaylorState symbolic(polynomial,
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero),
+                Matrix<FloatDP>(1u, 1u, radius), Vector<FloatDP>(1u, zero)), policy);
+        polynomial.model(0u).set_error(Model::ErrorType(radius));
+        const ValidatedVectorMultivariateFunctionPatch mapping(polynomial);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            EffectiveScalarMultivariateFunction::constant(1u, Real(1))});
+        const StepSizeType h(0.03125_x), maximum(0.125_x);
+        const CoordinatedAccuracyConfiguration settings{{}, 0u, false,
+            CoordinatedDurationConfiguration{h, 4u},
+            CoordinatedLocalAccuracyConfiguration{limit, 0u, true, std::nullopt, false}};
+        for (const bool affine : {false, true}) {
+            for (const bool joint : {false, true}) {
+                TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                if (affine)
+                    solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-5));
+                if (joint) solver.set_remainder_policy(policy);
+                NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+                const auto baseline = solver.step_maximum_error();
+                CoordinatedAccuracyController controller(settings);
+                const auto first = controller.step(solver, joint
+                    ? ValidatedIntegrationRequest(field, symbolic, suggest(maximum), StepSizeType(0u))
+                    : ValidatedIntegrationRequest(field, mapping, suggest(maximum)));
+                const auto check = [&](const ValidatedIntegrationStep& accepted, const StepSizeType& elapsed) {
+                    const auto& report = controller.last_attempt();
+                    ARIADNE_TESTING_PROVE(report.accepted);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.requested_duration.value(), maximum);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.dispatched_duration.value(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.local_duration.value(), accepted.time_step());
+                    ARIADNE_TESTING_REQUIRE(report.local.has_value());
+                    ARIADNE_TESTING_PROVE(report.local->proposal.step_maximum_error.has_value());
+                    ARIADNE_TESTING_REQUIRE(!report.local->reaches.empty());
+                    ARIADNE_TESTING_REQUIRE(report.local->endpoint.size() == 1u);
+                    for (const auto& slab : report.local->reaches) {
+                        ARIADNE_TESTING_REQUIRE(slab.size() == 1u);
+                        ARIADNE_TESTING_PROVE(slab[0u] <= limit);
+                    }
+                    ARIADNE_TESTING_PROVE(report.local->endpoint[0u] <= limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(accepted.time_step(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(accepted.has_affine_continuation(), affine);
+                    ARIADNE_TESTING_EXPECT_EQUAL(accepted.symbolic_continuation() != nullptr, joint);
+                    ARIADNE_TESTING_REQUIRE(accepted.parameter_partition().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameter_partition()->domain(), chart);
+                    ARIADNE_TESTING_PROVE(native_test_error(accepted.evolve_model()) >= radius);
+                    for (const X& sample : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                        const auto value = accepted.evolve_model()(Vector<X>{sample})[0u];
+                        ARIADNE_TESTING_PROVE(refines(sample + X(elapsed, dp) - X(radius), value));
+                        ARIADNE_TESTING_PROVE(refines(sample + X(elapsed, dp) + X(radius), value));
+                    }
+                };
+                check(first, h);
+                const auto second = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(maximum)));
+                check(second, h + h);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(solver.step_maximum_error(), baseline);
+                const auto leaves = first.parameter_partition()->subdomains();
+                const auto continued = second.parameter_partition()->subdomains();
+                ARIADNE_TESTING_REQUIRE(leaves.size() == continued.size());
+                for (SizeType i = 0u; i != leaves.size(); ++i)
+                    ARIADNE_TESTING_EXPECT_EQUAL(leaves[i], continued[i]);
+            }
+        }
+    }
+
     void test_prepared_affine_fresh_completion() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
@@ -3943,6 +4016,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);

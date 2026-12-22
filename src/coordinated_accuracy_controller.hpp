@@ -196,6 +196,22 @@ struct CoordinatedAccuracyCandidate {
     //! \brief Record one completed native solve and certify its actual local radii.
     void inspect_local(const ValidatedIntegrationStep& local);
 
+    //! \brief Consume complete local numerical radii, not carried output errors.
+    void inspect_local_errors(const StepSizeType& duration,
+                              const std::vector<std::vector<FloatDP>>& reaches,
+                              const std::vector<FloatDP>& endpoint);
+
+    //! \brief Transitional qualification of the common local-only controller.
+    //! \details Native proposal retries remain in Accept. Coordinated retuning
+    //! after rejection and composition targets require a later migration.
+    bool supports_prepared_local_only() const {
+        return configuration.local.has_value() &&
+               configuration.local->retry_limit == 0u &&
+               configuration.retry_limit == 0u &&
+               !configuration.targets.reach && !configuration.targets.endpoint &&
+               !configuration.predict_compatible_affine && !configuration.predict_affine_scalar;
+    }
+
     //! \brief Shared bounded accuracy retry decision for ordinary and affine paths.
     bool retry_accuracy(const CompositionAccuracyExceeded& failure, StepSizeType& cap,
                         const StepSizeType& minimum, unsigned retry_limit,

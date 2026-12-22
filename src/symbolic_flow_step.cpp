@@ -1018,9 +1018,8 @@ LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
     return proposal;
 }
 
-//! \brief Inspect every actual native patch radius before any composition.
-void certify_local_accuracy(const ValidatedIntegrationStep& local, const FloatDP& limit,
-                            IntegrationDetail::CoordinatedLocalAccuracyEvidence& evidence) {
+//! \brief Extract legacy native patch radii before any composition.
+IntegrationDetail::NativeParameterErrorEnvelope local_patch_errors(const ValidatedIntegrationStep& local) {
     if (!local.has_reach_models() || !local.has_evolve_model()) {
         throw std::invalid_argument("Coordinated local accuracy requires reach and endpoint Taylor patches");
     }
@@ -1038,10 +1037,17 @@ void certify_local_accuracy(const ValidatedIntegrationStep& local, const FloatDP
         }
         return values;
     };
+    IntegrationDetail::NativeParameterErrorEnvelope errors{{}, radii(local.evolve_model())};
     for (const auto& reach: local.reach_models()) {
-        evidence.reaches.push_back(radii(reach));
+        errors.reach.push_back(radii(reach));
     }
-    evidence.endpoint = radii(local.evolve_model());
+    return errors;
+}
+
+//! \brief One scalar local allowance check for legacy and covering evidence.
+void certify_local_accuracy(const FloatDP& limit,
+                            const IntegrationDetail::CoordinatedLocalAccuracyEvidence& evidence) {
+    (void)IntegrationDetail::native_parameter_errors_fit({evidence.reaches, evidence.endpoint}, std::nullopt);
     const auto check = [&](const std::vector<FloatDP>& values) {
         for (std::size_t i = 0u; i != values.size(); ++i) {
             if (values[i] > limit) {
@@ -1206,9 +1212,19 @@ std::optional<LocalAccuracyProposal> IntegrationDetail::CoordinatedAccuracyCandi
 void IntegrationDetail::CoordinatedAccuracyCandidate::inspect_local(const ValidatedIntegrationStep& local) {
     attempt.local_duration = local.time_step();
     if (attempt.local) {
-        attempt.local->reaches.clear();
-        attempt.local->endpoint.clear();
-        certify_local_accuracy(local, configuration.local->maximum_error, *attempt.local);
+        const auto errors = local_patch_errors(local);
+        inspect_local_errors(local.time_step(), errors.reach, errors.endpoint);
+    }
+}
+
+void IntegrationDetail::CoordinatedAccuracyCandidate::inspect_local_errors(
+    const StepSizeType& duration, const std::vector<std::vector<FloatDP>>& reaches,
+    const std::vector<FloatDP>& endpoint) {
+    attempt.local_duration = duration;
+    if (attempt.local) {
+        attempt.local->reaches = reaches;
+        attempt.local->endpoint = endpoint;
+        certify_local_accuracy(configuration.local->maximum_error, *attempt.local);
     }
 }
 
@@ -1358,7 +1374,17 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         candidate_history.clear_native_predictions();
     }
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
-    auto result = integrator._dispatch_step(request, &candidate);
+    // The prepared path consumes the same dispatched cap in all coordinate
+    // representations, including its separate conditioned result request.
+    auto result = [&]() {
+        if (integrator._qualify_numerical_producer) {
+            auto capped = request;
+            capped._time_step = dispatched;
+            capped.validate();
+            return integrator._dispatch_step(capped, &candidate);
+        }
+        return integrator._dispatch_step(request, &candidate);
+    }();
 
     // Check duration semantics before publishing either kind of history.
     const auto accepted = result.time_step();
@@ -1788,7 +1814,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
     const SymbolicTaylorState& previous,
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
-    if (_qualify_numerical_producer && coordinated == nullptr &&
+    if (_qualify_numerical_producer &&
         request.field_as<ValidatedVectorMultivariateFunction>() != nullptr) {
         // Materialization is used ONLY to observe the actual values of
         // each original leaf, never as the state for symbolic composition.
@@ -1797,10 +1823,10 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_numerical_step(
             request.inherited_parameter_partition(), observation, conditioning,
             conditioning != nullptr ? &request : nullptr, &previous);
         return this->_accept_numerical_producer(prepared, [&](ValidatedIntegrationStep& tentative) {
-            if (this->directional_continuation_enabled())
+            if (coordinated == nullptr && this->directional_continuation_enabled())
                 this->_attach_directional_continuation(request, tentative, &previous);
             return true;
-        });
+        }, {}, coordinated);
     }
     IntegrationDetail::CoordinatedNativeTrials trials(
         *this, coordinated, numerical.step_size_is_maximum(), StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));

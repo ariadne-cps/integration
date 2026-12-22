@@ -344,7 +344,8 @@ class IntegratorBase : public IntegratorInterface {
     bool _qualify_numerical_producer = false;
     ValidatedIntegrationStep _accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
         const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
-        const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh = {}) const;
+        const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh = {},
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
 
     SizeType _numerical_partition_depth = 0u;
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;

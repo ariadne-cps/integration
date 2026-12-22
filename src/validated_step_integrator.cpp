@@ -2049,7 +2049,7 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
     const auto maximum = coordinated != nullptr ? coordinated->attempt.dispatched_duration.value() : request.time_step();
     const ValidatedIntegrationRequest numerical(clocked, physical, StepSizeType(0u),
                                                 suggest(maximum), domain);
-    if (coordinated != nullptr) {
+    if (coordinated != nullptr && !_qualify_numerical_producer) {
         if (!request.step_size_is_maximum() || request.has_bounding_box()) {
             throw std::invalid_argument("Coordinated correlated equations require an adaptive request without a supplied bound");
         }
@@ -2062,14 +2062,14 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_equation_step(
         if (!request.step_size_is_maximum() || request.has_bounding_box())
             throw std::invalid_argument("Qualified correlated equation requires an adaptive request");
         if (symbolic)
-            return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, nullptr);
+            return this->_symbolic_numerical_step(request, numerical, *symbolic, &conditioning, coordinated);
         const IntegrationDetail::PreparedNumericalStep prepared(numerical, request.initial_mapping().domain(),
             request.inherited_parameter_partition(), request.initial_mapping(), &conditioning, &request);
         return this->_accept_numerical_producer(prepared, [&](ValidatedIntegrationStep& tentative) {
-            if (this->directional_continuation_enabled())
+            if (coordinated == nullptr && this->directional_continuation_enabled())
                 this->_attach_directional_continuation(request, tentative);
             return true;
-        });
+        }, {}, coordinated);
     }
     const auto local = this->_unconditioned_step(numerical);
     IntegrationDetail::validate_local_step_metadata(
@@ -2168,11 +2168,21 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical
 
 ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
-    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh) const {
+    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     using namespace IntegrationDetail;
-    const auto producer = _numerical_producer();
-    if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
     const auto& request = prepared.numerical();
+    if (coordinated != nullptr && !coordinated->supports_prepared_local_only())
+        throw std::invalid_argument("Prepared controller qualification currently supports local accuracy without coordinated retries");
+    // Retune only the numerical producer, never the carried state or frame.
+    // The existing controller owns the proposal and the native transaction
+    // owns the covering, alternatives and duration. No outer trial loop.
+    CoordinatedNativeTrials trials(*this, coordinated, request.step_size_is_maximum(),
+                                   StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
+    trials.record_proposal();
+    const auto tuned = trials.retuned_clone(*this);
+    const auto producer = tuned ? tuned->_numerical_producer() : _numerical_producer();
+    if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
         auto candidate = producer->generate(prepared.fixed(fixed), proposal_index, previous);
@@ -2186,7 +2196,13 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         return producer->certify(*candidate.value, domain);
     };
     const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
-        return producer->assemble(*candidate.value, covering);
+        auto maps = producer->assemble(*candidate.value, covering);
+        if (coordinated != nullptr) {
+            const auto errors = covering_parameter_errors(covering,
+                [](const NumericalCertificate& certificate) { return certificate.errors; });
+            coordinated->inspect_local_errors(candidate.time_step(), errors.reach, errors.endpoint);
+        }
+        return maps;
     };
     // Affine completion is part of the same retry transaction. Its minimum
     // duration cannot be bypassed by the native producer's smaller minimum.
@@ -2266,7 +2282,9 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         }
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
         if (_qualify_numerical_producer &&
-            (coordinated != nullptr ||
+            ((coordinated != nullptr &&
+              (!coordinated->supports_prepared_local_only() ||
+               request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)) ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
                  !(!_affine_configuration && request.has_external_conditioning() &&
@@ -2292,7 +2310,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             if (request.has_external_conditioning() || request.has_affine_local_bound()) {
                 throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");
             }
-            if (coordinated != nullptr) {
+            if (coordinated != nullptr && !_qualify_numerical_producer) {
                 auto numerical = request;
                 numerical._time_step = coordinated->attempt.dispatched_duration.value();
                 if (request.has_initial_mapping())
@@ -2314,14 +2332,14 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                 return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
             }
             const auto finish = [&](ValidatedIntegrationStep& result) {
-                if (this->directional_continuation_enabled())
+                if (coordinated == nullptr && this->directional_continuation_enabled())
                     this->_attach_directional_continuation(request, result);
                 return true;
             };
             // Both paths share the ordinary preparation and completion
             // boundary. The qualified path owns the entire tentative step.
             if (_qualify_numerical_producer)
-                return this->_accept_numerical_producer(IntegrationDetail::PreparedNumericalStep(request), finish);
+                return this->_accept_numerical_producer(IntegrationDetail::PreparedNumericalStep(request), finish, {}, coordinated);
             auto result = this->_unconditioned_step(request);
             (void)finish(result);
             return result;
@@ -2475,7 +2493,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     this->_validate_affine_request(request);
     if (_qualify_numerical_producer) {
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
-        if (coordinated != nullptr ||
+        if ((coordinated != nullptr && !coordinated->supports_prepared_local_only()) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
@@ -2678,14 +2696,14 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }();
             physical._affine_continuation = std::make_shared<const AffineContinuation>(
                 AffineContinuation{strategy, std::move(next)});
-            if (this->directional_continuation_enabled())
+            if (coordinated == nullptr && this->directional_continuation_enabled())
                 this->_attach_directional_continuation(request, physical,
                     symbolic_initial ? &*symbolic_initial : nullptr);
             tentative = std::move(physical);
             return true;
         };
         try {
-            return this->_accept_numerical_producer(prepared, {}, complete);
+            return this->_accept_numerical_producer(prepared, {}, complete, coordinated);
         } catch (const FlowTimeStepException& failure) {
             if (last_completion_rejection.empty()) throw;
             throw FlowTimeStepException(std::string(failure.what()) +

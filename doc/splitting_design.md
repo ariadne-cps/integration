@@ -4047,3 +4047,39 @@ composition/evidence contract for the controller, including native
 retuning, physical error accounting and rejection in the common Accept
 transaction; the legacy transaction paths still exist. Do not mark the
 orthogonal policies fully consolidated until those paths are retired.
+
+## 2026-12-22 — Connect coordinated local accuracy to the common numerical transaction
+
+Parent eb128c1 passed all five workflows. Begin controller migration at
+the representation-independent local numerical evidence boundary.
+The legacy patch extraction and the prepared covering now use the same
+scalar allowance check. Reduce complete final-leaf local error envelopes
+with covering_parameter_errors; do not inspect the assembled carried
+map's total remainder as if it were fresh numerical error. Reuse
+CoordinatedNativeTrials for initial retuning and its private clone;
+only that clone supplies the numerical producer. Prepared maps, affine
+frames and common completion retain the original configuration.
+The controller's dispatched cap is applied once to the prepared request
+and its result metadata. All prepared equation policies use the same
+_accept_numerical_producer entry with optional controller context.
+Directional evidence and accepted controller history are published once
+by the existing controller. No additional numerical integration or
+separate acceptance loop.
+
+This increment deliberately qualifies local-only accuracy with zero
+coordinated retries and without affine prediction transfer or physical
+composition targets. Native proposal and temporal retries remain in the
+existing Accept driver and are not counted as coordinated retry records.
+A subsequent increment must unify those decisions and preserve the
+typed rejection and diagnostics, then integrate controlled composition
+from covering-scoped evidence (not a fictitious global flow certificate).
+Keep the qualification gate for unsupported controller combinations.
+No default activation or removal of legacy controller paths yet.
+
+Register a two-step classical SERIES test with the four interval/symbolic
+and ordinary/affine combinations, a duration cap, STATIC geometry and
+inherited error larger than the fresh local target. Inspect the final
+covering-derived local evidence and check the analytic fibres, carried
+error, chart and immutable solver settings. Historical inclusion
+algorithms and their qualification scope are unchanged. No local build,
+dependency, tolerance default or benchmark changes.
