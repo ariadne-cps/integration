@@ -2248,14 +2248,14 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     const auto& request = prepared.numerical();
     const bool controlled_composition = coordinated != nullptr &&
         coordinated->supports_prepared_composition() && !_affine_configuration &&
-        prepared.conditioning() == nullptr &&
-        ((std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) && request.has_initial_mapping()) ||
+        ((std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
+          (request.has_initial_mapping() || prepared.conditioning() != nullptr)) ||
          (std::holds_alternative<SymbolicRemainderPolicy>(_remainder_policy) && prepared.symbolic_state() != nullptr));
     // The affine completion owns the physical reconstruction, so the
     // common driver must not apply the ordinary native-chart composition.
     const bool controlled_affine_completion = coordinated != nullptr &&
         coordinated->supports_prepared_composition() && _affine_configuration &&
-        prepared.conditioning() == nullptr && complete_fresh;
+        complete_fresh;
     if (coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
         !controlled_composition && !controlled_affine_completion)
         throw std::invalid_argument("Unsupported prepared controller composition configuration");
@@ -2321,7 +2321,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
                 return complete_trial(tentative, [&] {
                     tentative = prepared.symbolic_state() != nullptr
-                        ? PreparedSymbolicComposition::complete_controlled(tentative, fresh, *prepared.symbolic_state(), *coordinated)
+                        ? PreparedSymbolicComposition::complete_controlled(tentative, fresh, *prepared.symbolic_state(),
+                            request.constant_parameter_domain(), prepared.conditioning(), *coordinated)
                         : complete_prepared_interval_composition(tentative, fresh, *coordinated);
                     return complete_fresh ? complete_fresh(tentative, fresh) : (!complete || complete(tentative));
                 });
@@ -2450,7 +2451,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             ((coordinated != nullptr &&
               ((!coordinated->supports_prepared_local_only() &&
                 !(coordinated->supports_prepared_composition() &&
-                  (symbolic_policy != nullptr || request.has_initial_mapping()) && !request.has_external_conditioning())) ||
+                  (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
                request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)) ||
              ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
                  request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
@@ -2662,7 +2663,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if ((coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
              !(coordinated->supports_prepared_composition() &&
-               (symbolic_policy != nullptr || request.has_initial_mapping()) && !request.has_external_conditioning())) ||
+               (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||

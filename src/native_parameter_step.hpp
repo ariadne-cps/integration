@@ -622,6 +622,8 @@ struct PreparedSymbolicComposition {
         const ValidatedIntegrationStep& tentative,
         const NativeParameterFreshEvidence& fresh,
         const SymbolicTaylorState& previous,
+        const ExactBoxType& native_parameters,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
         CoordinatedAccuracyCandidate& coordinated);
 
     //! \brief Publish first-order inclusion maps built from the carried polynomial.

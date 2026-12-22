@@ -557,7 +557,9 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
 
 ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complete_controlled(
     const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
-    const SymbolicTaylorState& previous, CoordinatedAccuracyCandidate& coordinated) {
+    const SymbolicTaylorState& previous, const ExactBoxType& native_parameters,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    CoordinatedAccuracyCandidate& coordinated) {
     const auto* original = tentative.symbolic_continuation();
     if (original == nullptr || !fresh.symbolic_native_time_index || fresh.interval_composition ||
         !native_additive_error_envelope(fresh.points, fresh.correction) ||
@@ -572,8 +574,11 @@ ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complet
                                 const SymbolicTaylorState& unchanged) {
         const auto& target = time ? targets.reach : targets.endpoint;
         if (!target) return unchanged;
-        auto result = compose_prepared_symbolic_branch(point, previous, parameters,
-            time, nullptr, radii, &coordinated);
+        // The numerical clock/parameter axes are not the published
+        // independent parameter domain. Reuse the prepared conditioning
+        // map, including its inherited errors, on every targeted branch.
+        auto result = compose_prepared_symbolic_branch(point, previous, native_parameters,
+            time, conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr, radii, &coordinated);
         if (!definitely(result.domain() == unchanged.domain()))
             throw std::logic_error("Prepared symbolic composition changed the carried branch chart");
         return result;

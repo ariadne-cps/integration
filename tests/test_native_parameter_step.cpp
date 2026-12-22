@@ -4088,6 +4088,97 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Controlled external clock and parameter maps retain their original chart.
+    void test_prepared_correlated_composition_budget() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
+        const StepSizeType h(0.125_x);
+        const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
+        const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
+        const auto coordinates = Model::identity(chart, carried_sweeper);
+        const auto p = coordinates.get(0u), q = coordinates.get(1u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p - q}));
+        const ValidatedScalarMultivariateFunctionPatch clock(p + X(1u, dp));
+        const ValidatedVectorMultivariateFunctionPatch parameters(Model({p + q}));
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto a = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + a});
+        const FloatDP budget(0.0009765625_x, dp);
+        for (bool symbolic : {false, true}) {
+            for (bool affine : {false, true}) {
+                TaylorSeriesIntegrator solver(StepMaximumError(0.01), native_sweeper,
+                    DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                if (symbolic) solver.set_remainder_policy(SymbolicRemainderPolicy(32u));
+                if (affine) solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
+                NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+                const CoordinatedAccuracyConfiguration settings{
+                    {std::vector<FloatDP>{budget}, std::vector<FloatDP>{budget}}, 0u, false, std::nullopt,
+                    CoordinatedLocalAccuracyConfiguration{FloatDP(0.000000059604644775390625_x, dp), 0u, false, std::nullopt, false}};
+                CoordinatedAccuracyController controller(settings);
+                const auto check = [&](const ValidatedIntegrationStep& result, const StepSizeType& offset) {
+                    const auto& report = controller.last_attempt();
+                    ARIADNE_TESTING_PROVE(report.accepted);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), StepSizeType(0u));
+                    ARIADNE_TESTING_PROVE(!result.has_explicit_time());
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.constant_parameter_domain().dimension(), 0u);
+                    ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                    ARIADNE_TESTING_PROVE((result.symbolic_continuation() != nullptr) == symbolic);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.has_affine_continuation(), affine);
+                    if (affine) {
+                        ARIADNE_TESTING_REQUIRE(report.affine_record.has_value());
+                        const auto& record = *report.affine_record;
+                        ARIADNE_TESTING_REQUIRE(record.endpoint.has_value());
+                        ARIADNE_TESTING_PROVE(composition_certificate(*record.endpoint).complete());
+                        ARIADNE_TESTING_PROVE(record.endpoint->composition.physical_total_error[0u] <= budget);
+                        ARIADNE_TESTING_EXPECT_EQUAL(record.reaches.size(), result.reach_models().size());
+                        for (const auto& reach : record.reaches) {
+                            ARIADNE_TESTING_PROVE(composition_certificate(reach).complete());
+                            ARIADNE_TESTING_PROVE(reach.composition.physical_total_error[0u] <= budget);
+                        }
+                    } else {
+                        ARIADNE_TESTING_REQUIRE(report.record.endpoint.has_value());
+                        ARIADNE_TESTING_PROVE(composition_certificate(*report.record.endpoint).complete());
+                        ARIADNE_TESTING_PROVE(report.record.endpoint->certified_scalar_errors[0u] <= budget);
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.record.reaches.size(), result.reach_models().size());
+                        for (const auto& reach : report.record.reaches) {
+                            ARIADNE_TESTING_PROVE(composition_certificate(reach).complete());
+                            ARIADNE_TESTING_PROVE(reach.certified_scalar_errors[0u] <= budget);
+                        }
+                    }
+                    const auto sections = result.reach_sections(hlf(h));
+                    ARIADNE_TESTING_REQUIRE(!sections.empty());
+                    for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                        for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+                            const auto exact = [&](const X& elapsed) {
+                                return u - v + (X(1u, dp) + u + u + v) * elapsed + sqr(elapsed) / X(2u, dp);
+                            };
+                            ARIADNE_TESTING_PROVE(refines(exact(X(offset + h, dp)), result.evolve_model()(Vector<X>{u, v})[0u]));
+                            for (const auto& section : sections)
+                                ARIADNE_TESTING_PROVE(refines(exact(X(offset + hlf(h), dp)), section(Vector<X>{u, v})[0u]));
+                        }
+                    }
+                };
+                const auto first = controller.step(solver, ValidatedIntegrationRequest::with_conditioning(
+                    field, mapping, clock, parameters, suggest(h)));
+                check(first, StepSizeType(0u));
+                const auto next_clock = first.endpoint_clock_map(clock);
+                ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), chart);
+                for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                    const Vector<X> sample{u, X(0u, dp)};
+                    ARIADNE_TESTING_PROVE(refines(X(1u, dp) + u + X(h, dp), next_clock(sample)));
+                    ARIADNE_TESTING_PROVE(refines(X(1u, dp) + u, clock(sample)));
+                }
+                const auto second = controller.step(solver, ValidatedIntegrationRequest::with_conditioning(
+                    field, first, next_clock, parameters, suggest(h)));
+                check(second, h);
+            }
+        }
+    }
+
     //! \brief Identical two-step symbolic continuation fixture for each native backend.
     void check_prepared_symbolic_equation(IntegratorBase* solver) {
         using namespace Ariadne::IntegrationDetail;
@@ -4895,6 +4986,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_exponential);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_picard);
