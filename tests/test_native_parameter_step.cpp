@@ -1444,6 +1444,53 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief The directly certified tube is retained only on its original proof domain.
+    void test_prepared_physical_series_tube() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const Vector<FloatDP> translation(1u, FloatDP(2u, dp));
+        const Matrix<FloatDP> linear(1u, 1u, FloatDP(-4, dp));
+        const auto transformed = precondition_vector_field(field, translation, linear);
+        const ExactBoxType initial{{0.0_x, 0.125_x}}, outside{{0.0_x, 0.25_x}};
+        const StepSizeType h(0.125_x);
+        // x(t)=(2-4*y0)*exp(t) is in [1.5,2.5] over the full slab;
+        // the wider local box also encloses all interpolation trajectories.
+        const UpperBoxType direct{{1.5_x, 2.5_x}}, local_tube{{-0.25_x, 0.25_x}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const GradedTaylorSeriesIntegrator solver(StepMaximumError(1.0), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(3u), MinimumTemporalOrder(3u), MaximumSpacialOrder(3u), MaximumTemporalOrder(3u));
+        const auto mapping = ValidatedVectorMultivariateFunctionPatch(Model::identity(initial, sweeper));
+        const auto context = std::make_shared<const AffineNumericalContext>(AffineNumericalContext{
+            field, translation, linear, inverse(linear), solver.function_factory()});
+        const ValidatedIntegrationRequest fixed(transformed, initial, h, local_tube);
+        const PreparedNumericalStep prepared(fixed, initial, std::nullopt, mapping,
+            nullptr, nullptr, nullptr, context);
+        const auto with_direct = prepared.fixed(fixed, direct);
+        ARIADNE_TESTING_REQUIRE(with_direct.certified_physical_bound(initial).has_value());
+        ARIADNE_TESTING_PROVE(!with_direct.certified_physical_bound(outside).has_value());
+        ARIADNE_TESTING_PROVE(!prepared.fixed(fixed).certified_physical_bound(initial).has_value());
+        SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), local_tube, context};
+        const auto reboxed = graded_affine_series_physical_bound(chart, local_tube);
+        ARIADNE_TESTING_PROVE(subset(cast_exact_box(direct), cast_exact_box(reboxed)));
+        ARIADNE_TESTING_PROVE(!subset(cast_exact_box(reboxed), cast_exact_box(direct)));
+        chart.certified_physical_bound = with_direct.certified_physical_bound(initial);
+        const auto retained = graded_affine_series_physical_bound(chart, local_tube);
+        ARIADNE_TESTING_EXPECT_EQUAL(cast_exact_box(retained), cast_exact_box(direct));
+        const EulerBounder bounder;
+        const auto candidate = prepare_graded_series_candidate(bounder, transformed, mapping, chart, 3u, 3u, sweeper);
+        const auto proof = evaluate_graded_series_leaf(bounder, candidate, initial);
+        ARIADNE_TESTING_REQUIRE(proof.has_value());
+        auto point = candidate.point;
+        point.model(0u).set_error(FloatDPError(proof->radii[0u]));
+        for (const X& sample : {X(0u, dp), X(0.0625_x, dp), X(0.125_x, dp)}) {
+            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(h, dp)}) {
+                const X exact = X(0.5_x, dp) + (sample - X(0.5_x, dp)) * exp(elapsed);
+                ARIADNE_TESTING_PROVE(refines(exact, point(Vector<X>{sample, elapsed})[0u]));
+            }
+        }
+    }
+
     //! \brief Fixed-order graded SERIES through the genuine public step.
     void test_graded_series_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -6498,6 +6545,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_picard_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_affine_series_polynomial_error);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_physical_series_tube);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_materialized_producer);

@@ -55,6 +55,7 @@ class FixedNumericalRequest {
     const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
     std::shared_ptr<const SymbolicTaylorState> _symbolic;
     std::shared_ptr<const AffineNumericalContext> _affine;
+    std::optional<UpperBoxType> _physical_bound;
   public:
     explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request) : _request(request) {
         if (request.step_size_is_maximum())
@@ -71,7 +72,8 @@ class FixedNumericalRequest {
                           SizeType carried_parameter_count = 0u,
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
                           std::shared_ptr<const SymbolicTaylorState> symbolic = nullptr,
-                          std::shared_ptr<const AffineNumericalContext> affine = nullptr)
+                          std::shared_ptr<const AffineNumericalContext> affine = nullptr,
+                          std::optional<UpperBoxType> physical_bound = std::nullopt)
         : FixedNumericalRequest(request) {
         const bool conditioned_inclusion = conditioning != nullptr &&
             request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr;
@@ -102,6 +104,16 @@ class FixedNumericalRequest {
                  request.field_as<ValidatedVectorMultivariateFunction>()->argument_size())) {
             throw std::invalid_argument("Invalid affine numerical field provenance");
         }
+        if (physical_bound) {
+            const auto exact = cast_exact_box(*physical_bound);
+            if (!affine || !request.has_bounding_box() || request.has_explicit_time() ||
+                request.constant_parameter_domain().dimension() != 0u ||
+                exact.dimension() != request.initial().dimension() ||
+                exact.is_empty() || !exact.is_bounded()) {
+                throw std::invalid_argument("Invalid certified physical trial tube");
+            }
+        }
+        _physical_bound = std::move(physical_bound);
         _affine = std::move(affine);
         _symbolic = std::move(symbolic);
         _conditioning = conditioning;
@@ -126,6 +138,13 @@ class FixedNumericalRequest {
     //! \brief The native symbolic state is retained independently of the range observation map.
     const std::shared_ptr<const SymbolicTaylorState>& symbolic_state() const { return _symbolic; }
     const std::shared_ptr<const AffineNumericalContext>& affine_context() const { return _affine; }
+    //! \brief The directly certified tube covers only trajectories from the
+    //! prepared initial rectangle, at this fixed request's duration.
+    std::optional<UpperBoxType> certified_physical_bound(const ExactBoxType& reference_initial) const {
+        if (!_physical_bound || !definitely(subset(reference_initial, _request.initial())))
+            return std::nullopt;
+        return _physical_bound;
+    }
     ExactBoxType result_parameter_domain() const {
         return _conditioning != nullptr ? ExactBoxType(0u) : carried_parameter_domain();
     }
@@ -222,10 +241,12 @@ class PreparedNumericalStep {
     const ValidatedVectorMultivariateFunctionPatch* conditioning() const { return _conditioning; }
     const ValidatedIntegrationRequest* result_request() const { return _result_request; }
 
-    FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request) const {
+    FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request,
+                                const std::optional<UpperBoxType>& physical_bound = std::nullopt) const {
         if (_mapping != nullptr)
             return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(),
-                                         _conditioning, _symbolic, _affine);
+                                         _conditioning, _symbolic, _affine,
+                                         _affine ? physical_bound : std::nullopt);
         return FixedNumericalRequest(request);
     }
 };

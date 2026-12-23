@@ -2243,7 +2243,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
     const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
-    const std::function<std::optional<UpperBoxType>(const StepSizeType&)>& prepare_bound) const {
+    const std::function<std::optional<IntegrationDetail::PreparedFlowBounds>(const StepSizeType&)>& prepare_bound) const {
     using namespace IntegrationDetail;
     const auto& request = prepared.numerical();
     const bool controlled_composition = coordinated != nullptr &&
@@ -2273,7 +2273,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     // Prepare an optional prescribed numerical tube once per duration's
     // proposal sequence. It is an input to the native theorem, not an
     // acceptance certificate or an independent adaptive search.
-    std::optional<UpperBoxType> prepared_bound;
+    std::optional<PreparedFlowBounds> prepared_bound;
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
         if (prepare_bound && proposal_index == 0u)
@@ -2285,10 +2285,13 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         std::optional<ValidatedIntegrationRequest> bounded;
         if (prepared_bound) {
             bounded.emplace(fixed);
-            bounded->_bounding_box = *prepared_bound;
+            bounded->_bounding_box = prepared_bound->local;
             bounded->validate();
         }
-        auto candidate = producer->generate(prepared.fixed(bounded ? *bounded : fixed), proposal_index, previous);
+        auto candidate = producer->generate(
+            prepared.fixed(bounded ? *bounded : fixed,
+                           prepared_bound ? prepared_bound->physical : std::nullopt),
+            proposal_index, previous);
         if (!candidate) return std::nullopt;
         auto splitting = prepared.conditioning() != nullptr
             ? std::optional<ValidatedVectorMultivariateFunctionPatch>(join(candidate->splitting_map(), *prepared.conditioning()))
@@ -2963,15 +2966,15 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         // Certify exactly the current common trial duration, including
         // the whole numerical initial box (not merely the carried image).
         // The producer still performs its own native error/existence proof.
-        std::function<std::optional<UpperBoxType>(const StepSizeType&)> prepare_bound;
+        std::function<std::optional<PreparedFlowBounds>(const StepSizeType&)> prepare_bound;
         if (affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL || _affine_bounder_override) {
-            prepare_bound = [&](const StepSizeType& duration) -> std::optional<UpperBoxType> {
+            prepare_bound = [&](const StepSizeType& duration) -> std::optional<PreparedFlowBounds> {
                 AffineProfileTimer timer(AffineProfileStage::Bounds);
-                std::optional<UpperBoxType> local_bound;
+                std::optional<UpperBoxType> local_bound, physical_bound;
                 if (affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL) {
                     const auto initial = affine_physical_state_box(numerical_domain,
                         state.centre(), state.linear_map(), patch_factory);
-                    const auto physical_bound = affine_bounder().try_compute_fixed(
+                    physical_bound = affine_bounder().try_compute_fixed(
                         physical_equation, initial, start, ExactBoxType(0u), false, duration);
                     if (physical_bound)
                         local_bound = precondition_state_box(*physical_bound, state.centre(), state.linear_map());
@@ -2983,7 +2986,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 const auto exact = cast_exact_box(*local_bound);
                 if (exact.is_empty() || !exact.is_bounded() ||
                     !definitely(subset(numerical_domain, exact))) return std::nullopt;
-                return local_bound;
+                return PreparedFlowBounds{std::move(*local_bound), std::move(physical_bound)};
             };
         }
         std::string last_completion_rejection;

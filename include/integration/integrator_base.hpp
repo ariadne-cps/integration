@@ -54,6 +54,13 @@ struct NativeParameterFreshEvidence;
 struct NativeParameterRestartPolicy;
 struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
+
+//! \brief Fixed trial tube in numerical coordinates, with optional directly
+//! certified physical enclosure of the same initial trajectories.
+struct PreparedFlowBounds {
+    UpperBoxType local;
+    std::optional<UpperBoxType> physical;
+};
 } // namespace IntegrationDetail
 
 //! \brief Native solver accuracy settings, not a local flow certificate.
@@ -348,7 +355,7 @@ class IntegratorBase : public IntegratorInterface {
         const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
         const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh = {},
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
-        const std::function<std::optional<UpperBoxType>(const StepSizeType&)>& prepare_bound = {}) const;
+        const std::function<std::optional<IntegrationDetail::PreparedFlowBounds>(const StepSizeType&)>& prepare_bound = {}) const;
 
     SizeType _numerical_partition_depth = 0u;
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;

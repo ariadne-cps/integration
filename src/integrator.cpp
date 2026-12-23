@@ -2185,11 +2185,31 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     return evidence;
 }
 
+UpperBoxType IntegrationDetail::graded_affine_series_physical_bound(
+    const SeriesFlowChart& chart, const UpperBoxType& local_bound) {
+    if (!chart.affine)
+        throw std::invalid_argument("Physical SERIES range requires affine provenance");
+    const auto& affine = *chart.affine;
+    auto physical = affine_physical_state_box(
+        cast_exact_box(local_bound), affine.centre, affine.linear_map, affine.factory);
+    if (chart.certified_physical_bound) {
+        const auto direct = cast_exact_box(*chart.certified_physical_bound);
+        if (direct.dimension() != physical.dimension())
+            throw std::logic_error("Incompatible certified physical SERIES tube");
+        // Both boxes enclose the same interpolation trajectories.
+        for (SizeType i = 0u; i != physical.dimension(); ++i) {
+            physical[i] = ExactIntervalType(max(physical[i].lower_bound(), direct[i].lower_bound()),
+                                            min(physical[i].upper_bound(), direct[i].upper_bound()));
+        }
+        if (physical.is_empty())
+            throw std::logic_error("Disjoint certified physical SERIES tubes");
+    }
+    return UpperBoxType(physical);
+}
+
 namespace {
 
 // Both centre and leaf evidence use the selected Procedure arithmetic.
-// The local interpolation proof already encloses every needed trajectory;
-// mapping that certified rectangle outward gives a valid physical value hull.
 IntegrationDetail::GradedSeriesDerivatives graded_candidate_range_derivatives(
     const Vector<ValidatedProcedure>& procedure, const IntegrationDetail::SeriesFlowChart& chart,
     const UpperBoxType& bound, DegreeType spatial_degree, DegreeType temporal_degree) {
@@ -2197,8 +2217,7 @@ IntegrationDetail::GradedSeriesDerivatives graded_candidate_range_derivatives(
         return IntegrationDetail::graded_series_range_derivatives(
             procedure, chart, bound, spatial_degree, temporal_degree);
     const auto& affine = *chart.affine;
-    const UpperBoxType physical_bound(affine_physical_state_box(
-        cast_exact_box(bound), affine.centre, affine.linear_map, affine.factory));
+    const auto physical_bound = IntegrationDetail::graded_affine_series_physical_bound(chart, bound);
     return IntegrationDetail::graded_affine_series_range_derivatives(
         procedure, chart, affine.centre, affine.linear_map, affine.inverse_map,
         bound, physical_bound, spatial_degree, temporal_degree);
@@ -2942,7 +2961,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         const StepSizeType native_end = native_start + request.time_step();
         const SeriesFlowChart reference_chart{initial, ExactIntervalType(native_start, native_end), native_parameters,
             request.has_bounding_box() ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt,
-            request.affine_context()};
+            request.affine_context(), request.certified_physical_bound(initial)};
         try {
             auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
             if (!native) return std::nullopt;

@@ -58,6 +58,8 @@ struct SeriesFlowChart {
     // Optional admissible state tube; still obtain a native interpolation proof.
     std::optional<UpperBoxType> supplied_bound = std::nullopt;
     std::shared_ptr<const AffineNumericalContext> affine = nullptr;
+    // Direct physical proof, scoped to the complete reference initial box and slab.
+    std::optional<UpperBoxType> certified_physical_bound = std::nullopt;
 };
 
 //! \brief Certify the full forward interpolation region for a SERIES observation.
@@ -108,6 +110,12 @@ GradedSeriesDerivatives graded_affine_series_centre_derivatives(
     const Vector<Procedure<ValidatedNumber>>& physical_p, const SeriesFlowChart& chart,
     const Vector<FloatDP>& centre, const Matrix<FloatDP>& A, const Matrix<FloatDPBounds>& inverse_A,
     DegreeType spatial_degree, DegreeType temporal_degree);
+
+//! \brief Intersect the physical image of a certified local interpolation
+//! tube with the directly certified physical tube, when available.
+//! \pre Both enclosures cover the same interpolation trajectories on this chart.
+UpperBoxType graded_affine_series_physical_bound(const SeriesFlowChart& chart,
+    const UpperBoxType& local_bound);
 
 //! \brief Original physical Procedure range recurrence, without flow assembly.
 //! \pre Both bounds enclose the same complete interpolation trajectories in
