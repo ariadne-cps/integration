@@ -2820,7 +2820,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             (affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION &&
              symbolic_policy != nullptr) ||
-            (graded != nullptr && graded->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)) {
+            (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
+             (graded->correction() != GradedTaylorSeriesCorrection::SERIES ||
+              symbolic_policy != nullptr || coordinated != nullptr))) {
             throw std::invalid_argument("Unsupported prepared affine equation or symbolic endpoint section");
         }
     }
@@ -2947,10 +2949,16 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         numerical._maximum_step = request.step_size_is_maximum();
         numerical.validate();
         const auto* symbolic_frame = state.symbolic_mapping();
+        const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
+        const auto affine = graded != nullptr &&
+            graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+            ? std::make_shared<const AffineNumericalContext>(AffineNumericalContext{
+                physical_equation, state.centre(), state.linear_map(), inverse(state.linear_map()), patch_factory})
+            : nullptr;
         const PreparedNumericalStep prepared(numerical, state.parameter_domain(),
             request.inherited_parameter_partition(), state.normalised_mapping(),
             conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr,
-            symbolic_frame != nullptr ? &symbolic_frame->local : nullptr);
+            symbolic_frame != nullptr ? &symbolic_frame->local : nullptr, affine);
         // Explicit affine bounding selects the coordinates and the
         // configured bounder before the numerical method is invoked.
         // Certify exactly the current common trial duration, including

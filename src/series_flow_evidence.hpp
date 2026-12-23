@@ -28,6 +28,7 @@
 #ifndef ARIADNE_SERIES_FLOW_EVIDENCE_HPP
 #define ARIADNE_SERIES_FLOW_EVIDENCE_HPP
 
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -42,6 +43,8 @@
 
 namespace Ariadne::IntegrationDetail {
 
+struct AffineNumericalContext;
+
 using SeriesDerivatives = Vector<Differential<FloatDPBounds>>;
 using GradedSeriesDerivatives = Vector<Graded<Differential<FloatDPBounds>>>;
 
@@ -54,6 +57,7 @@ struct SeriesFlowChart {
     ExactBoxType parameters;
     // Optional admissible state tube; still obtain a native interpolation proof.
     std::optional<UpperBoxType> supplied_bound = std::nullopt;
+    std::shared_ptr<const AffineNumericalContext> affine = nullptr;
 };
 
 //! \brief Certify the full forward interpolation region for a SERIES observation.

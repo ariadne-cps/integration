@@ -4007,6 +4007,53 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         check_prepared_affine_autonomous_equation(solver);
     }
 
+    //! \brief Original physical Procedure uses the same prepared acceptance and completion.
+    void test_prepared_original_affine_series() {
+        using namespace IntegrationDetail;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        GradedTaylorSeriesIntegrator solver(StepMaximumError(1e-6), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(5u), MinimumTemporalOrder(5u), MaximumSpacialOrder(5u), MaximumTemporalOrder(5u));
+        solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        for (bool physical : {false, true}) {
+            for (bool section : {false, true})
+                check_prepared_affine_autonomous_equation(solver, physical, section);
+        }
+
+        // Nonconstant Procedure and nonzero temporal truncation: prove
+        // actual solution inclusion over two steps, not just a zero defect.
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const UpperBoxType bound{{0, 2}};
+        for (bool timed : {false, true}) {
+            const auto x = EffectiveScalarMultivariateFunction::coordinate(timed ? 2u : 1u, 0u);
+            const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+            solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
+            NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+            const auto first = solver.step(timed
+                ? ValidatedIntegrationRequest(field, chart, start, h, ExactBoxType(0u), bound)
+                : ValidatedIntegrationRequest(field, chart, h, bound, start));
+            const auto next = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            for (const auto* result : {&first, &next}) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->has_explicit_time(), timed);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                const auto middle = result->initial_time() + hlf(h);
+                const auto sections = result->reach_sections(middle);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(result->final_time() - start, dp)),
+                        result->evolve_model()(Vector<X>{sample})[0u]));
+                    for (const auto& section : sections)
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(X(middle - start, dp)),
+                            section(Vector<X>{sample})[0u]));
+                }
+            }
+        }
+    }
+
     //! \brief Physical and explicit native bounding share the common fixed proposal loop.
     void test_prepared_affine_bounding_coordinates() {
         using namespace IntegrationDetail;
@@ -6381,6 +6428,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_series);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_bounding_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_physical_section);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_composition_budget);

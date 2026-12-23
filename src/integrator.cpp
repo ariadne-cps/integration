@@ -2185,6 +2185,27 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     return evidence;
 }
 
+namespace {
+
+// Both centre and leaf evidence use the selected Procedure arithmetic.
+// The local interpolation proof already encloses every needed trajectory;
+// mapping that certified rectangle outward gives a valid physical value hull.
+IntegrationDetail::GradedSeriesDerivatives graded_candidate_range_derivatives(
+    const Vector<ValidatedProcedure>& procedure, const IntegrationDetail::SeriesFlowChart& chart,
+    const UpperBoxType& bound, DegreeType spatial_degree, DegreeType temporal_degree) {
+    if (!chart.affine)
+        return IntegrationDetail::graded_series_range_derivatives(
+            procedure, chart, bound, spatial_degree, temporal_degree);
+    const auto& affine = *chart.affine;
+    const UpperBoxType physical_bound(affine_physical_state_box(
+        cast_exact_box(bound), affine.centre, affine.linear_map, affine.factory));
+    return IntegrationDetail::graded_affine_series_range_derivatives(
+        procedure, chart, affine.centre, affine.linear_map, affine.inverse_map,
+        bound, physical_bound, spatial_degree, temporal_degree);
+}
+
+} // namespace
+
 IntegrationDetail::GradedSeriesStepCandidate IntegrationDetail::prepare_graded_series_candidate(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
@@ -2196,10 +2217,13 @@ IntegrationDetail::GradedSeriesStepCandidate IntegrationDetail::prepare_graded_s
     }
     const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     auto global_bound = try_series_interpolation_bound(bounder, field, chart, chart.initial);
-    Vector<Procedure<ValidatedNumber>> procedure(field);
-    auto centre = graded_series_centre_derivatives(procedure, chart, spatial_degree, temporal_degree);
+    Vector<Procedure<ValidatedNumber>> procedure(chart.affine ? chart.affine->physical_field : field);
+    auto centre = chart.affine
+        ? graded_affine_series_centre_derivatives(procedure, chart, chart.affine->centre,
+            chart.affine->linear_map, chart.affine->inverse_map, spatial_degree, temporal_degree)
+        : graded_series_centre_derivatives(procedure, chart, spatial_degree, temporal_degree);
     const auto ranges = global_bound
-        ? graded_series_range_derivatives(procedure, chart, *global_bound, spatial_degree, temporal_degree)
+        ? graded_candidate_range_derivatives(procedure, chart, *global_bound, spatial_degree, temporal_degree)
         : centre;
     // The same wide model is used by the legacy forward assembly and the
     // zero-error reference. Retain the native error metric before stripping
@@ -2232,7 +2256,7 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
         ? candidate.global_bound
         : try_series_interpolation_bound(bounder, candidate.field, chart, observation);
     if (!bound) return std::nullopt;
-    const auto ranges = graded_series_range_derivatives(candidate.procedure, chart, *bound,
+    const auto ranges = graded_candidate_range_derivatives(candidate.procedure, chart, *bound,
         candidate.spatial_degree, candidate.temporal_degree);
     const auto evidence = graded_series_coefficients(chart, candidate.centre, ranges,
         candidate.spatial_degree, candidate.temporal_degree);
@@ -2917,7 +2941,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         const StepSizeType native_start = request.has_explicit_time() ? request.initial_time() : StepSizeType(0u);
         const StepSizeType native_end = native_start + request.time_step();
         const SeriesFlowChart reference_chart{initial, ExactIntervalType(native_start, native_end), native_parameters,
-            request.has_bounding_box() ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt};
+            request.has_bounding_box() ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt,
+            request.affine_context()};
         try {
             auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
             if (!native) return std::nullopt;
@@ -3138,14 +3163,16 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
             FloatDP(this->step_maximum_error(), dp), prepare, evaluate, slots, false, true);
     }
     if (this->correction() != GradedTaylorSeriesCorrection::SERIES ||
-        this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT ||
-        this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
+        this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) {
         throw std::invalid_argument("Graded SERIES producer currently requires direct SERIES correction");
     }
     const DegreeType min_so = this->minimum_spacial_order(), min_to = this->minimum_temporal_order();
     const DegreeType max_so = this->maximum_spacial_order(), max_to = this->maximum_temporal_order();
     if (min_so == 0u || min_to == 0u || min_so > max_so || min_to > max_to)
         throw std::invalid_argument("Invalid graded SERIES order range");
+    const bool original = this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE;
+    if (original && (min_so != max_so || min_to != max_to))
+        throw std::invalid_argument("Original affine Procedure requires fixed SERIES orders");
     const SizeType spatial_count = SizeType(max_so) - SizeType(min_so) + 1u;
     const SizeType temporal_count = SizeType(max_to) - SizeType(min_to) + 1u;
     if (spatial_count > std::numeric_limits<SizeType>::max() / temporal_count)
@@ -3155,7 +3182,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
     // This state belongs to this producer, not the integrator or its clone.
     // The common driver invokes another slot only after rejection, and
     // resets its feedback at each new duration.
-    auto prepare = [this, min_so, min_to, max_so, max_to, candidate_count,
+    auto prepare = [this, min_so, min_to, max_so, max_to, candidate_count, original,
                     so = min_so, to = min_to, exhausted = false,
                     old_error = std::optional<FloatDPError>{},
                     current_error = std::optional<FloatDPError>{}](
@@ -3163,6 +3190,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType proposal_index, const std::optional<NativeProposalFeedback>& previous) mutable
         -> std::optional<GradedSeriesStepCandidate> {
+        if (original != static_cast<bool>(chart.affine))
+            throw std::invalid_argument("Original affine Procedure requires prepared affine provenance");
         if (proposal_index == 0u) {
             if (previous) throw std::logic_error("Unexpected prior graded SERIES proposal");
             so = min_so;

@@ -34,6 +34,18 @@
 
 namespace Ariadne::IntegrationDetail {
 
+//! \brief Immutable provenance for a numerical equation expressed in an affine frame.
+//! \details The transformed field remains the field used for existence
+//! proofs. Producers may evaluate the original physical field instead,
+//! retaining this frame through generation and leaf certification.
+struct AffineNumericalContext {
+    ValidatedVectorMultivariateFunction physical_field;
+    Vector<FloatDP> centre;
+    Matrix<FloatDP> linear_map;
+    Matrix<FloatDPBounds> inverse_map;
+    ValidatedFunctionPatchFactory factory;
+};
+
 //! \brief Read-only numerical view at one exact duration.
 //! \details No access to inherited geometry, refinement policy or retry budget.
 class FixedNumericalRequest {
@@ -42,6 +54,7 @@ class FixedNumericalRequest {
     SizeType _carried_parameter_count = 0u;
     const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
     std::shared_ptr<const SymbolicTaylorState> _symbolic;
+    std::shared_ptr<const AffineNumericalContext> _affine;
   public:
     explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request) : _request(request) {
         if (request.step_size_is_maximum())
@@ -57,7 +70,8 @@ class FixedNumericalRequest {
                           const ValidatedVectorMultivariateFunctionPatch& mapping,
                           SizeType carried_parameter_count = 0u,
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
-                          std::shared_ptr<const SymbolicTaylorState> symbolic = nullptr)
+                          std::shared_ptr<const SymbolicTaylorState> symbolic = nullptr,
+                          std::shared_ptr<const AffineNumericalContext> affine = nullptr)
         : FixedNumericalRequest(request) {
         const bool conditioned_inclusion = conditioning != nullptr &&
             request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr;
@@ -80,6 +94,15 @@ class FixedNumericalRequest {
             !definitely(symbolic->domain() == mapping.domain()))) {
             throw std::invalid_argument("Symbolic state must retain the prepared observation chart");
         }
+        if (affine != nullptr &&
+            (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+             affine->centre.size() != request.initial().dimension() ||
+             affine->physical_field.result_size() != request.initial().dimension() ||
+             affine->physical_field.argument_size() !=
+                 request.field_as<ValidatedVectorMultivariateFunction>()->argument_size())) {
+            throw std::invalid_argument("Invalid affine numerical field provenance");
+        }
+        _affine = std::move(affine);
         _symbolic = std::move(symbolic);
         _conditioning = conditioning;
         _independent_mapping = &mapping;
@@ -102,6 +125,7 @@ class FixedNumericalRequest {
     const ValidatedVectorMultivariateFunctionPatch* conditioning() const { return _conditioning; }
     //! \brief The native symbolic state is retained independently of the range observation map.
     const std::shared_ptr<const SymbolicTaylorState>& symbolic_state() const { return _symbolic; }
+    const std::shared_ptr<const AffineNumericalContext>& affine_context() const { return _affine; }
     ExactBoxType result_parameter_domain() const {
         return _conditioning != nullptr ? ExactBoxType(0u) : carried_parameter_domain();
     }
@@ -129,6 +153,7 @@ class PreparedNumericalStep {
     const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
     const ValidatedIntegrationRequest* _result_request = nullptr;
     std::shared_ptr<const SymbolicTaylorState> _symbolic;
+    std::shared_ptr<const AffineNumericalContext> _affine;
 
   public:
     explicit PreparedNumericalStep(const ValidatedIntegrationRequest& request)
@@ -150,10 +175,12 @@ class PreparedNumericalStep {
                           const ValidatedVectorMultivariateFunctionPatch& mapping,
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
                           const ValidatedIntegrationRequest* result_request = nullptr,
-                          const SymbolicTaylorState* symbolic = nullptr)
+                          const SymbolicTaylorState* symbolic = nullptr,
+                          std::shared_ptr<const AffineNumericalContext> affine = nullptr)
         : _numerical(numerical), _chart(original_chart), _inherited(inherited), _mapping(&mapping),
           _conditioning(conditioning), _result_request(result_request),
-          _symbolic(symbolic != nullptr ? std::make_shared<const SymbolicTaylorState>(*symbolic) : nullptr) {
+          _symbolic(symbolic != nullptr ? std::make_shared<const SymbolicTaylorState>(*symbolic) : nullptr),
+          _affine(std::move(affine)) {
         const SizeType n = numerical.initial().dimension();
         const auto& parameters = numerical.constant_parameter_domain();
         const SizeType np = parameters.dimension();
@@ -197,7 +224,8 @@ class PreparedNumericalStep {
 
     FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request) const {
         if (_mapping != nullptr)
-            return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(), _conditioning, _symbolic);
+            return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(),
+                                         _conditioning, _symbolic, _affine);
         return FixedNumericalRequest(request);
     }
 };
