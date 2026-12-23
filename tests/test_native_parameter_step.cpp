@@ -659,12 +659,32 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(root.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(root.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(root.parameter_partition()->maximum_depth(), 0u);
-        // The temporary qualification guard belongs to the bounded
-        // producer, not to the common additive transaction.
+        // Auxiliary bounding subdivision is now supported independently
+        // of the carried-chart partition. On this root-certifiable case
+        // enabling it must not shorten the step or change the chart.
         unlimited.set_bounding_partition_depth(1u);
-        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, unlimited.step(request));
+        const auto auxiliary = unlimited.step(request);
         unlimited.set_bounding_partition_depth(0u);
-        ARIADNE_TESTING_EXPECT_EQUAL(unlimited.step(request).time_step(), requested);
+        const auto restored = unlimited.step(request);
+        for (const auto* result : {&auxiliary, &restored}) {
+            ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), requested);
+            ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->maximum_depth(), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(result->reach_time_offset(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(result->reach_parameter_domain(0u), chart);
+            for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+                const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed),
+                        result->reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                }
+                ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
+                    result->evolve_model()(Vector<X>{sample})[0u]));
+            }
+        }
 
         TaylorSeriesIntegrator solver(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
         NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
