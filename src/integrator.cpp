@@ -56,6 +56,7 @@
 #include "function/taylor_model.hpp"
 #include "graded_flow_candidate.hpp"
 #include "series_flow_evidence.hpp"
+#include "picard_flow_evidence.hpp"
 #include "numerical_producer.hpp"
 #include "inclusion_tube_evidence.hpp"
 #include "integration/bounder.hpp"
@@ -2061,7 +2062,8 @@ ExactBoxType series_reference_domain(const IntegrationDetail::SeriesFlowChart& c
 
 //! \brief Strip only the error of the selected reference polynomial.
 //! \details Never return this proposal as a certified flow.
-FlowStepTaylorModelType series_point_reference(FlowStepTaylorModelType proposal) {
+template<class Model>
+Model series_point_reference(Model proposal) {
     for (SizeType component_index = 0u; component_index != proposal.result_size(); ++component_index) {
         proposal.model(component_index).set_error(0u);
     }
@@ -2441,26 +2443,9 @@ namespace {
 
 //! \brief One global Picard update and its validated arithmetic defect.
 //! \details defect encloses x + integral f(P_k) - P_{k+1}.
-struct PicardUpdateEvidence {
-    FlowStepTaylorModelType previous;
-    FlowStepTaylorModelType defect;
-};
-
-//! \brief A finite native Picard recurrence with retained pre-uniform evidence.
-struct TaylorPicardStepCandidate {
-    StepSizeType duration;
-    ValidatedVectorMultivariateFunction field;
-    ValidatedVectorMultivariateFunctionPatch mapping;
-    IntegrationDetail::SeriesFlowChart reference_chart;
-    std::optional<UpperBoxType> global_bound;
-    std::vector<PicardUpdateEvidence> updates;
-    FlowStepTaylorModelType point;
-    // Independent uniform cap, only when the global seed was certified.
-    std::optional<std::vector<FloatDP>> global_errors;
-
-    const StepSizeType& time_step() const { return duration; }
-    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
-};
+using PicardUpdateEvidence = IntegrationDetail::TypedPicardUpdateEvidence<FlowStepTaylorModelType>;
+using TaylorPicardStepCandidate = IntegrationDetail::TypedTaylorPicardStepCandidate<FlowStepTaylorModelType>;
+using GradedPicardStepCandidate = IntegrationDetail::TypedGradedPicardStepCandidate<FlowStepTaylorModelType>;
 
 //! \brief A certified solution box and finite Picard induction radii.
 struct TaylorPicardLeafEvidence {
@@ -2468,11 +2453,12 @@ struct TaylorPicardLeafEvidence {
     std::vector<FloatDP> radii;
 };
 
-//! \brief Native DP representation required by the evidence adapter.
-const FlowStepTaylorModelType& native_picard_model(const FlowStepModelType& model) {
-    const auto* native = dynamic_cast<const FlowStepTaylorModelType*>(&model.reference());
+//! \brief Check the representation at the native proposal boundary.
+template<class Model>
+const Model& native_picard_model(const FlowStepModelType& model) {
+    const auto* native = dynamic_cast<const Model*>(&model.reference());
     if (native == nullptr)
-        throw std::invalid_argument("Taylor Picard producer requires a native DP Taylor factory");
+        throw std::invalid_argument("Taylor Picard proposal requires the selected native Taylor representation");
     return *native;
 }
 
@@ -2501,7 +2487,8 @@ std::optional<UpperBoxType> try_native_solution_bound(
         field.argument_size() == chart.initial.dimension() + 1u + chart.parameters.dimension(), duration);
 }
 
-TaylorPicardStepCandidate prepare_taylor_picard_candidate(
+template<class Model = FlowStepTaylorModelType>
+IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping,
     const IntegrationDetail::SeriesFlowChart& chart) {
@@ -2517,8 +2504,8 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
     const UpperBoxType seed = chart.supplied_bound ? *chart.supplied_bound
         : (global_bound ? *global_bound : UpperBoxType(chart.initial));
     FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(seed));
-    auto point = series_point_reference(native_picard_model(phi));
-    std::vector<PicardUpdateEvidence> updates;
+    auto point = series_point_reference(native_picard_model<Model>(phi));
+    std::vector<IntegrationDetail::TypedPicardUpdateEvidence<Model>> updates;
     updates.reserve(solver.maximum_temporal_order());
     for (DegreeType k = 0u; k != solver.maximum_temporal_order(); ++k) {
         // Preserve the original native selection metric on the symmetric
@@ -2528,23 +2515,23 @@ TaylorPicardStepCandidate prepare_taylor_picard_candidate(
         // Original global validated recurrence, factory and sweeper.
         FlowStepModelType fphi = compose(field, join(phi, ta));
         phi = antiderivative(fphi, n) + phi0;
-        auto next = series_point_reference(native_picard_model(phi));
+        auto next = series_point_reference(native_picard_model<Model>(phi));
         // Retain arithmetic and swept terms in the point-update difference.
         const auto point_field = ta.result_size() == 0u ? compose(field, point)
-            : compose(field, join(point, native_picard_model(ta)));
-        const auto point_update = antiderivative(point_field, n) + native_picard_model(phi0);
+            : compose(field, join(point, native_picard_model<Model>(ta)));
+        const auto point_update = antiderivative(point_field, n) + native_picard_model<Model>(phi0);
         auto defect = point_update - next;
         updates.push_back({std::move(point), std::move(defect)});
         point = std::move(next);
         if (stop_after_update) break;
     }
-    std::optional<std::vector<FloatDP>> global_errors;
+    std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> global_errors;
     if (global_bound) {
-        std::vector<FloatDP> errors;
+        std::vector<IntegrationDetail::PicardRaw<Model>> errors;
         errors.reserve(n);
         bool finite = true;
         for (SizeType i = 0u; i != n; ++i) {
-            const auto radius = native_picard_model(phi).model(i).error().raw();
+            const auto radius = native_picard_model<Model>(phi).model(i).error().raw();
             if (!is_finite(radius)) finite = false;
             errors.push_back(radius);
         }
@@ -2638,27 +2625,15 @@ std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
 //! ordinary adaptive native entry point. The validation point is selected
 //! after the configured graded iterations; its native radii are a trial
 //! tube, not a proof of existence. All subsequent points remain global.
-struct GradedPicardStepCandidate {
-    StepSizeType duration;
-    ValidatedVectorMultivariateFunction field;
-    ValidatedVectorMultivariateFunctionPatch mapping;
-    IntegrationDetail::SeriesFlowChart reference_chart;
-    PicardUpdateEvidence inclusion;
-    std::vector<FloatDP> trial_radii;
-    std::vector<PicardUpdateEvidence> updates;
-    FlowStepTaylorModelType point;
-
-    const StepSizeType& time_step() const { return duration; }
-    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
-};
-
 //! \brief Validated integral of the fixed point, retaining swept monomials.
 //! \details This auxiliary evaluation does not select coefficients of the
 //! native graded candidate. Its remainder includes its own arithmetic.
-FlowStepTaylorModelType graded_picard_point_update(
-    const ValidatedVectorMultivariateFunction& field, FlowStepTaylorModelType point,
-    FlowStepTaylorModelType identity, FlowStepTaylorModelType suffix) {
-    const Sweeper<FloatDP> unswept = TrivialSweeper<FloatDP>(dp);
+template<class Model>
+Model graded_picard_point_update(
+    const ValidatedVectorMultivariateFunction& field, Model point,
+    Model identity, Model suffix) {
+    using Raw = IntegrationDetail::PicardRaw<Model>;
+    const Sweeper<Raw> unswept = TrivialSweeper<Raw>(point.precision());
     point.set_properties(unswept);
     identity.set_properties(unswept);
     suffix.set_properties(unswept);
@@ -2667,7 +2642,8 @@ FlowStepTaylorModelType graded_picard_point_update(
     return antiderivative(point_field, point.result_size()) + identity;
 }
 
-GradedPicardStepCandidate prepare_graded_picard_candidate(
+template<class Model = FlowStepTaylorModelType>
+IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping,
     const IntegrationDetail::SeriesFlowChart& chart, bool diagnostics) {
@@ -2692,21 +2668,22 @@ GradedPicardStepCandidate prepare_graded_picard_candidate(
     for (DegreeType k = 0u; k != solver.order(); ++k)
         update(nullptr, "picard", SizeType(k) + 1u);
 
-    auto point = series_point_reference(native_picard_model(phi));
-    std::vector<FloatDP> trial_radii;
+    auto point = series_point_reference(native_picard_model<Model>(phi));
+    std::vector<IntegrationDetail::PicardRaw<Model>> trial_radii;
     trial_radii.reserve(n);
     for (SizeType i = 0u; i != n; ++i)
-        trial_radii.push_back(native_picard_model(phi).model(i).error().raw());
+        trial_radii.push_back(native_picard_model<Model>(phi).model(i).error().raw());
 
-    const Sweeper<FloatDP> unswept = TrivialSweeper<FloatDP>(dp);
-    auto integral = graded_picard_point_update(field, point, native_picard_model(phi0), native_picard_model(ta));
+    using Raw = IntegrationDetail::PicardRaw<Model>;
+    const Sweeper<Raw> unswept = TrivialSweeper<Raw>(point.precision());
+    auto integral = graded_picard_point_update(field, point, native_picard_model<Model>(phi0), native_picard_model<Model>(ta));
     auto reference = point;
     reference.set_properties(unswept);
-    PicardUpdateEvidence inclusion{point, integral - reference};
-    std::vector<PicardUpdateEvidence> updates;
+    IntegrationDetail::TypedPicardUpdateEvidence<Model> inclusion{point, integral - reference};
+    std::vector<IntegrationDetail::TypedPicardUpdateEvidence<Model>> updates;
     const auto retain_update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
         update(field_phase, model_phase, iteration);
-        auto next = series_point_reference(native_picard_model(phi));
+        auto next = series_point_reference(native_picard_model<Model>(phi));
         auto next_reference = next;
         next_reference.set_properties(unswept);
         updates.push_back({std::move(point), integral - next_reference});
@@ -2718,15 +2695,18 @@ GradedPicardStepCandidate prepare_graded_picard_candidate(
     auto errors = phi.errors();
     // Preserve the native global refinement selection, including its
     // mandatory first update and zero (unlimited) iteration cap.
+    std::optional<MultiplePrecision> mp_precision;
+    if constexpr (std::is_same_v<Model, ValidatedVectorMultivariateTaylorFunctionModelMP>)
+        mp_precision = point.precision();
     SizeType iteration = 1u;
     for (;; ++iteration) {
-        integral = graded_picard_point_update(field, point, native_picard_model(phi0), native_picard_model(ta));
+        integral = graded_picard_point_update(field, point, native_picard_model<Model>(phi0), native_picard_model<Model>(ta));
         retain_update("refinement_fphi", "refinement_phi", iteration);
         const auto new_errors = phi.errors();
         if (solver.maximum_error_refinement_iterations() != 0u &&
             iteration >= solver.maximum_error_refinement_iterations()) break;
         if (!graded_picard_has_improved(errors, new_errors,
-                solver.error_refinement_minimum_improvement_percentage())) break;
+                solver.error_refinement_minimum_improvement_percentage(), mp_precision)) break;
         errors = new_errors;
     }
     graded_picard_diagnostic(diagnostics, "final", iteration, phi);
@@ -3067,6 +3047,24 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
 }
 
 } // namespace
+
+IntegrationDetail::MPTaylorPicardStepCandidate IntegrationDetail::prepare_mp_taylor_picard_candidate(
+    const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart) {
+    if (!valid_picard_chart(field, chart) || solver.maximum_temporal_order() == 0u)
+        throw std::invalid_argument("Invalid MP Taylor Picard proposal chart or order");
+    return prepare_taylor_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
+        solver, field, mapping, chart);
+}
+
+IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_graded_picard_candidate(
+    const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart) {
+    if (!valid_picard_chart(field, chart) || solver.order() == 0u)
+        throw std::invalid_argument("Invalid MP graded Picard proposal chart or order");
+    return prepare_graded_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
+        solver, field, mapping, chart, false);
+}
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;

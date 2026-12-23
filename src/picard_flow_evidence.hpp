@@ -1,0 +1,92 @@
+/***************************************************************************
+ *            src/picard_flow_evidence.hpp
+ *
+ *  Copyright  2026  Luca Geretti
+ *
+ ****************************************************************************/
+
+/*
+ *  This file is part of Ariadne Integration.
+ *
+ *  Ariadne Integration is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Ariadne Integration is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/** @file src/picard_flow_evidence.hpp
+ *  @brief Retained global Picard proposals in their native Taylor arithmetic.
+ */
+#ifndef ARIADNE_PICARD_FLOW_EVIDENCE_HPP
+#define ARIADNE_PICARD_FLOW_EVIDENCE_HPP
+
+#include <type_traits>
+#include "series_flow_evidence.hpp"
+
+namespace Ariadne::IntegrationDetail {
+
+template<class Model>
+using PicardRaw = RawFloat<typename Model::PrecisionType>;
+
+template<class Model>
+struct TypedPicardUpdateEvidence {
+    Model previous;
+    Model defect;
+};
+
+//! \brief A finite native Picard recurrence with retained pre-uniform evidence.
+template<class Model>
+struct TypedTaylorPicardStepCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    IntegrationDetail::SeriesFlowChart reference_chart;
+    std::optional<UpperBoxType> global_bound;
+    std::vector<TypedPicardUpdateEvidence<Model>> updates;
+    Model point;
+    // Independent uniform cap, only when the global seed was certified.
+    std::optional<std::vector<PicardRaw<Model>>> global_errors;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+template<class Model>
+struct TypedGradedPicardStepCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    IntegrationDetail::SeriesFlowChart reference_chart;
+    TypedPicardUpdateEvidence<Model> inclusion;
+    std::vector<PicardRaw<Model>> trial_radii;
+    std::vector<TypedPicardUpdateEvidence<Model>> updates;
+    Model point;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+using MPTaylorPicardStepCandidate = TypedTaylorPicardStepCandidate<ValidatedVectorMultivariateTaylorFunctionModelMP>;
+using MPGradedPicardStepCandidate = TypedGradedPicardStepCandidate<ValidatedVectorMultivariateTaylorFunctionModelMP>;
+
+//! \brief Generate MP proposals by the same recurrence used by the DP producer.
+//! \details These are retained proposal data, not certified flow maps.
+MPTaylorPicardStepCandidate prepare_mp_taylor_picard_candidate(
+    const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart);
+
+MPGradedPicardStepCandidate prepare_mp_graded_picard_candidate(
+    const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart);
+
+} // namespace Ariadne::IntegrationDetail
+
+#endif

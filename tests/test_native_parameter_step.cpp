@@ -38,6 +38,7 @@
 #include "../src/bounding_search_context.hpp"
 #include "../src/posterior_flow_evidence.hpp"
 #include "../src/series_flow_evidence.hpp"
+#include "../src/picard_flow_evidence.hpp"
 #include "function/formula.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/posterior_correction.hpp"
@@ -6495,6 +6496,71 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             native_additive_errors_fit(maps, malformed, FloatDP(1u, dp)));
     }
 
+    //! \brief Both Picard variants retain global proposal data at factory precision.
+    void test_mp_picard_retained_proposals() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const MultiplePrecision precision(128_bits);
+        const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+        const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const StepSizeType h(0.03125_x);
+        const UpperBoxType bound{{0, 2}};
+        const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), bound};
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const auto identity = MPModel::identity(initial, sweeper);
+        const ValidatedVectorMultivariateFunctionPatch mapping(identity);
+        const Sweeper<FloatDP> dp_sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorPicardIntegrator ordinary_solver(StepMaximumError(1e-6), dp_sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        ordinary_solver.set_function_factory(factory);
+        const auto finite = prepare_mp_taylor_picard_candidate(ordinary_solver, field, mapping, chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(finite.updates.size(), 4u);
+        GradedTaylorPicardIntegrator graded_solver(StepMaximumError(1e-6), Order(4u));
+        graded_solver.set_function_factory(factory);
+        graded_solver.set_maximum_error_refinement_iterations(2u);
+        const auto graded = prepare_mp_graded_picard_candidate(graded_solver, field, mapping, chart);
+        ARIADNE_TESTING_REQUIRE(graded.updates.size() >= 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(graded.trial_radii.size(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(graded.trial_radii[0u].precision(), precision);
+        const ExactBoxType reference = product(initial, ExactIntervalType(-h, h), ExactBoxType(0u));
+        const auto check_point = [&](const MPModel& point) {
+            ARIADNE_TESTING_EXPECT_EQUAL(point.domain(), reference);
+            ARIADNE_TESTING_EXPECT_EQUAL(point.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(point.model(0u).error().raw(), FloatMP(0u, precision));
+        };
+        const auto check_update = [&](const auto& update) {
+            check_point(update.previous);
+            ARIADNE_TESTING_EXPECT_EQUAL(update.defect.domain(), reference);
+            ARIADNE_TESTING_EXPECT_EQUAL(update.defect.precision(), precision);
+            ARIADNE_TESTING_PROVE(is_finite(update.defect.model(0u).error().raw()));
+        };
+        check_point(finite.point);
+        check_point(graded.point);
+        check_update(graded.inclusion);
+        for (const auto& update : finite.updates) check_update(update);
+        for (const auto& update : graded.updates) check_update(update);
+
+        // At t=0 every integral update is the exact initial coordinate.
+        // Its difference from the next retained point must be enclosed by
+        // the retained defect, with no numerical proof inferred from this.
+        const auto check_defects = [&](const auto& candidate) {
+            using B = FloatMPBounds;
+            for (SizeType k = 0u; k != candidate.updates.size(); ++k) {
+                const auto& next = k + 1u == candidate.updates.size()
+                    ? candidate.point : candidate.updates[k + 1u].previous;
+                for (const B& sample : {B(0.125_x, precision), B(0.25_x, precision)}) {
+                    const Vector<B> arguments{sample, B(0u, precision)};
+                    ARIADNE_TESTING_PROVE(refines(sample - next(arguments)[0u],
+                        candidate.updates[k].defect(arguments)[0u]));
+                }
+            }
+        };
+        check_defects(finite);
+        check_defects(graded);
+    }
+
     //! \brief MP evidence attaches native radii, reporting only an outward DP budget.
     void test_typed_mp_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -7062,6 +7128,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);
