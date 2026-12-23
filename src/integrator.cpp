@@ -1370,19 +1370,18 @@ ValidatedVectorMultivariateFunction graded_gronwall_proposal_field(
 ValidatedVectorMultivariateFunction graded_physical_affine_proposal_field(
     const GradedTaylorSeriesIntegrator& solver,
     const ValidatedVectorMultivariateFunction& physical_field,
-    const PreconditionedState& previous, const UpperBoxType& bound) {
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& A,
+    const Matrix<FloatDPBounds>& inverse_A, const UpperBoxType& bound) {
     const auto domain = cast_exact_box(bound);
     if (domain.is_empty() || !domain.is_bounded()) {
         throw FlowTimeStepException("Affine Taylor candidate requires a finite nonempty flow bound");
     }
     const auto& factory = solver.function_factory();
-    const auto n = previous.centre().size();
-    const auto& A = previous.linear_map();
-    const auto inverse_A = inverse(A);
+    const auto n = centre.size();
     const auto y = factory.create_identity(domain);
     auto x_of_y = factory.create_zeros(n, domain);
     for (SizeType i = 0u; i != n; ++i) {
-        x_of_y[i] = factory.create_constant(domain, previous.centre()[i]);
+        x_of_y[i] = factory.create_constant(domain, centre[i]);
         for (SizeType j = 0u; j != n; ++j) {
             x_of_y[i] = x_of_y[i] + y[j] * FloatDPBounds(A[i][j]);
         }
@@ -1559,7 +1558,8 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
             if (previous == nullptr || physical_field == nullptr) {
                 throw std::invalid_argument("Physical affine patch proposal requires an affine frame and physical field");
             }
-            return graded_physical_affine_proposal_field(solver, *physical_field, *previous, bound);
+            return graded_physical_affine_proposal_field(solver, *physical_field,
+                previous->centre(), previous->linear_map(), inverse(previous->linear_map()), bound);
         }
         return graded_gronwall_proposal_field(solver, field, bound);
     }();
@@ -3083,19 +3083,24 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
     using namespace IntegrationDetail;
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ||
         this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
+        const bool original = this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE;
+        const bool physical_patch = this->candidate_construction() == GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH;
+        const bool hybrid = this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK;
         if (this->minimum_spacial_order() == 0u || this->minimum_temporal_order() == 0u ||
             this->minimum_spacial_order() != this->maximum_spacial_order() ||
             this->minimum_temporal_order() != this->maximum_temporal_order() ||
             (this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT &&
-             this->candidate_construction() != GradedTaylorSeriesCandidate::TAYLOR_PATCH) ||
-            this->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
-            throw std::invalid_argument("Graded Gronwall producer requires fixed orders and ordinary proposal construction");
+             this->candidate_construction() != GradedTaylorSeriesCandidate::TAYLOR_PATCH && !physical_patch) ||
+            (original && !hybrid) || (physical_patch && !original)) {
+            throw std::invalid_argument("Graded Gronwall producer requires fixed orders and a supported proposal construction");
         }
         const SizeType slots = this->correction() == GradedTaylorSeriesCorrection::GRONWALL ? 1u : 2u;
-        const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
+        const auto prepare = [this, original, physical_patch](const ValidatedVectorMultivariateFunction& field,
             const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
             SizeType proposal_index, const std::optional<NativeProposalFeedback>&)
             -> std::optional<GradedGronwallOrSeriesCandidate> {
+            if (original != static_cast<bool>(chart.affine))
+                throw std::invalid_argument("Original affine Procedure requires prepared affine provenance");
             // The existing native Gronwall theorem supports autonomous
             // equations with fixed orders only, including supplied tubes.
             if (chart.parameters.dimension() != 0u ||
@@ -3110,7 +3115,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
             const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
             auto global_bound = try_native_solution_bound(this->bounder(), field, chart, chart.initial);
             // DIRECT needs no global solution bound to generate its point.
-            // TAYLOR_PATCH needs one global materialization domain. Use the
+            // Both patch constructions need one global materialization domain. Use the
             // prescribed admissible tube when present, as in flow_step;
             // otherwise use the native global bound. A supplied domain is
             // proposal data only until continuation has been proved.
@@ -3121,6 +3126,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
                 if (!proposal_bound ||
                     !definitely(subset(chart.initial, cast_exact_box(*proposal_bound))))
                     return std::nullopt;
+                if (physical_patch) {
+                    const auto& affine = *chart.affine;
+                    return graded_physical_affine_proposal_field(*this, affine.physical_field,
+                        affine.centre, affine.linear_map, affine.inverse_map, *proposal_bound);
+                }
                 return graded_gronwall_proposal_field(*this, field, *proposal_bound);
             }();
             if (!proposal_field) return std::nullopt;

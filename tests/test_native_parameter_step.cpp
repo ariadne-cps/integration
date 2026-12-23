@@ -4054,6 +4054,101 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Affine hybrid proposals and original Procedure fallback use common slots.
+    void test_prepared_original_affine_hybrid() {
+        using namespace IntegrationDetail;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction linear_field(EffectiveVectorMultivariateFunction{x});
+        const ValidatedVectorMultivariateFunction nonlinear_field(EffectiveVectorMultivariateFunction{sqr(x)});
+        const ExactBoxType narrow{{1.0_x, 1.015625_x}};
+        const StepSizeType requested(0.125_x);
+        const auto fixed = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(linear_field, narrow, suggest(requested)));
+        const auto mapping = ValidatedVectorMultivariateFunctionPatch(Model::identity(narrow, sweeper));
+        const auto make_solver = [&](double tolerance, DegreeType order, GradedTaylorSeriesCandidate construction) {
+            GradedTaylorSeriesIntegrator solver(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+                MinimumSpacialOrder(order), MinimumTemporalOrder(order),
+                MaximumSpacialOrder(order), MaximumTemporalOrder(order));
+            solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+            solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+            solver.set_candidate_construction(construction);
+            solver.set_gronwall_residual_evaluation_degree(8u);
+            return solver;
+        };
+        for (auto construction : {GradedTaylorSeriesCandidate::DIRECT,
+                                  GradedTaylorSeriesCandidate::TAYLOR_PATCH,
+                                  GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH}) {
+            // Use an identity affine frame to isolate the actual two proof
+            // slots, then separate their tolerances at the same duration.
+            auto probe = make_solver(1.0, 1u, construction);
+            const auto A = Matrix<FloatDP>::identity(1u, dp);
+            const auto context = std::make_shared<const AffineNumericalContext>(AffineNumericalContext{
+                linear_field, Vector<FloatDP>(1u, FloatDP(0u, dp)), A, inverse(A), probe.function_factory()});
+            const PreparedNumericalStep prepared(fixed, narrow, std::nullopt, mapping,
+                nullptr, nullptr, nullptr, context);
+            auto producer = NumericalProducerTestAccess::producer(probe);
+            ARIADNE_TESTING_EXPECT_EQUAL(producer->candidate_count(), 2u);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                producer->generate(FixedNumericalRequest(fixed), 0u, std::nullopt));
+            const auto gronwall = producer->generate(prepared.fixed(fixed), 0u, std::nullopt);
+            ARIADNE_TESTING_REQUIRE(gronwall != nullptr);
+            const auto gp = producer->certify(*gronwall, narrow);
+            ARIADNE_TESTING_REQUIRE(gp.has_value());
+            const NativeProposalFeedback feedback{true, NativeParameterProofStatus::AboveTolerance, gp->errors};
+            const auto series = producer->generate(prepared.fixed(fixed), 1u, feedback);
+            ARIADNE_TESTING_REQUIRE(series != nullptr);
+            const auto sp = producer->certify(*series, narrow);
+            ARIADNE_TESTING_REQUIRE(sp.has_value());
+            const auto ge = max(gp->errors.reach[0u][0u], gp->errors.endpoint[0u]);
+            const auto se = max(sp->errors.reach[0u][0u], sp->errors.endpoint[0u]);
+            ARIADNE_TESTING_REQUIRE(se < ge);
+            auto fallback = make_solver((se.get_d() + ge.get_d()) / 2.0, 1u, construction);
+            NumericalProducerTestAccess::enable(fallback, 0u, ParameterPartitionPolicy::STATIC);
+            const auto accepted = NumericalProducerTestAccess::accept_prepared(fallback, prepared);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.time_step(), requested);
+            ARIADNE_TESTING_REQUIRE(accepted.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameter_partition()->maximum_depth(), 0u);
+            for (const X& sample : {X(1u, dp), X(1.0078125_x, dp), X(1.015625_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(sample * exp(X(requested, dp)),
+                    accepted.evolve_model()(Vector<X>{sample})[0u]));
+            }
+
+            // Public continuation with nonzero translation, nonlinear
+            // proposal and exact prescribed durations. The proof field is
+            // the true local equation regardless of materialization order.
+            auto solver = make_solver(1e-4, 5u, construction);
+            const ExactBoxType chart{{0.125_x, 0.25_x}};
+            const UpperBoxType bound{{0, 2}};
+            const StepSizeType start(0.5_x), h(0.03125_x);
+            for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                solver.set_affine_preconditioning(strategy, ExactDouble(1e-4));
+                NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+                const auto first = solver.step(ValidatedIntegrationRequest(nonlinear_field, chart, h, bound, start));
+                const auto next = solver.step(ValidatedIntegrationRequest(nonlinear_field, first, h, bound));
+                for (const auto* result : {&first, &next}) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                    ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                    ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                    const auto middle = result->initial_time() + hlf(h);
+                    const auto sections = result->reach_sections(middle);
+                    ARIADNE_TESTING_REQUIRE(!sections.empty());
+                    for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
+                        const auto exact = [&](const StepSizeType& time) {
+                            return sample / (X(1u, dp) - sample * X(time - start, dp));
+                        };
+                        ARIADNE_TESTING_PROVE(refines(exact(result->final_time()),
+                            result->evolve_model()(Vector<X>{sample})[0u]));
+                        for (const auto& section : sections)
+                            ARIADNE_TESTING_PROVE(refines(exact(middle), section(Vector<X>{sample})[0u]));
+                    }
+                }
+            }
+        }
+    }
+
     //! \brief Physical and explicit native bounding share the common fixed proposal loop.
     void test_prepared_affine_bounding_coordinates() {
         using namespace IntegrationDetail;
@@ -6429,6 +6524,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_series);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_hybrid);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_bounding_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_physical_section);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_composition_budget);
