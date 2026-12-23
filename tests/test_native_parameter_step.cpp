@@ -3992,14 +3992,24 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const auto middle = result->initial_time() + hlf(h);
                 const auto sections = result->reach_sections(middle);
                 ARIADNE_TESTING_REQUIRE(!sections.empty());
-                for (const X& sample : {X(0.125_x, dp), X(0.1875_x, dp), X(0.25_x, dp)}) {
-                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(result->final_time() - start, dp)),
-                        result->evolve_model()(Vector<X>{sample})[0u]));
-                    for (const auto& section : sections) {
-                        ARIADNE_TESTING_PROVE(refines(sample * exp(X(middle - start, dp)),
-                            section(Vector<X>{sample})[0u]));
+                // Evaluate each concrete representation in its own arithmetic.
+                // The type-erased patch does not implicitly convert DP
+                // arguments to MP, and the analytic reference must use
+                // the same precision as the evaluated enclosure.
+                const auto check_fibres = [&](auto pr) {
+                    using Bounds = FloatBounds<decltype(pr)>;
+                    for (const Bounds& sample : {Bounds(0.125_x, pr), Bounds(0.1875_x, pr), Bounds(0.25_x, pr)}) {
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(Bounds(result->final_time() - start, pr)),
+                            result->evolve_model()(Vector<Bounds>{sample})[0u]));
+                        for (const auto& section : sections) {
+                            check_representation(section);
+                            ARIADNE_TESTING_PROVE(refines(sample * exp(Bounds(middle - start, pr)),
+                                section(Vector<Bounds>{sample})[0u]));
+                        }
                     }
-                }
+                };
+                if (expect_mp) check_fibres(precision);
+                else check_fibres(dp);
             }
 
             // The present common evidence adapter must reject rather than
