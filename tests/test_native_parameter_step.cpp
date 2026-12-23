@@ -3941,6 +3941,77 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, incompatible.step(fixed));
     }
 
+    //! \brief Establish the non-DP compatibility baseline before retiring legacy dispatch.
+    //! \details Picard actually constructs its recurrence using the configured factory.
+    //! Ordinary direct SERIES instead constructs its own DP coefficient model.
+    //! Preserve that distinction: an ignored factory is not a precision capability.
+    void test_legacy_external_factory_representation_baseline() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const MultiplePrecision precision(128_bits);
+        const Sweeper<FloatMP> mp_sweeper = TrivialSweeper<FloatMP>(precision);
+        const ValidatedFunctionPatchFactory mp_factory(
+            new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(mp_sweeper));
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const UpperBoxType bound{{0, 2}};
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const ValidatedIntegrationRequest fixed(field, chart, h, bound, start);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorPicardIntegrator picard(StepMaximumError(1e-6), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumTemporalOrder(8u), MaximumTemporalOrder(8u));
+        GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(8u));
+        graded.set_maximum_error_refinement_iterations(1u);
+        TaylorSeriesIntegrator series(StepMaximumError(1e-6), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
+
+        const auto check = [&](IntegratorBase& solver, bool expect_mp) {
+            solver.set_function_factory(mp_factory);
+            ARIADNE_TESTING_PROVE(!solver.local_accuracy_settings().has_value());
+            // The common-dispatch flag is deliberately left at its current
+            // legacy default: this is a compatibility baseline, not a new
+            // implementation of multiple-precision common evidence.
+            const auto first = solver.step(fixed);
+            const auto next = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), first.final_time());
+            for (const auto* result : {&first, &next}) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->reach_models().size(), 1u);
+                ARIADNE_TESTING_PROVE(!result->parameter_partition().has_value());
+                const auto check_representation = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+                    if (expect_mp) {
+                        ARIADNE_TESTING_REQUIRE(dynamic_cast<const MPModel*>(patch.raw_pointer()) != nullptr);
+                    } else {
+                        ARIADNE_TESTING_REQUIRE(dynamic_cast<const Model*>(patch.raw_pointer()) != nullptr);
+                    }
+                };
+                check_representation(result->evolve_model());
+                check_representation(result->reach_models()[0u]);
+                const auto middle = result->initial_time() + hlf(h);
+                const auto sections = result->reach_sections(middle);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const X& sample : {X(0.125_x, dp), X(0.1875_x, dp), X(0.25_x, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(result->final_time() - start, dp)),
+                        result->evolve_model()(Vector<X>{sample})[0u]));
+                    for (const auto& section : sections) {
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(X(middle - start, dp)),
+                            section(Vector<X>{sample})[0u]));
+                    }
+                }
+            }
+
+            // The present common evidence adapter must reject rather than
+            // silently convert or ignore an incompatible representation.
+            NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(fixed));
+        };
+        check(picard, true);
+        check(graded, true);
+        check(series, false);
+    }
+
     //! \brief Seven methods, two remainder policies and three target selections.
     void test_common_producer_composition_matrix() {
         for_each_common_equation_producer([&](const IntegratorBase& solver) {
@@ -6869,6 +6940,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_horner_rollback_retry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_external_patch_factory);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_legacy_external_factory_representation_baseline);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
