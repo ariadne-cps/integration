@@ -308,7 +308,10 @@ struct BoxLess {
  *  For each h the common driver tries the native proposals in order.
  *  For each available candidate the existing ParameterPartition performs
  *  the entire agreed refinement/recombination policy before another proposal.
- *  Only exhaustion of all slots permits h/2. No leaf can be tested without
+ *  Only exhaustion of all slots permits h/2. The requested cap is the first
+ *  trial, even below the retry floor; the floor constrains subsequent retries.
+ *  Do not round the cap to a separate bounder's adaptive duration ladder or
+ *  clamp the last halving to the floor. No leaf can be tested without
  *  a candidate. Every candidate starts with the last published partition,
  *  not a failed refinement or stale certificate. No local
  *  numerical substeps or local model materialization.

@@ -2302,6 +2302,62 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Every proposal has its own proofs, even at the same duration.
+    void test_common_duration_ladder() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType cap(0.75_x), half_cap(0.375_x), quarter_cap(0.1875_x);
+        const StepSizeType floor(0.125_x), below_floor(0.0625_x);
+        std::vector<StepSizeType> attempts;
+        const auto prepare = [&](const StepSizeType& duration) {
+            attempts.push_back(duration);
+            return make_candidate(duration, chart);
+        };
+        bool accept = false;
+        const auto certify = [&](const Candidate& candidate, const ExactBoxType& leaf)
+            -> std::optional<FloatDP> {
+            if (!accept) return std::nullopt;
+            return certify_correction(candidate, leaf);
+        };
+        NativeParameterStepTrial trial{cap, floor, true, 0u,
+            ParameterPartitionPolicy::STATIC, std::nullopt, std::nullopt};
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, certify));
+        ARIADNE_TESTING_REQUIRE(attempts.size() == 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempts[0u], cap);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempts[1u], half_cap);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempts[2u], quarter_cap);
+
+        // A retry limit bounds reductions, not the initial attempt.
+        attempts.clear();
+        trial.maximum_temporal_retries = 1u;
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, certify));
+        ARIADNE_TESTING_REQUIRE(attempts.size() == 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempts[0u], cap);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempts[1u], half_cap);
+
+        // Prescribed duration is attempted once, without any halving.
+        attempts.clear();
+        trial.adaptive = false;
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, certify));
+        ARIADNE_TESTING_REQUIRE(attempts.size() == 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(attempts[0u], cap);
+
+        // A small requested step remains legal: the floor limits retries.
+        for (const bool adaptive : {false, true}) {
+            attempts.clear();
+            trial.adaptive = adaptive;
+            trial.requested_duration = below_floor;
+            accept = true;
+            const auto result = certify_native_parameter_step(chart, std::nullopt, trial, prepare, certify);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.duration, below_floor);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.temporal_retries, 0u);
+            ARIADNE_TESTING_REQUIRE(attempts.size() == 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(attempts[0u], below_floor);
+        }
+    }
+
     void test_same_duration_alternatives() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -6264,6 +6320,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_optional_candidate);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_duration_ladder);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_completion_restart);
