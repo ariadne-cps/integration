@@ -4066,10 +4066,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto fixed = NumericalProducerTestAccess::fixed_request(
             ValidatedIntegrationRequest(linear_field, narrow, suggest(requested)));
         const auto mapping = ValidatedVectorMultivariateFunctionPatch(Model::identity(narrow, sweeper));
-        const auto make_solver = [&](double tolerance, DegreeType order, GradedTaylorSeriesCandidate construction) {
+        const auto make_solver = [&](double tolerance, DegreeType series_order, GradedTaylorSeriesCandidate construction) {
             GradedTaylorSeriesIntegrator solver(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
-                MinimumSpacialOrder(order), MinimumTemporalOrder(order),
-                MaximumSpacialOrder(order), MaximumTemporalOrder(order));
+                MinimumSpacialOrder(series_order), MinimumTemporalOrder(series_order),
+                MaximumSpacialOrder(series_order), MaximumTemporalOrder(series_order));
             solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
             solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
             solver.set_candidate_construction(construction);
