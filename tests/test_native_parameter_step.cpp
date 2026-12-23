@@ -2120,6 +2120,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_REQUIRE(shortened.has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(shortened->ascent_level, 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(accepted->ascent_level, 1u);
+
+        // A new proposal may have no global proof. It must not publish
+        // the prior rejected proposal's hint, even at the same duration.
+        {
+            ScopedBoundingSearch::FixedProposal proposal;
+            ARIADNE_TESTING_PROVE(search.fixed_proposal_active());
+            ARIADNE_TESTING_PROVE(!search.accepted(bounded).has_value());
+            search.record(BoundingPartitionHistory{ParameterPartition(domain), 0u, bounded, bounded});
+        }
+        ARIADNE_TESTING_PROVE(!search.fixed_proposal_active());
+        ARIADNE_TESTING_REQUIRE(search.accepted(bounded).has_value());
+        {
+            ScopedBoundingSearch::FixedProposal proposal;
+            ARIADNE_TESTING_PROVE(!search.accepted(bounded).has_value());
+        }
+        ARIADNE_TESTING_PROVE(!search.fixed_proposal_active());
+        ARIADNE_TESTING_PROVE(!search.accepted(baseline).has_value());
     }
 
     void test_bounding_search_continuation() {
@@ -2164,6 +2181,57 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(fresh.time_step(), half);
         }
         ARIADNE_TESTING_EXPECT_EQUAL(fresh_profile.events[static_cast<std::size_t>(AffineProfileEvent::CoveringWarmStart)], 0u);
+
+        // Common acceptance starts at the requested cap, not the legacy
+        // bounder's adaptive baseline/ascent ladder. Carry the rectangular
+        // proof geometry from the accepted fixed proposal without
+        // inventing an ascent level or a second duration search.
+        NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+        const auto prepared_first = solver.step(ValidatedIntegrationRequest(field, initial, suggest(half)));
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_first.time_step(), half);
+        ARIADNE_TESTING_REQUIRE(prepared_first.bounding_partition_history().has_value());
+        const auto& prepared_hint = *prepared_first.bounding_partition_history();
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_hint.ascent_level, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_hint.baseline_duration, half);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_hint.bounded_duration, half);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_hint.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_REQUIRE(prepared_first.parameter_partition().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_first.parameter_partition()->maximum_depth(), 0u);
+        AffineStepProfile prepared_profile;
+        const auto prepared_second = [&] {
+            const ScopedAffineStepProfile scope(&prepared_profile);
+            return solver.step(ValidatedIntegrationRequest(field, prepared_first, suggest(excessive)));
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_second.time_step(), three_eighths);
+        ARIADNE_TESTING_REQUIRE(prepared_second.bounding_partition_history().has_value());
+        const auto& next_hint = *prepared_second.bounding_partition_history();
+        ARIADNE_TESTING_EXPECT_EQUAL(next_hint.ascent_level, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(next_hint.baseline_duration, three_eighths);
+        ARIADNE_TESTING_EXPECT_EQUAL(next_hint.bounded_duration, three_eighths);
+        ARIADNE_TESTING_EXPECT_EQUAL(next_hint.partition.maximum_depth(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_hint.bounded_duration, half);
+        const auto prepared_count = [&](AffineProfileEvent event) {
+            return prepared_profile.events[static_cast<std::size_t>(event)];
+        };
+        ARIADNE_TESTING_PROVE(prepared_count(AffineProfileEvent::CoveringGeometryReplayed) > 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_count(AffineProfileEvent::CoveringAscentAttempt), 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_count(AffineProfileEvent::EulerAdaptiveCalls), 0u);
+        ARIADNE_TESTING_PROVE(prepared_count(AffineProfileEvent::CoveringRejected) > 0u);
+        ARIADNE_TESTING_PROVE(prepared_count(AffineProfileEvent::CoveringAccepted) > 0u);
+        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+            const X y(0.125_x, dp);
+            const auto endpoint = prepared_second.evolve_model()(Vector<X>{sample, y});
+            ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
+            ARIADNE_TESTING_PROVE(refines(y + X(half + three_eighths, dp) * sample * sqr(X(1u, dp) - sample), endpoint[1u]));
+        }
+        AffineStepProfile prepared_fresh_profile;
+        {
+            const ScopedAffineStepProfile scope(&prepared_fresh_profile);
+            const auto fresh = solver.step(ValidatedIntegrationRequest(field, initial, suggest(half)));
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.time_step(), half);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_fresh_profile.events[static_cast<std::size_t>(AffineProfileEvent::CoveringGeometryReplayed)], 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(prepared_fresh_profile.events[static_cast<std::size_t>(AffineProfileEvent::CoveringGeometryReused)], 0u);
     }
 
     //! \brief Root proof fails at h=1/2, but both halves certify that SAME h.

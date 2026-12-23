@@ -30,8 +30,33 @@ class ScopedBoundingSearch {
     const std::optional<BoundingPartitionHistory>& _inherited;
     std::optional<BoundingPartitionHistory> _candidate;
     bool _replay;
+    bool _fixed_proposal = false;
 
   public:
+    //! \brief Retain only the global bounding hint of the current proposal.
+    //! \details Leaf certification and completion cannot overwrite it.
+    //! Starting another proposal discards the previous tentative hint,
+    //! even when the new proposal has no global bound. The enclosing
+    //! dispatch publishes a hint only after the whole step succeeds.
+    class FixedProposal {
+        ScopedBoundingSearch* _context;
+        bool _previous = false;
+      public:
+        FixedProposal() : _context(ScopedBoundingSearch::current()) {
+            if (_context != nullptr) {
+                _previous = _context->_fixed_proposal;
+                _context->_candidate.reset();
+                _context->_fixed_proposal = true;
+            }
+        }
+        ~FixedProposal() {
+            if (_context != nullptr) _context->_fixed_proposal = _previous;
+        }
+        FixedProposal(const FixedProposal&) = delete;
+        FixedProposal& operator=(const FixedProposal&) = delete;
+    };
+    bool fixed_proposal_active() const { return _fixed_proposal; }
+
     ScopedBoundingSearch(const std::optional<BoundingPartitionHistory>& inherited, bool replay)
         : _previous(_active), _inherited(inherited), _replay(replay) { _active = this; }
     ~ScopedBoundingSearch() { _active = _previous; }

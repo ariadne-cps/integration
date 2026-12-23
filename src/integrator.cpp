@@ -214,11 +214,29 @@ class PartitionedFlowBounder final : public BounderInterface {
         ParameterPartition partition;
     };
 
+    //! \brief Reuse geometry only as a hint, never a previous proof.
+    ParameterPartition initial_geometry(const BoxDomainType& D,
+        const IntegrationDetail::ScopedBoundingSearch* context) const {
+        using IntegrationDetail::AffineProfileEvent;
+        using IntegrationDetail::record_affine_profile_event;
+        if (context == nullptr || !context->inherited()) return ParameterPartition(D);
+        const auto& hint = *context->inherited();
+        if (hint.partition.domain().dimension() != D.dimension() ||
+            hint.partition.maximum_depth() > _depth) return ParameterPartition(D);
+        if (!context->replay_geometry() && definitely(hint.partition.domain() == D)) {
+            record_affine_profile_event(AffineProfileEvent::CoveringGeometryReused);
+            return hint.partition;
+        }
+        record_affine_profile_event(AffineProfileEvent::CoveringGeometryReplayed);
+        return hint.partition.replay_splits(D);
+    }
+
     //! \brief Certify exactly h with optional previously accepted geometry.
     std::optional<CoveringProof> try_covering(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A, bool timed,
-        const StepSizeType& h, const ParameterPartition* inherited = nullptr) const {
+        const StepSizeType& h, const ParameterPartition* inherited = nullptr,
+        const IntegrationDetail::ScopedBoundingSearch* fixed_context = nullptr) const {
         // Fast path: do not even construct a partition when the original
         // proof can certify the full rectangle at the requested duration.
         using IntegrationDetail::AffineProfileEvent;
@@ -235,7 +253,7 @@ class PartitionedFlowBounder final : public BounderInterface {
         const ValidatedVectorMultivariateFunctionPatch identity(
             FlowStepTaylorModelType::identity(D, TrivialSweeper<FloatDP>(dp)));
         std::optional<UpperBoxType> covering_bound;
-        const auto seed = inherited != nullptr ? *inherited : ParameterPartition(D);
+        const auto seed = inherited != nullptr ? *inherited : initial_geometry(D, fixed_context);
         const auto certified = seed.certify(identity, _depth,
             [&](const ExactBoxType& leaf) {
                 // The root was already tested. Only a genuinely failed
@@ -281,23 +299,10 @@ class PartitionedFlowBounder final : public BounderInterface {
 
         record_affine_profile_event(AffineProfileEvent::CoveringBaselineAccepted);
         const auto baseline = best.first;
-        ParameterPartition geometry(D);
-        SizeType inherited_level = 0u;
         auto* context = IntegrationDetail::ScopedBoundingSearch::current();
-        if (context != nullptr && context->inherited()) {
-            const auto& hint = *context->inherited();
-            inherited_level = hint.ascent_level;
-            if (hint.partition.domain().dimension() == D.dimension() &&
-                hint.partition.maximum_depth() <= _depth) {
-                if (!context->replay_geometry() && definitely(hint.partition.domain() == D)) {
-                    geometry = hint.partition;
-                    record_affine_profile_event(AffineProfileEvent::CoveringGeometryReused);
-                } else {
-                    geometry = hint.partition.replay_splits(D);
-                    record_affine_profile_event(AffineProfileEvent::CoveringGeometryReplayed);
-                }
-            }
-        }
+        auto geometry = initial_geometry(D, context);
+        const SizeType inherited_level = context != nullptr && context->inherited()
+            ? context->inherited()->ascent_level : 0u;
 
         // Recreate the same geometric ladder from THIS certified baseline.
         // Clipping at the current cap never creates duplicate levels.
@@ -358,8 +363,15 @@ class PartitionedFlowBounder final : public BounderInterface {
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
         const StepSizeType& t, const BoxDomainType& A, bool timed,
         const StepSizeType& h) const override {
-        auto proof = try_covering(f, D, t, A, timed, h);
+        auto* context = IntegrationDetail::ScopedBoundingSearch::current();
+        auto* proposal = context != nullptr && context->fixed_proposal_active() ? context : nullptr;
+        auto proof = try_covering(f, D, t, A, timed, h, nullptr, proposal);
         if (!proof) return std::nullopt;
+        // A fixed-duration proof has no adaptive ascent level. The
+        // geometry is merely a warm-start hint for the next accepted
+        // step, and must be certified again on its actual domain.
+        if (proposal != nullptr)
+            proposal->record(BoundingPartitionHistory{std::move(proof->partition), 0u, h, h});
         return std::move(proof->bound);
     }
 

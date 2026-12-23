@@ -2265,6 +2265,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
+        ScopedBoundingSearch::FixedProposal bounding_proposal;
         auto candidate = producer->generate(prepared.fixed(fixed), proposal_index, previous);
         if (!candidate) return std::nullopt;
         auto splitting = prepared.conditioning() != nullptr
