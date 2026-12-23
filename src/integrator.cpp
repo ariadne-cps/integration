@@ -2448,10 +2448,7 @@ using TaylorPicardStepCandidate = IntegrationDetail::TypedTaylorPicardStepCandid
 using GradedPicardStepCandidate = IntegrationDetail::TypedGradedPicardStepCandidate<FlowStepTaylorModelType>;
 
 //! \brief A certified solution box and finite Picard induction radii.
-struct TaylorPicardLeafEvidence {
-    UpperBoxType solution_bound;
-    std::vector<FloatDP> radii;
-};
+using TaylorPicardLeafEvidence = IntegrationDetail::TypedTaylorPicardLeafEvidence<FlowStepTaylorModelType>;
 
 //! \brief Check the representation at the native proposal boundary.
 template<class Model>
@@ -2545,26 +2542,33 @@ IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_c
 //! \details The Jacobian covers both the input point and every admissible
 //! solution (or trial function) value. This bounds the integral difference,
 //! not a differential residual or a Gronwall correction.
-std::optional<std::vector<FloatDP>> picard_propagate(
-    const ValidatedVectorMultivariateFunction& field, const PicardUpdateEvidence& update,
-    const ExactBoxType& tube, const UpperBoxType& solution_box,
-    const FloatDP& H, const std::vector<FloatDP>& errors) {
+template<class Model>
+std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate(
+    const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::TypedPicardUpdateEvidence<Model>& update,
+    const ExactBoxType& tube, const typename Model::RangeType& solution_box,
+    const IntegrationDetail::PicardRaw<Model>& H,
+    const std::vector<IntegrationDetail::PicardRaw<Model>>& errors) {
+    using Raw = IntegrationDetail::PicardRaw<Model>;
+    using RangeBox = typename Model::RangeType;
+    const auto precision = update.previous.precision();
     const SizeType n = errors.size();
-    const UpperBoxType point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    const RangeBox point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
     const auto jacobian_box = hull(solution_box, point_range);
-    const auto exact_jacobian_box = cast_exact_box(jacobian_box);
-    if (exact_jacobian_box.is_empty() || !exact_jacobian_box.is_bounded()) return std::nullopt;
-    // The state Jacobian is evaluated over all native time and parameter
-    // values. Only state columns propagate Picard iteration uncertainty.
+    if (!definitely(jacobian_box.is_bounded()) || !definitely(!jacobian_box.is_empty()))
+        return std::nullopt;
+    // Keep the entire Jacobian evaluation in the model's arithmetic.
+    // The exact time/parameter chart is embedded outward at that precision.
     const SizeType suffix_begin = field.argument_size() == tube.dimension() ? n : n + 1u;
-    const auto arguments = product(exact_jacobian_box, ExactBoxType(tube[range(suffix_begin, tube.dimension())]));
-    const Vector<ValidatedNumericType> values = suffix_begin == tube.dimension()
-        ? cast_singleton(jacobian_box) : cast_singleton(UpperBoxType(arguments));
-    const Vector<ValidatedDifferential> jacobian = field.differential(values, 1u);
+    const auto values = suffix_begin == tube.dimension()
+        ? cast_singleton(jacobian_box)
+        : join(cast_singleton(jacobian_box), cast_singleton(RangeBox(
+            ExactBoxType(tube[range(suffix_begin, tube.dimension())]), precision)));
+    const auto jacobian = field.differential(values, 1u);
     const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
-    std::vector<FloatDP> next(n, FloatDP(0u, dp));
+    std::vector<Raw> next(n, Raw(0u, precision));
     for (SizeType i = 0u; i != n; ++i) {
-        FloatDP composition_error(0u, dp);
+        Raw composition_error(0u, precision);
         for (SizeType j = 0u; j != n; ++j) {
             const auto derivative_bound = mag(jacobian[i].gradient()[j]).raw();
             if (!is_finite(derivative_bound)) return std::nullopt;
@@ -2581,12 +2585,17 @@ std::optional<std::vector<FloatDP>> picard_propagate(
 //! of the SAME global iterates: e_{k+1,i} <= d_{k,i} + h sum_j L_{k,ij} e_{k,j}.
 //! L bounds the Jacobian on the hull of B and P_k's observed range.
 //! No contraction assumption, residual theorem or local flow recurrence.
-std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
-    const BounderInterface& bounder, const TaylorPicardStepCandidate& candidate,
-    const ExactBoxType& leaf, const ExactBoxType* observed_parameters) {
+template<class Model>
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_taylor_picard_observation(
+    const BounderInterface& bounder,
+    const IntegrationDetail::TypedTaylorPicardStepCandidate<Model>& candidate,
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters) {
     using namespace IntegrationDetail;
+    using Raw = PicardRaw<Model>;
+    using RangeBox = typename Model::RangeType;
+    using Bounds = typename Model::ValidatedNumericType;
+    const auto precision = candidate.point.precision();
     const auto& chart = candidate.reference_chart;
-    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Picard observation outside the reference chart");
     auto bound = definitely(observation == chart.initial) ? candidate.global_bound
@@ -2599,17 +2608,20 @@ std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
     const auto tube = product(observation, chart.time,
         observed_parameters ? *observed_parameters : chart.parameters);
     const SizeType n = chart.initial.dimension();
-    const FloatDP H = FloatDPBounds(candidate.duration, dp).upper_raw();
-    const FloatDP zero(0u, dp);
+    const Raw H = Bounds(candidate.duration, precision).upper_raw();
+    const Raw zero(0u, precision);
     if (!(H > zero) || !is_finite(H)) return std::nullopt;
-    const UpperBoxType initial_point(candidate.updates.front().previous.range(tube, BoundingMethod::Bernstein, 0u));
-    std::vector<FloatDP> errors(n, zero);
+    // The existing existence proof is still supplied by the common DP
+    // bounder. Embed it outward, without narrowing any native model range.
+    const RangeBox native_bound(*bound, precision);
+    const RangeBox initial_point(candidate.updates.front().previous.range(tube, BoundingMethod::Bernstein, 0u));
+    std::vector<Raw> errors(n, zero);
     for (SizeType i = 0u; i != n; ++i) {
-        errors[i] = mag((*bound)[i] - initial_point[i]).raw();
+        errors[i] = mag(native_bound[i] - initial_point[i]).raw();
         if (!is_finite(errors[i])) return std::nullopt;
     }
     for (const auto& update : candidate.updates) {
-        auto next = picard_propagate(candidate.field, update, tube, *bound, H, errors);
+        auto next = picard_propagate(candidate.field, update, tube, native_bound, H, errors);
         if (!next) return std::nullopt;
         errors = std::move(*next);
     }
@@ -2617,7 +2629,15 @@ std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
         for (SizeType i = 0u; i != n; ++i)
             errors[i] = min(errors[i], (*candidate.global_errors)[i]);
     }
-    return TaylorPicardLeafEvidence{std::move(*bound), std::move(errors)};
+    return TypedTaylorPicardLeafEvidence<Model>{native_bound, std::move(errors)};
+}
+
+std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
+    const BounderInterface& bounder, const TaylorPicardStepCandidate& candidate,
+    const ExactBoxType& leaf, const ExactBoxType* observed_parameters) {
+    const auto observation = IntegrationDetail::carried_argument_observation(
+        candidate.mapping, candidate.mapping.domain(), leaf);
+    return evaluate_taylor_picard_observation(bounder, candidate, observation, observed_parameters);
 }
 
 //! \brief Graded Picard's global validation point and subsequent updates.
@@ -3055,6 +3075,13 @@ IntegrationDetail::MPTaylorPicardStepCandidate IntegrationDetail::prepare_mp_tay
         throw std::invalid_argument("Invalid MP Taylor Picard proposal chart or order");
     return prepare_taylor_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
         solver, field, mapping, chart);
+}
+
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+IntegrationDetail::evaluate_mp_taylor_picard_observation(
+    const BounderInterface& bounder, const MPTaylorPicardStepCandidate& candidate,
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters) {
+    return evaluate_taylor_picard_observation(bounder, candidate, observation, observed_parameters);
 }
 
 IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_graded_picard_candidate(

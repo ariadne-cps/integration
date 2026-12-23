@@ -74,6 +74,13 @@ struct TypedGradedPicardStepCandidate {
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
 };
 
+//! \brief The certified solution enclosure and radii of the original global point.
+template<class Model>
+struct TypedTaylorPicardLeafEvidence {
+    typename Model::RangeType solution_bound;
+    std::vector<PicardRaw<Model>> radii;
+};
+
 using MPTaylorPicardStepCandidate = TypedTaylorPicardStepCandidate<ValidatedVectorMultivariateTaylorFunctionModelMP>;
 using MPGradedPicardStepCandidate = TypedGradedPicardStepCandidate<ValidatedVectorMultivariateTaylorFunctionModelMP>;
 
@@ -86,6 +93,15 @@ MPTaylorPicardStepCandidate prepare_mp_taylor_picard_candidate(
 MPGradedPicardStepCandidate prepare_mp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart);
+
+//! \brief Certify the same global finite Picard proposal on an observed rectangle.
+//! \details The caller supplies an exact enclosure of the carried initial
+//! image; this entry does not infer a new carried geometry or accept a step.
+//! The existing rectangular bounder still supplies the existence enclosure.
+std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+evaluate_mp_taylor_picard_observation(
+    const BounderInterface& bounder, const MPTaylorPicardStepCandidate& candidate,
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters = nullptr);
 
 } // namespace Ariadne::IntegrationDetail
 

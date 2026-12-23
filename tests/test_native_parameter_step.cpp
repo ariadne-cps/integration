@@ -6561,6 +6561,51 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         check_defects(graded);
     }
 
+    //! \brief Finite Picard induction certifies the original MP point on exact observed rectangles.
+    void test_mp_picard_induction() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const StepSizeType h(0.03125_x);
+        const UpperBoxType bound{{0, 2}};
+        const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), bound};
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        for (const MultiplePrecision precision : {MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const ValidatedVectorMultivariateFunctionPatch mapping(MPModel::identity(initial, sweeper));
+            const Sweeper<FloatDP> dp_sweeper = TrivialSweeper<FloatDP>(dp);
+            TaylorPicardIntegrator solver(StepMaximumError(1e-6), dp_sweeper,
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            solver.set_function_factory(factory);
+            const auto candidate = prepare_mp_taylor_picard_candidate(solver, field, mapping, chart);
+            const auto halves = initial.split(0u);
+            for (const auto& observed : {initial, halves.first, halves.second}) {
+                const auto proof = evaluate_mp_taylor_picard_observation(solver.bounder(), candidate, observed);
+                ARIADNE_TESTING_REQUIRE(proof.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(proof->radii.size(), 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(proof->radii[0u].precision(), precision);
+                ARIADNE_TESTING_PROVE(proof->radii[0u] > FloatMP(0u, precision));
+                ARIADNE_TESTING_PROVE(is_finite(proof->radii[0u]));
+                auto point = candidate.point;
+                point.model(0u).set_error(FloatMPError(proof->radii[0u]));
+                using B = FloatMPBounds;
+                for (const auto& coordinate : {observed[0u].lower_bound(), observed[0u].upper_bound()}) {
+                    const B sample(Dyadic(coordinate), precision);
+                    for (const B& elapsed : {B(0u, precision), B(Dyadic(hlf(h)), precision), B(Dyadic(h), precision)}) {
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(elapsed),
+                            point(Vector<B>{sample, elapsed})[0u]));
+                    }
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(candidate.point.model(0u).error().raw(), FloatMP(0u, precision));
+            }
+            const ExactBoxType outside{{0.0_x, 0.25_x}};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                evaluate_mp_taylor_picard_observation(solver.bounder(), candidate, outside));
+        }
+    }
+
     //! \brief MP evidence attaches native radii, reporting only an outward DP budget.
     void test_typed_mp_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -7129,6 +7174,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);
