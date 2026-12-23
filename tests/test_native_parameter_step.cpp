@@ -969,6 +969,58 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, loose.step(impossible));
     }
 
+    //! \brief Native self-inclusion on timed and parameter-dependent charts.
+    void test_self_bounding_series_extended_chart() {
+        using namespace IntegrationDetail;
+        const ExactBoxType states{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const UpperBoxType bound{{-1, 1}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesBounderIntegrator solver(StepMaximumError(1e-8), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+        // Keep the full native parameter domain during interpolation.
+        // Test an independent parameter as well as an explicit clock;
+        // the correlated case uses the shared matrix below.
+        for (bool timed : {false, true}) {
+            const auto time = EffectiveScalarMultivariateFunction::coordinate(timed ? 3u : 2u, 1u);
+            const auto parameter = EffectiveScalarMultivariateFunction::coordinate(timed ? 3u : 2u, timed ? 2u : 1u);
+            const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+                timed ? time + parameter : parameter});
+            const auto request = ValidatedIntegrationRequest(field, states, start, h, parameters, bound);
+            const auto result = solver.step(request);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.constant_parameter_domain(), parameters);
+            ARIADNE_TESTING_REQUIRE(result.parameter_partition());
+            ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->domain(), product(states, parameters));
+            ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), product(states, parameters));
+            const auto middle = start + hlf(h);
+            const auto sections = result.reach_sections(middle);
+            ARIADNE_TESTING_REQUIRE(!sections.empty());
+            for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& a : {X(0.25_x, dp), X(0.5_x, dp)}) {
+                    const Vector<X> sample{x0, a};
+                    const auto exact = [&](const StepSizeType& instant) {
+                        X value = x0 + a * X(instant - start, dp);
+                        if (timed)
+                            value += (sqr(X(instant, dp)) - sqr(X(start, dp))) * X(0.5_x, dp);
+                        return value;
+                    };
+                    ARIADNE_TESTING_PROVE(refines(exact(start + h), result.evolve_model()(sample)[0u]));
+                    for (const auto& section : sections)
+                        ARIADNE_TESTING_PROVE(refines(exact(middle), section(sample)[0u]));
+                }
+            }
+            // The caller's bound contains the initial states but excludes
+            // a trajectory endpoint. A good local polynomial cannot waive it.
+            const UpperBoxType too_small{{-0.125_x, 0.125_x}};
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                solver.step(ValidatedIntegrationRequest(field, states, start, h, parameters, too_small)));
+        }
+    }
+
     //! \brief Fixed-count native Picard: one recurrence, local induction certificates.
     void test_taylor_picard_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -4502,8 +4554,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Controlled external clock and parameter maps retain their original chart.
-    void check_prepared_correlated_composition_budget(const IntegratorBase& prototype,
-                                                       bool supports_extended_chart) {
+    void check_prepared_correlated_composition_budget(const IntegratorBase& prototype) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const StepSizeType h(0.125_x);
@@ -4533,21 +4584,6 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_REQUIRE(baseline && baseline->step_maximum_error);
                 const auto request = ValidatedIntegrationRequest::with_conditioning(
                     field, mapping, clock, parameters, suggest(h));
-                if (!supports_extended_chart) {
-                    // This is a numerical-method capability, not a second
-                    // orchestration path or permission to substitute a solver.
-                    ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
-                        controller.step(solver, request),
-                        "Unsupported additive numerical producer chart or supplied bound");
-                    ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
-                    ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
-                    ARIADNE_TESTING_PROVE(!controller.local_suggestion());
-                    ARIADNE_TESTING_PROVE(controller.suggestions().reach.empty());
-                    ARIADNE_TESTING_PROVE(controller.suggestions().endpoint.empty());
-                    ARIADNE_TESTING_PROVE(solver.local_accuracy_settings()->step_maximum_error ==
-                                          baseline->step_maximum_error);
-                    continue;
-                }
                 const auto check = [&](const ValidatedIntegrationStep& result, const StepSizeType& offset) {
                     const auto& report = controller.last_attempt();
                     ARIADNE_TESTING_PROVE(report.accepted);
@@ -4624,16 +4660,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
             DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        check_prepared_correlated_composition_budget(solver, true);
+        check_prepared_correlated_composition_budget(solver);
     }
 
-    //! \brief Shared conditioning coverage, including explicit unsupported charts.
+    //! \brief All seven methods use the identical correlated-chart contract.
     void test_common_producer_correlated_composition_matrix() {
         for_each_common_equation_producer([&](const IntegratorBase& solver) {
-            // Expected capability of the current native proof, asserted
-            // only in the regression, never in the common dispatch.
-            const bool extended = dynamic_cast<const TaylorSeriesBounderIntegrator*>(&solver) == nullptr;
-            check_prepared_correlated_composition_budget(solver, extended);
+            check_prepared_correlated_composition_budget(solver);
         });
     }
 
@@ -5845,6 +5878,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_timed_additive_producers);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prescribed_series_steep_clock);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_extended_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_adaptive_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_picard_producer);

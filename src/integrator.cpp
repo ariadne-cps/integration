@@ -2707,7 +2707,8 @@ struct SelfBoundingSeriesCandidate {
 //! is essential: a leaf-only existence test would not justify the Taylor
 //! remainder along the spatial interpolation segments.
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> evaluate_self_bounding_series_leaf(
-    const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf) {
+    const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters) {
     using namespace IntegrationDetail;
     const auto& chart = candidate.reference_chart;
     const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
@@ -2718,6 +2719,11 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> evaluate_self_boun
         const auto centre = chart.initial[i].midpoint();
         interpolation[i] = hull(interpolation[i], ExactIntervalType(centre, centre));
     }
+    // Keep the entire reference parameter box in the self-inclusion
+    // proof, including all interpolation segments from its midpoint.
+    // A narrower correlated observation is used only for the final error.
+    if (observed_parameters && !definitely(subset(*observed_parameters, chart.parameters)))
+        throw std::invalid_argument("Self-bounding SERIES parameters outside reference chart");
     const SeriesFlowChart observed_chart{interpolation, chart.time, chart.parameters};
     const auto proposal_domain = self_bounding_series_proposal_domain(observed_chart);
     if (!definitely(subset(proposal_domain, candidate.proposal.domain()))) return std::nullopt;
@@ -2744,10 +2750,15 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> evaluate_self_boun
         enclosure[i] = enclosure[i] + UpperIntervalType(-radius, radius);
     }
     if (!refines(enclosure, bound)) return std::nullopt;
+    // A caller's prescribed tube is an additional acceptance constraint,
+    // never a substitute for the native existence certificate.
+    if (chart.supplied_bound &&
+        !definitely(subset(cast_exact_box(enclosure), cast_exact_box(*chart.supplied_bound))))
+        return std::nullopt;
     // Only now is the range jet certified for this interpolation region.
     // The local accuracy certificate needs only the actual leaf image.
     auto radii = series_polynomial_error(candidate.point, coefficients,
-        product(observation, chart.time, chart.parameters));
+        product(observation, chart.time, observed_parameters ? *observed_parameters : chart.parameters));
     if (!radii) return std::nullopt;
     return ClassicalSeriesLeafEvidence{bound, std::move(*radii)};
 }
@@ -3157,8 +3168,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegra
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<SelfBoundingSeriesCandidate> {
-        if (this->order() == 0u || field.result_size() != chart.initial.dimension() ||
-            field.argument_size() != chart.initial.dimension())
+        const auto n = chart.initial.dimension();
+        const auto np = chart.parameters.dimension();
+        if (this->order() == 0u || field.result_size() != n ||
+            (field.argument_size() != n + np && field.argument_size() != n + np + 1u))
             throw std::invalid_argument("Invalid self-bounding SERIES configuration");
         const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
         auto centre = classical_series_centre_derivatives(field, chart, this->order());
@@ -3176,7 +3189,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegra
             std::move(centre), std::move(proposal), std::move(point)};
     };
     return make_ordinary_additive_producer<SelfBoundingSeriesCandidate>(
-        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_self_bounding_series_leaf, 1u, true);
+        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_self_bounding_series_leaf, 1u, true, true);
 }
 
 OutputStream& TaylorSeriesIntegrator::_write(OutputStream& os) const {
