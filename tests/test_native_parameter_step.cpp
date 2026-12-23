@@ -3049,7 +3049,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Box-only controlled steps prepare the original chart once,
     //! using the baseline carried policy rather than the retuned producer.
-    void test_prepared_implicit_composition_chart() {
+    void check_prepared_implicit_composition_chart(bool symbolic) {
         using namespace IntegrationDetail;
         const ExactBoxType initial{{-0.125_x, 0.125_x}};
         const ExactBoxType parameters{{0.25_x, 0.5_x}};
@@ -3076,6 +3076,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 for (bool adaptive : {false, true}) {
                     TaylorSeriesIntegrator solver(StepMaximumError(0.01), graded,
                         DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                    if (symbolic)
+                        solver.set_remainder_policy(SymbolicRemainderPolicy(32u));
                     if (affine)
                         solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
                     NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
@@ -3097,6 +3099,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
                         ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->domain(), chart);
                         ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.symbolic_continuation() != nullptr, symbolic);
+                        if (symbolic) {
+                            const auto& state = step.symbolic_continuation()->evolve_model();
+                            ARIADNE_TESTING_EXPECT_EQUAL(state.domain(), chart);
+                            ARIADNE_TESTING_EXPECT_EQUAL(state.remainder_policy().max_generators, 32u);
+                            ARIADNE_TESTING_PROVE(state.properties().supports_graded_threshold_trials());
+                        }
                         const auto* carried = dynamic_cast<const Model*>(step.evolve_model().raw_pointer());
                         ARIADNE_TESTING_REQUIRE(carried != nullptr);
                         ARIADNE_TESTING_PROVE(carried->properties().supports_graded_threshold_trials());
@@ -3157,6 +3166,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // The implicit projection must not silently invent a graded policy.
         TaylorSeriesIntegrator unsupported(StepMaximumError(0.01), TrivialSweeper<FloatDP>(dp),
             DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        if (symbolic)
+            unsupported.set_remainder_policy(SymbolicRemainderPolicy(32u));
         NumericalProducerTestAccess::enable(unsupported, 1u, ParameterPartitionPolicy::STATIC);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
             EffectiveScalarMultivariateFunction::constant(1u, Real(1))});
@@ -3166,6 +3177,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             "Composition budget requires a carried sweeper supporting graded threshold trials");
         ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
         ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
+    }
+
+    void test_prepared_implicit_composition_chart() {
+        check_prepared_implicit_composition_chart(false);
+    }
+
+    //! \brief Identical implicit projection and controller contract for symbolic continuation.
+    void test_prepared_implicit_symbolic_composition_chart() {
+        check_prepared_implicit_composition_chart(true);
     }
 
     //! \brief Real mandatory Horner tails reject the coarsened and restored
@@ -4670,6 +4690,22 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         });
     }
 
+    //! \brief Exercise the production compression option on affine and conditioned charts.
+    //! \details Use the already qualified analytic fixtures, with all their
+    //! certificate, stationary-row, shared-generator and continuation checks.
+    //! These flows need not contain a coefficient eligible for sweeping:
+    //! the exact compression transaction regression separately forces a
+    //! nonzero sweep and verifies both acceptance and rejection.
+    void test_prepared_exponential_compression_configurations() {
+        const ExponentialSeriesIntegrator solver(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY,
+            0u, true);
+        check_prepared_affine_interval_composition_budget(solver);
+        check_prepared_affine_symbolic_composition_budget(solver);
+        check_prepared_correlated_composition_budget(solver);
+    }
+
     //! \brief Identical two-step symbolic continuation fixture for each native backend.
     void check_prepared_symbolic_equation(IntegratorBase* solver) {
         using namespace Ariadne::IntegrationDetail;
@@ -5933,6 +5969,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_interval_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_composition_chart);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_symbolic_composition_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_horner_rollback_retry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_composition_matrix);
@@ -5957,6 +5994,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_correlated_composition_matrix);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_exponential_compression_configurations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_picard);
