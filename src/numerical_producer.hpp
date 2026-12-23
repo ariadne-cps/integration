@@ -46,10 +46,32 @@ struct AffineNumericalContext {
     ValidatedFunctionPatchFactory factory;
 };
 
+//! \brief Check the representation produced by a configured patch factory.
+//! \details Factory identity or provenance alone says nothing about native
+//! compatibility. An implicit initial chart must be an exact projection;
+//! other representations need an explicit evidence adapter, not a cast or
+//! silent substitution of a default factory.
+inline ValidatedVectorMultivariateFunctionPatch checked_native_factory_projection(
+    const ValidatedFunctionPatchFactory& factory, const ExactBoxType& chart, SizeType states) {
+    auto mapping = factory.create_projection(chart, range(0u, states));
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto* native = dynamic_cast<const Native*>(mapping.raw_pointer());
+    if (native == nullptr)
+        throw std::invalid_argument("Common numerical producer requires a native DP Taylor patch factory; other representations need an explicit adapter");
+    if (native->result_size() != states || !definitely(native->domain() == chart))
+        throw std::logic_error("Configured factory changed the initial projection chart");
+    for (SizeType i = 0u; i != states; ++i) {
+        if (native->model(i).error().raw().get_d() != 0.0)
+            throw std::invalid_argument("Common numerical producer requires an exact initial projection");
+    }
+    return mapping;
+}
+
 //! \brief Read-only numerical view at one exact duration.
 //! \details No access to inherited geometry, refinement policy or retry budget.
 class FixedNumericalRequest {
     const ValidatedIntegrationRequest& _request;
+    const ValidatedVectorMultivariateFunctionPatch* _factory_projection = nullptr;
     const ValidatedVectorMultivariateFunctionPatch* _independent_mapping = nullptr;
     SizeType _carried_parameter_count = 0u;
     const ValidatedVectorMultivariateFunctionPatch* _conditioning = nullptr;
@@ -57,9 +79,17 @@ class FixedNumericalRequest {
     std::shared_ptr<const AffineNumericalContext> _affine;
     std::optional<UpperBoxType> _physical_bound;
   public:
-    explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request) : _request(request) {
+    explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request,
+        const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr)
+        : _request(request), _factory_projection(factory_projection) {
         if (request.step_size_is_maximum())
             throw std::logic_error("Numerical producer requires an exact duration");
+        if (factory_projection != nullptr &&
+            (request.has_initial_mapping() ||
+             factory_projection->result_size() != request.initial().dimension() ||
+             !definitely(factory_projection->domain() ==
+                 product(request.initial(), request.constant_parameter_domain()))))
+            throw std::invalid_argument("Invalid factory projection for fixed numerical request");
     }
     //! \brief Numerical subproblem on a prepared carried state map.
     //! \details The numerical request describes the local equation, while
@@ -149,6 +179,8 @@ class FixedNumericalRequest {
         return _conditioning != nullptr ? ExactBoxType(0u) : carried_parameter_domain();
     }
     bool result_has_explicit_time() const { return _conditioning == nullptr && has_explicit_time(); }
+    //! \brief Implicit exact projection, distinct from an inherited uncertain map.
+    const ValidatedVectorMultivariateFunctionPatch* factory_projection() const { return _factory_projection; }
     bool has_initial_mapping() const { return _independent_mapping != nullptr || _request.has_initial_mapping(); }
     const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const {
         return _independent_mapping != nullptr ? *_independent_mapping : _request.initial_mapping();
@@ -242,12 +274,13 @@ class PreparedNumericalStep {
     const ValidatedIntegrationRequest* result_request() const { return _result_request; }
 
     FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request,
-                                const std::optional<UpperBoxType>& physical_bound = std::nullopt) const {
+                                const std::optional<UpperBoxType>& physical_bound = std::nullopt,
+                                const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr) const {
         if (_mapping != nullptr)
             return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(),
                                          _conditioning, _symbolic, _affine,
                                          _affine ? physical_bound : std::nullopt);
-        return FixedNumericalRequest(request);
+        return FixedNumericalRequest(request, request.has_initial_mapping() ? nullptr : factory_projection);
     }
 };
 
@@ -255,6 +288,7 @@ class PreparedNumericalStep {
 inline ValidatedVectorMultivariateFunctionPatch native_initial_mapping(const FixedNumericalRequest& request) {
     using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
     if (request.has_initial_mapping()) return request.initial_mapping();
+    if (request.factory_projection() != nullptr) return *request.factory_projection();
     const auto parameters = request.carried_parameter_domain();
     const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
     if (parameters.dimension() == 0u)

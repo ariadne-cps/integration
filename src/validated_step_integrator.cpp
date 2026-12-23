@@ -2246,6 +2246,15 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     const std::function<std::optional<IntegrationDetail::PreparedFlowBounds>(const StepSizeType&)>& prepare_bound) const {
     using namespace IntegrationDetail;
     const auto& request = prepared.numerical();
+    // Native factories created by the solver already satisfy the
+    // representation contract. An explicitly configured external factory
+    // is checked on the actual numerical chart, once per transaction.
+    // Keep an implicit exact projection separate from inherited geometry.
+    std::optional<ValidatedVectorMultivariateFunctionPatch> factory_projection;
+    if (!_native_taylor_factory && request.field_as<ValidatedVectorMultivariateFunction>() != nullptr) {
+        factory_projection = checked_native_factory_projection(function_factory(),
+            product(request.initial(), request.constant_parameter_domain()), request.initial().dimension());
+    }
     const bool controlled_composition = coordinated != nullptr &&
         coordinated->supports_prepared_composition() && !_affine_configuration &&
         ((std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
@@ -2290,7 +2299,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         }
         auto candidate = producer->generate(
             prepared.fixed(bounded ? *bounded : fixed,
-                           prepared_bound ? prepared_bound->physical : std::nullopt),
+                           prepared_bound ? prepared_bound->physical : std::nullopt,
+                           factory_projection ? &*factory_projection : nullptr),
             proposal_index, previous);
         if (!candidate) return std::nullopt;
         auto splitting = prepared.conditioning() != nullptr
@@ -2575,21 +2585,13 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         !source.has_external_conditioning() && !source.has_affine_local_bound()) {
         using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
         const auto chart = product(source.initial(), source.constant_parameter_domain());
-        auto mapping = this->function_factory().create_projection(chart,
-            range(0u, source.initial().dimension()));
+        auto mapping = IntegrationDetail::checked_native_factory_projection(
+            this->function_factory(), chart, source.initial().dimension());
         const auto* native = dynamic_cast<const Native*>(mapping.raw_pointer());
-        if (native == nullptr)
-            throw std::invalid_argument("Controlled implicit initial map requires a native Taylor factory");
         const auto properties = native->properties();
         if (!properties.supports_graded_threshold_trials() ||
             !properties.hard_degree_cap() || !properties.absolute_sweep_threshold())
             throw std::invalid_argument("Composition budget requires a carried sweeper supporting graded threshold trials");
-        if (!definitely(mapping.domain() == chart))
-            throw std::logic_error("Implicit initial projection changed the carried chart");
-        for (SizeType i = 0u; i != native->result_size(); ++i) {
-            if (native->model(i).error().raw().get_d() != 0.0)
-                throw std::invalid_argument("Controlled implicit initial projection must be exact");
-        }
         prepared_initial.emplace(source);
         prepared_initial->_initial_mapping = std::move(mapping);
         prepared_initial->validate();

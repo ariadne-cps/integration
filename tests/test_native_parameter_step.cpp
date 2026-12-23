@@ -39,6 +39,7 @@
 #include "../src/posterior_flow_evidence.hpp"
 #include "../src/series_flow_evidence.hpp"
 #include "function/formula.hpp"
+#include "function/taylor_function.hpp"
 #include "integration/posterior_correction.hpp"
 #include "integration/coordinated_integration_controller.hpp"
 #include "ariadne-integration.hpp"
@@ -3874,6 +3875,72 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Explicit factories are accepted by their actual patch representation.
+    void test_common_external_patch_factory() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const UpperBoxType bound{{0, 2}};
+        const FloatDP threshold(0.00000095367431640625_x, dp);
+        const Sweeper<FloatDP> external_sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 6u, GradedSweepMode::Threshold, threshold);
+        const ValidatedFunctionPatchFactory external_factory(make_taylor_function_patch_factory(external_sweeper));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x + 1});
+        const ValidatedIntegrationRequest fixed(field, chart, h, bound, start);
+        const auto projection = checked_native_factory_projection(external_factory, chart, 1u);
+        const PreparedNumericalStep prepared(fixed);
+        const auto numerical = prepared.fixed(fixed, std::nullopt, &projection);
+        ARIADNE_TESTING_PROVE(!numerical.has_initial_mapping());
+        const auto mapping = native_initial_mapping(numerical);
+        const auto* native = dynamic_cast<const Model*>(mapping.raw_pointer());
+        ARIADNE_TESTING_REQUIRE(native != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
+        ARIADNE_TESTING_REQUIRE(native->properties().absolute_sweep_threshold().has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(*native->properties().absolute_sweep_threshold(), threshold);
+        ARIADNE_TESTING_PROVE(native->properties().supports_graded_threshold_trials());
+
+        // The factory is externally configured even though it produces
+        // compatible native DP patches. Keep its ownership and policy.
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            std::unique_ptr<IntegratorBase> owned(prototype.clone());
+            auto& solver = *owned;
+            solver.set_function_factory(external_factory);
+            NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
+            ARIADNE_TESTING_PROVE(!solver.local_accuracy_settings().has_value());
+            for (bool affine : {false, true}) {
+                if (affine)
+                    solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
+                const auto first = solver.step(fixed);
+                const auto next = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+                for (const auto* result : {&first, &next}) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                    ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->has_affine_continuation(), affine);
+                    for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)})
+                        ARIADNE_TESTING_PROVE(refines(sample + X(result->final_time() - start, dp),
+                            result->evolve_model()(Vector<X>{sample})[0u]));
+                }
+            }
+        });
+
+        // A genuine multiple-precision factory must not be silently
+        // replaced by the built-in DP representation.
+        const MultiplePrecision precision(128_bits);
+        const Sweeper<FloatMP> mp_sweeper = TrivialSweeper<FloatMP>(precision);
+        const ValidatedFunctionPatchFactory mp_factory(
+            new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(mp_sweeper));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            checked_native_factory_projection(mp_factory, chart, 1u));
+        TaylorSeriesIntegrator incompatible(StepMaximumError(1e-6), external_sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        incompatible.set_function_factory(mp_factory);
+        NumericalProducerTestAccess::enable(incompatible, 0u, ParameterPartitionPolicy::STATIC);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, incompatible.step(fixed));
+    }
+
     //! \brief Seven methods, two remainder policies and three target selections.
     void test_common_producer_composition_matrix() {
         for_each_common_equation_producer([&](const IntegratorBase& solver) {
@@ -6801,6 +6868,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_symbolic_composition_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_horner_rollback_retry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_external_patch_factory);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
