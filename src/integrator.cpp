@@ -697,8 +697,20 @@ void graded_picard_diagnostic(bool enabled, const char* phase, SizeType iteratio
 //! \brief Native graded Picard refinement selection on the global error metric.
 template<class Errors>
 bool graded_picard_has_improved(const Errors& errors, const Errors& new_errors,
-                               const ExactDouble& minimum_improvement) {
+                               const ExactDouble& minimum_improvement,
+                               const std::optional<MultiplePrecision>& mp_precision = std::nullopt) {
     for (SizeType i = 0u; i != errors.size(); ++i) {
+        if (mp_precision) {
+            // MP errors are exact radii stored in the type-erased number.
+            // Compare the relative improvement without narrowing to DP
+            // or rounding a quotient at the selection threshold.
+            const auto before = errors[i].get(*mp_precision).raw();
+            const auto after = new_errors[i].get(*mp_precision).raw();
+            if (is_finite(before) && is_finite(after) && before > FloatMP(0u, *mp_precision) &&
+                Rational(before) - Rational(after) >= Rational(minimum_improvement) * Rational(before))
+                return true;
+            continue;
+        }
         if (possibly(errors[i] > 0)) {
             const auto improvement = cast_exact((errors[i] - new_errors[i]) / errors[i]);
             if (improvement >= minimum_improvement) return true;
@@ -787,6 +799,15 @@ FlowStepModelType
         LOGGING_PRINTLN_AT(2, "phi=" << phi);
         diagnostic_print("picard", k + 1u, phi);
     }
+    // The historical type-erased refines helper uses get(dp), which
+    // cannot extract an MP-backed number in all numeric configurations.
+    // Keep the precision of the actual recurrence for its radius checks.
+    const auto mp_precision = [&]() -> std::optional<MultiplePrecision> {
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const auto* native = dynamic_cast<const MPModel*>(&phi.reference());
+        if (native != nullptr) return native->precision();
+        return std::nullopt;
+    }();
     auto errors = phi.errors();
     LOGGING_PRINTLN_AT(2, "initial errors to validate=" << errors);
     fphi = compose(f, join(std::move(phi), ta));
@@ -795,7 +816,10 @@ FlowStepModelType
     diagnostic_print("validation_phi", 1u, phi);
     auto new_errors = phi.errors();
     for (SizeType i = 0; i < errors.size(); ++i) {
-        if (not refines(new_errors[i], errors[i])) {
+        const bool radius_refines = mp_precision
+            ? refines(new_errors[i].get(*mp_precision), errors[i].get(*mp_precision))
+            : refines(new_errors[i], errors[i]);
+        if (!radius_refines) {
             ARIADNE_THROW(FlowTimeStepException, "GradedTaylorPicardIntegrator::flow_step", "Integration of " << f << " starting in " << D << " over time interval " << T << " of length " << h << " has errors " << new_errors << ", which are not smaller than previous errors " << errors)
         }
     }
@@ -813,7 +837,8 @@ FlowStepModelType
             errors = new_errors;
             break;
         }
-        if (!graded_picard_has_improved(errors, new_errors, this->_error_refinement_minimum_improvement_percentage))
+        if (!graded_picard_has_improved(errors, new_errors, this->_error_refinement_minimum_improvement_percentage,
+                                         mp_precision))
             break;
         errors = new_errors;
         LOGGING_PRINTLN_VAR_AT(2, errors);

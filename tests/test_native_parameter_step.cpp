@@ -3966,14 +3966,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         TaylorSeriesIntegrator series(StepMaximumError(1e-6), sweeper,
             DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
 
-        const auto check = [&](IntegratorBase& solver, bool expect_mp) {
+        const auto check = [&](IntegratorBase& solver, bool expect_mp, const char* method) {
             solver.set_function_factory(mp_factory);
             ARIADNE_TESTING_PROVE(!solver.local_accuracy_settings().has_value());
             // The common-dispatch flag is deliberately left at its current
             // legacy default: this is a compatibility baseline, not a new
             // implementation of multiple-precision common evidence.
-            const auto first = solver.step(fixed);
-            const auto next = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
+            const auto run = [&](const ValidatedIntegrationRequest& request, const char* stage) {
+                try {
+                    return solver.step(request);
+                } catch (const std::exception&) {
+                    throw;
+                } catch (...) {
+                    throw std::runtime_error(std::string(method) + " " + stage + ": non-standard exception");
+                }
+            };
+            const auto first = run(fixed, "first step");
+            const auto next = run(ValidatedIntegrationRequest(field, first, h, bound), "continuation");
             ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), first.final_time());
             for (const auto* result : {&first, &next}) {
                 ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
@@ -4017,9 +4026,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(fixed));
         };
-        check(picard, true);
-        check(graded, true);
-        check(series, false);
+        check(picard, true, "Taylor Picard");
+        check(graded, true, "Graded Taylor Picard");
+        // Preserve the one-refinement baseline and also execute the
+        // improvement-selection operation at the original MP precision.
+        GradedTaylorPicardIntegrator graded_refined(StepMaximumError(1e-6), Order(8u));
+        graded_refined.set_maximum_error_refinement_iterations(2u);
+        check(graded_refined, true, "Graded Taylor Picard with improvement selection");
+        check(series, false, "Taylor SERIES");
     }
 
     //! \brief Seven methods, two remainder policies and three target selections.
