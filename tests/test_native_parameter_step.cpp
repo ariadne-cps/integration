@@ -6495,6 +6495,55 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             native_additive_errors_fit(maps, malformed, FloatDP(1u, dp)));
     }
 
+    //! \brief MP evidence attaches native radii, reporting only an outward DP budget.
+    void test_typed_mp_additive_budget() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const MultiplePrecision precision(128_bits);
+        const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const auto identity = MPModel::identity(chart, sweeper);
+        auto reach = embed(identity, ExactIntervalType(0.0_x, 0.25_x));
+        auto endpoint = identity;
+        const FloatMP tiny(0x1p-70_x, precision);
+        const FloatMP a(0.125_x, precision), b(0.25_x, precision);
+        const FloatMP reach_radius = add(up, a, tiny);
+        const FloatMP endpoint_radius = add(up, b, tiny);
+        reach.model(0u).set_error(FloatMPError(tiny));
+        endpoint.model(0u).set_error(FloatMPError(tiny));
+        const TypedNativeParameterAdditiveMaps<MPModel> points{{reach}, endpoint};
+        const TypedNativeParameterErrorEnvelope<FloatMP> correction{{{reach_radius}}, {endpoint_radius}};
+        const auto budget = typed_native_additive_error_envelope(points, correction);
+        ARIADNE_TESTING_REQUIRE(budget.has_value());
+        const auto expected_reach = add(up, reach_radius, tiny);
+        const auto expected_endpoint = add(up, endpoint_radius, tiny);
+        ARIADNE_TESTING_EXPECT_EQUAL(budget->reach[0u][0u], FloatDP(expected_reach, up, dp));
+        ARIADNE_TESTING_EXPECT_EQUAL(budget->endpoint[0u], FloatDP(expected_endpoint, up, dp));
+        ARIADNE_TESTING_PROVE(Dyadic(budget->endpoint[0u]) > Dyadic(expected_endpoint));
+        ARIADNE_TESTING_PROVE(!native_parameter_errors_fit(*budget, FloatDP(0.25_x, dp)));
+        ARIADNE_TESTING_PROVE(native_parameter_errors_fit(*budget, FloatDP(0.5_x, dp)));
+        const auto assembled = assemble_typed_native_additive_maps(points, correction,
+            StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+        const auto* native_reach = dynamic_cast<const MPModel*>(assembled.reaches[0u].raw_pointer());
+        const auto* native_endpoint = dynamic_cast<const MPModel*>(assembled.endpoint.raw_pointer());
+        ARIADNE_TESTING_REQUIRE(native_reach != nullptr);
+        ARIADNE_TESTING_REQUIRE(native_endpoint != nullptr);
+        ARIADNE_TESTING_EXPECT_EQUAL(native_reach->model(0u).error().raw(), expected_reach);
+        ARIADNE_TESTING_EXPECT_EQUAL(native_endpoint->model(0u).error().raw(), expected_endpoint);
+        ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).error().raw(), tiny);
+        using B = FloatMPBounds;
+        const B sample(0.5_x, precision);
+        const auto value = assembled.endpoint(Vector<B>{sample})[0u];
+        ARIADNE_TESTING_PROVE(refines(sample + B(endpoint_radius), value));
+        ARIADNE_TESTING_PROVE(refines(sample - B(endpoint_radius), value));
+        auto malformed = correction;
+        malformed.endpoint.clear();
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, typed_native_additive_error_envelope(points, malformed));
+        auto negative = correction;
+        negative.endpoint[0u] = FloatMP(-1, precision);
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, typed_native_additive_error_envelope(points, negative));
+    }
+
     //! \brief Optional point compression reserves, but does not absorb, fibre correction.
     void test_scoped_output_compression() {
         using namespace IntegrationDetail;
@@ -7012,6 +7061,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_carried_argument_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);

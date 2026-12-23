@@ -97,10 +97,15 @@ struct NativeParameterStepTrial {
 //! \details Radii refer to the SAME global map per slab and component;
 //! the endpoint is an independent branch, not necessarily a slab section.
 //! Set-valued proofs and other native evidence need not use this representation.
-struct NativeParameterErrorEnvelope {
-    std::vector<std::vector<FloatDP>> reach;
-    std::vector<FloatDP> endpoint;
+template<class Raw>
+struct TypedNativeParameterErrorEnvelope {
+    std::vector<std::vector<Raw>> reach;
+    std::vector<Raw> endpoint;
 };
+
+// The existing common tolerance and feedback interface uses outward DP
+// upper bounds. Native evidence may retain a different radius precision.
+using NativeParameterErrorEnvelope = TypedNativeParameterErrorEnvelope<FloatDP>;
 
 //! \brief A finite numerical certificate, irrespective of the accuracy target.
 //! \details The errors bound the complete local numerical error of the SAME
@@ -616,9 +621,14 @@ struct NativeParameterOutputCompression {
 //! globally defined polynomial maps (including their arithmetic errors)
 //! first, then attach those radii on the original symbolic chart. Never
 //! advertise the fibre-scoped correction as a global rectangular flow.
+template<class Model>
+struct TypedNativeParameterAdditiveMaps;
+using NativeParameterAdditiveMaps =
+    TypedNativeParameterAdditiveMaps<ValidatedVectorMultivariateTaylorFunctionModelDP>;
+
 struct PreparedSymbolicComposition {
     static NativeParameterStepMaps assemble(
-        const struct NativeParameterAdditiveMaps& points,
+        const NativeParameterAdditiveMaps& points,
         const NativeParameterErrorEnvelope& correction,
         const SymbolicTaylorState& previous,
         const ValidatedVectorMultivariateFunctionPatch* conditioning,
@@ -754,9 +764,10 @@ inline NativeParameterAdditiveBranch native_additive_branch(
 //! \details All existing arithmetic and carried-map errors are retained.
 //! This is an optional adapter for additive Taylor proofs, not a required
 //! representation for every numerical method or remainder policy.
-struct NativeParameterAdditiveMaps {
-    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> reaches;
-    ValidatedVectorMultivariateTaylorFunctionModelDP endpoint;
+template<class Model>
+struct TypedNativeParameterAdditiveMaps {
+    std::vector<Model> reaches;
+    Model endpoint;
 };
 
 //! \brief Fresh native point maps and their covering-scoped correction.
@@ -840,19 +851,23 @@ inline NativeParameterAdditiveMaps prepare_native_additive_maps(
 namespace NativeParameterStepDetail {
 
 //! \brief The same outward error addition is used for testing and attachment.
-inline FloatDPError augmented_native_error(
-    const ValidatedVectorMultivariateTaylorFunctionModelDP& model,
-    SizeType component, const FloatDP& radius) {
-    if (!is_finite(radius) || radius < FloatDP(0u, dp)) {
+template<class Model, class Raw>
+auto augmented_native_error(const Model& model, SizeType component, const Raw& radius) {
+    using Error = typename Model::ErrorType;
+    const auto& original = model.model(component).error();
+    // Reject mixed precision before arithmetic: a radius must be expressed
+    // in the actual model's native arithmetic, not implicitly narrowed.
+    if (radius.precision() != original.precision() ||
+        !is_finite(radius) || radius < Raw(0u, radius.precision())) {
         throw std::logic_error("Invalid native additive radius");
     }
-    return model.model(component).error() + FloatDPError(radius);
+    return original + Error(radius);
 }
 
 //! \brief Check every component of every reach slab and independent endpoint.
-template<class Visit>
-void visit_native_additive_errors(const NativeParameterAdditiveMaps& maps,
-                                  const NativeParameterErrorEnvelope& errors, Visit&& visit) {
+template<class Model, class Raw, class Visit>
+void visit_native_additive_errors(const TypedNativeParameterAdditiveMaps<Model>& maps,
+                                  const TypedNativeParameterErrorEnvelope<Raw>& errors, Visit&& visit) {
     if (maps.reaches.empty() || maps.reaches.size() != errors.reach.size() ||
         maps.endpoint.result_size() != errors.endpoint.size() || errors.endpoint.empty()) {
         throw std::logic_error("Incompatible native additive branches");
@@ -878,18 +893,36 @@ void visit_native_additive_errors(const NativeParameterAdditiveMaps& maps,
 //! sign checks are shared with the existing attachment operation. The
 //! producer must select the maps corresponding to the actual local budget,
 //! not charge inherited uncertainty as newly introduced numerical error.
-inline std::optional<NativeParameterErrorEnvelope> native_additive_error_envelope(
-    const NativeParameterAdditiveMaps& maps, const NativeParameterErrorEnvelope& errors) {
-    auto result = errors;
+template<class Model, class Raw>
+std::optional<NativeParameterErrorEnvelope> typed_native_additive_error_envelope(
+    const TypedNativeParameterAdditiveMaps<Model>& maps,
+    const TypedNativeParameterErrorEnvelope<Raw>& errors) {
+    NativeParameterErrorEnvelope result;
+    result.reach.resize(errors.reach.size());
+    for (SizeType i = 0u; i != errors.reach.size(); ++i)
+        result.reach[i].resize(errors.reach[i].size(), FloatDP(0u, dp));
+    result.endpoint.resize(errors.endpoint.size(), FloatDP(0u, dp));
     bool finite = true;
     NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
-        [&](std::optional<SizeType> slab, SizeType j, const FloatDPError& error) {
-            if (!is_finite(error.raw())) finite = false;
-            if (slab) result.reach[*slab][j] = error.raw();
-            else result.endpoint[j] = error.raw();
+        [&](std::optional<SizeType> slab, SizeType j, const auto& error) {
+            if (!is_finite(error.raw())) {
+                finite = false;
+                return;
+            }
+            // Only the reported common budget is rounded outward.
+            // The producer retains the native radius for attachment.
+            const FloatDP upper(error.raw(), up, dp);
+            if (!is_finite(upper)) finite = false;
+            if (slab) result.reach[*slab][j] = upper;
+            else result.endpoint[j] = upper;
         });
     if (!finite) return std::nullopt;
     return result;
+}
+
+inline std::optional<NativeParameterErrorEnvelope> native_additive_error_envelope(
+    const NativeParameterAdditiveMaps& maps, const NativeParameterErrorEnvelope& errors) {
+    return typed_native_additive_error_envelope(maps, errors);
 }
 
 //! \brief Check finite augmented errors against a caller-supplied budget.
@@ -941,13 +974,15 @@ inline std::optional<NativeParameterAdditiveMaps> compress_native_additive_point
 //! \details No proof, duration selection or partition manipulation occurs
 //! here. The exact same arithmetic used by native_additive_errors_fit is
 //! used to attach errors; independent endpoint arithmetic is not lost.
-inline NativeParameterStepMaps assemble_native_additive_maps(
-    const NativeParameterAdditiveMaps& maps, const NativeParameterErrorEnvelope& errors,
+template<class Model, class Raw>
+NativeParameterStepMaps assemble_typed_native_additive_maps(
+    const TypedNativeParameterAdditiveMaps<Model>& maps,
+    const TypedNativeParameterErrorEnvelope<Raw>& errors,
     const StepSizeType& initial_time, SizeType time_index, bool has_explicit_time,
     const ExactBoxType& constant_parameters, const StepSizeType& time_offset) {
     auto corrected = maps;
     NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
-        [&](std::optional<SizeType> slab, SizeType j, const FloatDPError& error) {
+        [&](std::optional<SizeType> slab, SizeType j, const auto& error) {
             if (!is_finite(error.raw())) throw std::logic_error("Nonfinite certified native additive error");
             auto& model = slab ? corrected.reaches[*slab] : corrected.endpoint;
             model.model(j).set_error(error);
@@ -956,6 +991,14 @@ inline NativeParameterStepMaps assemble_native_additive_maps(
     for (auto& reach : corrected.reaches) reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
     return {std::move(reaches), ValidatedVectorMultivariateFunctionPatch(corrected.endpoint),
             initial_time, time_index, has_explicit_time, constant_parameters, time_offset};
+}
+
+inline NativeParameterStepMaps assemble_native_additive_maps(
+    const NativeParameterAdditiveMaps& maps, const NativeParameterErrorEnvelope& errors,
+    const StepSizeType& initial_time, SizeType time_index, bool has_explicit_time,
+    const ExactBoxType& constant_parameters, const StepSizeType& time_offset) {
+    return assemble_typed_native_additive_maps(maps, errors, initial_time, time_index,
+        has_explicit_time, constant_parameters, time_offset);
 }
 
 //! \brief Build an optional representation from the exact accepted point proof.
