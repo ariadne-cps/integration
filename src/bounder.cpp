@@ -52,9 +52,36 @@ Pair<StepSizeType, UpperBoxType> BounderHandle::compute(const ValidatedVectorMul
     return _impl->compute(f, D, t, A, hsug);
 }
 std::optional<UpperBoxType> BounderInterface::try_compute_fixed(
-    const ValidatedVectorMultivariateFunction&, const BoxDomainType&, const StepSizeType&,
-    const BoxDomainType&, bool, const StepSizeType&) const {
-    throw std::logic_error("Fixed-duration numerical proof is not implemented by this bounder");
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
+    const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
+    bool has_explicit_time, const StepSizeType& duration) const {
+    const auto n = state_domain.dimension(), np = parameter_domain.dimension();
+    if (f.result_size() != n || f.argument_size() != n + np + (has_explicit_time ? 1u : 0u) ||
+        !is_finite(duration) || !(duration > StepSizeType(0u))) {
+        throw std::invalid_argument("Invalid fixed-duration custom bounder domain or step");
+    }
+    try {
+        // Compatibility only: the external implementation may search
+        // internally, but the common transaction never adopts its duration.
+        // Do not call it again or infer a longer proof from a shorter one.
+        const auto cap = suggest(duration);
+        auto result = has_explicit_time
+            ? (np == 0u ? compute(f, state_domain, initial_time, cap)
+                        : compute(f, state_domain, initial_time, parameter_domain, cap))
+            : (np == 0u ? compute(f, state_domain, cap)
+                        : compute(f, state_domain, parameter_domain, cap));
+        if (!is_finite(result.first) || !(result.first > StepSizeType(0u)) ||
+            result.first > duration)
+            throw std::logic_error("Custom bounder returned an invalid duration");
+        if (result.first != duration) return std::nullopt;
+        const auto exact = cast_exact_box(result.second);
+        if (exact.dimension() != n || exact.is_empty() || !exact.is_bounded() ||
+            !definitely(subset(state_domain, exact)))
+            throw std::logic_error("Custom bounder returned an invalid certified tube");
+        return std::move(result.second);
+    } catch (const BoundingNotFoundException&) {
+        return std::nullopt;
+    }
 }
 std::optional<UpperBoxType> BounderHandle::try_compute_fixed(
     const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,

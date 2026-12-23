@@ -1777,6 +1777,99 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief External compute-only bounders cannot select the transaction duration.
+    void test_legacy_bounder_fixed_adapter() {
+        using namespace Ariadne::IntegrationDetail;
+        class LegacyBounder final : public BounderInterface {
+            EulerBounder _native;
+          public:
+            enum class Mode { EXACT, SHORT, INCONCLUSIVE, INVALID };
+            Mode mode = Mode::EXACT;
+            mutable SizeType calls = 0u;
+            mutable SizeType convention = 0u;
+            LegacyBounder* clone() const override { return new LegacyBounder(*this); }
+            Void _write(OutputStream& os) const override { os << "LegacyBounder"; }
+            Pair<StepSizeType, UpperBoxType> dispatch(const ValidatedVectorMultivariateFunction& field,
+                const BoxDomainType& initial, const StepSizeType& start, const BoxDomainType& parameters,
+                const Suggestion<StepSizeType>& cap, SizeType kind) const {
+                ++calls;
+                convention = kind;
+                const auto h = static_cast<const StepSizeType&>(cap);
+                if (mode == Mode::INCONCLUSIVE) throw BoundingNotFoundException("External proof failed");
+                if (mode == Mode::INVALID) return {h + h, UpperBoxType(initial)};
+                const auto trial = mode == Mode::SHORT ? hlf(h) : h;
+                const bool timed = kind == 1u || kind == 3u;
+                auto bound = _native.try_compute_fixed(field, initial, start, parameters, timed, trial);
+                if (!bound) throw BoundingNotFoundException("Fixture proof failed");
+                return {trial, std::move(*bound)};
+            }
+            Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& field,
+                const BoxDomainType& initial, const Suggestion<StepSizeType>& cap) const override {
+                return dispatch(field, initial, StepSizeType(0u), BoxDomainType(0u), cap, 0u);
+            }
+            Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& field,
+                const BoxDomainType& initial, const StepSizeType& start,
+                const Suggestion<StepSizeType>& cap) const override {
+                return dispatch(field, initial, start, BoxDomainType(0u), cap, 1u);
+            }
+            Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& field,
+                const BoxDomainType& initial, const BoxDomainType& parameters,
+                const Suggestion<StepSizeType>& cap) const override {
+                return dispatch(field, initial, StepSizeType(0u), parameters, cap, 2u);
+            }
+            Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& field,
+                const BoxDomainType& initial, const StepSizeType& start, const BoxDomainType& parameters,
+                const Suggestion<StepSizeType>& cap) const override {
+                return dispatch(field, initial, start, parameters, cap, 3u);
+            }
+        };
+        LegacyBounder legacy;
+        const ExactBoxType chart{{0.125_x, 0.25_x}}, parameters{{0.0_x, 0.125_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        for (bool timed : {false, true}) {
+            for (bool parametric : {false, true}) {
+                const auto n = 1u + (timed ? 1u : 0u) + (parametric ? 1u : 0u);
+                const auto x = EffectiveScalarMultivariateFunction::coordinate(n, 0u);
+                const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+                const auto fixed_parameters = parametric ? parameters : ExactBoxType(0u);
+                const auto before = legacy.calls;
+                const auto exact = legacy.try_compute_fixed(field, chart, start, fixed_parameters, timed, h);
+                ARIADNE_TESTING_REQUIRE(exact.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(legacy.calls, before + 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(legacy.convention, (timed ? 1u : 0u) + (parametric ? 2u : 0u));
+                ARIADNE_TESTING_PROVE(refines(X(0.25_x, dp) * exp(X(h, dp)), cast_singleton((*exact)[0u])));
+                legacy.mode = LegacyBounder::Mode::SHORT;
+                ARIADNE_TESTING_PROVE(!legacy.try_compute_fixed(field, chart, start, fixed_parameters, timed, h).has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(legacy.calls, before + 2u);
+                legacy.mode = LegacyBounder::Mode::INCONCLUSIVE;
+                ARIADNE_TESTING_PROVE(!legacy.try_compute_fixed(field, chart, start, fixed_parameters, timed, h).has_value());
+                legacy.mode = LegacyBounder::Mode::INVALID;
+                ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                    legacy.try_compute_fixed(field, chart, start, fixed_parameters, timed, h));
+                legacy.mode = LegacyBounder::Mode::EXACT;
+            }
+        }
+
+        // Exercise the configured custom bounder through the actual common
+        // SERIES producer, not only the interface adapter.
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator solver(StepMaximumError(1e-6), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
+        solver.set_bounder(legacy);
+        NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+        const auto fixed = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, chart, suggest(h), start));
+        const auto result = solver.step(fixed);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+        ARIADNE_TESTING_PROVE(refines(X(0.25_x, dp) * exp(X(h, dp)),
+            result.evolve_model()(Vector<X>{X(0.25_x, dp)})[0u]));
+        legacy.mode = LegacyBounder::Mode::SHORT;
+        solver.set_bounder(legacy);
+        ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(fixed));
+    }
+
     //! \brief The actual Euler bounding step limit is subject to the common partition policy.
     //! \details For x'=-x^2, x(0)=p(1-p), p in [0,1], the Bernstein root
     //! state box has upper endpoint 1/2, while both half boxes have upper
@@ -6688,6 +6781,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_materialized_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_legacy_bounder_fixed_adapter);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounded_base_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_optional_candidate);

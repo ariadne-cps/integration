@@ -113,9 +113,12 @@ class BounderInterface {
      *  bound for the complete state/parameter box and time interval, or nullopt
      *  if the proof is inconclusive. The explicit-time flag selects the existing
      *  field convention. This operation does not choose a partition or construct
-     *  a local integration map. Older custom bounders retain their compute()
-     *  contract; the default fixed-duration operation reports that this new
-     *  operation is unavailable rather than calling an adaptive solve.
+     *  a local integration map. The compatibility implementation for older
+     *  custom bounders calls compute() once with the requested cap and accepts
+     *  only a certified result at exactly that duration. A smaller returned
+     *  duration is inconclusive, not a new trial duration. Override this method
+     *  to avoid the potentially adaptive internals of the legacy compute().
+     *  Native bounders implement the fixed proof directly.
      */
     virtual std::optional<UpperBoxType> try_compute_fixed(
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
