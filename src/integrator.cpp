@@ -2764,32 +2764,54 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
 //! the error to the actual validation point and require non-increasing
 //! component radii, as in the native validation phase. No external bounder
 //! and no independent local Picard recurrence.
-std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
-    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf,
-    const ExactBoxType* observed_parameters) {
+template<class Model>
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_graded_picard_observation(
+    const IntegrationDetail::TypedGradedPicardStepCandidate<Model>& candidate,
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters) {
     using namespace IntegrationDetail;
+    using Raw = PicardRaw<Model>;
+    using RangeBox = typename Model::RangeType;
+    using Bounds = typename Model::ValidatedNumericType;
+    using RangeInterval = typename RangeBox::IntervalType;
+    const auto precision = candidate.point.precision();
     const auto& chart = candidate.reference_chart;
-    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Graded Picard observation outside the reference chart");
     const auto tube = product(observation, chart.time,
         observed_parameters ? *observed_parameters : chart.parameters);
-    const auto H = FloatDPBounds(candidate.duration, dp).upper_raw();
-    const FloatDP zero(0u, dp);
+    const Raw H = Bounds(candidate.duration, precision).upper_raw();
+    const Raw zero(0u, precision);
     if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
-    UpperBoxType solution_box(candidate.inclusion.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    RangeBox solution_box(candidate.inclusion.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    const RangeBox native_initial(UpperBoxType(observation), precision);
+    if (solution_box.dimension() != observation.dimension() ||
+        solution_box.dimension() != candidate.trial_radii.size() ||
+        (chart.supplied_bound && chart.supplied_bound->dimension() != solution_box.dimension()))
+        return std::nullopt;
     for (SizeType i = 0u; i != solution_box.dimension(); ++i) {
         const auto radius = candidate.trial_radii[i];
-        if (!is_finite(radius) || radius < zero) return std::nullopt;
-        solution_box[i] = solution_box[i] + UpperIntervalType(-radius, radius);
+        if (radius.precision() != precision || !is_finite(radius) || radius < zero)
+            return std::nullopt;
+        solution_box[i] = solution_box[i] + RangeInterval(-radius, radius);
+        // Compare represented outer rectangles, not one-sided predicates
+        // on uncertain sets. The exact initial chart is embedded outward;
+        // the invariant tube itself remains in the selected precision.
+        const auto lower = solution_box[i].lower_bound().raw();
+        const auto upper = solution_box[i].upper_bound().raw();
+        if (lower.precision() != precision || upper.precision() != precision ||
+            !is_finite(lower) || !is_finite(upper) || !(lower <= upper) ||
+            !(lower <= native_initial[i].lower_bound().raw()) ||
+            !(upper >= native_initial[i].upper_bound().raw()))
+            return std::nullopt;
+        // The transitional supplied DP envelope is a hard boundary, not
+        // an outward-rounded proposal. Compare exact represented endpoints
+        // directly, without narrowing the native tube or widening the limit.
+        // P3 will migrate the supplied enclosure itself to native precision.
+        if (chart.supplied_bound &&
+            !((*chart.supplied_bound)[i].lower_bound().raw() <= lower &&
+              upper <= (*chart.supplied_bound)[i].upper_bound().raw()))
+            return std::nullopt;
     }
-    const auto exact_box = cast_exact_box(solution_box);
-    if (exact_box.is_empty() || !exact_box.is_bounded() ||
-        !definitely(subset(observation, exact_box))) return std::nullopt;
-    // The native invariant tube must also fit a prescribed admissible
-    // state envelope, notably the tube of a selected inclusion theorem.
-    if (chart.supplied_bound && !definitely(subset(exact_box, cast_exact_box(*chart.supplied_bound))))
-        return std::nullopt;
     auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,
         solution_box, H, candidate.trial_radii);
     if (!errors) return std::nullopt;
@@ -2808,7 +2830,15 @@ std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
         }
         errors = std::move(next);
     }
-    return TaylorPicardLeafEvidence{std::move(solution_box), std::move(*errors)};
+    return TypedTaylorPicardLeafEvidence<Model>{std::move(solution_box), std::move(*errors)};
+}
+
+std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
+    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters) {
+    const auto observation = IntegrationDetail::carried_argument_observation(
+        candidate.mapping, candidate.mapping.domain(), leaf);
+    return evaluate_graded_picard_observation(candidate, observation, observed_parameters);
 }
 
 //! \brief Native self-bounding proposal domain, independent of proof acceptance.
@@ -3112,6 +3142,13 @@ IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_gra
         throw std::invalid_argument("Invalid MP graded Picard proposal chart or order");
     return prepare_graded_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
         solver, field, mapping, chart, false);
+}
+
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+IntegrationDetail::evaluate_mp_graded_picard_observation(
+    const MPGradedPicardStepCandidate& candidate,
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters) {
+    return evaluate_graded_picard_observation(candidate, observation, observed_parameters);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {

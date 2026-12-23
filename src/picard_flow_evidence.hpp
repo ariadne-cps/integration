@@ -103,6 +103,14 @@ evaluate_mp_taylor_picard_observation(
     const BounderInterface& bounder, const MPTaylorPicardStepCandidate& candidate,
     const ExactBoxType& observation, const ExactBoxType* observed_parameters = nullptr);
 
+//! \brief Certify the retained graded Picard trial tube and refinements in MP.
+//! \details The caller supplies the exact DP observation geometry. No external
+//! existence bounder or new local proposal is used.
+std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+evaluate_mp_graded_picard_observation(
+    const MPGradedPicardStepCandidate& candidate,
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters = nullptr);
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif
