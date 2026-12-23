@@ -2819,10 +2819,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         if ((coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
              !(coordinated->supports_prepared_composition() &&
                (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
-            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
-            (affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION &&
-             symbolic_policy != nullptr)) {
-            throw std::invalid_argument("Unsupported prepared affine equation or symbolic endpoint section");
+            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
+            throw std::invalid_argument("Unsupported prepared affine equation or controller configuration");
         }
     }
     if (coordinated != nullptr) {
@@ -3009,17 +3007,25 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }();
             const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
                 conditioning ? &conditioning->domain : nullptr);
+            const bool section_endpoint = affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION;
+            const auto fresh_physical = prepared_physical_fresh_maps(fresh, state, patch_factory, &stationary,
+                section_endpoint ? std::optional<StepSizeType>(tentative.time_step()) : std::nullopt);
+            if (!fresh_physical) {
+                last_completion_rejection = "nonfinite fresh physical evidence";
+                return false;
+            }
             if (symbolic_frame != nullptr) {
                 bool any_stationary = false;
                 for (SizeType i = 0u; i != stationary.size(); ++i)
                     any_stationary = any_stationary || stationary[i];
                 const bool controlled = coordinated != nullptr && coordinated->supports_prepared_composition();
-                if (any_stationary || controlled) {
+                if (any_stationary || controlled || section_endpoint) {
                     try {
                         auto restored = PreparedSymbolicComposition::restore_stationary_physical(
                             *tentative.symbolic_continuation(), state, *symbolic_initial, *stationary_preparation,
                             stationary, fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
-                            controlled ? coordinated : nullptr);
+                            controlled ? coordinated : nullptr,
+                            section_endpoint ? &fresh_physical->points.endpoint : nullptr);
                         physical = retain_symbolic_continuation(
                             std::make_shared<const SymbolicTaylorFlowStep>(std::move(restored)));
                     } catch (const DomainException& failure) {
@@ -3032,20 +3038,16 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }
             // Only after joint symbolic restoration may stationary rows
             // use the same physical fresh-error rule as interval rows.
-            const bool section_endpoint = affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION;
-            const auto fresh_physical = prepared_physical_fresh_maps(fresh, state, patch_factory, &stationary,
-                section_endpoint ? std::optional<StepSizeType>(tentative.time_step()) : std::nullopt);
-            const auto errors = fresh_physical
-                ? native_additive_error_envelope(fresh_physical->points, fresh_physical->correction) : std::nullopt;
+            const auto errors = native_additive_error_envelope(fresh_physical->points, fresh_physical->correction);
             if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp))) {
                 last_completion_rejection = "fresh physical error budget";
                 return false;
             }
-            if (section_endpoint) {
+            if (section_endpoint && symbolic_frame == nullptr) {
                 // Compose the reconstructed native section on the original
                 // carried chart; attach the mapped reach correction only
                 // afterwards, since it is proved on these fibres alone.
-                if (symbolic_frame != nullptr || !fresh.interval_composition ||
+                if (!fresh.interval_composition ||
                     tentative.has_explicit_time() || tentative.constant_parameter_domain().dimension() != 0u)
                     throw std::logic_error("Invalid prepared interval physical section");
                 const auto branch = native_additive_branch(fresh_physical->points.endpoint,

@@ -477,11 +477,13 @@ SymbolicTaylorState compose_prepared_symbolic_branch(
     const P* conditioning, const std::vector<FloatDP>& radii,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
     const IntegrationDetail::PreparedAffineOutput* output = nullptr,
-    const SymbolicRemainderPolicy* physical_policy = nullptr) {
+    const SymbolicRemainderPolicy* physical_policy = nullptr,
+    const PreconditionedState* correction_frame = nullptr) {
     const SizeType n = previous.result_size();
     const auto attach = [&](SymbolicTaylorState composed, const std::vector<FloatDP>& correction) {
         const Vector<Raw> errors(n, [&](SizeType j) { return correction[j]; });
-        return attach_independent_symbolic_error(composed, errors, previous.remainder_policy());
+        return attach_independent_symbolic_error(composed, errors,
+            correction_frame != nullptr ? *physical_policy : previous.remainder_policy(), correction_frame);
     };
     const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
         if (coordinated != nullptr && output != nullptr)
@@ -694,7 +696,7 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
     const Vector<Bool>& stationary, const NativeParameterFreshEvidence& fresh,
     const ExactBoxType& native_parameters,
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
-    CoordinatedAccuracyCandidate* coordinated) {
+    CoordinatedAccuracyCandidate* coordinated, const P* physical_section_point) {
     const SizeType n = original.result_size();
     if (frame.symbolic_mapping() == nullptr || stationary.size() != n ||
         n != frame.centre().size() ||
@@ -703,6 +705,13 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
         fresh.points.reaches.size() != local.reach_models().size() ||
         !native_additive_error_envelope(fresh.points, fresh.correction)) {
         throw std::invalid_argument("Invalid stationary symbolic reconstruction evidence");
+    }
+    if (physical_section_point != nullptr &&
+        (coordinated != nullptr || conditioning != nullptr || local.has_explicit_time() ||
+         native_parameters.dimension() != 0u || fresh.points.reaches.size() != 1u ||
+         !definitely(physical_section_point->domain() == fresh.points.endpoint.domain()) ||
+         physical_section_point->result_size() != n)) {
+        throw std::invalid_argument("Invalid prepared symbolic physical section");
     }
     const SymbolicRemainderPolicy unlimited(std::numeric_limits<SizeType>::max());
     const auto& exposed = preparation.exposed;
@@ -723,7 +732,8 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
         expanded_conditioning.emplace(temporary.empty() ? map : embed(map, extension));
     }
     const auto branch = [&](const P& point, std::optional<SizeType> time,
-                            const std::vector<FloatDP>& radii, const SymbolicTaylorState& local_branch) {
+                            const std::vector<FloatDP>& radii, const SymbolicTaylorState& local_branch,
+                            bool physical_section = false) {
         // This is a new composition of the SAME certified global point
         // and covering correction, not a new local integration or proof.
         const bool controlled = coordinated != nullptr &&
@@ -734,6 +744,13 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
             // symbolic frame, and preserve the ordinary reconstruction
             // exactly for an untargeted branch.
             const auto& policy = frame.symbolic_mapping()->physical_policy;
+            if (physical_section) {
+                // The point is already physical. Transport the native
+                // correction as one joint linear image, not independent
+                // physical radii; inherited uncertainty is composed once.
+                return compose_prepared_symbolic_branch(point, frame.symbolic_mapping()->local,
+                    native_parameters, std::nullopt, nullptr, radii, nullptr, nullptr, &policy, &frame);
+            }
             if (!controlled)
                 return translate_symbolic_mapping(local_branch.linear_image(frame.linear_map()),
                     frame.centre(), policy);
@@ -742,6 +759,9 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
                 radii, coordinated, &output, &policy);
         }
         const auto physical = [&] {
+            if (physical_section)
+                return compose_prepared_symbolic_branch(point, normalized, native_parameters,
+                    std::nullopt, nullptr, radii, nullptr, nullptr, &unlimited, &frame);
             if (controlled)
                 return compose_prepared_symbolic_branch(point, normalized, native_parameters,
                     time, expanded_conditioning ? &*expanded_conditioning : nullptr, radii,
@@ -789,8 +809,10 @@ SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_s
     for (SizeType slab = 0u; slab != fresh.points.reaches.size(); ++slab)
         reaches.push_back(branch(fresh.points.reaches[slab], fresh.symbolic_native_time_index,
             fresh.correction.reach[slab], local.reach_models()[slab]));
-    return SymbolicTaylorFlowStep(std::move(reaches),
-        branch(fresh.points.endpoint, std::nullopt, fresh.correction.endpoint, local.evolve_model()),
+    auto endpoint = physical_section_point != nullptr
+        ? branch(*physical_section_point, std::nullopt, fresh.correction.reach.front(), local.evolve_model(), true)
+        : branch(fresh.points.endpoint, std::nullopt, fresh.correction.endpoint, local.evolve_model());
+    return SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint),
         local.initial_time(), local.time_step(), local.reach_time_offset(),
         local.has_explicit_time(), local.constant_parameter_domain());
 }

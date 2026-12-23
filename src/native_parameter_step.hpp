@@ -674,13 +674,16 @@ struct PreparedSymbolicComposition {
     //! \brief Reassemble a joint physical flow with exactly stationary rows.
     //! \details Use shared temporary remainder coordinates for moving and
     //! stationary rows, then abstract them before publishing the carried chart.
+    //! An optional physical section replaces the endpoint point before composition.
+    //! Its correction is the reach correction in the original numerical frame.
     static SymbolicTaylorFlowStep restore_stationary_physical(
         const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,
         const SymbolicTaylorState& original, const StationaryPreparation& preparation,
         const Vector<Bool>& stationary, const NativeParameterFreshEvidence& fresh,
         const ExactBoxType& native_parameters,
         const ValidatedVectorMultivariateFunctionPatch* conditioning,
-        CoordinatedAccuracyCandidate* coordinated = nullptr);
+        CoordinatedAccuracyCandidate* coordinated = nullptr,
+        const ValidatedVectorMultivariateTaylorFunctionModelDP* physical_section_point = nullptr);
 };
 
 //! \brief Native Taylor branch with its explicit global argument mapping.

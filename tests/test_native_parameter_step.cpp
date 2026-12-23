@@ -4735,6 +4735,62 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Physical endpoint section uses joint symbolic correction and common completion.
+    void test_prepared_symbolic_physical_section() {
+        using namespace IntegrationDetail;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator classical(StepMaximumError(1e-8), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
+        classical.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+        for (auto bounding : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+            classical.set_affine_bounding_coordinates(bounding);
+            check_prepared_affine_symbolic_equation(classical);
+        }
+        GradedTaylorSeriesIntegrator graded(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(3u), MinimumTemporalOrder(5u), MaximumSpacialOrder(3u), MaximumTemporalOrder(5u));
+        graded.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        graded.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+        check_prepared_affine_symbolic_equation(graded);
+        graded.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        graded.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
+        graded.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+        check_prepared_affine_symbolic_equation(graded);
+
+        // A nonzero truncation remainder must survive the physical section,
+        // along with inherited uncertainty, on both steps.
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const FloatDP zero(0u, dp), radius(0.00390625_x, dp);
+        const SymbolicRemainderPolicy policy(32u);
+        const SymbolicTaylorState initial(Model::identity(chart, sweeper),
+            SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero),
+                Matrix<FloatDP>(1u, 1u, radius), Vector<FloatDP>(1u, zero)), policy);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const StepSizeType start(0.5_x), h(0.0625_x);
+        const UpperBoxType bound{{0, 2}};
+        classical.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+        classical.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
+        classical.set_remainder_policy(policy);
+        NumericalProducerTestAccess::enable(classical, 1u, ParameterPartitionPolicy::STATIC);
+        const auto first = classical.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
+        const auto second = classical.step(ValidatedIntegrationRequest(field, first, h, bound));
+        for (const auto* result : {&first, &second}) {
+            ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+            ARIADNE_TESTING_REQUIRE(result->symbolic_continuation() != nullptr);
+            ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+            ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+            const auto& endpoint = result->symbolic_continuation()->evolve_model();
+            ARIADNE_TESTING_EXPECT_EQUAL(endpoint.domain(), chart);
+            const X elapsed(result->final_time() - start, dp);
+            for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
+                const auto actual = endpoint(Vector<X>{sample});
+                ARIADNE_TESTING_PROVE(refines((sample - X(radius)) * exp(elapsed), actual[0u]));
+                ARIADNE_TESTING_PROVE(refines((sample + X(radius)) * exp(elapsed), actual[0u]));
+            }
+        }
+    }
+
     void test_prepared_affine_self_bounding_symbolic() {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         TaylorSeriesBounderIntegrator solver(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(2u));
@@ -4744,7 +4800,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Restore a stationary symbolic coordinate without decoupling its moving neighbour.
-    void test_prepared_affine_symbolic_stationary_equation() {
+    void check_prepared_affine_symbolic_stationary_equation(const IntegratorBase& prototype) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
@@ -4792,7 +4848,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             }
         };
         for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
-            PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(3u), TemporalOrder(3u));
+            std::unique_ptr<IntegratorBase> owned(prototype.clone());
+            auto& solver = *owned;
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
             solver.set_remainder_policy(policy);
             NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
@@ -4851,6 +4908,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             for (SizeType i = 0u; i != leaves.size(); ++i)
                 ARIADNE_TESTING_EXPECT_EQUAL(next_leaves[i], leaves[i]);
         }
+    }
+
+    void test_prepared_affine_symbolic_stationary_equation() {
+        const PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(3u), TemporalOrder(3u));
+        check_prepared_affine_symbolic_stationary_equation(solver);
+    }
+
+    void test_prepared_symbolic_stationary_physical_section() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator solver(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        solver.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+        check_prepared_affine_symbolic_stationary_equation(solver);
     }
 
     //! \brief Retain joint symbolic uncertainty with both kinds of affine timed coordinates.
@@ -6649,6 +6718,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_symbolic);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_physical_section);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_affine_composition_matrix);
@@ -6656,6 +6726,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_local_prediction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_symbolic);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_stationary_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_stationary_physical_section);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded);
