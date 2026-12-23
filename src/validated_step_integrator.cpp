@@ -3046,12 +3046,14 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                 for (SizeType i = 0u; i != endpoint.result_size(); ++i)
                     endpoint.model(i).error() += FloatDPError(fresh_physical->correction.endpoint[i]);
                 const ValidatedVectorMultivariateFunctionPatch section(endpoint);
-                if (!finite_and_bounded(section)) {
+                const auto section_range = UpperBoxType(section.range());
+                const auto exact_section_range = cast_exact_box(section_range);
+                if (exact_section_range.is_empty() || !exact_section_range.is_bounded()) {
                     last_completion_rejection = "nonfinite physical endpoint section";
                     return false;
                 }
                 physical = ValidatedIntegrationStep(physical.time_step(), physical.reach(),
-                    UpperBoxType(section.range()), {}, physical.reach_models(), section,
+                    section_range, {}, physical.reach_models(), section,
                     physical.initial_time(), physical.reach_time_index(), physical.has_explicit_time(),
                     physical.constant_parameter_domain(), physical.reach_time_offset());
             }
