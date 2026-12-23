@@ -2560,10 +2560,15 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     // Keep the entire Jacobian evaluation in the model's arithmetic.
     // The exact time/parameter chart is embedded outward at that precision.
     const SizeType suffix_begin = field.argument_size() == tube.dimension() ? n : n + 1u;
-    const auto values = suffix_begin == tube.dimension()
-        ? cast_singleton(jacobian_box)
-        : join(cast_singleton(jacobian_box), cast_singleton(RangeBox(
-            ExactBoxType(tube[range(suffix_begin, tube.dimension())]), precision)));
+    using Bounds = typename Model::ValidatedNumericType;
+    const Vector<Bounds> values(field.argument_size(), [&](SizeType j) -> Bounds {
+        if (j < n) return cast_singleton(jacobian_box[j]);
+        const auto& axis = tube[suffix_begin + (j - n)];
+        // Exact chart endpoints are DP dyadics, not native upper bounds.
+        // Embed their exact values directly with outward rounding rather
+        // than requiring a cross-precision interval/box constructor.
+        return Bounds(Dyadic(axis.lower_bound()), Dyadic(axis.upper_bound()), precision);
+    }, precision);
     const auto jacobian = field.differential(values, 1u);
     const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
     std::vector<Raw> next(n, Raw(0u, precision));
