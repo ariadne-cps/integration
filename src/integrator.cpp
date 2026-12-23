@@ -2556,8 +2556,16 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     const SizeType n = errors.size();
     const RangeBox point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
     const auto jacobian_box = hull(solution_box, point_range);
-    if (!definitely(jacobian_box.is_bounded()) || !definitely(!jacobian_box.is_empty()))
-        return std::nullopt;
+    // An upper interval can certify emptiness, but its one-sided predicate
+    // cannot certify non-emptiness. Validate the represented outer rectangle
+    // using its exact stored endpoints, in the native precision, as the former
+    // DP cast_exact_box check did. Singleton coordinates are admissible.
+    for (SizeType i = 0u; i != jacobian_box.dimension(); ++i) {
+        const auto lower = jacobian_box[i].lower_bound().raw();
+        const auto upper = jacobian_box[i].upper_bound().raw();
+        if (!is_finite(lower) || !is_finite(upper) || !(lower <= upper))
+            return std::nullopt;
+    }
     // Keep the entire Jacobian evaluation in the model's arithmetic.
     // The exact time/parameter chart is embedded outward at that precision.
     const SizeType suffix_begin = field.argument_size() == tube.dimension() ? n : n + 1u;
