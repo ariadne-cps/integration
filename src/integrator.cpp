@@ -1592,6 +1592,85 @@ std::optional<FlowStepTaylorModelType> try_graded_gronwall_step(
 
 namespace {
 
+//! \brief Evaluate exactly one graded branch using the existing recurrence.
+//! \details The iteration callable selects ordinary or original affine
+//! Procedure evaluation, not partitioning or a temporal retry policy.
+template<class MakeIterator>
+Vector<GradedValidatedDifferential> graded_series_branch(
+    const Vector<ValidatedProcedure>& procedure,
+    const Vector<ValidatedNumericType>& states,
+    const Scalar<ValidatedNumericType>& clock,
+    const Vector<ValidatedNumericType>& parameters,
+    DegreeType spatial_degree, DegreeType temporal_degree,
+    MakeIterator&& make_iterator) {
+    ValidatedDifferential zero_jet(states.size() + parameters.size(), spatial_degree,
+                                   states.element_characteristics());
+    GradedValidatedDifferential null(0u, zero_jet);
+    Vector<GradedValidatedDifferential> state_jet(0u, null), field_jet(0u, null);
+    List<GradedValidatedDifferential> temporaries;
+    graded_flow_init(procedure, field_jet, temporaries, state_jet, states, clock, parameters,
+                     spatial_degree, temporal_degree);
+    auto iterate = make_iterator(state_jet);
+    for (DegreeType coefficient_index = 0u; coefficient_index != temporal_degree; ++coefficient_index) {
+        iterate(field_jet, temporaries, state_jet);
+    }
+    return Vector<GradedValidatedDifferential>(project(state_jet, range(0u, states.size())));
+}
+
+} // namespace
+
+namespace {
+
+IntegrationDetail::GradedSeriesDerivatives graded_affine_series_branch(
+    const Vector<ValidatedProcedure>& physical_p,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& A,
+    const Matrix<FloatDPBounds>& inverse_A,
+    const Vector<ValidatedNumericType>& states,
+    const Scalar<ValidatedNumericType>& clock,
+    const Vector<ValidatedNumericType>& parameters,
+    DegreeType so, DegreeType to,
+    const Vector<ValidatedNumericType>* physical_values) {
+    return graded_series_branch(physical_p, states, clock, parameters, so, to,
+        [&](const auto& state_jet) {
+            GradedValidatedDifferential physical_null(state_jet[0u].characteristics());
+            return [&, physical_field_jet = Vector<GradedValidatedDifferential>(
+                           states.size(), physical_null),
+                       physical_temporaries = List<GradedValidatedDifferential>(
+                           physical_p.temporaries_size(), physical_null)]
+                (auto& field_jet, auto&, auto& local_state_jet) mutable {
+                    graded_flow_iterate_affine_procedure(physical_p, centre, A, inverse_A,
+                        field_jet, physical_field_jet, physical_temporaries, local_state_jet, physical_values);
+                };
+        });
+}
+
+} // namespace
+
+IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_affine_series_centre_derivatives(
+    const Vector<ValidatedProcedure>& physical_p, const SeriesFlowChart& chart,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& A, const Matrix<FloatDPBounds>& inverse_A,
+    DegreeType so, DegreeType to) {
+    const Vector<ValidatedNumericType> dy = cast_singleton(chart.initial);
+    const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
+    const Scalar<ValidatedNumericType> clock = midpoint(cast_singleton(forwards_backwards_time_domain(chart.time)));
+    return graded_affine_series_branch(physical_p, centre, A, inverse_A,
+        midpoint(dy), clock, midpoint(da), so, to, nullptr);
+}
+
+IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_affine_series_range_derivatives(
+    const Vector<ValidatedProcedure>& physical_p, const SeriesFlowChart& chart,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& A, const Matrix<FloatDPBounds>& inverse_A,
+    const UpperBoxType& local_bound, const UpperBoxType& physical_bound, DegreeType so, DegreeType to) {
+    const Vector<ValidatedNumericType> by = cast_singleton(local_bound);
+    const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
+    const Scalar<ValidatedNumericType> clock = cast_singleton(chart.time);
+    const Vector<ValidatedNumericType> physical_values = cast_singleton(physical_bound);
+    return graded_affine_series_branch(physical_p, centre, A, inverse_A,
+        by, clock, da, so, to, &physical_values);
+}
+
+namespace {
+
 FlowStepTaylorModelType
     graded_series_flow_step_affine_procedure(
         const Vector<ValidatedProcedure>& physical_p,
@@ -1607,70 +1686,13 @@ FlowStepTaylorModelType
         DegreeType so,
         DegreeType to) {
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::SeriesRecurrence);
-    const SizeType n = domy.dimension();
-    // The caller supplies validated bounds for all trajectories starting
-    // in the widened local initial box. Retain the original Procedure and
-    // the distinction between local coordinates and physical range values.
-    const Vector<ValidatedNumericType> dy = cast_singleton(domy);
-    const Vector<ValidatedNumericType> da = cast_singleton(doma);
-    const Vector<ValidatedNumericType> by = cast_singleton(bndy);
-    const Vector<ValidatedNumericType> physical_bounding_values = cast_singleton(physical_bounding_box);
-    const Scalar<ValidatedNumericType> centre_time = midpoint(cast_singleton(forwards_backwards_time_domain(domt)));
-    const Scalar<ValidatedNumericType> range_time = cast_singleton(domt);
-
-    const auto branch = [&](const Vector<ValidatedNumericType>& states,
-                            const Scalar<ValidatedNumericType>& clock,
-                            const Vector<ValidatedNumericType>& parameters,
-                            const Vector<ValidatedNumericType>* physical_values) {
-        ValidatedDifferential zero_jet(n + doma.dimension(), so, states.element_characteristics());
-        GradedValidatedDifferential null(0u, zero_jet);
-        Vector<GradedValidatedDifferential> state_jet(0u, null), field_jet(0u, null);
-        List<GradedValidatedDifferential> unused_temporaries;
-        graded_flow_init(physical_p, field_jet, unused_temporaries, state_jet, states, clock, parameters, so, to);
-        GradedValidatedDifferential physical_null(state_jet[0u].characteristics());
-        Vector<GradedValidatedDifferential> physical_field_jet(n, physical_null);
-        List<GradedValidatedDifferential> physical_temporaries(physical_p.temporaries_size(), physical_null);
-        for (DegreeType coefficient_index = 0u; coefficient_index != to; ++coefficient_index) {
-            graded_flow_iterate_affine_procedure(physical_p, centre, A, inverse_A,
-                field_jet, physical_field_jet, physical_temporaries, state_jet, physical_values);
-        }
-        return Vector<GradedValidatedDifferential>(project(state_jet, range(0u, n)));
-    };
-    const auto centre_derivatives = branch(midpoint(dy), centre_time, midpoint(da), nullptr);
-    const auto range_derivatives = branch(by, range_time, da, &physical_bounding_values);
     const IntegrationDetail::SeriesFlowChart chart{domy, domt, doma};
-    FlowStepTaylorModelType tphi = IntegrationDetail::assemble_graded_series(
+    const auto centre_derivatives = IntegrationDetail::graded_affine_series_centre_derivatives(
+        physical_p, chart, centre, A, inverse_A, so, to);
+    const auto range_derivatives = IntegrationDetail::graded_affine_series_range_derivatives(
+        physical_p, chart, centre, A, inverse_A, bndy, physical_bounding_box, so, to);
+    return IntegrationDetail::assemble_graded_series(
         chart, centre_derivatives, range_derivatives, sweeper, so, to);
-
-    return tphi;
-}
-
-} // namespace
-
-namespace {
-
-//! \brief Evaluate exactly one graded branch using the existing recurrence.
-//! \details The iteration callable selects ordinary or original affine
-//! Procedure evaluation, not partitioning or a temporal retry policy.
-template<class Iterate>
-Vector<GradedValidatedDifferential> graded_series_branch(
-    const Vector<ValidatedProcedure>& procedure,
-    const Vector<ValidatedNumericType>& states,
-    const Scalar<ValidatedNumericType>& clock,
-    const Vector<ValidatedNumericType>& parameters,
-    DegreeType spatial_degree, DegreeType temporal_degree,
-    Iterate&& iterate) {
-    ValidatedDifferential zero_jet(states.size() + parameters.size(), spatial_degree,
-                                   states.element_characteristics());
-    GradedValidatedDifferential null(0u, zero_jet);
-    Vector<GradedValidatedDifferential> state_jet(0u, null), field_jet(0u, null);
-    List<GradedValidatedDifferential> temporaries;
-    graded_flow_init(procedure, field_jet, temporaries, state_jet, states, clock, parameters,
-                     spatial_degree, temporal_degree);
-    for (DegreeType coefficient_index = 0u; coefficient_index != temporal_degree; ++coefficient_index) {
-        iterate(field_jet, temporaries, state_jet);
-    }
-    return Vector<GradedValidatedDifferential>(project(state_jet, range(0u, states.size())));
 }
 
 } // namespace
@@ -1685,8 +1707,10 @@ IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_cent
     const Vector<ValidatedNumericType> mda = midpoint(da);
     const Scalar<ValidatedNumericType> clock = midpoint(symmetric_time);
     return graded_series_branch(procedure, mdx, clock, mda, spatial_degree, temporal_degree,
-        [&](auto& field_jet, auto& temporaries, auto& state_jet) {
-            graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
+        [&](const auto&) {
+            return [&](auto& field_jet, auto& temporaries, auto& state_jet) {
+                graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
+            };
         });
 }
 
@@ -1697,8 +1721,10 @@ IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_rang
     const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
     const Scalar<ValidatedNumericType> clock = cast_singleton(chart.time);
     return graded_series_branch(procedure, bx, clock, da, spatial_degree, temporal_degree,
-        [&](auto& field_jet, auto& temporaries, auto& state_jet) {
-            graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
+        [&](const auto&) {
+            return [&](auto& field_jet, auto& temporaries, auto& state_jet) {
+                graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
+            };
         });
 }
 

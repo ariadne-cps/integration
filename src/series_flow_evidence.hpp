@@ -99,6 +99,21 @@ GradedSeriesDerivatives graded_series_range_derivatives(
     const Vector<Procedure<ValidatedNumber>>& procedure, const SeriesFlowChart& chart,
     const UpperBoxType& bound, DegreeType spatial_degree, DegreeType temporal_degree);
 
+//! \brief Original physical Procedure centre recurrence in fixed local coordinates.
+GradedSeriesDerivatives graded_affine_series_centre_derivatives(
+    const Vector<Procedure<ValidatedNumber>>& physical_p, const SeriesFlowChart& chart,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& A, const Matrix<FloatDPBounds>& inverse_A,
+    DegreeType spatial_degree, DegreeType temporal_degree);
+
+//! \brief Original physical Procedure range recurrence, without flow assembly.
+//! \pre Both bounds enclose the same complete interpolation trajectories in
+//! their respective coordinate systems. Neither bound alone is a proof.
+GradedSeriesDerivatives graded_affine_series_range_derivatives(
+    const Vector<Procedure<ValidatedNumber>>& physical_p, const SeriesFlowChart& chart,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& A, const Matrix<FloatDPBounds>& inverse_A,
+    const UpperBoxType& local_bound, const UpperBoxType& physical_bound,
+    DegreeType spatial_degree, DegreeType temporal_degree);
+
 //! \brief Interval coefficients in the original normalized symmetric chart.
 //! \details The coefficients include the actual Taylor remainder terms,
 //! not just the centre jet. They enclose the series representation only

@@ -1401,6 +1401,49 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             series_polynomial_error(point, evidence, observation));
     }
 
+    //! \brief Original Procedure jets supply the existing scoped coefficient proof.
+    void test_graded_affine_series_polynomial_error() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const Vector<Procedure<ValidatedNumber>> procedure(field);
+        // x = 2 - 4*y, hence y' = y - 1/2. For the entire initial
+        // interval and forward slab, the exact exponential solution lies
+        // inside both supplied rectangular tubes, including interpolation.
+        const Vector<FloatDP> translation(1u, FloatDP(2u, dp));
+        const Matrix<FloatDP> linear(1u, 1u, FloatDP(-4, dp));
+        const Matrix<FloatDPBounds> inverse_linear(1u, 1u, X(-0.25_x, dp));
+        const ExactBoxType initial{{0.0_x, 0.125_x}};
+        const StepSizeType duration(0.125_x);
+        const SeriesFlowChart chart{initial, ExactIntervalType(0u, duration), ExactBoxType(0u)};
+        const UpperBoxType local_bound{{-0.25_x, 0.25_x}};
+        const UpperBoxType physical_bound{{1.0_x, 3.0_x}};
+        const DegreeType so = 3u, to = 3u;
+        const auto centre = graded_affine_series_centre_derivatives(
+            procedure, chart, translation, linear, inverse_linear, so, to);
+        const auto ranges = graded_affine_series_range_derivatives(
+            procedure, chart, translation, linear, inverse_linear, local_bound, physical_bound, so, to);
+        const auto evidence = graded_series_coefficients(chart, centre, ranges, so, to);
+        for (const Sweeper<FloatDP>& sweeper : {
+                 Sweeper<FloatDP>(TrivialSweeper<FloatDP>(dp)),
+                 Sweeper<FloatDP>(ThresholdSweeper<FloatDP>(dp, 0.0625_x))}) {
+            auto point = graded_series_reference(chart, centre, ranges, sweeper, so, to);
+            const auto leaf = ExactBoxType{{0.0_x, 0.0625_x}};
+            const auto radii = series_polynomial_error(point, evidence, product(leaf, chart.time, chart.parameters));
+            const auto global = series_polynomial_error(point, evidence, product(initial, chart.time, chart.parameters));
+            ARIADNE_TESTING_REQUIRE(radii.has_value());
+            ARIADNE_TESTING_REQUIRE(global.has_value());
+            ARIADNE_TESTING_PROVE((*radii)[0u] <= (*global)[0u]);
+            point.model(0u).set_error(FloatDPError((*radii)[0u]));
+            for (const X& y : {X(0u, dp), X(0.03125_x, dp), X(0.0625_x, dp)}) {
+                for (const X& t : {X(0u, dp), X(0.0625_x, dp), X(duration, dp)}) {
+                    const X exact = X(0.5_x, dp) + (y - X(0.5_x, dp)) * exp(t);
+                    ARIADNE_TESTING_PROVE(refines(exact, point(Vector<X>{y, t})[0u]));
+                }
+            }
+        }
+    }
+
     //! \brief Fixed-order graded SERIES through the genuine public step.
     void test_graded_series_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -6312,6 +6355,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_adaptive_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_picard_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_affine_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_materialized_producer);
