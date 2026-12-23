@@ -1313,6 +1313,42 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 next.evolve_model()(Vector<X>{sample})[0u]));
         }
 
+        // Diagnostics observe the same proposal, proof, and completion,
+        // for bounded and unlimited native refinement. The accepted
+        // covering and all sampled enclosures must remain unchanged.
+        for (const Nat refinements : {Nat(1u), Nat(0u)}) {
+            auto quiet = make_solver(1.0, refinements);
+            NumericalProducerTestAccess::enable(quiet, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            std::unique_ptr<GradedTaylorPicardIntegrator> verbose(quiet.clone());
+            verbose->set_diagnostics(true);
+            const auto baseline = quiet.step(fixed);
+            const auto observed = verbose->step(fixed);
+            ARIADNE_TESTING_EXPECT_EQUAL(baseline.time_step(), requested);
+            ARIADNE_TESTING_EXPECT_EQUAL(observed.time_step(), baseline.time_step());
+            ARIADNE_TESTING_REQUIRE(baseline.parameter_partition().has_value());
+            ARIADNE_TESTING_REQUIRE(observed.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(observed.parameter_partition()->maximum_depth(),
+                baseline.parameter_partition()->maximum_depth());
+            ARIADNE_TESTING_EXPECT_EQUAL(observed.parameter_partition()->domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(observed.evolve_model().domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(observed.reach_models().size(), baseline.reach_models().size());
+            for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
+                const auto initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
+                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+                    const auto a = baseline.reach_models()[0u](Vector<X>{sample, elapsed})[0u];
+                    const auto b = observed.reach_models()[0u](Vector<X>{sample, elapsed})[0u];
+                    ARIADNE_TESTING_PROVE(refines(a, b));
+                    ARIADNE_TESTING_PROVE(refines(b, a));
+                    ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), b));
+                }
+                const auto a = baseline.evolve_model()(Vector<X>{sample})[0u];
+                const auto b = observed.evolve_model()(Vector<X>{sample})[0u];
+                ARIADNE_TESTING_PROVE(refines(a, b));
+                ARIADNE_TESTING_PROVE(refines(b, a));
+                ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), b));
+            }
+        }
+
         // A narrow positive chart and a first-order trial tube cannot
         // absorb the quadratic time defect at h=1/2. A loose accuracy
         // target must not turn this failed inclusion into a certificate.
