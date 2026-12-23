@@ -4549,6 +4549,25 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         });
     }
 
+    //! \brief Original Procedure uses the same coordinated physical composition certificates.
+    void test_prepared_original_affine_composition_budget() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        GradedTaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(3u), MinimumTemporalOrder(4u),
+            MaximumSpacialOrder(3u), MaximumTemporalOrder(4u));
+        solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        check_prepared_affine_interval_composition_budget(solver);
+        check_prepared_affine_symbolic_composition_budget(solver);
+        solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+        for (auto construction : {GradedTaylorSeriesCandidate::DIRECT,
+                                  GradedTaylorSeriesCandidate::TAYLOR_PATCH,
+                                  GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH}) {
+            solver.set_candidate_construction(construction);
+            check_prepared_affine_interval_composition_budget(solver);
+            check_prepared_affine_symbolic_composition_budget(solver);
+        }
+    }
+
     //! \brief Transfer only compatible native history, or a scalar tolerance across rotations.
     void check_prepared_affine_prediction(bool composition_targets) {
         using namespace IntegrationDetail;
@@ -6631,6 +6650,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_symbolic);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_affine_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_prediction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_local_prediction);

@@ -2816,15 +2816,12 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
     this->_validate_affine_request(request);
     if (_qualify_numerical_producer) {
-        const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         if ((coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
              !(coordinated->supports_prepared_composition() &&
                (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             (affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION &&
-             symbolic_policy != nullptr) ||
-            (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
-             coordinated != nullptr)) {
+             symbolic_policy != nullptr)) {
             throw std::invalid_argument("Unsupported prepared affine equation or symbolic endpoint section");
         }
     }
@@ -2835,7 +2832,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
              dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) == nullptr) ||
             affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
-            (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
+            (!_qualify_numerical_producer && graded != nullptr &&
+             graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
              graded->correction() != GradedTaylorSeriesCorrection::SERIES)) {
             throw std::invalid_argument("Coordinated affine accuracy requires native equation bounding and endpoint evaluation");
         }
