@@ -4171,25 +4171,32 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
                 solver.set_affine_preconditioning(strategy, ExactDouble(1e-4));
                 NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
-                const auto first = solver.step(ValidatedIntegrationRequest(nonlinear_field, chart, h, bound, start));
-                const auto next = solver.step(ValidatedIntegrationRequest(nonlinear_field, first, h, bound));
-                for (const auto* result : {&first, &next}) {
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
-                    ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
-                    ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
-                    const auto middle = result->initial_time() + hlf(h);
-                    const auto sections = result->reach_sections(middle);
-                    ARIADNE_TESTING_REQUIRE(!sections.empty());
-                    for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
-                        const auto exact = [&](const StepSizeType& time) {
-                            return sample / (X(1u, dp) - sample * X(time - start, dp));
-                        };
-                        ARIADNE_TESTING_PROVE(refines(exact(result->final_time()),
-                            result->evolve_model()(Vector<X>{sample})[0u]));
-                        for (const auto& section : sections)
-                            ARIADNE_TESTING_PROVE(refines(exact(middle), section(Vector<X>{sample})[0u]));
+                for (auto bounding : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+                    solver.set_affine_bounding_coordinates(bounding);
+                    for (auto endpoint : {AffineEndpointEvaluation::NATIVE_ENDPOINT,
+                                          AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION}) {
+                        solver.set_affine_endpoint_evaluation(endpoint);
+                        const auto first = solver.step(ValidatedIntegrationRequest(nonlinear_field, chart, h, bound, start));
+                        const auto next = solver.step(ValidatedIntegrationRequest(nonlinear_field, first, h, bound));
+                        for (const auto* result : {&first, &next}) {
+                            ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                            ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                            ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                            ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                            ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                            const auto middle = result->initial_time() + hlf(h);
+                            const auto sections = result->reach_sections(middle);
+                            ARIADNE_TESTING_REQUIRE(!sections.empty());
+                            for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
+                                const auto exact = [&](const StepSizeType& time) {
+                                    return sample / (X(1u, dp) - sample * X(time - start, dp));
+                                };
+                                ARIADNE_TESTING_PROVE(refines(exact(result->final_time()),
+                                    result->evolve_model()(Vector<X>{sample})[0u]));
+                                for (const auto& section : sections)
+                                    ARIADNE_TESTING_PROVE(refines(exact(middle), section(Vector<X>{sample})[0u]));
+                            }
+                        }
                     }
                 }
             }
@@ -4687,6 +4694,28 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         check_prepared_affine_symbolic_equation(solver);
     }
 
+    //! \brief Original Procedure numerical evidence composes with the same symbolic policy.
+    void test_prepared_original_affine_symbolic() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        GradedTaylorSeriesIntegrator solver(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(3u), MinimumTemporalOrder(4u),
+            MaximumSpacialOrder(3u), MaximumTemporalOrder(4u));
+        solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        for (auto bounding : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+            solver.set_affine_bounding_coordinates(bounding);
+            solver.set_correction(GradedTaylorSeriesCorrection::SERIES);
+            solver.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
+            check_prepared_affine_symbolic_equation(solver);
+            solver.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+            for (auto construction : {GradedTaylorSeriesCandidate::DIRECT,
+                                      GradedTaylorSeriesCandidate::TAYLOR_PATCH,
+                                      GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH}) {
+                solver.set_candidate_construction(construction);
+                check_prepared_affine_symbolic_equation(solver);
+            }
+        }
+    }
+
     void test_prepared_affine_self_bounding_symbolic() {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         TaylorSeriesBounderIntegrator solver(StepMaximumError(1e-8), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(2u));
@@ -4806,7 +4835,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Retain joint symbolic uncertainty with both kinds of affine timed coordinates.
-    void check_prepared_affine_symbolic_timed_equations(const IntegratorBase& prototype) {
+    void check_prepared_affine_symbolic_timed_equations(const IntegratorBase& prototype,
+                                                        bool check_conditioned = true) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const ExactBoxType parameters{{-0.25_x, 0.25_x}};
@@ -4920,20 +4950,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
             check_result(second, timed_chart, parameters, true, first.final_time(), strategy);
             ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
-            const auto correlated_first = solver.step(ValidatedIntegrationRequest::with_conditioning(
-                field, initial, clock, parameter_map, suggest(h)));
-            check_result(correlated_first, chart, ExactBoxType(0u), false, StepSizeType(0u), strategy);
-            const auto next_clock = correlated_first.endpoint_clock_map(clock);
-            const auto correlated_second = solver.step(ValidatedIntegrationRequest::with_conditioning(
-                field, correlated_first, next_clock, parameter_map, suggest(h)));
-            check_result(correlated_second, chart, ExactBoxType(0u), false, StepSizeType(0u), strategy);
-            for (const auto& pair : {std::pair{&first, &second}, std::pair{&correlated_first, &correlated_second}}) {
-                const auto leaves = pair.first->parameter_partition()->subdomains();
-                const auto continued = pair.second->parameter_partition()->subdomains();
+            const auto check_geometry = [&](const ValidatedIntegrationStep& previous_step,
+                                             const ValidatedIntegrationStep& continued_step) {
+                const auto leaves = previous_step.parameter_partition()->subdomains();
+                const auto continued = continued_step.parameter_partition()->subdomains();
                 ARIADNE_TESTING_REQUIRE(continued.size() == leaves.size());
                 for (SizeType i = 0u; i != leaves.size(); ++i)
                     ARIADNE_TESTING_EXPECT_EQUAL(continued[i], leaves[i]);
-            }
+            };
+            check_geometry(first, second);
             for (const X& r : {X(-0.125_x, dp), X(0.125_x, dp)}) {
                 for (const X& t : {X(-0.25_x, dp), X(0.25_x, dp)}) {
                     for (const X& fixed : {X(-0.25_x, dp), X(0.25_x, dp)}) {
@@ -4942,6 +4967,24 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         check_fibre(first, StepSizeType(0u), sample, value, X(start, dp), fixed);
                         check_fibre(second, first.time_step(), sample, value, X(start, dp), fixed);
                     }
+                }
+            }
+            if (!check_conditioned) {
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    solver.step(ValidatedIntegrationRequest::with_conditioning(
+                        field, initial, clock, parameter_map, suggest(h))));
+                continue;
+            }
+            const auto correlated_first = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                field, initial, clock, parameter_map, suggest(h)));
+            check_result(correlated_first, chart, ExactBoxType(0u), false, StepSizeType(0u), strategy);
+            const auto next_clock = correlated_first.endpoint_clock_map(clock);
+            const auto correlated_second = solver.step(ValidatedIntegrationRequest::with_conditioning(
+                field, correlated_first, next_clock, parameter_map, suggest(h)));
+            check_result(correlated_second, chart, ExactBoxType(0u), false, StepSizeType(0u), strategy);
+            check_geometry(correlated_first, correlated_second);
+            for (const X& r : {X(-0.125_x, dp), X(0.125_x, dp)}) {
+                for (const X& t : {X(-0.25_x, dp), X(0.25_x, dp)}) {
                     const Vector<X> sample{r, t};
                     const Vector<X> value{r + t + X(2u, dp), r - t + X(3u, dp)};
                     check_fibre(correlated_first, StepSizeType(0u), sample, value, r + X(1u, dp), r + t);
@@ -4968,6 +5011,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         GradedTaylorSeriesIntegrator solver(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
             MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
         check_prepared_affine_symbolic_timed_equations(solver);
+    }
+
+    void test_prepared_original_affine_symbolic_timed() {
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        GradedTaylorSeriesIntegrator solver(step_maximum_error = 1e-8, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
+        solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+        check_prepared_affine_symbolic_timed_equations(solver, false);
     }
 
     void test_prepared_affine_symbolic_timed_picard() {
@@ -6578,6 +6629,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_symbolic);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_affine_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_prediction);
@@ -6587,6 +6639,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_classical);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_symbolic_timed);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_exponential);

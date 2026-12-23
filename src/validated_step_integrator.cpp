@@ -2824,7 +2824,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             (affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION &&
              symbolic_policy != nullptr) ||
             (graded != nullptr && graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE &&
-             (symbolic_policy != nullptr || coordinated != nullptr))) {
+             coordinated != nullptr)) {
             throw std::invalid_argument("Unsupported prepared affine equation or symbolic endpoint section");
         }
     }
