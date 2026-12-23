@@ -518,7 +518,8 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
     const StepSizeType& initial_time, const StepSizeType& duration,
     SizeType native_time_index, bool native_explicit_time,
-    const ExactBoxType& native_parameters, const StepSizeType& time_offset) {
+    const ExactBoxType& native_parameters, const StepSizeType& time_offset,
+    std::optional<NativeParameterOutputCompression> output_compression) {
     // Reuse the same symbolic branch chart lifting and composition. The
     // polynomial maps are globally defined; the new ODE correction is
     // not. It is valid on the carried fibres covered by the accepted leaves.
@@ -552,7 +553,7 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
             duration, time_offset, conditioning == nullptr && native_explicit_time,
             conditioning != nullptr ? ExactBoxType(0u) : native_parameters));
     return retain_native_fresh_evidence(prepared_symbolic_views(std::move(symbolic)),
-        points, correction, native_time_index);
+        points, correction, native_time_index, nullptr, std::move(output_compression));
 }
 
 ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complete_controlled(

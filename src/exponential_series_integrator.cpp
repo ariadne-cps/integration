@@ -946,8 +946,6 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
                      forcing_degree, graded, first_iteration, candidate_count,
                      previous_reference = std::optional<ValidatedIntegrationStep>{}](
         const FixedNumericalRequest& request, SizeType proposal_index) mutable -> std::optional<Candidate> {
-        if (request.symbolic_state() && _compress_output)
-            throw std::invalid_argument("Symbolic native output compression is not yet qualified");
         if (proposal_index == 0u) previous_reference.reset();
         const auto iteration = first_iteration + static_cast<unsigned>(proposal_index);
         if (!graded && iteration != 0u && !previous_reference) return std::nullopt;
@@ -1069,17 +1067,18 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
     const auto assemble = [this, limit](const Candidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,
             [](const NativeParameterErrorProof<NativeParameterErrorEnvelope>& proof) { return proof.native; });
+        const auto compression = _compress_output
+            ? std::optional(NativeParameterOutputCompression{(X(limit) / X(1024u, dp)).lower_raw(), limit})
+            : std::nullopt;
         if (candidate.symbolic)
             return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
                 candidate.conditioning ? &*candidate.conditioning : nullptr,
                 candidate.reference.initial_time(), candidate.time_step(), candidate.local.endpoint.argument_size(),
-                candidate.coordinates.timed, candidate.coordinates.parameters, candidate.reference.reach_time_offset());
+                candidate.coordinates.timed, candidate.coordinates.parameters, candidate.reference.reach_time_offset(),
+                compression);
         auto maps = assemble_native_additive_maps(candidate.carried, correction,
             candidate.reference.initial_time(), candidate.mapping.domain().dimension(), !candidate.conditioning && candidate.coordinates.timed,
             candidate.conditioning ? ExactBoxType(0u) : candidate.coordinates.parameters, candidate.reference.reach_time_offset());
-        const auto compression = _compress_output
-            ? std::optional(NativeParameterOutputCompression{(X(limit) / X(1024u, dp)).lower_raw(), limit})
-            : std::nullopt;
         return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
             std::nullopt, candidate.interval_composition, compression);
     };

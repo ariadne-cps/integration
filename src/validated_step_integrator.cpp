@@ -2332,7 +2332,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             };
         }
     }
-    // Optional interval compression is a representation trial INSIDE the
+    // Optional output compression is a representation trial INSIDE the
     // same covering completion. Run the existing completion on the exact
     // compressed operands; a refusal restores the original evidence before
     // the original completion runs. No new leaf, proposal or retry is used.
@@ -2347,7 +2347,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
                 // for this shared arithmetic operation. It owns no policy.
                 auto maps = [&] {
                     ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
-                    return compressed_native_interval_maps(tentative, *compression_source, request);
+                    return compressed_native_output_maps(tentative, *compression_source, request,
+                        prepared.symbolic_state(), prepared.conditioning());
                 }();
                 if (maps) {
                     const auto compressed_fresh = maps->fresh;

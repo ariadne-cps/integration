@@ -601,6 +601,13 @@ struct NativeParameterStepMaps {
     }
 };
 
+//! \brief Optional native output sparsification using the existing local allowance.
+//! \details This is an offer, never a new acceptance tolerance or retry policy.
+struct NativeParameterOutputCompression {
+    FloatDP threshold;
+    FloatDP limit;
+};
+
 //! \brief Compose the shared numerical points on the retained symbolic state.
 //! \details The radii are proved only on the carried covering. Compose the
 //! globally defined polynomial maps (including their arithmetic errors)
@@ -614,7 +621,8 @@ struct PreparedSymbolicComposition {
         const ValidatedVectorMultivariateFunctionPatch* conditioning,
         const StepSizeType& initial_time, const StepSizeType& duration,
         SizeType native_time_index, bool native_explicit_time,
-        const ExactBoxType& native_parameters, const StepSizeType& time_offset);
+        const ExactBoxType& native_parameters, const StepSizeType& time_offset,
+        std::optional<NativeParameterOutputCompression> output_compression = std::nullopt);
 
     //! \brief Replace targeted symbolic branches after covering certification.
     //! \details Reuse the original symbolic state, native branch points and
@@ -745,13 +753,6 @@ struct NativeParameterAdditiveMaps {
     ValidatedVectorMultivariateTaylorFunctionModelDP endpoint;
 };
 
-//! \brief Optional native output sparsification using the existing local allowance.
-//! \details This is an offer, never a new acceptance tolerance or retry policy.
-struct NativeParameterOutputCompression {
-    FloatDP threshold;
-    FloatDP limit;
-};
-
 //! \brief Fresh native point maps and their covering-scoped correction.
 //! \details The point maps have ordinary validated arithmetic on their
 //! full numerical domain. The correction covers only the carried fibres
@@ -768,8 +769,8 @@ struct NativeParameterFreshEvidence {
     // Present only when the interval result is assembled from these exact
     // operands. It belongs to this candidate and accepted covering only.
     std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition = nullptr;
-    // Opt in only when the interval operands use these very same normalized
-    // coefficients (possibly on a structurally normalized domain).
+    // Opt in only when the carried operands use these very same native
+    // points, possibly on a structurally normalized interval domain.
     std::optional<NativeParameterOutputCompression> output_compression = std::nullopt;
 };
 
@@ -951,17 +952,20 @@ inline NativeParameterStepMaps assemble_native_additive_maps(
             initial_time, time_index, has_explicit_time, constant_parameters, time_offset};
 }
 
-//! \brief Build an optional interval representation from the exact accepted point proof.
-//! \details Compression changes only normalized coefficients and their arithmetic
-//! remainder. Rebind the same compressed coefficients to the retained operand
-//! domains and keep the original argument maps and covering correction. The
-//! producer must explicitly offer this operation under the same-chart contract.
-//! No certified flow on the full native rectangle is constructed.
-inline std::optional<NativeParameterStepMaps> compressed_native_interval_maps(
+//! \brief Build an optional representation from the exact accepted point proof.
+//! \details Sweep the same native points for either remainder policy. Interval
+//! operands retain their argument maps; symbolic operands are recomposed
+//! with the original symbolic state, never with a materialized interval hull.
+//! The covering correction remains separate and scoped to the certified fibres.
+inline std::optional<NativeParameterStepMaps> compressed_native_output_maps(
     const ValidatedIntegrationStep& original, const NativeParameterFreshEvidence& fresh,
-    const ValidatedIntegrationRequest& numerical) {
-    if (!fresh.output_compression || original.symbolic_continuation() != nullptr)
-        return std::nullopt;
+    const ValidatedIntegrationRequest& numerical, const SymbolicTaylorState* symbolic,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning) {
+    if (!fresh.output_compression) return std::nullopt;
+    if ((original.symbolic_continuation() != nullptr) != (symbolic != nullptr) ||
+        fresh.symbolic_native_time_index.has_value() != (symbolic != nullptr) ||
+        (symbolic != nullptr && fresh.interval_composition))
+        throw std::logic_error("Inconsistent native compression representation");
     const auto& policy = *fresh.output_compression;
     auto points = compress_native_additive_points(fresh.points, fresh.correction, policy.threshold, policy.limit);
     if (!points) return std::nullopt;
@@ -978,6 +982,15 @@ inline std::optional<NativeParameterStepMaps> compressed_native_interval_maps(
     for (const auto& reach : local.reaches)
         if (!finite_and_bounded(reach)) return std::nullopt;
     if (!finite_and_bounded(local.endpoint)) return std::nullopt;
+    if (symbolic != nullptr) {
+        auto maps = PreparedSymbolicComposition::assemble(*points, fresh.correction, *symbolic,
+            conditioning, original.initial_time(), original.time_step(), *fresh.symbolic_native_time_index,
+            numerical.has_explicit_time(), numerical.constant_parameter_domain(), original.reach_time_offset());
+        for (const auto& reach : maps.reaches)
+            if (!finite_and_bounded(reach)) return std::nullopt;
+        if (!finite_and_bounded(maps.endpoint)) return std::nullopt;
+        return maps;
+    }
     std::shared_ptr<const NativeParameterAdditiveComposition> operands;
     if (fresh.interval_composition) {
         using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;

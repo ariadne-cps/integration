@@ -4797,6 +4797,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         check_prepared_symbolic_equation(&exponential);
     }
 
+    //! \brief The production compression offer must preserve inherited generators.
+    void test_prepared_symbolic_exponential_compression() {
+        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY,
+            0u, true);
+        check_prepared_symbolic_equation(&exponential);
+    }
+
     //! \brief Localize the two-dimensional constant-drift proof without a carried composition.
     //! \details The native posterior and exponential methods must be tested separately
     //! from the new symbolic path. Reuse exactly its domain, field and configuration.
@@ -5515,7 +5524,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Reject an actual optional sweep at completion, not the numerical proof.
-    void test_prepared_compression_fallback() {
+    void check_prepared_compression_fallback(bool symbolic) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
         const StepSizeType h(0.25_x);
@@ -5533,6 +5542,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ValidatedVectorMultivariateFunctionPatch mapping;
             NativeParameterAdditiveMaps points;
             std::shared_ptr<const NativeParameterAdditiveComposition> operands;
+            std::shared_ptr<const SymbolicTaylorState> symbolic;
             const StepSizeType& time_step() const { return duration; }
             const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
         };
@@ -5551,7 +5561,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ExactBoxType(0u), 2u, slab)}, native_additive_branch(endpoint, initial,
                     ExactBoxType(0u), std::nullopt, std::nullopt)});
             return std::optional(ExactCandidate{dt, request.initial_time(), initial,
-                NativeParameterAdditiveMaps{{reach}, endpoint}, std::move(operands)});
+                NativeParameterAdditiveMaps{{reach}, endpoint}, std::move(operands), request.symbolic_state()});
         };
         const auto certify = [&](const ExactCandidate&, const ExactBoxType&)
             -> std::optional<NativeParameterErrorProof<SizeType>> {
@@ -5563,6 +5573,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ++assemblies;
             const auto correction = covering_parameter_errors(covering,
                 [](const auto& proof) { return proof.errors; });
+            if (candidate.symbolic)
+                return PreparedSymbolicComposition::assemble(candidate.points, correction, *candidate.symbolic,
+                    nullptr, candidate.start, candidate.duration, 2u, false, ExactBoxType(0u),
+                    candidate.start, NativeParameterOutputCompression{threshold, limit});
             auto maps = assemble_native_additive_maps(prepare_native_additive_maps(*candidate.operands),
                 correction, candidate.start, 2u, false, ExactBoxType(0u), candidate.start);
             return retain_native_fresh_evidence(std::move(maps), candidate.points, correction,
@@ -5571,6 +5585,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         AlternativeProducerFixture<ExactCandidate, decltype(generate), decltype(certify), decltype(assemble)>
             fixture(generate, certify, assemble, 1u);
         NumericalProducerTestAccess::enable(fixture, 0u, ParameterPartitionPolicy::STATIC);
+        if (symbolic) fixture.set_remainder_policy(SymbolicRemainderPolicy(16u));
         // Zero endpoint target: the exact unswept polynomial fits, but
         // removal of its nonzero dyadic y^2 term necessarily exceeds it.
         const CoordinatedAccuracyConfiguration settings{
@@ -5587,6 +5602,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(proofs, 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.symbolic_continuation() != nullptr, symbolic);
         ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
         ARIADNE_TESTING_REQUIRE(report.record.endpoint && report.local);
@@ -5615,6 +5631,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(proofs, 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(sparse.time_step(), h);
+        ARIADNE_TESTING_EXPECT_EQUAL(sparse.symbolic_continuation() != nullptr, symbolic);
         ARIADNE_TESTING_REQUIRE(accepted.record.endpoint && accepted.local);
         ARIADNE_TESTING_PROVE(composition_certificate(*accepted.record.endpoint).complete());
         ARIADNE_TESTING_PROVE(accepted.local->endpoint[0u] > zero);
@@ -5625,6 +5642,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto value = sparse.evolve_model()(Vector<X>{X(0u, dp), sample});
             ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
             ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
+        }
+
+        if (symbolic) {
+            ARIADNE_TESTING_EXPECT_EQUAL(sparse.symbolic_continuation()->evolve_model().domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.symbolic_continuation()->evolve_model().domain(), chart);
+            return;
         }
 
         // Prediction must consume only the accepted UNSWEPT completion.
@@ -5682,6 +5705,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(predictive.suggestions().endpoint.empty());
         ARIADNE_TESTING_PROVE(!predictive.local_suggestion());
         ARIADNE_TESTING_EXPECT_EQUAL(fork.suggestions().endpoint[0u], suggestion);
+    }
+
+    void test_prepared_compression_fallback() {
+        check_prepared_compression_fallback(false);
+    }
+
+    //! \brief The same optional sweep and fallback on the retained symbolic chart.
+    void test_prepared_symbolic_compression_fallback() {
+        check_prepared_compression_fallback(true);
     }
 
     //! \brief Recovery must use accepted covering and Horner certificates.
@@ -5931,6 +5963,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_posterior);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_posterior_native_stages);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential_native_stages);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
@@ -5941,6 +5974,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_composition_recovery);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_error_proof_status);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
