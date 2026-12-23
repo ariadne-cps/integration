@@ -2552,19 +2552,27 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     const std::vector<IntegrationDetail::PicardRaw<Model>>& errors) {
     using Raw = IntegrationDetail::PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
+    using Bounds = typename Model::ValidatedNumericType;
     const auto precision = update.previous.precision();
     const SizeType n = errors.size();
     const RangeBox point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
-    const auto jacobian_box = hull(solution_box, point_range);
+    ARIADNE_PRECONDITION(solution_box.dimension() == n && point_range.dimension() == n);
+    // Assemble the Jacobian arguments at the selected precision. The generic
+    // box hull currently allocates its result at the default precision before
+    // assigning the intervals, which can invalidate its UniformArray metadata.
+    // Reuse the scalar hull and avoid that intermediate box altogether.
+    Vector<Bounds> jacobian_state(n, precision);
     // An upper interval can certify emptiness, but its one-sided predicate
-    // cannot certify non-emptiness. Validate the represented outer rectangle
-    // using its exact stored endpoints, in the native precision, as the former
-    // DP cast_exact_box check did. Singleton coordinates are admissible.
-    for (SizeType i = 0u; i != jacobian_box.dimension(); ++i) {
-        const auto lower = jacobian_box[i].lower_bound().raw();
-        const auto upper = jacobian_box[i].upper_bound().raw();
+    // cannot certify non-emptiness. Check the represented outer rectangle
+    // using its exact stored endpoints; singleton coordinates are admissible.
+    for (SizeType i = 0u; i != n; ++i) {
+        const auto component = hull(solution_box[i], point_range[i]);
+        const auto lower = component.lower_bound().raw();
+        const auto upper = component.upper_bound().raw();
         if (!is_finite(lower) || !is_finite(upper) || !(lower <= upper))
             return std::nullopt;
+        ARIADNE_PRECONDITION(lower.precision() == precision && upper.precision() == precision);
+        jacobian_state.set(i, cast_singleton(component));
     }
     // Keep the entire Jacobian evaluation in the model's arithmetic.
     // The exact time/parameter chart is embedded outward at that precision.
@@ -2574,8 +2582,8 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     // then embeds those bounds outward at the actual model precision.
     // In particular, never convert the native Jacobian state hull to DP.
     const auto values = suffix_begin == tube.dimension()
-        ? cast_singleton(jacobian_box)
-        : join(cast_singleton(jacobian_box), cast_singleton(RangeBox(
+        ? jacobian_state
+        : join(jacobian_state, cast_singleton(RangeBox(
             UpperBoxType(ExactBoxType(tube[range(suffix_begin, tube.dimension())])), precision)));
     const auto jacobian = field.differential(values, 1u);
     const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
