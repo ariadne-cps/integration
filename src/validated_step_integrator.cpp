@@ -2236,7 +2236,8 @@ ValidatedIntegrationStep complete_prepared_interval_composition(
 ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
     const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
-    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+    const std::function<std::optional<UpperBoxType>(const StepSizeType&)>& prepare_bound) const {
     using namespace IntegrationDetail;
     const auto& request = prepared.numerical();
     const bool controlled_composition = coordinated != nullptr &&
@@ -2263,10 +2264,25 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     auto tuned = trials.retuned_clone(*this);
     auto producer = tuned ? tuned->_numerical_producer() : _numerical_producer();
     if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
+    // Prepare an optional prescribed numerical tube once per duration's
+    // proposal sequence. It is an input to the native theorem, not an
+    // acceptance certificate or an independent adaptive search.
+    std::optional<UpperBoxType> prepared_bound;
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
+        if (prepare_bound && proposal_index == 0u)
+            prepared_bound = prepare_bound(fixed.time_step());
+        // Only native global proposal bounding may publish the rectangular
+        // geometry hint. A physical preparation bound lives in another frame.
         ScopedBoundingSearch::FixedProposal bounding_proposal;
-        auto candidate = producer->generate(prepared.fixed(fixed), proposal_index, previous);
+        if (prepare_bound && !prepared_bound) return std::nullopt;
+        std::optional<ValidatedIntegrationRequest> bounded;
+        if (prepared_bound) {
+            bounded.emplace(fixed);
+            bounded->_bounding_box = *prepared_bound;
+            bounded->validate();
+        }
+        auto candidate = producer->generate(prepared.fixed(bounded ? *bounded : fixed), proposal_index, previous);
         if (!candidate) return std::nullopt;
         auto splitting = prepared.conditioning() != nullptr
             ? std::optional<ValidatedVectorMultivariateFunctionPatch>(join(candidate->splitting_map(), *prepared.conditioning()))
@@ -2762,11 +2778,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
              !(coordinated->supports_prepared_composition() &&
                (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
-            affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE ||
             affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
-            _affine_bounder_override ||
             (graded != nullptr && graded->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)) {
-            throw std::invalid_argument("Qualified affine producer requires an interval or symbolic equation with native bounding and endpoint");
+            throw std::invalid_argument("Qualified affine producer requires an interval or symbolic equation with native endpoint");
         }
     }
     if (coordinated != nullptr) {
@@ -2896,6 +2910,34 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             request.inherited_parameter_partition(), state.normalised_mapping(),
             conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr,
             symbolic_frame != nullptr ? &symbolic_frame->local : nullptr);
+        // Explicit affine bounding selects the coordinates and the
+        // configured bounder before the numerical method is invoked.
+        // Certify exactly the current common trial duration, including
+        // the whole numerical initial box (not merely the carried image).
+        // The producer still performs its own native error/existence proof.
+        std::function<std::optional<UpperBoxType>(const StepSizeType&)> prepare_bound;
+        if (affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL || _affine_bounder_override) {
+            prepare_bound = [&](const StepSizeType& duration) -> std::optional<UpperBoxType> {
+                AffineProfileTimer timer(AffineProfileStage::Bounds);
+                std::optional<UpperBoxType> local_bound;
+                if (affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL) {
+                    const auto initial = affine_physical_state_box(numerical_domain,
+                        state.centre(), state.linear_map(), patch_factory);
+                    const auto physical_bound = affine_bounder().try_compute_fixed(
+                        physical_equation, initial, start, ExactBoxType(0u), false, duration);
+                    if (physical_bound)
+                        local_bound = precondition_state_box(*physical_bound, state.centre(), state.linear_map());
+                } else {
+                    local_bound = affine_bounder().try_compute_fixed(
+                        transformed, numerical_domain, start, native_parameters, numerical_timed, duration);
+                }
+                if (!local_bound) return std::nullopt;
+                const auto exact = cast_exact_box(*local_bound);
+                if (exact.is_empty() || !exact.is_bounded() ||
+                    !definitely(subset(numerical_domain, exact))) return std::nullopt;
+                return local_bound;
+            };
+        }
         std::string last_completion_rejection;
         const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
             // The maps already live on the original chart. Reconstruct them
@@ -2984,7 +3026,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             return true;
         };
         try {
-            return this->_accept_numerical_producer(prepared, {}, complete, coordinated);
+            return this->_accept_numerical_producer(prepared, {}, complete, coordinated, prepare_bound);
         } catch (const FlowTimeStepException& failure) {
             if (last_completion_rejection.empty()) throw;
             throw FlowTimeStepException(std::string(failure.what()) +

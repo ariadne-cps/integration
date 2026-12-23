@@ -3716,7 +3716,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Public affine interval continuation uses the common covering and completion.
-    void check_prepared_affine_autonomous_equation(const IntegratorBase& prototype) {
+    void check_prepared_affine_autonomous_equation(const IntegratorBase& prototype,
+                                                     bool physical_bounding = false) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
@@ -3733,6 +3734,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             std::unique_ptr<IntegratorBase> local(prototype.clone());
             auto& solver = *local;
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
+            if (physical_bounding)
+                solver.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
             NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
             const auto first = solver.step(ValidatedIntegrationRequest(field, mapping, suggest(h), start));
             ARIADNE_TESTING_REQUIRE(first.time_step() > StepSizeType(0u));
@@ -3900,6 +3903,70 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     void test_prepared_affine_autonomous_equation() {
         PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
         check_prepared_affine_autonomous_equation(solver);
+    }
+
+    //! \brief Physical and explicit native bounding share the common fixed proposal loop.
+    void test_prepared_affine_bounding_coordinates() {
+        using namespace IntegrationDetail;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator classical(StepMaximumError(1e-8), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
+        check_prepared_affine_autonomous_equation(classical, true);
+
+        // A genuine fixed-duration Lipschitz limit rejects the maximum
+        // before generation. The same common halving rule is used for
+        // physical and native bound preparation, including timed fields.
+        const ExactBoxType initial{{0.125_x, 0.25_x}}, parameters(0u);
+        const UpperBoxType bound{{0, 2}};
+        const StepSizeType start(0.5_x), h(0.125_x), accepted(0.0625_x);
+        const EulerBounder limited(LipschitzTolerance(0.09375_x), DEFAULT_MINIMUM_STEP_SIZE);
+        for (bool timed : {false, true}) {
+            const auto x = EffectiveScalarMultivariateFunction::coordinate(timed ? 2u : 1u, 0u);
+            const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+            for (auto mode : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+                if (timed && mode == AffineBoundingCoordinates::PHYSICAL) continue;
+                std::unique_ptr<TaylorSeriesIntegrator> solver(classical.clone());
+                solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
+                solver->set_affine_bounding_coordinates(mode);
+                solver->set_affine_bounder(limited);
+                NumericalProducerTestAccess::enable(*solver, 0u, ParameterPartitionPolicy::STATIC);
+                const auto fixed = timed
+                    ? ValidatedIntegrationRequest(field, initial, start, h, parameters, bound)
+                    : ValidatedIntegrationRequest(field, initial, h, bound, start);
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver->step(fixed));
+                const auto adaptive = timed
+                    ? ValidatedIntegrationRequest(field, initial, start, suggest(h), parameters)
+                    : ValidatedIntegrationRequest(field, initial, suggest(h), start);
+                AffineStepProfile profile;
+                const auto result = [&] {
+                    const ScopedAffineStepProfile scope(&profile);
+                    return solver->step(adaptive);
+                }();
+                const auto count = [&](AffineProfileEvent event) {
+                    return profile.events[static_cast<std::size_t>(event)];
+                };
+                ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), start);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.has_explicit_time(), timed);
+                ARIADNE_TESTING_REQUIRE(result.has_affine_continuation());
+                ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->domain(), initial);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), initial);
+                ARIADNE_TESTING_PROVE(count(AffineProfileEvent::EulerFixedLipschitzRejected) > 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::EulerAdaptiveCalls), 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::CoveringAscentAttempt), 0u);
+                const auto sections = result.reach_sections(start + hlf(accepted));
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(accepted, dp)),
+                        result.evolve_model()(Vector<X>{sample})[0u]));
+                    for (const auto& section : sections)
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(X(hlf(accepted), dp)),
+                            section(Vector<X>{sample})[0u]));
+                }
+            }
+        }
     }
 
     void test_prepared_affine_self_bounding_autonomous() {
@@ -6158,6 +6225,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_composition_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_bounding_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
