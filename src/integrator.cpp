@@ -1833,8 +1833,8 @@ FlowStepModelType
     }
     LOGGING_PRINTLN_AT(1, "so=" << so << " to=" << to << " nnz=" << nnz << " err=" << phi.error());
 
-    const ExactDouble two = 2;
-    FloatDPError old_error = phi.error() * FloatDPError(TRY_SPACIAL_ORDER_INCREASE_FACTOR * two, dp);
+    const FloatDPError two(2u, dp);
+    FloatDPError old_error = phi.error() * FloatDPError(TRY_SPACIAL_ORDER_INCREASE_FACTOR, dp) * two;
 
     while (phi.error().raw() > max_err && (so < max_so || to < max_to)) {
         // Compare the current error with the error obtained at the previous
