@@ -3717,7 +3717,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Public affine interval continuation uses the common covering and completion.
     void check_prepared_affine_autonomous_equation(const IntegratorBase& prototype,
-                                                     bool physical_bounding = false) {
+                                                     bool physical_bounding = false,
+                                                     bool physical_section = false) {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
@@ -3736,6 +3737,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             solver.set_affine_preconditioning(strategy, ExactDouble(1e-6));
             if (physical_bounding)
                 solver.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+            if (physical_section)
+                solver.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
             NumericalProducerTestAccess::enable(solver, 1u, ParameterPartitionPolicy::STATIC);
             const auto first = solver.step(ValidatedIntegrationRequest(field, mapping, suggest(h), start));
             ARIADNE_TESTING_REQUIRE(first.time_step() > StepSizeType(0u));
@@ -3967,6 +3970,58 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    //! \brief Physical reconstruction before endpoint section and carried composition.
+    void test_prepared_affine_interval_physical_section() {
+        using namespace IntegrationDetail;
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        TaylorSeriesIntegrator classical(StepMaximumError(1e-8), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(8u));
+        for (bool physical_bounding : {false, true})
+            check_prepared_affine_autonomous_equation(classical, physical_bounding, true);
+
+        // A non-polynomial exact solution requires an actual native
+        // correction; check the carried section rather than only the
+        // zero-defect constant-drift case above.
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const StepSizeType h(0.0625_x), start(0.5_x);
+        const UpperBoxType bound{{0, 2}};
+        classical.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
+        classical.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+        NumericalProducerTestAccess::enable(classical, 0u, ParameterPartitionPolicy::STATIC);
+        const auto first = classical.step(ValidatedIntegrationRequest(field, chart, h, bound, start));
+        const auto next = classical.step(ValidatedIntegrationRequest(field, first, h, bound));
+        for (const auto* result : {&first, &next}) {
+            ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+            ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+            ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+            const auto middle = result->initial_time() + hlf(h);
+            const auto sections = result->reach_sections(middle);
+            ARIADNE_TESTING_REQUIRE(!sections.empty());
+            for (const X& sample : {X(0.125_x, dp), X(0.1875_x, dp), X(0.25_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(sample * exp(X(result->final_time() - start, dp)),
+                    result->evolve_model()(Vector<X>{sample})[0u]));
+                for (const auto& section : sections)
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(middle - start, dp)),
+                        section(Vector<X>{sample})[0u]));
+            }
+        }
+        // Preserve the single-flow and autonomous capability boundaries.
+        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        posterior.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(1e-6));
+        posterior.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+        NumericalProducerTestAccess::enable(posterior, 0u, ParameterPartitionPolicy::STATIC);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            posterior.step(ValidatedIntegrationRequest(field, chart, suggest(h), start)));
+        const auto xt = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const ValidatedVectorMultivariateFunction timed(EffectiveVectorMultivariateFunction{xt});
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            classical.step(ValidatedIntegrationRequest(timed, chart, start, suggest(h), ExactBoxType(0u))));
     }
 
     void test_prepared_affine_self_bounding_autonomous() {
@@ -6226,6 +6281,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_bounding_coordinates);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_physical_section);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);

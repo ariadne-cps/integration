@@ -695,6 +695,22 @@ ValidatedVectorMultivariateFunctionPatch physical_flow_patch(
     return physical;
 }
 
+//! \brief Evaluate a physical flow after reconstruction, before carried composition.
+//! \details Used both for the historical rectangular flow and for a
+//! global numerical point with its separate covering-scoped correction.
+ValidatedVectorMultivariateFunctionPatch physical_flow_section(
+    const ValidatedVectorMultivariateFunctionPatch& reach, SizeType time_index,
+    const StepSizeType& time, const ExactBoxType& endpoint_domain) {
+    if (time_index >= reach.argument_size() ||
+        time < reach.domain()[time_index].lower_bound() ||
+        time > reach.domain()[time_index].upper_bound())
+        throw std::invalid_argument("Physical flow section excludes the final time");
+    ValidatedVectorMultivariateFunctionPatch section(partial_evaluate(reach, time_index, time));
+    if (section.domain() != endpoint_domain)
+        throw std::invalid_argument("Physical flow section has incompatible endpoint domain");
+    return section;
+}
+
 // Reconstruct each certified reach slab in the same frame and compute
 // its physical tube. The caller retains ownership of the time/chart
 // metadata, stationarity proof, and accuracy checks.
@@ -1407,17 +1423,7 @@ PreconditionedFlowStep finish_preconditioned_flow(
             }
             const auto time_index = local.reach_time_index().value();
             const auto time = local.final_time() - local.reach_time_offset();
-            const auto& reach = reaches[0u];
-            if (time_index >= reach.argument_size() ||
-                time < reach.domain()[time_index].lower_bound() ||
-                time > reach.domain()[time_index].upper_bound()) {
-                throw std::invalid_argument("Physical flow section excludes the final time");
-            }
-            ValidatedVectorMultivariateFunctionPatch section(partial_evaluate(reach, time_index, time));
-            if (section.domain() != local.evolve_model().domain()) {
-                throw std::invalid_argument("Physical flow section has incompatible endpoint domain");
-            }
-            return section;
+            return physical_flow_section(reaches[0u], time_index, time, local.evolve_model().domain());
         }
         auto physical_endpoint = physical_flow_patch(local.evolve_model(), previous, factory);
         restore_local_stationary_components(physical_endpoint, stationary, previous, factory);
@@ -2462,9 +2468,21 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         prepared.result_request(), finish_fresh, coordinated != nullptr ? &restart : nullptr);
 }
 
-std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail::prepared_affine_fresh_errors(
-    const NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
-    const ValidatedFunctionPatchFactory& factory, const Vector<Bool>* stationary) {
+namespace {
+
+struct PreparedPhysicalFreshMaps {
+    IntegrationDetail::NativeParameterAdditiveMaps points;
+    IntegrationDetail::NativeParameterErrorEnvelope correction;
+};
+
+//! \brief Transform the actual native point and its scoped correction together.
+//! \details A physical endpoint section must use the transformed reach
+//! point and its reach correction, never the independent endpoint radius.
+std::optional<PreparedPhysicalFreshMaps> prepared_physical_fresh_maps(
+    const IntegrationDetail::NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
+    const ValidatedFunctionPatchFactory& factory, const Vector<Bool>* stationary,
+    const std::optional<StepSizeType>& section_time = std::nullopt) {
+    using namespace IntegrationDetail;
     using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
     if (!native_additive_error_envelope(fresh.points, fresh.correction))
         return std::nullopt;
@@ -2502,6 +2520,19 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail
         points.reaches.push_back(transform(fresh.points.reaches[slab]));
         correction.reach.push_back(transport(fresh.correction.reach[slab]));
     }
+    if (section_time) {
+        if (points.reaches.size() != 1u || points.reaches.front().argument_size() != n + 1u ||
+            points.endpoint.argument_size() != n)
+            throw std::invalid_argument("Physical flow section requires an autonomous single-flow point");
+        const auto section = physical_flow_section(
+            ValidatedVectorMultivariateFunctionPatch(points.reaches.front()), n, *section_time,
+            points.endpoint.domain());
+        const auto* native = dynamic_cast<const Native*>(section.raw_pointer());
+        if (native == nullptr)
+            throw std::invalid_argument("Physical flow section requires a native DP Taylor patch");
+        points.endpoint = *native;
+        correction.endpoint = correction.reach.front();
+    }
     const auto finite = [](const std::vector<FloatDP>& radii) {
         for (const auto& radius : radii)
             if (!is_finite(radius) || radius < FloatDP(0u, dp)) return false;
@@ -2510,7 +2541,16 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail
     if (!finite(correction.endpoint)) return std::nullopt;
     for (const auto& radii : correction.reach)
         if (!finite(radii)) return std::nullopt;
-    return native_additive_error_envelope(points, correction);
+    return PreparedPhysicalFreshMaps{std::move(points), std::move(correction)};
+}
+
+} // namespace
+
+std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail::prepared_affine_fresh_errors(
+    const NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
+    const ValidatedFunctionPatchFactory& factory, const Vector<Bool>* stationary) {
+    const auto physical = prepared_physical_fresh_maps(fresh, frame, factory, stationary);
+    return physical ? native_additive_error_envelope(physical->points, physical->correction) : std::nullopt;
 }
 
 ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
@@ -2778,9 +2818,10 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
              !(coordinated->supports_prepared_composition() &&
                (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
-            affine_endpoint_evaluation() != AffineEndpointEvaluation::NATIVE_ENDPOINT ||
+            (affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION &&
+             symbolic_policy != nullptr) ||
             (graded != nullptr && graded->affine_evaluation() != GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION)) {
-            throw std::invalid_argument("Qualified affine producer requires an interval or symbolic equation with native endpoint");
+            throw std::invalid_argument("Unsupported prepared affine equation or symbolic endpoint section");
         }
     }
     if (coordinated != nullptr) {
@@ -2983,10 +3024,36 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }
             // Only after joint symbolic restoration may stationary rows
             // use the same physical fresh-error rule as interval rows.
-            const auto errors = prepared_affine_fresh_errors(fresh, state, patch_factory, &stationary);
+            const bool section_endpoint = affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION;
+            const auto fresh_physical = prepared_physical_fresh_maps(fresh, state, patch_factory, &stationary,
+                section_endpoint ? std::optional<StepSizeType>(tentative.time_step()) : std::nullopt);
+            const auto errors = fresh_physical
+                ? native_additive_error_envelope(fresh_physical->points, fresh_physical->correction) : std::nullopt;
             if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp))) {
                 last_completion_rejection = "fresh physical error budget";
                 return false;
+            }
+            if (section_endpoint) {
+                // Compose the reconstructed native section on the original
+                // carried chart; attach the mapped reach correction only
+                // afterwards, since it is proved on these fibres alone.
+                if (symbolic_frame != nullptr || !fresh.interval_composition ||
+                    tentative.has_explicit_time() || tentative.constant_parameter_domain().dimension() != 0u)
+                    throw std::logic_error("Invalid prepared interval physical section");
+                const auto branch = native_additive_branch(fresh_physical->points.endpoint,
+                    state.normalised_mapping(), ExactBoxType(0u), std::nullopt, std::nullopt);
+                auto endpoint = compose_native_parameter_branch(branch);
+                for (SizeType i = 0u; i != endpoint.result_size(); ++i)
+                    endpoint.model(i).error() += FloatDPError(fresh_physical->correction.endpoint[i]);
+                const ValidatedVectorMultivariateFunctionPatch section(endpoint);
+                if (!finite_and_bounded(section)) {
+                    last_completion_rejection = "nonfinite physical endpoint section";
+                    return false;
+                }
+                physical = ValidatedIntegrationStep(physical.time_step(), physical.reach(),
+                    UpperBoxType(section.range()), {}, physical.reach_models(), section,
+                    physical.initial_time(), physical.reach_time_index(), physical.has_explicit_time(),
+                    physical.constant_parameter_domain(), physical.reach_time_offset());
             }
             if (symbolic_frame == nullptr) {
                 physical = preserve_stationary_components(stationary, physical, state);
@@ -3005,9 +3072,12 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             // Fresh native points select an orientation only. Normalize the
             // ENTIRE certified carried endpoint in that frame. In particular
             // do not compose a local flow carrying a fibre-scoped correction.
-            auto seed = physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(fresh.points.endpoint),
-                                            state, patch_factory);
-            restore_local_stationary_components(seed, stationary, state, patch_factory);
+            auto seed = section_endpoint
+                ? ValidatedVectorMultivariateFunctionPatch(fresh_physical->points.endpoint)
+                : physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(fresh.points.endpoint),
+                                      state, patch_factory);
+            if (!section_endpoint)
+                restore_local_stationary_components(seed, stationary, state, patch_factory);
             specialize_carried_constants(seed, stationary, state, patch_factory);
             const auto transition = factor_conditioned_endpoint(seed, patch_factory, strategy);
             auto next = [&]() -> PreconditionedState {
