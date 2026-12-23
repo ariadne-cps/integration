@@ -919,6 +919,17 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(leaf_error < limit);
         ARIADNE_TESTING_PROVE(limit < root_error);
 
+        // A self-bounding proof is unchanged by the auxiliary bounder
+        // configuration: the method never consumes that external proof.
+        auto auxiliary = make_solver(1.0);
+        auxiliary.set_bounding_partition_depth(1u);
+        auto auxiliary_producer = NumericalProducerTestAccess::producer(auxiliary);
+        const auto auxiliary_candidate = auxiliary_producer->generate(FixedNumericalRequest(fixed), 0u, std::nullopt);
+        ARIADNE_TESTING_REQUIRE(auxiliary_candidate != nullptr);
+        const auto auxiliary_root = auxiliary_producer->certify(*auxiliary_candidate, chart);
+        ARIADNE_TESTING_REQUIRE(auxiliary_root.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(maximum(*auxiliary_root), root_error);
+
         auto equality = make_solver(root_error.get_d());
         NumericalProducerTestAccess::enable(equality, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, equality.step(fixed));
@@ -1984,6 +1995,54 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         solver.set_bounding_partition_depth(0u);
         ARIADNE_TESTING_EXPECT_EQUAL(solver.flow_bounds(field, initial, suggest(requested)).first, ordinary.first);
         ARIADNE_TESTING_EXPECT_EQUAL(copy->flow_bounds(field, initial, suggest(requested)).first, requested);
+
+        // The common numerical transaction may use the very same fixed
+        // rectangular bounder, independently of its carried-chart budget.
+        // No adaptive bounding call, ascent, or second numerical solve
+        // may be used to pass this prescribed-duration test.
+        using namespace IntegrationDetail;
+        const auto fixed = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, initial, suggest(requested)));
+        const StepMaximumError tolerance(1e-6);
+        TaylorSeriesIntegrator classical(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        GradedTaylorSeriesIntegrator graded(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumSpacialOrder(4u), MinimumTemporalOrder(4u),
+            MaximumSpacialOrder(4u), MaximumTemporalOrder(4u));
+        TaylorPicardIntegrator picard(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
+            MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        for (auto* prototype : std::vector<BoundedIntegratorBase*>{&classical, &graded, &picard}) {
+            NumericalProducerTestAccess::enable(*prototype, 0u, ParameterPartitionPolicy::STATIC);
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, prototype->step(fixed));
+            prototype->set_bounding_partition_depth(1u);
+            AffineStepProfile prepared_profile;
+            const auto prepared = [&] {
+                const ScopedAffineStepProfile scope(&prepared_profile);
+                return prototype->step(fixed);
+            }();
+            ARIADNE_TESTING_EXPECT_EQUAL(prepared.time_step(), requested);
+            ARIADNE_TESTING_REQUIRE(prepared.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(prepared.parameter_partition()->maximum_depth(), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(prepared.parameter_partition()->domain(), initial);
+            ARIADNE_TESTING_EXPECT_EQUAL(count(prepared_profile, AffineProfileEvent::EulerAdaptiveCalls), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(count(prepared_profile, AffineProfileEvent::CoveringAscentAttempt), 0u);
+            ARIADNE_TESTING_PROVE(count(prepared_profile, AffineProfileEvent::CoveringRootRejected) > 0u);
+            ARIADNE_TESTING_PROVE(count(prepared_profile, AffineProfileEvent::CoveringAccepted) > 0u);
+            const auto sections = prepared.reach_sections(hlf(requested));
+            ARIADNE_TESTING_REQUIRE(!sections.empty());
+            for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
+                for (const X& y : {X(-0.25_x, dp), X(0u, dp), X(0.25_x, dp)}) {
+                    const auto velocity = sample * sqr(X(1u, dp) - sample);
+                    const auto endpoint = prepared.evolve_model()(Vector<X>{sample, y});
+                    ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(y + X(requested, dp) * velocity, endpoint[1u]));
+                    for (const auto& section : sections) {
+                        const auto value = section(Vector<X>{sample, y});
+                        ARIADNE_TESTING_PROVE(refines(sample, value[0u]));
+                        ARIADNE_TESTING_PROVE(refines(y + X(hlf(requested), dp) * velocity, value[1u]));
+                    }
+                }
+            }
+        }
     }
 
     //! \brief Carry a successful search across actual integration steps.

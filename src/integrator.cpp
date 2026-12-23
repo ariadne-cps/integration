@@ -2825,15 +2825,6 @@ const std::vector<FloatDP>& ordinary_native_radii(const GradedGronwallOrSeriesLe
     return proof.radii();
 }
 
-//! \brief Transitional qualification check owned by the bounded producer.
-//! \details The historical auxiliary subdivision is independent of the
-//! common carried-chart covering. Remove this guard when their interaction
-//! is qualified; the additive adapter has no knowledge of either hierarchy.
-void check_bounded_producer_configuration(const BoundedIntegratorBase& solver) {
-    if (solver.bounding_partition_depth() != 0u)
-        throw std::invalid_argument("Ordinary additive producer does not support auxiliary bounding subdivision");
-}
-
 //! \brief Shared ordinary additive composition and complete local error budget.
 //! \details The numerical recurrence and leaf proof remain native to each
 //! method; this adapter knows only the fixed point and additive evidence.
@@ -2959,7 +2950,6 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
-    check_bounded_producer_configuration(*this);
     // A positive iteration budget is required by the retained induction.
     // The native early-stop rule selects the single global proposal; only
     // common Accept may publish it or refine the covering/retry duration.
@@ -3000,7 +2990,6 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrat
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
-    check_bounded_producer_configuration(*this);
     const auto limit = this->has_step_maximum_error()
         ? std::optional<FloatDP>(FloatDP(this->step_maximum_error(), dp)) : std::nullopt;
     const auto prepare = [this, limit](const ValidatedVectorMultivariateFunction& field,
@@ -3018,7 +3007,6 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
-    check_bounded_producer_configuration(*this);
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ||
         this->correction() == GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK) {
         if (this->minimum_spacial_order() == 0u || this->minimum_temporal_order() == 0u ||
@@ -3164,7 +3152,6 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesBounderIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
-    check_bounded_producer_configuration(*this);
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<SelfBoundingSeriesCandidate> {
