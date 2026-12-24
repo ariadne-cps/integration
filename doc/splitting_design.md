@@ -4711,3 +4711,37 @@ Prepare the next P3 increment while the five workflows at the intermediate publi
 ## 2026-12-24 — P3 fix: isolate zero-Jacobian cap from interval dependency
 
 User supplied the two failed native_lipschitz_cap cases (verbosity variants), both at test_bounder.cpp:322, on the published tip 0b5014e. The failing assertion used x-x+1 on [1,2], h=1/2. A mathematically constant function has zero Jacobian but its unsimplified interval evaluation may still depend on the input enclosure; a nonrestrictive Lipschitz cap does not guarantee that the finite Euler expansion schedule succeeds. Keep the half-unit duration and exact zero-Jacobian case using a literal constant function, requiring the exact reach rectangle [1,2.5] in DP and MP53/128/256. Retain the unsimplified dependency case at h=1/8 and require containment of the analytic reach [1,2.125] in all four arithmetic configurations. Preserve the threshold tests and all other original cases. No production policy or proof changes. This is a test-design diagnosis from the supplied failing assertion and source audit, not an experimentally confirmed fix. Prepared on 4430b67; no build/test execution or main update.
+
+## 2026-12-24 — D24: matched historical and current Euler and trajectory benchmarks
+
+Two opt-in benchmark executables implement the user-local comparison. `benchmark_euler_bounding` exercises eight vector fields, three initial radii and four caps, with matched DP53 fixed/adaptive trials (192 rows per checkout) and MP53/128/256 fixed trials when the native MP bounder is available (288 additional rows). It records status, actual duration, component widths, volume, median time and existing Euler outcome counters. `benchmark_p3_integrators` compares all seven actual common numerical producers in DP53, with identical configured local tolerance 1e-8, static unsplit geometry, ten workloads, two horizons and cap 1/32 (140 rows per checkout). It retains carried maps across steps, reports partial trajectories explicitly and checks analytic constant/linear cases independently. The whole-version trajectory comparison does not isolate the Euler policy from other intervening changes. Reported carried errors are not local acceptance budgets. Existing profile counters are collected separately from timing; field evaluation/expansion/refinement counts and all-producer retries are marked NA where unavailable, not inferred. No modifications to CI workflows or execution of benchmarks in CI.
+
+### User-local matched comparison
+
+Use the same compiler, build type, machine, thread configuration and benchmark sources on the qualified current checkout and historical commit `21856dc3b1bbf28e476d1e81f532ab45ce4071d6`. The latter uses its original dependency gitlinks and production implementation; do not transplant current numerical code or change its padding policy. In a separate worktree, copy only the two benchmark sources and register only the two targets. From the current repository root:
+
+```sh
+current=$(pwd)
+old="$current/../integration-d24-historical"
+git worktree add --detach "$old" 21856dc3b1bbf28e476d1e81f532ab45ce4071d6
+git -C "$old" submodule update --init --recursive
+cp benchmarks/benchmark_euler_bounding.cpp benchmarks/benchmark_p3_integrators.cpp "$old/benchmarks/"
+python3 - "$old/benchmarks/CMakeLists.txt" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+anchor = "    benchmark_picard_native_precision\n"
+assert s.count(anchor) == 1
+p.write_text(s.replace(anchor, anchor + "    benchmark_euler_bounding\n    benchmark_p3_integrators\n"))
+PY
+cmake -S "$current" -B "$current/build-d24" -DCMAKE_BUILD_TYPE=Release
+cmake -S "$old" -B "$old/build-d24" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$current/build-d24" --target benchmark_euler_bounding benchmark_p3_integrators --parallel
+cmake --build "$old/build-d24" --target benchmark_euler_bounding benchmark_p3_integrators --parallel
+"$old/build-d24/benchmarks/benchmark_euler_bounding" > d24_euler_old.csv
+"$current/build-d24/benchmarks/benchmark_euler_bounding" > d24_euler_new.csv
+"$old/build-d24/benchmarks/benchmark_p3_integrators" > d24_integrators_old.csv
+"$current/build-d24/benchmarks/benchmark_p3_integrators" > d24_integrators_new.csv
+```
+
+Match fixed rows by case/requested duration and compare widths and volume only for accepted proofs at the same duration. Adaptive rows additionally compare actual accepted duration and failure rate; unequal-duration widths are not a direct tightness comparison. Compare trajectory time/width/error only over matched completed horizons, and report failures, step counts, shortened steps and partial coverage separately. MP rows are a current-implementation precision comparison, not historical MP data. Do not claim that the source-level audit substitutes for a build: the harness has not been compiled or run in this preparation. The missing fine-grained counters remain a D24 qualification gap. Record the four CSVs and environment before P4; preserve the earlier Picard precision checkpoint unchanged.

@@ -2,6 +2,8 @@ set(INTEGRATION_BENCHMARKS
     benchmark_integrators_maximum_step
     benchmark_integrators_single_step
     benchmark_picard_native_precision
+    benchmark_euler_bounding
+    benchmark_p3_integrators
     benchmark_symbolic_flow_step
     benchmark_affine_exponential_step
     benchmark_posterior_integrators
