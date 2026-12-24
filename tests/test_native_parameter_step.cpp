@@ -6468,6 +6468,53 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(compose_native_parameter_branch(fixed).domain(), chart);
     }
 
+    //! \brief Native MP composition retains the carried chart, clock and fixed parameters.
+    void test_mp_native_additive_coordinates() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType states{{0.125_x, 0.25_x}};
+        const ExactBoxType parameters{{0.5_x, 0.75_x}};
+        const auto chart = product(states, parameters);
+        const ExactIntervalType clock(0.5_x, 0.625_x);
+        const ExactIntervalType auxiliary(0.375_x, 0.625_x);
+        const auto wide = product(states, auxiliary, parameters);
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedVectorMultivariateFunctionPatch mapping(MPModel::projection(chart, range(0u, 1u), sweeper));
+            const auto coordinates = MPModel::identity(wide, sweeper);
+            const MPModel point({coordinates[0u] + (coordinates[1u] - B(0.5_x, precision)) * coordinates[2u]});
+            const auto endpoint_coordinates = MPModel::identity(chart, sweeper);
+            const MPModel endpoint({endpoint_coordinates[0u] + B(0.125_x, precision) * endpoint_coordinates[1u]});
+            const auto reach = native_additive_branch(point, mapping, parameters, 1u, clock);
+            const auto end = native_additive_branch(endpoint, mapping, parameters, std::nullopt, std::nullopt);
+            ARIADNE_TESTING_EXPECT_EQUAL(reach.point.domain(), wide);
+            const TypedNativeParameterAdditiveComposition<MPModel> composition{{reach}, end};
+            const auto maps = prepare_native_additive_maps(composition);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.reaches[0u].domain(), product(chart, clock));
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.endpoint.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.reaches[0u].precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(maps.endpoint.precision(), precision);
+            for (const B& x : {B(0.125_x, precision), B(0.25_x, precision)}) {
+                for (const B& p : {B(0.5_x, precision), B(0.75_x, precision)}) {
+                    for (const B& time : {B(0.5_x, precision), B(0.5625_x, precision), B(0.625_x, precision)}) {
+                        ARIADNE_TESTING_PROVE(refines(x + (time - B(0.5_x, precision)) * p,
+                            maps.reaches[0u](Vector<B>{x, p, time})[0u]));
+                    }
+                    ARIADNE_TESTING_PROVE(refines(x + B(0.125_x, precision) * p,
+                        maps.endpoint(Vector<B>{x, p})[0u]));
+                }
+            }
+            const auto other = precision == MultiplePrecision(128_bits) ? MultiplePrecision(256_bits) : MultiplePrecision(128_bits);
+            const Sweeper<FloatMP> other_sweeper = TrivialSweeper<FloatMP>(other);
+            const ValidatedVectorMultivariateFunctionPatch mixed(MPModel::projection(chart, range(0u, 1u), other_sweeper));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                native_additive_branch(point, mixed, parameters, 1u, clock));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                native_additive_branch(point, mapping, parameters, 1u, clock, &mixed));
+        }
+    }
+
     //! \brief Distinct slabs and endpoint keep their pre-existing errors.
     void test_common_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -7279,6 +7326,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_carried_argument_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_additive_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);

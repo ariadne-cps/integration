@@ -711,19 +711,27 @@ struct PreparedSymbolicComposition {
 //! arguments. Its proof must cover every argument value of these maps on
 //! the final carried leaves. The point may already include independently
 //! validated evaluation/roundoff error, but not the new path correction.
-struct NativeParameterAdditiveBranch {
-    ValidatedVectorMultivariateTaylorFunctionModelDP point;
-    ValidatedVectorMultivariateTaylorFunctionModelDP arguments;
+template<class Model>
+struct TypedNativeParameterAdditiveBranch {
+    Model point;
+    Model arguments;
 };
+
+using NativeParameterAdditiveBranch =
+    TypedNativeParameterAdditiveBranch<ValidatedVectorMultivariateTaylorFunctionModelDP>;
 
 //! \brief Exact interval composition operands of one immutable numerical candidate.
 //! \details The point's native chart can differ from the locally restricted
 //! budget patch. The argument map retains the actual forward slab and
 //! carried chart. Never reconstruct these operands from the composed result.
-struct NativeParameterAdditiveComposition {
-    std::vector<NativeParameterAdditiveBranch> reaches;
-    NativeParameterAdditiveBranch endpoint;
+template<class Model>
+struct TypedNativeParameterAdditiveComposition {
+    std::vector<TypedNativeParameterAdditiveBranch<Model>> reaches;
+    TypedNativeParameterAdditiveBranch<Model> endpoint;
 };
+
+using NativeParameterAdditiveComposition =
+    TypedNativeParameterAdditiveComposition<ValidatedVectorMultivariateTaylorFunctionModelDP>;
 
 //! \brief Use the production carried-coordinate construction for a native point.
 //! \details No new coordinate convention is defined by the additive adapter.
@@ -736,12 +744,22 @@ struct NativeParameterAdditiveComposition {
 //! The proof must cover all these physical arguments on the carried leaves.
 //! Retain the normalized point and arguments together, with unchanged
 //! coefficients and native error; do not normalize the separate local proof.
-inline NativeParameterAdditiveBranch native_additive_branch(
-    const ValidatedVectorMultivariateTaylorFunctionModelDP& point,
+template<class Native>
+TypedNativeParameterAdditiveBranch<Native> native_additive_branch(
+    const Native& point,
     const ValidatedVectorMultivariateFunctionPatch& previous,
     const ExactBoxType& parameters, const std::optional<SizeType>& time_index,
     const std::optional<IntervalDomainType>& forward_time,
     const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    // Validate the precision before joining or evaluating any carried map.
+    // These are the concrete native operands of the additive producer.
+    const auto check_precision = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+        const auto* model = dynamic_cast<const Native*>(patch.raw_pointer());
+        if (model == nullptr || model->precision() != point.precision())
+            throw std::invalid_argument("Incompatible native additive argument precision");
+    };
+    check_precision(previous);
+    if (conditioning != nullptr) check_precision(*conditioning);
     auto argument_domain = point.domain();
     if (time_index.has_value() != forward_time.has_value()) {
         throw std::invalid_argument("Native reach requires an explicit certified time slab");
@@ -758,13 +776,10 @@ inline NativeParameterAdditiveBranch native_additive_branch(
     // structural_flow_coordinate can only reinterpret matching independent
     // axes, so a symmetric-time point is never rescaled to a proper slab.
     auto composition_chart = point.domain();
-    const auto arguments = carried_flow_arguments(
+    const auto arguments = carried_flow_arguments<Native>(
         previous, argument_domain, parameters, time_index, conditioning, &composition_chart);
-    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    check_precision(arguments);
     const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
-    if (native == nullptr) {
-        throw std::invalid_argument("Native additive composition requires native DP Taylor arguments");
-    }
     if (composition_chart == point.domain())
         return {point, *native};
     return {Native(composition_chart, point.models()), *native};
@@ -820,8 +835,10 @@ inline NativeParameterStepMaps retain_native_fresh_evidence(
 
 //! \brief Compose one global native branch, retaining validated arithmetic.
 //! \pre The explicit argument map lies in the native point's domain.
-inline ValidatedVectorMultivariateTaylorFunctionModelDP compose_native_parameter_branch(
-    const NativeParameterAdditiveBranch& branch) {
+template<class Model>
+Model compose_native_parameter_branch(const TypedNativeParameterAdditiveBranch<Model>& branch) {
+    if (branch.point.precision() != branch.arguments.precision())
+        throw std::invalid_argument("Incompatible native composition operand precision");
     return compose(branch.point, branch.arguments);
 }
 
@@ -829,12 +846,12 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP compose_native_parameter
 //! \details The supplied operation may compose a global point or perform
 //! budgeted composition after the covering has been certified. It receives
 //! the chronological reach index, or no index for the independent endpoint.
-template<class Compose>
-NativeParameterAdditiveMaps compose_native_additive_branches(
-    const std::vector<NativeParameterAdditiveBranch>& reaches,
-    const NativeParameterAdditiveBranch& endpoint, const Compose& operation) {
+template<class Model, class Compose>
+TypedNativeParameterAdditiveMaps<Model> compose_native_additive_branches(
+    const std::vector<TypedNativeParameterAdditiveBranch<Model>>& reaches,
+    const TypedNativeParameterAdditiveBranch<Model>& endpoint, const Compose& operation) {
     if (reaches.empty()) throw std::invalid_argument("Missing native additive reach branches");
-    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> composed;
+    std::vector<Model> composed;
     composed.reserve(reaches.size());
     for (SizeType i = 0u; i != reaches.size(); ++i)
         composed.push_back(operation(reaches[i], std::optional<SizeType>(i)));
@@ -843,18 +860,20 @@ NativeParameterAdditiveMaps compose_native_additive_branches(
 
 //! \brief Compose each branch ONCE per candidate, before the leaf proofs.
 //! \details No leaf chart is used and no path correction is assumed.
-inline NativeParameterAdditiveMaps prepare_native_additive_maps(
-    const std::vector<NativeParameterAdditiveBranch>& reaches,
-    const NativeParameterAdditiveBranch& endpoint) {
+template<class Model>
+TypedNativeParameterAdditiveMaps<Model> prepare_native_additive_maps(
+    const std::vector<TypedNativeParameterAdditiveBranch<Model>>& reaches,
+    const TypedNativeParameterAdditiveBranch<Model>& endpoint) {
     return compose_native_additive_branches(reaches, endpoint,
-        [](const NativeParameterAdditiveBranch& branch, std::optional<SizeType>) {
+        [](const TypedNativeParameterAdditiveBranch<Model>& branch, std::optional<SizeType>) {
             return compose_native_parameter_branch(branch);
         });
 }
 
 //! \brief Compose the candidate's retained interval operands.
-inline NativeParameterAdditiveMaps prepare_native_additive_maps(
-    const NativeParameterAdditiveComposition& composition) {
+template<class Model>
+TypedNativeParameterAdditiveMaps<Model> prepare_native_additive_maps(
+    const TypedNativeParameterAdditiveComposition<Model>& composition) {
     return prepare_native_additive_maps(composition.reaches, composition.endpoint);
 }
 

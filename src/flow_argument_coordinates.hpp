@@ -23,15 +23,16 @@ namespace Ariadne::IntegrationDetail {
 //! If source and outer intervals agree, use the exact unit coordinate and
 //! reinterpret the outer model on [-1,1]. Its stored normalized coefficients
 //! and uniform error are unchanged. This is a chart change, not extrapolation.
-inline ValidatedScalarMultivariateTaylorFunctionModelDP structural_flow_coordinate(const BoxDomainType& domain, SizeType source, SizeType target,
-                                                                                   BoxDomainType& outer_domain, const Sweeper<FloatDP>& properties) {
-    using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
-    using Raw = FloatDP;
+template<class Raw>
+ScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>> structural_flow_coordinate(
+    const BoxDomainType& domain, SizeType source, SizeType target,
+    BoxDomainType& outer_domain, const Sweeper<Raw>& properties) {
+    using S = ScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>>;
     auto coordinate = S::coordinate(domain, source, properties);
     const auto& interval = domain[source];
     if (interval == outer_domain[target] && interval.lower_bound() != interval.upper_bound()) {
         const auto bounds = cast_singleton(coordinate.range());
-        if (coordinate.model().error().raw() != Raw(0u, dp) ||
+        if (coordinate.model().error().raw() != Raw(0u, coordinate.precision()) ||
             Dyadic(bounds.lower_raw()) < Dyadic(interval.lower_bound()) ||
             Dyadic(bounds.upper_raw()) > Dyadic(interval.upper_bound())) {
             outer_domain[target] = IntervalDomainType(-1, 1);
@@ -48,7 +49,8 @@ inline ValidatedScalarMultivariateTaylorFunctionModelDP structural_flow_coordina
 //! A controlled caller may explicitly normalize independent outer axes.
 //! This is the existing production equation/inclusion argument construction;
 //! it neither certifies an ODE nor chooses a partition.
-inline ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
+template<class Native = ValidatedVectorMultivariateTaylorFunctionModelDP>
+ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
     const ValidatedVectorMultivariateFunctionPatch& previous,
     const ExactBoxType& local_domain,
     const ExactBoxType& parameters,
@@ -103,10 +105,9 @@ inline ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
         const SizeType coordinate = time_index && i == *time_index ? m
                                                                    : (i < prefix ? n + parameter++ : m + nt + input++);
         if (normalized_chart != nullptr) {
-            using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
             const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
             if (native == nullptr)
-                throw std::invalid_argument("Controlled interval composition requires a native DP Taylor chart");
+                throw std::invalid_argument("Controlled interval composition requires the selected native Taylor chart");
             const auto value = IntegrationDetail::structural_flow_coordinate(
                 arguments.domain(), coordinate, i, *normalized_chart, native->properties());
             arguments = join(arguments, ValidatedScalarMultivariateFunctionPatch(value));
