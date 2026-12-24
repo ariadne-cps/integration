@@ -138,6 +138,52 @@ auto native_step_map_bounds(const TypedNativeParameterStepMaps<Raw>& maps) {
     return std::pair{std::move(tube), std::move(endpoint)};
 }
 
+//! \brief Check the assembled MP representation against its certified precision.
+//! \details Mutual agreement of reach and endpoint precision is insufficient:
+//! all maps and optional fresh replay operands must match the leaf evidence
+//! before materializing ranges or exposing them to a completion policy.
+//! Legacy DP patch types retain their existing representation contract.
+template<class Raw>
+void validate_native_step_precision(const TypedNativeParameterStepMaps<Raw>& maps,
+    typename Raw::PrecisionType precision) {
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        using Model = typename TypedNativeParameterFreshEvidence<Raw>::Model;
+        const auto check_model = [&](const Model& model) {
+            if (model.precision() != precision)
+                throw std::logic_error("Native assembly changed certified precision");
+        };
+        const auto check_patch = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+            const auto* model = dynamic_cast<const Model*>(patch.raw_pointer());
+            if (model == nullptr)
+                throw std::invalid_argument("Native MP assembly requires its concrete map representation");
+            check_model(*model);
+        };
+        check_patch(maps.endpoint);
+        for (const auto& reach : maps.reaches) check_patch(reach);
+        if (maps.fresh) {
+            const auto& fresh = *maps.fresh;
+            check_model(fresh.points.endpoint);
+            for (const auto& reach : fresh.points.reaches) check_model(reach);
+            (void)typed_native_parameter_errors_fit(fresh.correction, std::nullopt);
+            if (fresh.correction.endpoint.front().precision() != precision)
+                throw std::logic_error("Incompatible fresh correction precision");
+            if (fresh.interval_composition) {
+                const auto check_branch = [&](const auto& branch) {
+                    check_model(branch.point);
+                    check_model(branch.arguments);
+                };
+                check_branch(fresh.interval_composition->endpoint);
+                for (const auto& reach : fresh.interval_composition->reaches) check_branch(reach);
+            }
+            if (fresh.output_compression) {
+                if (fresh.output_compression->threshold.precision() != precision ||
+                    fresh.output_compression->limit.precision() != precision)
+                    throw std::logic_error("Incompatible native output compression precision");
+            }
+        }
+    }
+}
+
 //! \brief Build validated structured bounds from completed native maps.
 //! \details Aggregate first at native precision. Construct the existing DP
 //! box API only as an explicit outward compatibility view, not a budget.
@@ -182,6 +228,20 @@ TypedCompletedNativeParameterStep<Raw> assemble_certified_native_step(
         }
     }
     auto maps = std::invoke(assemble, certified.candidate, certified.certificates);
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        // MP transactions require typed evidence. Check each envelope before
+        // relying on its first radius, including direct assembly callers.
+        const auto& first = certified.certificates.front().evidence.errors;
+        (void)typed_native_parameter_errors_fit(first, std::nullopt);
+        const auto precision = first.endpoint.front().precision();
+        for (const auto& leaf : certified.certificates) {
+            const auto& errors = leaf.evidence.errors;
+            (void)typed_native_parameter_errors_fit(errors, std::nullopt);
+            if (errors.endpoint.front().precision() != precision)
+                throw std::logic_error("Incompatible native assembly certificate precision");
+        }
+        validate_native_step_precision(maps, precision);
+    }
     auto step = materialize_native_step_maps(certified.duration, maps);
     const auto& chart = certified.partition.domain();
     (void)step.endpoint_added_parameter_domain(chart);
