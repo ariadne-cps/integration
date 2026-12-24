@@ -1317,24 +1317,24 @@ TypedCompletedNativeParameterStep<Raw> certify_and_assemble_native_step(
 
 namespace Ariadne {
 
-template<class Prepare, class Certify, class Assemble>
+template<class Raw, class Prepare, class Certify, class Assemble>
 ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
     const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
-    Assemble&& assemble, std::optional<FloatDP> native_limit,
+    Assemble&& assemble, std::type_identity_t<std::optional<Raw>> native_limit,
     std::optional<SizeType> maximum_temporal_retries, SizeType candidate_count, bool strict_maximum_error,
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
     const std::optional<ParameterPartition>* inherited_geometry,
     const ValidatedIntegrationRequest* result_request,
-    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
-    const IntegrationDetail::NativeParameterRestartPolicy* restart_policy) const {
+    const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh,
+    const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy) const {
     if (complete && complete_fresh)
         throw std::invalid_argument("Numerical transaction requires one completion operation");
     // All ordinary numerical configuration remains in the producer's
     // request and candidate construction. This layer knows only the
     // requested duration, chart, proof operation and covering assembly.
     const auto prepare_fixed = [&](const StepSizeType& duration, SizeType proposal_index,
-                                   const std::optional<IntegrationDetail::NativeProposalFeedback>& previous) {
+                                   const std::optional<IntegrationDetail::TypedNativeProposalFeedback<Raw>>& previous) {
         auto fixed = request;
         fixed._time_step = duration;
         fixed._maximum_step = false;
@@ -1346,23 +1346,28 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     auto maximum_error = native_limit;
     if (!maximum_error.has_value()) {
         if (const auto settings = local_accuracy_settings()) {
-            if (settings->step_maximum_error.has_value())
-                maximum_error = FloatDP(*settings->step_maximum_error, dp);
+            if (settings->step_maximum_error.has_value()) {
+                if constexpr (std::is_same_v<Raw, FloatDP>) {
+                    maximum_error = FloatDP(*settings->step_maximum_error, dp);
+                } else {
+                    throw std::invalid_argument("Native MP transaction requires its configured native tolerance");
+                }
+            }
         }
     }
-    const IntegrationDetail::NativeParameterStepTrial trial{
+    const IntegrationDetail::TypedNativeParameterStepTrial<Raw> trial{
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
         _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
         candidate_count, strict_maximum_error, restart_policy};
     const auto& output = result_request != nullptr ? *result_request : request;
-    const auto finish = [&](IntegrationDetail::CompletedNativeParameterStep& tentative) {
+    const auto finish = [&](IntegrationDetail::TypedCompletedNativeParameterStep<Raw>& tentative) {
         IntegrationDetail::validate_local_step_metadata(
             tentative.step, output.initial_time(), request.time_step(),
             request.step_size_is_maximum() ? IntegrationDetail::LocalDurationContract::AtMost
                                          : IntegrationDetail::LocalDurationContract::Exact,
             output.has_explicit_time(), output.constant_parameter_domain(),
             "Native numerical proof returned incompatible request metadata");
-        if (tentative.step.evolve().dimension() != request.initial().dimension() ||
+        if (tentative.step.native_evolve<Raw>().dimension() != request.initial().dimension() ||
             !definitely(tentative.partition.domain() == chart)) {
             throw std::logic_error("Native numerical proof returned an incompatible carried result");
         }
@@ -1370,11 +1375,39 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         tentative.step._parameter_partition = tentative.partition.lift_independent_suffix(suffix);
         if (complete || complete_fresh) {
             const auto duration = tentative.step.time_step();
+            // Completion may replace the representation, not its native
+            // arithmetic. Preserve the selected MP bit count as well as Raw.
+            const auto original_precision = [&]() {
+                if constexpr (std::is_same_v<Raw, FloatMP>) {
+                    const auto& endpoint = tentative.step.native_evolve<Raw>();
+                    return endpoint.dimension() != 0u
+                        ? std::optional<MultiplePrecision>(endpoint[0u].lower_bound().raw().precision())
+                        : std::nullopt;
+                } else {
+                    return std::optional<MultiplePrecision>{};
+                }
+            }();
             if (complete_fresh) {
                 if (!tentative.fresh)
                     throw std::invalid_argument("Numerical output does not provide scoped fresh evidence");
                 if (!complete_fresh(tentative.step, *tentative.fresh)) return false;
             } else if (!complete(tentative.step)) return false;
+            if constexpr (std::is_same_v<Raw, FloatMP>) {
+                const auto& endpoint = tentative.step.native_evolve<Raw>();
+                const auto& tube = tentative.step.native_reach<Raw>();
+                if (endpoint.dimension() != request.initial().dimension() ||
+                    tube.dimension() != endpoint.dimension())
+                    throw std::logic_error("Completion changed the native state dimension");
+                if (original_precision.has_value()) {
+                    for (SizeType i = 0u; i != endpoint.dimension(); ++i) {
+                        if (endpoint[i].lower_bound().raw().precision() != *original_precision ||
+                            endpoint[i].upper_bound().raw().precision() != *original_precision ||
+                            tube[i].lower_bound().raw().precision() != *original_precision ||
+                            tube[i].upper_bound().raw().precision() != *original_precision)
+                            throw std::logic_error("Completion changed the native precision");
+                    }
+                }
+            }
             // Completion can replace the result representation (e.g. after
             // changing physical coordinates), but cannot silently replace
             // the original chart, duration or independent endpoint suffix.

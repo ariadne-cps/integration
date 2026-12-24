@@ -563,6 +563,11 @@ struct NumericalProducerTestAccess {
         CoordinatedAccuracyCandidate* coordinated = nullptr) {
         return integrator._accept_numerical_producer(prepared, complete, complete_fresh, coordinated);
     }
+    //! \brief Exercise the actual common member transaction with a typed producer.
+    template<class Raw, class... Args>
+    static ValidatedIntegrationStep certify_native(const IntegratorBase& integrator, Args&&... args) {
+        return integrator.template _certify_native_function<Raw>(std::forward<Args>(args)...);
+    }
     static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
         integrator._qualify_numerical_producer = true;
         integrator._set_numerical_partition_policy(depth, policy);

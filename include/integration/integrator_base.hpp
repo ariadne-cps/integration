@@ -31,6 +31,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <variant>
 
 #include "algebra/sweeper.hpp"
@@ -218,18 +219,18 @@ class IntegratorBase : public IntegratorInterface {
     //! existing local_accuracy_settings() budget (if configured).
     //! The complete covering certificate and result are committed together.
     //! Definition in the internal native_parameter_step.hpp.
-    template<class Prepare, class Certify, class Assemble>
+    template<class Raw = FloatDP, class Prepare, class Certify, class Assemble>
     ValidatedIntegrationStep _certify_native_function(
         const ValidatedIntegrationRequest& request, const ExactBoxType& chart,
         const StepSizeType& minimum_duration, Prepare&& prepare, Certify&& certify,
-        Assemble&& assemble, std::optional<FloatDP> native_limit = std::nullopt,
+        Assemble&& assemble, std::type_identity_t<std::optional<Raw>> native_limit = std::nullopt,
         std::optional<SizeType> maximum_temporal_retries = std::nullopt,
         SizeType candidate_count = 1u, bool strict_maximum_error = false,
         const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
         const std::optional<ParameterPartition>* inherited_geometry = nullptr,
         const ValidatedIntegrationRequest* result_request = nullptr,
-        const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh = {},
-        const IntegrationDetail::NativeParameterRestartPolicy* restart_policy = nullptr) const;
+        const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh = {},
+        const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy = nullptr) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.

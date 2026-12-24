@@ -7152,7 +7152,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const FloatMP limit(0.125_x, precision);
             auto first = make_mp_picard_producer(ordinary, limit);
             auto second = make_mp_picard_producer(graded, limit);
+            NumericalProducerTestAccess::enable(ordinary, 1u, ParameterPartitionPolicy::STATIC);
+            NumericalProducerTestAccess::enable(graded, 1u, ParameterPartitionPolicy::STATIC);
             for (auto* producer : {first.get(), second.get()}) {
+                const IntegratorBase& solver = producer == first.get()
+                    ? static_cast<const IntegratorBase&>(ordinary)
+                    : static_cast<const IntegratorBase&>(graded);
                 const auto seed = ParameterPartition(chart).certify(erased, 1u,
                     [&](const ExactBoxType& leaf) { return !definitely(leaf == chart); },
                     ParameterPartitionPolicy::STATIC);
@@ -7222,6 +7227,45 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 check_bounds(step.native_evolve<FloatMP>(), expected_end, step.evolve());
                 ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, step.native_reach<FloatDP>());
                 ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, step.native_evolve<FloatDP>());
+                // Exercise the common IntegratorBase transaction with
+                // actual native evidence and inherited partition geometry.
+                SizeType completions = 0u;
+                const auto generate_fixed = [&](const ValidatedIntegrationRequest& fixed, SizeType slot,
+                                                const std::optional<Feedback>& feedback)
+                    -> std::optional<NumericalCandidateHandle> {
+                    ARIADNE_TESTING_EXPECT_EQUAL(fixed.time_step(), h);
+                    ARIADNE_TESTING_PROVE(!fixed.step_size_is_maximum());
+                    ARIADNE_TESTING_PROVE(!fixed.inherited_parameter_partition().has_value());
+                    auto candidate = producer->generate(FixedNumericalRequest(fixed), slot, feedback);
+                    if (!candidate) return std::nullopt;
+                    return NumericalCandidateHandle{std::move(candidate)};
+                };
+                const auto assemble = [&](const NumericalCandidateHandle& candidate,
+                                          const TypedNumericalCovering<FloatMP>& covering) {
+                    return producer->assemble(*candidate.value, covering);
+                };
+                const auto complete = [&](ValidatedIntegrationStep& tentative,
+                                           const TypedNativeParameterFreshEvidence<FloatMP>& fresh) {
+                    ++completions;
+                    ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(tentative.parameter_partition()->subdomains().size(), 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(fresh.correction.endpoint[0u].precision(), precision);
+                    check_bounds(tentative.native_evolve<FloatMP>(), expected_end, tentative.evolve());
+                    return true;
+                };
+                const auto committed = NumericalProducerTestAccess::certify_native<FloatMP>(
+                    solver, request, chart, producer->minimum_duration(), generate_fixed, prove, assemble,
+                    producer->maximum_error(), producer->maximum_temporal_retries(), producer->candidate_count(),
+                    producer->strict_maximum_error(), std::function<bool(ValidatedIntegrationStep&)>{}, &seed,
+                    nullptr, complete);
+                ARIADNE_TESTING_EXPECT_EQUAL(completions, 1u);
+                ARIADNE_TESTING_REQUIRE(committed.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(committed.parameter_partition()->subdomains().size(), 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(committed.constant_parameter_domain(), parameters);
+                ARIADNE_TESTING_EXPECT_EQUAL(committed.initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_EXPECT_EQUAL(committed.time_step(), h);
+                check_bounds(committed.native_reach<FloatMP>(), expected_tube, committed.reach());
+                check_bounds(committed.native_evolve<FloatMP>(), expected_end, committed.evolve());
                 for (const auto& a : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
                     for (const auto& b : {parameters[0u].lower_bound(), parameters[0u].upper_bound()}) {
                         const B state(Dyadic(a), precision), parameter(Dyadic(b), precision);
