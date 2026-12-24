@@ -4805,3 +4805,8 @@ Retain the minimum retry duration as an exact Dyadic, independently of native fl
 ### P3 — Correct autonomous Euler regression overloads (2026-12-24)
 
 User supplied macOS Debug test_bounder diagnostics at published batch tip 31ddd2f: four errors in exact_adaptive_euler_duration and exact_euler_retry_floor across both logging variants. The autonomous one-argument field x-x+1 was passed to the explicit-time compute overload, whose precondition requires a clock argument. Replace all six affected DP adaptive calls with the autonomous parameter-domain overload, consistent with the fixed proof's explicit-time=false and the MP calls. Retain all fields, bounds, exact thresholds, expected retries, clone checks and assertions; no numerical implementation, workflow or benchmark change. Build/test qualification pending.
+
+
+### P3 — Fix GCC shadow warning in native completion regression (2026-12-24)
+
+User supplied GCC 13 ARM Debug diagnostic at test_native_parameter_step.cpp: the mutable malformed fresh-evidence fixture shadows the later completion lambda parameter under -Werror=shadow. Rename the fixture to mutated_evidence and update its references, preserving the fresh member accesses and successful completion callback. No changes to test scenarios, assertions, production code, compiler flags or workflows. Build/test qualification pending.

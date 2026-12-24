@@ -7703,27 +7703,27 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         [&](const auto&, const auto&) { return wrong_maps; }));
 
                 auto wrong_fresh = maps;
-                auto fresh = std::make_shared<TypedNativeParameterFreshEvidence<FloatMP>>(*maps.fresh);
+                auto mutated_evidence = std::make_shared<TypedNativeParameterFreshEvidence<FloatMP>>(*maps.fresh);
                 const FloatMP wrong_radius(0u, wrong_precision);
-                fresh->correction = TypedNativeParameterErrorEnvelope<FloatMP>{{{wrong_radius}}, {wrong_radius}};
-                wrong_fresh.fresh = fresh;
+                mutated_evidence->correction = TypedNativeParameterErrorEnvelope<FloatMP>{{{wrong_radius}}, {wrong_radius}};
+                wrong_fresh.fresh = mutated_evidence;
                 ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
                     assemble_certified_native_step<FloatMP>(accepted,
                         [&](const auto&, const auto&) { return wrong_fresh; }));
-                fresh = std::make_shared<TypedNativeParameterFreshEvidence<FloatMP>>(*maps.fresh);
-                fresh->points.endpoint = MPModel::identity(fresh->points.endpoint.domain(), wrong_sweeper);
-                wrong_fresh.fresh = fresh;
+                mutated_evidence = std::make_shared<TypedNativeParameterFreshEvidence<FloatMP>>(*maps.fresh);
+                mutated_evidence->points.endpoint = MPModel::identity(mutated_evidence->points.endpoint.domain(), wrong_sweeper);
+                wrong_fresh.fresh = mutated_evidence;
                 ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
                     assemble_certified_native_step<FloatMP>(accepted,
                         [&](const auto&, const auto&) { return wrong_fresh; }));
 
-                fresh = std::make_shared<TypedNativeParameterFreshEvidence<FloatMP>>(*maps.fresh);
+                mutated_evidence = std::make_shared<TypedNativeParameterFreshEvidence<FloatMP>>(*maps.fresh);
                 auto replay_operands = std::make_shared<TypedNativeParameterAdditiveComposition<MPModel>>(
-                    *fresh->interval_composition);
+                    *mutated_evidence->interval_composition);
                 replay_operands->endpoint.arguments = MPModel::identity(
                     replay_operands->endpoint.arguments.domain(), wrong_sweeper);
-                fresh->interval_composition = replay_operands;
-                wrong_fresh.fresh = fresh;
+                mutated_evidence->interval_composition = replay_operands;
+                wrong_fresh.fresh = mutated_evidence;
                 ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
                     assemble_certified_native_step<FloatMP>(accepted,
                         [&](const auto&, const auto&) { return wrong_fresh; }));
