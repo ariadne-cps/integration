@@ -424,7 +424,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             "bounded-flow-rejected", "affine-autonomous-retry", "covering-temporal-retry",
             "covering-baseline-accepted", "covering-ascent-attempt", "covering-ascent-accepted",
             "covering-budget-reached", "covering-warm-start", "covering-backtrack",
-            "covering-geometry-reused", "covering-geometry-replayed"});
+            "covering-geometry-reused", "covering-geometry-replayed",
+            "euler-field-evaluations", "euler-expansion-attempts", "euler-refinement-attempts"});
         static_assert(events.size() == AffineStepProfile::event_count);
         for (std::size_t i = 0u; i != events.size(); ++i) {
             ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_event_name(static_cast<AffineProfileEvent>(i))), events[i]);

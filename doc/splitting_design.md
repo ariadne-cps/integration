@@ -4850,3 +4850,8 @@ Review of the prepared P3 chain identified that direct MP assembly validated cer
 ### P3 qualification — Explicit Boolean conversion in restart regression (2026-12-24)
 
 User supplied macOS Clang Debug build failure at test_native_parameter_step.cpp:2992: Testing's equality template receives bool and Ariadne::Boolean and cannot resolve operator==. Convert the exact dyadic comparison `floor < h` explicitly to bool before passing it to EXPECT_EQUAL; preserve both operands, threshold scenarios, and all other assertions. The prior conditional expressions already use contextual Boolean conversion. Exact inverse substitution verifies that the test source differs by this single expression. No production, dependency, warning flag, workflow or benchmark change. Publish repair-only fix directly on main; qualification pending.
+
+
+### P3 qualification — Synchronize profiling label regression (2026-12-24)
+
+User supplied Clang 16 build failure at test_preconditioned_integrator.cpp:428: the exhaustive expected label array had 38 entries while D24 appended three Euler events. Append the three expected labels in enum order; preserve the compile-time size assertion and every existing label assertion. Compared all 41 expected strings against the production enum and switch in order, and verified inverse substitution restores the previous test source. No production, workflow or benchmark change. Repair-only publication; CI qualification pending.
