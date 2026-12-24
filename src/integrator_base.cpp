@@ -26,6 +26,8 @@
  *  @brief Common integrator configuration and factory management.
  */
 
+#include "coordinated_accuracy_controller.hpp"
+#include "integration/symbolic_flow_step.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/integrator.hpp"
 
@@ -131,6 +133,211 @@ std::unique_ptr<IntegratorBase> IntegratorBase::with_local_accuracy(const LocalA
 const ValidatedFunctionPatchFactory&
     IntegratorBase::function_factory() const {
     return this->_function_factory;
+}
+
+Void IntegratorBase::set_affine_preconditioning(
+    AffinePreconditioningStrategy strategy, const ExactDouble& physical_maximum_error,
+    const MinimumStepSize& minimum_step) {
+    if ((strategy != AffinePreconditioningStrategy::TRANSLATE &&
+         strategy != AffinePreconditioningStrategy::QR) ||
+        !std::isfinite(physical_maximum_error.get_d()) ||
+        !(physical_maximum_error > 0.0_x) ||
+        !std::isfinite(minimum_step.value().get_d()) ||
+        !(minimum_step.value() > 0.0_x)) {
+        throw std::invalid_argument("Invalid affine preconditioning configuration");
+    }
+    _affine_configuration.emplace(AffineConfiguration{strategy, physical_maximum_error, minimum_step});
+}
+
+Void IntegratorBase::clear_affine_preconditioning() { _affine_configuration.reset(); }
+
+std::optional<AffinePreconditioningStrategy> IntegratorBase::affine_preconditioning() const {
+    if (!_affine_configuration) {
+        return std::nullopt;
+    }
+    return _affine_configuration->strategy;
+}
+
+ExactDouble IntegratorBase::affine_physical_maximum_error() const {
+    if (!_affine_configuration) {
+        throw std::logic_error("Affine preconditioning is disabled");
+    }
+    return _affine_configuration->physical_maximum_error;
+}
+
+ExactDouble IntegratorBase::affine_minimum_step() const {
+    if (!_affine_configuration) {
+        throw std::logic_error("Affine preconditioning is disabled");
+    }
+    return _affine_configuration->minimum_step.value();
+}
+
+Void IntegratorBase::set_affine_bounder(const BounderInterface& bounder) {
+    _affine_bounder_override.reset(bounder.clone());
+}
+
+Void IntegratorBase::clear_affine_bounder() { _affine_bounder_override.reset(); }
+
+const BounderInterface& IntegratorBase::_default_affine_bounder() const {
+    static const EulerBounder default_bounder;
+    return default_bounder;
+}
+
+const BounderInterface& IntegratorBase::affine_bounder() const {
+    return _affine_bounder_override ? *_affine_bounder_override : _default_affine_bounder();
+}
+
+Void IntegratorBase::set_affine_bounding_coordinates(AffineBoundingCoordinates coordinates) {
+    if (coordinates != AffineBoundingCoordinates::NATIVE && coordinates != AffineBoundingCoordinates::PHYSICAL) {
+        throw std::invalid_argument("Unknown affine bounding coordinates");
+    }
+    _affine_bounding_coordinates = coordinates;
+}
+
+AffineBoundingCoordinates IntegratorBase::affine_bounding_coordinates() const {
+    return _affine_bounding_coordinates;
+}
+
+Void IntegratorBase::set_affine_endpoint_evaluation(AffineEndpointEvaluation evaluation) {
+    if (evaluation != AffineEndpointEvaluation::NATIVE_ENDPOINT &&
+        evaluation != AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION) {
+        throw std::invalid_argument("Unknown affine endpoint evaluation");
+    }
+    _affine_endpoint_evaluation = evaluation;
+}
+
+AffineEndpointEvaluation IntegratorBase::affine_endpoint_evaluation() const {
+    return _affine_endpoint_evaluation;
+}
+
+Void IntegratorBase::_validate_affine_request(const ValidatedIntegrationRequest& request) const {
+    if (this->affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL &&
+        (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+         request.has_explicit_time() || request.has_external_conditioning())) {
+        throw std::invalid_argument("Physical affine bounding currently requires an autonomous equation");
+    }
+    if (this->affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION &&
+        (!this->_supports_affine_flow_section_endpoint() ||
+         request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+         request.has_explicit_time() || request.has_external_conditioning())) {
+        throw std::invalid_argument("Physical flow section requires an autonomous single-flow solver");
+    }
+}
+
+ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest& request) const {
+    return this->_dispatch_step(request, nullptr);
+}
+
+ValidatedIntegrationStep IntegratorBase::_dispatch_step(
+    const ValidatedIntegrationRequest& source,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    // A box-only controlled first step needs an actual carried chart for
+    // Horner composition, not the producer's internal trivial observation.
+    // Take its policy from the original configured factory, before any
+    // numerical retuning. Never replace a caller's explicit map or policy.
+    std::optional<ValidatedIntegrationRequest> prepared_initial;
+    if (_qualify_numerical_producer && coordinated != nullptr &&
+        coordinated->supports_prepared_composition() &&
+        source.field_as<ValidatedVectorMultivariateFunction>() != nullptr &&
+        !source.has_initial_mapping() && !source._symbolic_initial_mapping &&
+        !source.has_external_conditioning() && !source.has_affine_local_bound()) {
+        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+        const auto chart = product(source.initial(), source.constant_parameter_domain());
+        auto mapping = IntegrationDetail::checked_native_factory_projection(
+            this->function_factory(), chart, source.initial().dimension());
+        const auto* native = dynamic_cast<const Native*>(mapping.raw_pointer());
+        const auto properties = native->properties();
+        if (!properties.supports_graded_threshold_trials() ||
+            !properties.hard_degree_cap() || !properties.absolute_sweep_threshold())
+            throw std::invalid_argument("Composition budget requires a carried sweeper supporting graded threshold trials");
+        prepared_initial.emplace(source);
+        prepared_initial->_initial_mapping = std::move(mapping);
+        prepared_initial->validate();
+    }
+    const auto& request = prepared_initial ? *prepared_initial : source;
+    // All internal synchronous local solver calls belong to the same
+    // top-level numerical transaction. Only its returned result may
+    // publish a bounding hint. No mutable integrator/clone history.
+    auto dispatch = [&]() -> ValidatedIntegrationStep {
+        if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
+            throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
+        }
+        const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+        if (_qualify_numerical_producer &&
+            ((coordinated != nullptr &&
+              ((!coordinated->supports_prepared_local_only() &&
+                !(coordinated->supports_prepared_composition() &&
+                  (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
+               request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)) ||
+             ((symbolic_policy != nullptr || request.has_external_conditioning()) &&
+                 request.field_as<ValidatedVectorMultivariateFunction>() == nullptr &&
+                 !(!_affine_configuration && request.has_external_conditioning() &&
+                   request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr &&
+                   (symbolic_policy == nullptr || dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
+                    dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr))) ||
+             request.has_affine_local_bound() ||
+             (symbolic_policy == nullptr && request._symbolic_initial_mapping))) {
+            throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
+        }
+        if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
+            throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
+        }
+        if (!_affine_configuration && request.has_external_conditioning() && !request.has_affine_local_bound()) {
+            if (request.field_as<ValidatedVectorMultivariateFunction>() != nullptr)
+                return this->_conditioned_equation_step(request, symbolic_policy, coordinated);
+            return this->_conditioned_inclusion_step(request, symbolic_policy, coordinated);
+        }
+        if (symbolic_policy != nullptr && !_affine_configuration) {
+            return this->_symbolic_step(request, *symbolic_policy, coordinated);
+        }
+        if (!_affine_configuration) {
+            if (request.has_external_conditioning() || request.has_affine_local_bound()) {
+                throw std::invalid_argument("External affine conditioning and local bounds require enabled affine continuation");
+            }
+            if (coordinated != nullptr && !_qualify_numerical_producer) {
+                auto numerical = request;
+                numerical._time_step = coordinated->attempt.dispatched_duration.value();
+                if (request.has_initial_mapping())
+                    numerical._initial = cast_exact_box(UpperBoxType(request.initial_mapping().range()));
+                numerical._inherited_parameter_partition.reset();
+                numerical._initial_mapping.reset();
+                numerical._affine_continuation.reset();
+                numerical._symbolic_initial_mapping.reset();
+                numerical._directional_continuations.reset();
+                numerical.validate();
+                if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
+                    const auto previous = request.has_initial_mapping()
+                                            ? request.initial_mapping()
+                                            : this->function_factory().create_projection(
+                                                  product(request.initial(), request.constant_parameter_domain()),
+                                                  range(0u, request.initial().dimension()));
+                    return this->_interval_inclusion_step(numerical, previous, nullptr, coordinated);
+                }
+                return this->_interval_equation_step(request, std::move(numerical), nullptr, coordinated);
+            }
+            const auto finish = [&](ValidatedIntegrationStep& result) {
+                if (coordinated == nullptr && this->directional_continuation_enabled())
+                    this->_attach_directional_continuation(request, result);
+                return true;
+            };
+            // Both paths share the ordinary preparation and completion
+            // boundary. The qualified path owns the entire tentative step.
+            if (_qualify_numerical_producer)
+                return this->_accept_numerical_producer(IntegrationDetail::PreparedNumericalStep(request), finish, {}, coordinated);
+            auto result = this->_unconditioned_step(request);
+            (void)finish(result);
+            return result;
+        }
+        return this->_affine_step(request, symbolic_policy, coordinated);
+    };
+    if (IntegrationDetail::ScopedBoundingSearch::current() != nullptr)
+        return dispatch();
+    IntegrationDetail::ScopedBoundingSearch search(request._inherited_bounding_partition_history,
+        _affine_configuration.has_value() || static_cast<bool>(request._affine_continuation) ||
+        request.has_external_conditioning());
+    auto result = dispatch();
+    result._bounding_partition_history = search.accepted(result.time_step());
+    return result;
 }
 
 } // namespace Ariadne

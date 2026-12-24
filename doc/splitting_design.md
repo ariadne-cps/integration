@@ -4621,3 +4621,7 @@ Move the unchanged local step metadata contract and scalar output compression he
 ## 2026-12-24 — R5a: isolate validated request construction
 
 Move request constructors, accessors and validation to validated_integration_request.cpp. Preserve the shared timed equation projection as one inline helper in flow_argument_coordinates.hpp, explicitly qualified at all existing call sites. Register the source in CMake. No numerical or test logic changes; prepare within the R5 batch.
+
+## 2026-12-24 — R5b: relocate dispatch, configuration and legacy adapters
+
+Place common dispatch and affine configuration in integrator_base.cpp; method-specific legacy adapters and writers in their owning translation units. Preserve the existing timed retry templates in one internal timed_step.hpp shared by ordinary and affine paths. No change to numerical semantics or tests; unpublished R5 increment.

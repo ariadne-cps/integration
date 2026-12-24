@@ -8,6 +8,8 @@
  *  @brief Selected high-order inclusion method implementations.
  */
 
+#include "flow_argument_coordinates.hpp"
+#include "integration/validated_integration_request.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
 #include "numerical_producer.hpp"
 #include "native_flow_chart.hpp"
@@ -727,6 +729,95 @@ SelectedInclusionStep SelectedParametricMultifunctionIntegrator::timed_structure
     return SelectedInclusionStep{
         time_step, std::move(reach_models),
         partial_evaluate(state_endpoint, n, initial_time)};
+}
+
+SelectedParametricMultifunctionIntegrator* SelectedParametricMultifunctionIntegrator::clone() const {
+    return new SelectedParametricMultifunctionIntegrator(*this);
+}
+
+OutputStream& SelectedParametricMultifunctionIntegrator::_write(OutputStream& os) const {
+    os << "SelectedParametricMultifunctionIntegrator(reach_index=" << reach_index()
+       << ", evolve_index=" << evolve_index() << ")";
+    return os;
+}
+
+ValidatedIntegrationStep SelectedParametricMultifunctionIntegrator::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
+    if (request.step_size_is_maximum()) {
+        throw std::invalid_argument("This inclusion adapter requires an exact step and a state bound");
+    }
+    // The legacy selected backend inserts time after a positional state
+    // prefix. General carried charts need not contain that prefix at all.
+    // Certify the same local kernel on the physical image and compose each
+    // independent reach/endpoint patch with the complete original map.
+    if (request.has_initial_mapping()) {
+        const auto& previous = request.initial_mapping();
+        const SizeType n = previous.result_size();
+        const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
+        const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
+        if (timed == nullptr && field == nullptr)
+            throw std::invalid_argument("Structured inclusion integration requires a validated box multifunction");
+        const auto field_domain = timed != nullptr ? timed->domain() : field->domain();
+        const auto parameters = request.constant_parameter_domain();
+        bool legacy = false;
+        if (previous.argument_size() >= n)
+            legacy = definitely(subset(previous.domain()[range(0u, n)], field_domain));
+        if (!legacy) {
+            if (parameters.dimension() != 0u)
+                throw std::invalid_argument("General inclusion chart with fixed parameters requires external conditioning");
+            const auto physical = cast_exact_box(UpperBoxType(previous.range()));
+            const auto local = timed != nullptr
+                                 ? validated_integration_step(this->timed_structured_step(*timed, physical, request.initial_time(),
+                                                                                          request.time_step(), parameters, request.bounding_box()),
+                                                              request.initial_time(), true, parameters, n)
+                                 : validated_integration_step(this->structured_step(*field, physical, request.initial_time(),
+                                                                                    request.time_step(), request.bounding_box()),
+                                                              request.initial_time(), false, parameters);
+            List<ValidatedVectorMultivariateFunctionPatch> reaches;
+            std::optional<UpperBoxType> tube;
+            for (const auto& model: local.reach_models()) {
+                const ValidatedVectorMultivariateFunctionPatch reach(compose(
+                    model, IntegrationDetail::carried_flow_arguments(previous, model.domain(), parameters, local.reach_time_index())));
+                const UpperBoxType box(reach.range());
+                tube = tube ? hull(*tube, box) : box;
+                reaches.append(reach);
+            }
+            const auto& model = local.evolve_model();
+            const ValidatedVectorMultivariateFunctionPatch endpoint(compose(
+                model, IntegrationDetail::carried_flow_arguments(previous, model.domain(), parameters, std::nullopt)));
+            return ValidatedIntegrationStep(local.time_step(), *tube, UpperBoxType(endpoint.range()), {},
+                                            std::move(reaches), endpoint, local.initial_time(), previous.argument_size(),
+                                            local.has_explicit_time(), parameters, local.reach_time_offset());
+        }
+    }
+    if (const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>()) {
+        const auto* previous = request.has_initial_mapping()
+                                 ? &request.initial_mapping()
+                                 : nullptr;
+        const auto native = this->timed_structured_step(
+            *timed, previous != nullptr ? ExactBoxType(previous->domain()[range(0u, previous->result_size())]) : request.initial(), request.initial_time(), request.time_step(),
+            request.constant_parameter_domain(), request.bounding_box(), previous);
+        const SizeType time_index =
+            request.initial().dimension() + request.constant_parameter_domain().dimension();
+        return validated_integration_step(
+            native, request.initial_time(), true,
+            request.constant_parameter_domain(), time_index);
+    }
+    const auto* field = request.field_as<ValidatedBoxMultifunctionInterface>();
+    if (field == nullptr) {
+        throw std::invalid_argument("Structured inclusion integration requires a validated box multifunction");
+    }
+    if (request.has_initial_mapping()) {
+        return validated_integration_step(this->structured_step(
+                                              *field, ExactBoxType(request.initial_mapping().domain()[range(0u, request.initial_mapping().result_size())]), request.initial_mapping(),
+                                              request.initial_time(), request.time_step(), request.bounding_box()),
+                                          request.initial_time(), request.has_explicit_time(),
+                                          request.constant_parameter_domain());
+    }
+    return validated_integration_step(this->structured_step(
+                                          *field, request.initial(), request.initial_time(),
+                                          request.time_step(), request.bounding_box()),
+                                      request.initial_time(), request.has_explicit_time(),
+                                      request.constant_parameter_domain());
 }
 
 } // namespace Ariadne

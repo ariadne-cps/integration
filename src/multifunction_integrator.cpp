@@ -598,4 +598,13 @@ ValidatedIntegrationStep TaylorMultifunctionIntegrator::_unconditioned_step(
         maps.has_explicit_time, std::move(maps.constant_parameters), maps.time_offset);
 }
 
+TaylorMultifunctionIntegrator* TaylorMultifunctionIntegrator::clone() const {
+    return new TaylorMultifunctionIntegrator(*this);
+}
+
+OutputStream& TaylorMultifunctionIntegrator::_write(OutputStream& os) const {
+    os << "TaylorMultifunctionIntegrator";
+    return os;
+}
+
 } // namespace Ariadne

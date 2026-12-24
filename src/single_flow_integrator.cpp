@@ -26,6 +26,7 @@
  *  @brief Single-flow and bounded integrator base implementation.
  */
 
+#include "timed_step.hpp"
 #include "integration/single_flow_integrator.hpp"
 #include "integration/integrator.hpp"
 
@@ -457,6 +458,90 @@ FlowStepModelType
     }
     FlowStepModelType phi = this->flow_step(vf, dx, h, bx);
     return phi;
+}
+
+ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const ValidatedIntegrationRequest& request) const {
+    const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
+    if (field == nullptr) {
+        throw std::invalid_argument("This flow integrator requires a validated single-valued vector field");
+    }
+    const SizeType n = request.initial().dimension();
+    const SizeType np = request.constant_parameter_domain().dimension();
+    const bool explicit_time = request.has_explicit_time();
+    if (field->result_size() != n ||
+        field->argument_size() != n + (explicit_time ? 1u + np : 0u)) {
+        throw std::invalid_argument("Equation field does not match state, time and parameter arguments");
+    }
+    const ExactBoxType current = request.has_initial_mapping()
+                                   ? cast_exact_box(UpperBoxType(request.initial_mapping().range()))
+                                   : request.initial();
+    if (request.has_initial_mapping() && request.has_bounding_box() &&
+        not definitely(subset(current, cast_exact_box(request.bounding_box())))) {
+        throw std::invalid_argument("Equation continuation endpoint exceeds the state bound");
+    }
+    StepSizeType duration = request.time_step();
+    const auto local = [&]() -> FlowStepModelType {
+        IntegrationDetail::AffineProfileTimer local_attempt(IntegrationDetail::AffineProfileStage::LocalAttempt);
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::LocalFlow);
+        if (explicit_time && request.step_size_is_maximum()) {
+            return IntegrationDetail::certify_timed_step(this->_default_affine_bounder(), *field, current, request.initial_time(),
+                                      request.constant_parameter_domain(), duration, true, DEFAULT_MINIMUM_STEP_SIZE,
+                                      [&](const StepSizeType& accepted, const UpperBoxType& bound) {
+                                          auto flow = IntegrationDetail::profile_timed_native_attempt([&] {
+                                              return this->flow_step(*field, current,
+                                                                     Interval<StepSizeType>(request.initial_time(), request.initial_time() + accepted),
+                                                                     request.constant_parameter_domain(), bound);
+                                          });
+                                          duration = accepted;
+                                          return flow;
+                                      });
+        }
+        if (request.step_size_is_maximum()) {
+            auto flow = this->flow_step(*field, current, suggest(request.time_step()));
+            auto domain = flow.domain();
+            const StepSizeType h = min(request.time_step(), StepSizeType(domain[n].upper_bound()));
+            if (!(h > StepSizeType(0u)) || domain[n].lower_bound() > 0) {
+                throw std::invalid_argument("Adaptive solver returned no positive flow interval starting at zero");
+            }
+            domain[n] = IntervalDomainType(StepSizeType(0u), h);
+            return restriction(flow, domain);
+        }
+        if (explicit_time) {
+            return this->flow_step(*field, current,
+                                   Interval<StepSizeType>(request.initial_time(), request.initial_time() + request.time_step()),
+                                   request.constant_parameter_domain(), request.bounding_box());
+        }
+        return this->flow_step(*field, current, request.time_step(), request.bounding_box());
+    }();
+    const StepSizeType first_time = explicit_time ? request.initial_time() : StepSizeType(0u);
+    const StepSizeType last_time = request.step_size_is_maximum() && !explicit_time
+                                     ? StepSizeType(local.domain()[n].upper_bound())
+                                     : first_time + duration;
+    const Interval<StepSizeType> time_domain(first_time, last_time);
+    if (!request.has_initial_mapping()) {
+        IntegrationDetail::AffineProfileTimer assembly(IntegrationDetail::AffineProfileStage::FlowAssembly);
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
+        return validated_integration_step(local, time_domain, request.initial_time(),
+                                          std::nullopt, explicit_time, request.constant_parameter_domain());
+    }
+
+    // Preserve the previous map and every existing uncertainty coordinate.
+    IntegrationDetail::AffineProfileTimer composition(IntegrationDetail::AffineProfileStage::Composition);
+    const auto& previous = request.initial_mapping();
+    const SizeType time_index = previous.argument_size();
+    const auto composed = [&] {
+        const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::IntervalComposition);
+        auto forward_domain = local.domain();
+        forward_domain[n] = IntervalDomainType(time_domain);
+        const auto arguments = IntegrationDetail::carried_flow_arguments(
+            previous, forward_domain, request.constant_parameter_domain(), n);
+        return FlowStepModelType(compose(local, arguments));
+    }();
+    composition.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);
+    const IntegrationDetail::ScopedSweepingStage sweeping(IntegrationDetail::SweepingStage::Assembly);
+    return validated_integration_step(composed, time_domain,
+                                      request.initial_time(), time_index,
+                                      explicit_time, request.constant_parameter_domain());
 }
 
 } // namespace Ariadne
