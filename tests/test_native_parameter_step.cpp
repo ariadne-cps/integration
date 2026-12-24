@@ -6860,6 +6860,72 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Distinguish the DP Taylor subdomain from the native Picard observation.
+    void test_mp_picard_native_observation() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        using RangeBox = MPModel::RangeType;
+        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const ExactBoxType carried{{0.125_x, 0.1875_x}};
+        const ExactBoxType parameters{{0.5_x, 0.75_x}};
+        const auto domain = product(carried, parameters);
+        const StepSizeType h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto q = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x*q});
+        const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), parameters, std::nullopt};
+        for (const MultiplePrecision precision : {MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const auto coordinates = MPModel::identity(domain, sweeper);
+            const B shift(0x1p-70_x, precision);
+            const MPModel mapping({coordinates[0u] + shift});
+            const MPModel conditioning({coordinates[1u]});
+            const ValidatedVectorMultivariateFunctionPatch erased(mapping);
+            const Sweeper<FloatDP> dp_sweeper = TrivialSweeper<FloatDP>(dp);
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), dp_sweeper,
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            ordinary.set_function_factory(factory);
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(2u));
+            graded.set_function_factory(factory);
+            graded.set_maximum_error_refinement_iterations(2u);
+            const auto a = prepare_mp_taylor_picard_candidate(ordinary, field, erased, chart);
+            const auto b = prepare_mp_graded_picard_candidate(graded, field, erased, chart);
+            const auto halves = domain.split(0u);
+            for (const auto& leaf : {domain, halves.first, halves.second}) {
+                const auto states = carried_argument_range(mapping, domain, leaf);
+                const auto params = carried_conditioning_range(conditioning, parameters, domain, leaf);
+                const auto enclosing = enclosing_function_chart(states, initial, precision);
+                ARIADNE_TESTING_PROVE(Dyadic(enclosing[0u].lower_bound()) < Dyadic(states[0u].lower_bound().raw()));
+                ARIADNE_TESTING_PROVE(Dyadic(enclosing[0u].upper_bound()) > Dyadic(states[0u].upper_bound().raw()));
+                const auto ap = evaluate_mp_taylor_picard_native_observation(ordinary.bounder(), a, states, params);
+                const auto bp = evaluate_mp_graded_picard_native_observation(b, states, params);
+                ARIADNE_TESTING_REQUIRE(ap.has_value());
+                ARIADNE_TESTING_REQUIRE(bp.has_value());
+                auto pa = a.point;
+                auto pb = b.point;
+                pa.model(0u).set_error(FloatMPError(ap->radii[0u]));
+                pb.model(0u).set_error(FloatMPError(bp->radii[0u]));
+                ARIADNE_TESTING_EXPECT_EQUAL(ap->radii[0u].precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(bp->radii[0u].precision(), precision);
+                for (const auto& endpoint : {leaf[0u].lower_bound(), leaf[0u].upper_bound()}) {
+                    const B sample = B(Dyadic(endpoint), precision) + shift;
+                    for (const auto& parameter : {leaf[1u].lower_bound(), leaf[1u].upper_bound()}) {
+                        const B param(Dyadic(parameter), precision);
+                        const B elapsed(Dyadic(h), precision);
+                        const B expected = sample * exp(param * elapsed);
+                        ARIADNE_TESTING_PROVE(refines(expected, pa(Vector<B>{sample, elapsed, param})[0u]));
+                        ARIADNE_TESTING_PROVE(refines(expected, pb(Vector<B>{sample, elapsed, param})[0u]));
+                    }
+                }
+            }
+            const RangeBox outside(UpperBoxType(ExactBoxType{{0.0_x, 0.25_x}}), precision);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                enclosing_function_chart(outside, initial, precision));
+        }
+    }
+
     //! \brief Reduce independent reach slabs and endpoint without narrowing MP evidence.
     void test_typed_mp_covering_errors() {
         using namespace Ariadne::IntegrationDetail;
@@ -7506,6 +7572,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);

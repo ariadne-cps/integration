@@ -111,6 +111,22 @@ evaluate_mp_graded_picard_observation(
     const MPGradedPicardStepCandidate& candidate,
     const ExactBoxType& observation, const ExactBoxType* observed_parameters = nullptr);
 
+//! \brief Certify MP Picard on a native carried observation, preserving its enclosure.
+//! \details Only the Taylor range subdomain and transitional existence bounder
+//! use the enclosing DP chart. Native parameter evidence is used by the Jacobian.
+std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+evaluate_mp_taylor_picard_native_observation(
+    const BounderInterface& bounder, const MPTaylorPicardStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters);
+
+//! \brief Certify the same graded invariant tube on a native observation.
+std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+evaluate_mp_graded_picard_native_observation(
+    const MPGradedPicardStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters);
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif

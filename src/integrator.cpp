@@ -2549,7 +2549,8 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     const IntegrationDetail::TypedPicardUpdateEvidence<Model>& update,
     const ExactBoxType& tube, const typename Model::RangeType& solution_box,
     const IntegrationDetail::PicardRaw<Model>& H,
-    const std::vector<IntegrationDetail::PicardRaw<Model>>& errors) {
+    const std::vector<IntegrationDetail::PicardRaw<Model>>& errors,
+    const typename Model::RangeType* native_parameters = nullptr) {
     using Raw = IntegrationDetail::PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
     using Bounds = typename Model::ValidatedNumericType;
@@ -2581,10 +2582,16 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     // represents the same endpoints; the supported upper-box conversion
     // then embeds those bounds outward at the actual model precision.
     // In particular, never convert the native Jacobian state hull to DP.
-    const auto values = suffix_begin == tube.dimension()
-        ? jacobian_state
-        : join(jacobian_state, cast_singleton(RangeBox(
-            UpperBoxType(ExactBoxType(tube[range(suffix_begin, tube.dimension())])), precision)));
+    auto suffix = cast_singleton(RangeBox(
+        UpperBoxType(ExactBoxType(tube[range(suffix_begin, tube.dimension())])), precision));
+    if (native_parameters != nullptr) {
+        const SizeType offset = suffix_begin == n ? 1u : 0u;
+        if (suffix.size() != offset + native_parameters->dimension())
+            throw std::logic_error("Incompatible native Picard parameter evidence");
+        for (SizeType j = 0u; j != native_parameters->dimension(); ++j)
+            suffix.set(offset + j, cast_singleton((*native_parameters)[j]));
+    }
+    const auto values = suffix.size() == 0u ? jacobian_state : join(jacobian_state, suffix);
     const auto jacobian = field.differential(values, 1u);
     const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
     std::vector<Raw> next(n, Raw(0u, precision));
@@ -2610,7 +2617,8 @@ template<class Model>
 std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_taylor_picard_observation(
     const BounderInterface& bounder,
     const IntegrationDetail::TypedTaylorPicardStepCandidate<Model>& candidate,
-    const ExactBoxType& observation, const ExactBoxType* observed_parameters) {
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters,
+    const typename Model::RangeType* native_parameters = nullptr) {
     using namespace IntegrationDetail;
     using Raw = PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
@@ -2642,7 +2650,7 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
         if (!is_finite(errors[i])) return std::nullopt;
     }
     for (const auto& update : candidate.updates) {
-        auto next = picard_propagate(candidate.field, update, tube, native_bound, H, errors);
+        auto next = picard_propagate(candidate.field, update, tube, native_bound, H, errors, native_parameters);
         if (!next) return std::nullopt;
         errors = std::move(*next);
     }
@@ -2767,7 +2775,9 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
 template<class Model>
 std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_graded_picard_observation(
     const IntegrationDetail::TypedGradedPicardStepCandidate<Model>& candidate,
-    const ExactBoxType& observation, const ExactBoxType* observed_parameters) {
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters,
+    const typename Model::RangeType* native_parameters = nullptr,
+    const typename Model::RangeType* native_states = nullptr) {
     using namespace IntegrationDetail;
     using Raw = PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
@@ -2783,7 +2793,8 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const Raw zero(0u, precision);
     if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
     RangeBox solution_box(candidate.inclusion.previous.range(tube, BoundingMethod::Bernstein, 0u));
-    const RangeBox native_initial(UpperBoxType(observation), precision);
+    const RangeBox native_initial = native_states != nullptr
+        ? *native_states : RangeBox(UpperBoxType(observation), precision);
     if (solution_box.dimension() != observation.dimension() ||
         solution_box.dimension() != candidate.trial_radii.size() ||
         (chart.supplied_bound && chart.supplied_bound->dimension() != solution_box.dimension()))
@@ -2807,13 +2818,14 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
         // an outward-rounded proposal. Compare exact represented endpoints
         // directly, without narrowing the native tube or widening the limit.
         // P3 will migrate the supplied enclosure itself to native precision.
-        if (chart.supplied_bound &&
-            !((*chart.supplied_bound)[i].lower_bound().raw() <= lower &&
-              upper <= (*chart.supplied_bound)[i].upper_bound().raw()))
-            return std::nullopt;
+        if (chart.supplied_bound) {
+            if (!((*chart.supplied_bound)[i].lower_bound().raw() <= lower &&
+                  upper <= (*chart.supplied_bound)[i].upper_bound().raw()))
+                return std::nullopt;
+        }
     }
     auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,
-        solution_box, H, candidate.trial_radii);
+        solution_box, H, candidate.trial_radii, native_parameters);
     if (!errors) return std::nullopt;
     for (SizeType i = 0u; i != errors->size(); ++i)
         if ((*errors)[i] > candidate.trial_radii[i]) return std::nullopt;
@@ -2822,7 +2834,7 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     // the integral operator gives the (possibly tighter) starting errors.
     for (SizeType k = 0u; k != candidate.updates.size(); ++k) {
         auto next = picard_propagate(candidate.field, candidate.updates[k], tube,
-            solution_box, H, *errors);
+            solution_box, H, *errors, native_parameters);
         if (!next) return std::nullopt;
         if (k == 0u) {
             for (SizeType i = 0u; i != next->size(); ++i)
@@ -3149,6 +3161,28 @@ IntegrationDetail::evaluate_mp_graded_picard_observation(
     const MPGradedPicardStepCandidate& candidate,
     const ExactBoxType& observation, const ExactBoxType* observed_parameters) {
     return evaluate_graded_picard_observation(candidate, observation, observed_parameters);
+}
+
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+IntegrationDetail::evaluate_mp_taylor_picard_native_observation(
+    const BounderInterface& bounder, const MPTaylorPicardStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
+    const auto precision = candidate.point.precision();
+    const auto initial = enclosing_function_chart(states, candidate.reference_chart.initial, precision);
+    const auto parameter_chart = enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
+    return evaluate_taylor_picard_observation(bounder, candidate, initial, &parameter_chart, &parameters);
+}
+
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+IntegrationDetail::evaluate_mp_graded_picard_native_observation(
+    const MPGradedPicardStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
+    const auto precision = candidate.point.precision();
+    const auto initial = enclosing_function_chart(states, candidate.reference_chart.initial, precision);
+    const auto parameter_chart = enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
+    return evaluate_graded_picard_observation(candidate, initial, &parameter_chart, &parameters, &states);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {

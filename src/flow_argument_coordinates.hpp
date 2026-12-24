@@ -325,6 +325,31 @@ inline ExactBoxType carried_state_parameter_observation(
         conditioning, dp, [](const auto& enclosure) { return UpperBoxType(enclosure); }));
 }
 
+//! \brief Construct only the DP function subdomain of a native observation.
+//! \details The numerical enclosure remains with the caller. Conversion is
+//! outward, never nearest-rounded. The exact reference chart is a hard
+//! limit, and must already contain the represented native enclosure.
+template<class RangeBox, class Precision>
+ExactBoxType enclosing_function_chart(const RangeBox& enclosure,
+    const ExactBoxType& reference, Precision precision) {
+    if (enclosure.dimension() != reference.dimension())
+        throw std::invalid_argument("Incompatible native observation dimension");
+    ExactBoxType result(reference.dimension());
+    for (SizeType i = 0u; i != reference.dimension(); ++i) {
+        const auto lower = enclosure[i].lower_bound().raw();
+        const auto upper = enclosure[i].upper_bound().raw();
+        if (!is_finite(lower) || !is_finite(upper) ||
+            !conditioning_interval_within_chart(enclosure[i], reference[i], precision))
+            throw std::invalid_argument("Native observation outside the reference chart");
+        const FloatDP lo(lower, down, dp), hi(upper, up, dp);
+        result[i] = ExactIntervalType(lo, hi);
+        if (!definitely(subset(result[i], reference[i])) ||
+            !(lo <= lower) || !(hi >= upper))
+            throw std::logic_error("Invalid outward function observation chart");
+    }
+    return result;
+}
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif
