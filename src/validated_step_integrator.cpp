@@ -2297,16 +2297,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             bounded->_bounding_box = prepared_bound->local;
             bounded->validate();
         }
-        auto candidate = producer->generate(
-            prepared.fixed(bounded ? *bounded : fixed,
-                           prepared_bound ? prepared_bound->physical : std::nullopt,
-                           factory_projection ? &*factory_projection : nullptr),
-            proposal_index, previous);
-        if (!candidate) return std::nullopt;
-        auto splitting = prepared.conditioning() != nullptr
-            ? std::optional<ValidatedVectorMultivariateFunctionPatch>(join(candidate->splitting_map(), *prepared.conditioning()))
-            : std::nullopt;
-        return NumericalCandidateHandle{std::move(candidate), std::move(splitting)};
+        return generate_prepared_numerical_candidate(*producer, prepared, bounded ? *bounded : fixed,
+            proposal_index, previous, prepared_bound ? prepared_bound->physical : std::nullopt,
+            factory_projection ? &*factory_projection : nullptr);
     };
     const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
         return producer->certify(*candidate.value, domain);

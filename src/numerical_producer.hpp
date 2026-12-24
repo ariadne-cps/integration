@@ -448,6 +448,26 @@ struct NumericalCandidateHandle {
     }
 };
 
+//! \brief Generate a candidate on the prepared carried chart at either native precision.
+//! \details Preserve the optional physical proof and projection provenance.
+//! The returned splitting map includes explicit conditioning coordinates,
+//! independently of the producer's numerical method and proof arithmetic.
+template<class Raw>
+std::optional<NumericalCandidateHandle> generate_prepared_numerical_candidate(
+    NumericalProducerInterface<Raw>& producer, const PreparedNumericalStep& prepared,
+    const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
+    const std::optional<TypedNativeProposalFeedback<Raw>>& previous,
+    const std::optional<UpperBoxType>& physical_bound = std::nullopt,
+    const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr) {
+    auto candidate = producer.generate(prepared.fixed(fixed, physical_bound, factory_projection),
+                                       proposal_index, previous);
+    if (!candidate) return std::nullopt;
+    auto splitting = prepared.conditioning() != nullptr
+        ? std::optional<ValidatedVectorMultivariateFunctionPatch>(join(candidate->splitting_map(), *prepared.conditioning()))
+        : std::nullopt;
+    return NumericalCandidateHandle{std::move(candidate), std::move(splitting)};
+}
+
 //! \brief Keep native candidate and evidence types checked at the erasure boundary.
 //! \details A producer supplies typed operations; no solver tags or casts
 //! occur in the common acceptance driver. Evidence must be copyable.

@@ -7230,15 +7230,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 // Exercise the common IntegratorBase transaction with
                 // actual native evidence and inherited partition geometry.
                 SizeType completions = 0u;
+                const PreparedNumericalStep prepared(request);
                 const auto generate_fixed = [&](const ValidatedIntegrationRequest& fixed, SizeType slot,
                                                 const std::optional<Feedback>& feedback)
                     -> std::optional<NumericalCandidateHandle> {
                     ARIADNE_TESTING_EXPECT_EQUAL(fixed.time_step(), h);
                     ARIADNE_TESTING_PROVE(!fixed.step_size_is_maximum());
                     ARIADNE_TESTING_PROVE(!fixed.inherited_parameter_partition().has_value());
-                    auto candidate = producer->generate(FixedNumericalRequest(fixed), slot, feedback);
-                    if (!candidate) return std::nullopt;
-                    return NumericalCandidateHandle{std::move(candidate)};
+                    return generate_prepared_numerical_candidate(*producer, prepared, fixed, slot, feedback);
                 };
                 const auto assemble = [&](const NumericalCandidateHandle& candidate,
                                           const TypedNumericalCovering<FloatMP>& covering) {
@@ -7266,6 +7265,39 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(committed.time_step(), h);
                 check_bounds(committed.native_reach<FloatMP>(), expected_tube, committed.reach());
                 check_bounds(committed.native_evolve<FloatMP>(), expected_end, committed.evolve());
+
+                // Continue through the public request constructor, not a
+                // reconstructed box or manually lifted parameter chart.
+                const ValidatedIntegrationRequest next_request(field, committed, suggest(h));
+                ARIADNE_TESTING_PROVE(next_request.has_initial_mapping());
+                ARIADNE_TESTING_REQUIRE(next_request.inherited_parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(next_request.initial_mapping().domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(next_request.initial_time(), h);
+                const auto* inherited_model = dynamic_cast<const MPModel*>(next_request.initial_mapping().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(inherited_model != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(inherited_model->precision(), precision);
+                const PreparedNumericalStep next_prepared(next_request);
+                const auto generate_next = [&](const ValidatedIntegrationRequest& fixed, SizeType slot,
+                                               const std::optional<Feedback>& feedback) {
+                    return generate_prepared_numerical_candidate(*producer, next_prepared, fixed, slot, feedback);
+                };
+                const auto continued = NumericalProducerTestAccess::certify_native<FloatMP>(
+                    solver, next_request, next_prepared.chart(), producer->minimum_duration(),
+                    generate_next, prove, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
+                    producer->candidate_count(), producer->strict_maximum_error(),
+                    std::function<bool(ValidatedIntegrationStep&)>{}, &next_prepared.inherited());
+                ARIADNE_TESTING_EXPECT_EQUAL(continued.initial_time(), h);
+                ARIADNE_TESTING_PROVE(continued.time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(continued.time_step() <= h);
+                ARIADNE_TESTING_EXPECT_EQUAL(continued.constant_parameter_domain(), parameters);
+                ARIADNE_TESTING_REQUIRE(continued.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->subdomains().size(), 2u);
+                const auto* continued_endpoint = dynamic_cast<const MPModel*>(continued.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(continued_endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(continued_endpoint->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(continued_endpoint->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(continued.native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
                 for (const auto& a : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
                     for (const auto& b : {parameters[0u].lower_bound(), parameters[0u].upper_bound()}) {
                         const B state(Dyadic(a), precision), parameter(Dyadic(b), precision);
@@ -7274,6 +7306,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                             (*endpoint)(Vector<B>{state, parameter})[0u]));
                         ARIADNE_TESTING_PROVE(refines((state + shift) * exp(parameter * middle),
                             maps.reaches[0u](Vector<B>{state, parameter, middle})[0u]));
+                        const B total(Dyadic(continued.final_time()), precision);
+                        ARIADNE_TESTING_PROVE(refines((state + shift) * exp(parameter * total),
+                            (*continued_endpoint)(Vector<B>{state, parameter})[0u]));
                     }
                 }
             }
