@@ -361,6 +361,19 @@ class IntegratorBase : public IntegratorInterface {
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
         const std::function<std::optional<IntegrationDetail::PreparedFlowBounds>(const StepSizeType&)>& prepare_bound = {}) const;
 
+    //! \brief Common typed producer transaction, with attempt-local assembly observations.
+    //! \details The producer holder is borrowed so a completion restart may replace
+    //! the producer without invalidating the generation or certification callbacks.
+    template<class Raw, class Producer, class Generate, class BeforeAssembly, class AfterAssembly>
+    ValidatedIntegrationStep _accept_prepared_producer(
+        const IntegrationDetail::PreparedNumericalStep& prepared, Producer& producer,
+        const StepSizeType& minimum, const std::type_identity_t<std::optional<Raw>>& limit,
+        Generate&& generate, BeforeAssembly&& before_assembly, AfterAssembly&& after_assembly,
+        const std::function<bool(ValidatedIntegrationStep&)>& complete = {},
+        const std::optional<ParameterPartition>* inherited_geometry = nullptr,
+        const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh = {},
+        const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy = nullptr) const;
+
     SizeType _numerical_partition_depth = 0u;
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;
     bool _directional_continuation_enabled = false;

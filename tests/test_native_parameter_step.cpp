@@ -7328,10 +7328,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_PROVE(!fixed.inherited_parameter_partition().has_value());
                     return generate_prepared_numerical_candidate(*producer, prepared, fixed, slot, feedback);
                 };
-                const auto assemble = [&](const NumericalCandidateHandle& candidate,
-                                          const TypedNumericalCovering<FloatMP>& covering) {
-                    return producer->assemble(*candidate.value, covering);
-                };
+                const auto before_assembly = [] {};
+                const auto after_assembly = [](const auto&, const auto&) {};
                 const auto complete = [&](ValidatedIntegrationStep& tentative,
                                            const TypedNativeParameterFreshEvidence<FloatMP>& fresh) {
                     ++completions;
@@ -7341,11 +7339,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     check_bounds(tentative.native_evolve<FloatMP>(), expected_end, tentative.evolve());
                     return true;
                 };
-                const auto committed = NumericalProducerTestAccess::certify_native<FloatMP>(
-                    solver, request, chart, producer->minimum_duration(), generate_fixed, prove, assemble,
-                    producer->maximum_error(), producer->maximum_temporal_retries(), producer->candidate_count(),
-                    producer->strict_maximum_error(), std::function<bool(ValidatedIntegrationStep&)>{}, &seed,
-                    nullptr, complete);
+                const auto committed = NumericalProducerTestAccess::accept_native_prepared<FloatMP>(
+                    solver, prepared, producer, producer->minimum_duration(), producer->maximum_error(),
+                    generate_fixed, before_assembly, after_assembly, std::function<bool(ValidatedIntegrationStep&)>{},
+                    &seed, complete);
                 ARIADNE_TESTING_EXPECT_EQUAL(completions, 1u);
                 ARIADNE_TESTING_REQUIRE(committed.parameter_partition().has_value());
                 ARIADNE_TESTING_EXPECT_EQUAL(committed.parameter_partition()->subdomains().size(), 2u);
@@ -7370,11 +7367,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                                const std::optional<Feedback>& feedback) {
                     return generate_prepared_numerical_candidate(*producer, next_prepared, fixed, slot, feedback);
                 };
-                const auto continued = NumericalProducerTestAccess::certify_native<FloatMP>(
-                    solver, next_request, next_prepared.chart(), producer->minimum_duration(),
-                    generate_next, prove, assemble, producer->maximum_error(), producer->maximum_temporal_retries(),
-                    producer->candidate_count(), producer->strict_maximum_error(),
-                    std::function<bool(ValidatedIntegrationStep&)>{}, &next_prepared.inherited());
+                const auto continued = NumericalProducerTestAccess::accept_native_prepared<FloatMP>(
+                    solver, next_prepared, producer, producer->minimum_duration(), producer->maximum_error(),
+                    generate_next, before_assembly, after_assembly);
                 ARIADNE_TESTING_EXPECT_EQUAL(continued.initial_time(), h);
                 ARIADNE_TESTING_PROVE(continued.time_step() > StepSizeType(0u));
                 ARIADNE_TESTING_PROVE(continued.time_step() <= h);

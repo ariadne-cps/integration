@@ -326,6 +326,11 @@ struct NumericalProducerTestAccess {
     static ValidatedIntegrationStep certify_native(const IntegratorBase& integrator, Args&&... args) {
         return integrator.template _certify_native_function<Raw>(std::forward<Args>(args)...);
     }
+    //! \brief Exercise the same prepared producer acceptance used by production dispatch.
+    template<class Raw, class... Args>
+    static ValidatedIntegrationStep accept_native_prepared(const IntegratorBase& integrator, Args&&... args) {
+        return integrator.template _accept_prepared_producer<Raw>(std::forward<Args>(args)...);
+    }
     static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
         integrator._qualify_numerical_producer = true;
         integrator._set_numerical_partition_policy(depth, policy);
@@ -333,5 +338,35 @@ struct NumericalProducerTestAccess {
 };
 
 } // namespace Ariadne::IntegrationDetail
+
+namespace Ariadne {
+
+template<class Raw, class Producer, class Generate, class BeforeAssembly, class AfterAssembly>
+ValidatedIntegrationStep IntegratorBase::_accept_prepared_producer(
+    const IntegrationDetail::PreparedNumericalStep& prepared, Producer& producer,
+    const StepSizeType& minimum, const std::type_identity_t<std::optional<Raw>>& limit,
+    Generate&& generate, BeforeAssembly&& before_assembly, AfterAssembly&& after_assembly,
+    const std::function<bool(ValidatedIntegrationStep&)>& complete,
+    const std::optional<ParameterPartition>* inherited_geometry,
+    const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh,
+    const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy) const {
+    using namespace IntegrationDetail;
+    const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
+        return producer->certify(*candidate.value, domain);
+    };
+    const auto assemble = [&](const NumericalCandidateHandle& candidate, const TypedNumericalCovering<Raw>& covering) {
+        std::invoke(before_assembly);
+        auto maps = producer->assemble(*candidate.value, covering);
+        std::invoke(after_assembly, std::as_const(maps), covering);
+        return maps;
+    };
+    return this->_certify_native_function<Raw>(prepared.numerical(), prepared.chart(), minimum,
+        std::forward<Generate>(generate), certify, assemble, limit, producer->maximum_temporal_retries(),
+        producer->candidate_count(), producer->strict_maximum_error(), complete,
+        inherited_geometry != nullptr ? inherited_geometry : &prepared.inherited(),
+        prepared.result_request(), complete_fresh, restart_policy);
+}
+
+} // namespace Ariadne
 
 #endif

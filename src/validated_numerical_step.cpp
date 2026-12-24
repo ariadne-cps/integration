@@ -95,13 +95,10 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             proposal_index, previous, prepared_bound ? prepared_bound->physical : std::nullopt,
             factory_projection ? &*factory_projection : nullptr);
     };
-    const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
-        return producer->certify(*candidate.value, domain);
-    };
     std::optional<NativeParameterErrorEnvelope> local_errors;
     std::optional<CompositionAccuracyExceeded> completion_failure;
     std::shared_ptr<const NativeParameterFreshEvidence> compression_source;
-    const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
+    const auto before_assembly = [&] {
         if (coordinated != nullptr) {
             // Every covering, including recombination rollback, is a new
             // completion. Do not mix its records or samples with the previous one.
@@ -110,13 +107,13 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             completion_failure.reset();
             local_errors.reset();
         }
-        auto maps = producer->assemble(*candidate.value, covering);
+    };
+    const auto after_assembly = [&](const NativeParameterStepMaps& maps, const NumericalCovering& covering) {
         compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
         if (coordinated != nullptr) {
             local_errors = covering_parameter_errors(covering,
                 [](const NumericalCertificate& certificate) { return certificate.errors; });
         }
-        return maps;
     };
     // Translate only the controller's typed accuracy rejection at the
     // completion boundary. The native driver can first restore the children
@@ -262,10 +259,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             return NativeParameterRestartPlan{cap, native_limit(), producer->candidate_count(),
                                               producer->strict_maximum_error()};
         }};
-    return _certify_native_function(request, prepared.chart(), minimum,
-        generate, certify, assemble, native_limit(), temporal_limit,
-        producer->candidate_count(), producer->strict_maximum_error(), finish, &prepared.inherited(),
-        prepared.result_request(), finish_fresh, coordinated != nullptr ? &restart : nullptr);
+    return _accept_prepared_producer<FloatDP>(prepared, producer, minimum, native_limit(),
+        generate, before_assembly, after_assembly, finish, nullptr,
+        finish_fresh, coordinated != nullptr ? &restart : nullptr);
 }
 
 } // namespace Ariadne
