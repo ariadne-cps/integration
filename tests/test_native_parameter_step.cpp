@@ -7013,11 +7013,29 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_REQUIRE(budget.has_value());
         const auto expected_reach = add(up, reach_radius, tiny);
         const auto expected_endpoint = add(up, endpoint_radius, tiny);
-        ARIADNE_TESTING_EXPECT_EQUAL(budget->reach[0u][0u], FloatDP(expected_reach, up, dp));
-        ARIADNE_TESTING_EXPECT_EQUAL(budget->endpoint[0u], FloatDP(expected_endpoint, up, dp));
-        ARIADNE_TESTING_PROVE(Dyadic(budget->endpoint[0u]) > Dyadic(expected_endpoint));
-        ARIADNE_TESTING_PROVE(!native_parameter_errors_fit(*budget, FloatDP(0.25_x, dp)));
-        ARIADNE_TESTING_PROVE(native_parameter_errors_fit(*budget, FloatDP(0.5_x, dp)));
+        ARIADNE_TESTING_EXPECT_EQUAL(budget->reach[0u][0u], expected_reach);
+        ARIADNE_TESTING_EXPECT_EQUAL(budget->endpoint[0u], expected_endpoint);
+        ARIADNE_TESTING_EXPECT_EQUAL(budget->reach[0u][0u].precision(), precision);
+        ARIADNE_TESTING_EXPECT_EQUAL(budget->endpoint[0u].precision(), precision);
+        // Outward projection to DP would reject an otherwise valid native budget.
+        const FloatDP projected(expected_endpoint, up, dp);
+        ARIADNE_TESTING_PROVE(Dyadic(projected) > Dyadic(expected_endpoint));
+        ARIADNE_TESTING_PROVE(!typed_native_parameter_errors_fit(*budget, b));
+        ARIADNE_TESTING_PROVE(typed_native_parameter_errors_fit(*budget, expected_endpoint));
+        ARIADNE_TESTING_PROVE(!typed_native_parameter_errors_fit(*budget, expected_endpoint, true));
+        ARIADNE_TESTING_PROVE(typed_native_parameter_errors_fit(*budget, add(up, expected_endpoint, tiny), true));
+        using Proof = NativeParameterErrorProof<int, FloatMP>;
+        const std::optional<Proof> proof(Proof{1, *budget, *budget});
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(proof, b) == NativeParameterProofStatus::AboveTolerance);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(proof, expected_endpoint) == NativeParameterProofStatus::Certified);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(proof, expected_endpoint, true) == NativeParameterProofStatus::AboveTolerance);
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(proof, std::nullopt) == NativeParameterProofStatus::Certified);
+        const std::optional<Proof> missing;
+        ARIADNE_TESTING_PROVE(native_parameter_proof_status(missing, expected_endpoint) == NativeParameterProofStatus::Inconclusive);
+        const auto feedback = NativeParameterStepDetail::proposal_errors(proof);
+        ARIADNE_TESTING_REQUIRE(feedback.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(feedback->endpoint[0u], expected_endpoint);
+        ARIADNE_TESTING_EXPECT_EQUAL(feedback->endpoint[0u].precision(), precision);
         const auto assembled = assemble_typed_native_additive_maps(points, correction,
             StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
         const auto* native_reach = dynamic_cast<const MPModel*>(assembled.reaches[0u].raw_pointer());
@@ -7038,6 +7056,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         auto negative = correction;
         negative.endpoint[0u] = FloatMP(-1, precision);
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, typed_native_additive_error_envelope(points, negative));
+        auto mixed = correction;
+        mixed.reach[0u][0u] = FloatMP(0u, MultiplePrecision(256_bits));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, typed_native_additive_error_envelope(points, mixed));
     }
 
     //! \brief Optional point compression reserves, but does not absorb, fibre correction.

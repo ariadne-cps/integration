@@ -103,8 +103,8 @@ struct TypedNativeParameterErrorEnvelope {
     std::vector<Raw> endpoint;
 };
 
-// The existing common tolerance and feedback interface uses outward DP
-// upper bounds. Native evidence may retain a different radius precision.
+// DP alias for the existing erased transaction and legacy callers.
+// Concrete numerical evidence and its complete errors remain native.
 using NativeParameterErrorEnvelope = TypedNativeParameterErrorEnvelope<FloatDP>;
 
 //! \brief A finite numerical certificate, irrespective of the accuracy target.
@@ -113,14 +113,15 @@ using NativeParameterErrorEnvelope = TypedNativeParameterErrorEnvelope<FloatDP>;
 //! The native evidence is retained for assembly, not interpreted by the driver.
 //! A value above the budget is still a valid error upper bound. An empty
 //! optional instead means the numerical theorem could not establish a bound.
-template<class Evidence>
+template<class Evidence, class Raw = FloatDP>
 struct NativeParameterErrorProof {
+    using NativeErrorRaw = Raw;
     Evidence native;
-    NativeParameterErrorEnvelope errors;
+    TypedNativeParameterErrorEnvelope<Raw> errors;
     // Optional arithmetic enclosure of the carried numerical maps, not an
     // acceptance budget. Composite producers may need to certify subsequent
     // native error attachment without charging inherited uncertainty.
-    std::optional<NativeParameterErrorEnvelope> carried_errors = std::nullopt;
+    std::optional<TypedNativeParameterErrorEnvelope<Raw>> carried_errors = std::nullopt;
 };
 
 enum class NativeParameterProofStatus { Certified, AboveTolerance, Inconclusive };
@@ -214,18 +215,19 @@ inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& erro
 //! \details Retain the old contract for numerical evidence that cannot yet
 //! expose a complete error envelope. Never infer zero error from its type.
 template<class Evidence>
+    requires (!requires { typename Evidence::NativeErrorRaw; })
 NativeParameterProofStatus native_parameter_proof_status(
     const std::optional<Evidence>& proof, const std::optional<FloatDP>&, bool = false) {
     return proof.has_value() ? NativeParameterProofStatus::Certified : NativeParameterProofStatus::Inconclusive;
 }
 
 //! \brief The common driver, not the proof producer, applies the accuracy limit.
-template<class Evidence>
+template<class Evidence, class Raw>
 NativeParameterProofStatus native_parameter_proof_status(
-    const std::optional<NativeParameterErrorProof<Evidence>>& proof,
-    const std::optional<FloatDP>& limit, bool strict = false) {
+    const std::optional<NativeParameterErrorProof<Evidence, Raw>>& proof,
+    const std::type_identity_t<std::optional<Raw>>& limit, bool strict = false) {
     if (!proof.has_value()) return NativeParameterProofStatus::Inconclusive;
-    return native_parameter_errors_fit(proof->errors, limit, strict)
+    return typed_native_parameter_errors_fit(proof->errors, limit, strict)
         ? NativeParameterProofStatus::Certified : NativeParameterProofStatus::AboveTolerance;
 }
 
@@ -281,9 +283,9 @@ std::optional<NativeParameterErrorEnvelope> proposal_errors(const std::optional<
     return std::nullopt;
 }
 
-template<class Evidence>
-std::optional<NativeParameterErrorEnvelope> proposal_errors(
-    const std::optional<NativeParameterErrorProof<Evidence>>& proof) {
+template<class Evidence, class Raw>
+std::optional<TypedNativeParameterErrorEnvelope<Raw>> proposal_errors(
+    const std::optional<NativeParameterErrorProof<Evidence, Raw>>& proof) {
     if (!proof) return std::nullopt;
     return proof->errors;
 }
@@ -408,8 +410,10 @@ auto certify_native_parameter_step(
     auto candidate_count = trial.candidate_count;
     auto strict_maximum_error = trial.strict_maximum_error;
     const auto validate_budget = [](const std::optional<FloatDP>& limit) {
-        if (limit && (!is_finite(*limit) || *limit < FloatDP(0u, dp)))
-            throw std::invalid_argument("Invalid native local error budget");
+        if (limit.has_value()) {
+            if (!is_finite(*limit) || *limit < FloatDP(0u, dp))
+                throw std::invalid_argument("Invalid native local error budget");
+        }
     };
     validate_budget(maximum_error);
     if (trial.restart_policy != nullptr && !trial.restart_policy->restart)
@@ -953,25 +957,27 @@ void visit_native_additive_errors(const TypedNativeParameterAdditiveMaps<Model>&
 //! producer must select the maps corresponding to the actual local budget,
 //! not charge inherited uncertainty as newly introduced numerical error.
 template<class Model, class Raw>
-std::optional<NativeParameterErrorEnvelope> typed_native_additive_error_envelope(
+std::optional<TypedNativeParameterErrorEnvelope<Raw>> typed_native_additive_error_envelope(
     const TypedNativeParameterAdditiveMaps<Model>& maps,
     const TypedNativeParameterErrorEnvelope<Raw>& errors) {
-    NativeParameterErrorEnvelope result;
+    const auto precision = maps.endpoint.precision();
+    const Raw zero(0u, precision);
+    TypedNativeParameterErrorEnvelope<Raw> result;
     result.reach.resize(errors.reach.size());
     for (SizeType i = 0u; i != errors.reach.size(); ++i)
-        result.reach[i].resize(errors.reach[i].size(), FloatDP(0u, dp));
-    result.endpoint.resize(errors.endpoint.size(), FloatDP(0u, dp));
+        result.reach[i].resize(errors.reach[i].size(), zero);
+    result.endpoint.resize(errors.endpoint.size(), zero);
     bool finite = true;
     NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
         [&](std::optional<SizeType> slab, SizeType j, const auto& error) {
-            if (!is_finite(error.raw())) {
+            const auto upper = error.raw();
+            if (upper.precision() != precision)
+                throw std::logic_error("Incompatible native additive branch precision");
+            if (!is_finite(upper)) {
                 finite = false;
                 return;
             }
-            // Only the reported common budget is rounded outward.
-            // The producer retains the native radius for attachment.
-            const FloatDP upper(error.raw(), up, dp);
-            if (!is_finite(upper)) finite = false;
+            // This is the actual decision envelope, not a DP report.
             if (slab) result.reach[*slab][j] = upper;
             else result.endpoint[j] = upper;
         });
