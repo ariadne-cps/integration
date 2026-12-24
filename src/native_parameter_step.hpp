@@ -138,6 +138,17 @@ auto native_step_map_bounds(const TypedNativeParameterStepMaps<Raw>& maps) {
     return std::pair{std::move(tube), std::move(endpoint)};
 }
 
+//! \brief Check a native MP map without re-evaluating its range.
+inline void validate_native_mp_step_patch_precision(
+    const ValidatedVectorMultivariateFunctionPatch& patch, MultiplePrecision precision) {
+    using Model = TypedNativeParameterFreshEvidence<FloatMP>::Model;
+    const auto* model = dynamic_cast<const Model*>(patch.raw_pointer());
+    if (model == nullptr)
+        throw std::invalid_argument("Native MP step requires its concrete map representation");
+    if (model->precision() != precision)
+        throw std::logic_error("Native step map changed certified precision");
+}
+
 //! \brief Check the assembled MP representation against its certified precision.
 //! \details Mutual agreement of reach and endpoint precision is insufficient:
 //! all maps and optional fresh replay operands must match the leaf evidence
@@ -152,14 +163,9 @@ void validate_native_step_precision(const TypedNativeParameterStepMaps<Raw>& map
             if (model.precision() != precision)
                 throw std::logic_error("Native assembly changed certified precision");
         };
-        const auto check_patch = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
-            const auto* model = dynamic_cast<const Model*>(patch.raw_pointer());
-            if (model == nullptr)
-                throw std::invalid_argument("Native MP assembly requires its concrete map representation");
-            check_model(*model);
-        };
-        check_patch(maps.endpoint);
-        for (const auto& reach : maps.reaches) check_patch(reach);
+        validate_native_mp_step_patch_precision(maps.endpoint, precision);
+        for (const auto& reach : maps.reaches)
+            validate_native_mp_step_patch_precision(reach, precision);
         if (maps.fresh) {
             const auto& fresh = *maps.fresh;
             check_model(fresh.points.endpoint);
@@ -252,6 +258,32 @@ TypedCompletedNativeParameterStep<Raw> assemble_certified_native_step(
         std::move(maps.fresh)};
 }
 
+//! \brief Validate a successfully completed MP step against the original proof.
+//! \details Stored native boxes alone cannot identify the arithmetic of the
+//! replacement maps. Check each concrete branch and each box endpoint, even
+//! for a zero-dimensional state (whose boxes cannot reveal a bit count).
+inline void validate_completed_native_mp_step_precision(
+    const ValidatedIntegrationStep& step, MultiplePrecision precision, SizeType state_dimension) {
+    if (!step.has_evolve_model() || !step.has_reach_models())
+        throw std::logic_error("Native MP completion removed its structured maps");
+    validate_native_mp_step_patch_precision(step.evolve_model(), precision);
+    for (const auto& reach : step.reach_models())
+        validate_native_mp_step_patch_precision(reach, precision);
+    const auto& endpoint = step.native_evolve<FloatMP>();
+    const auto& tube = step.native_reach<FloatMP>();
+    if (endpoint.dimension() != state_dimension || tube.dimension() != state_dimension)
+        throw std::logic_error("Completion changed the native state dimension");
+    const auto check_box = [&](const auto& box) {
+        for (SizeType i = 0u; i != box.dimension(); ++i) {
+            if (box[i].lower_bound().raw().precision() != precision ||
+                box[i].upper_bound().raw().precision() != precision)
+                throw std::logic_error("Completion changed the native enclosure precision");
+        }
+    };
+    check_box(endpoint);
+    check_box(tube);
+}
+
 //! \brief Uniform numerical transaction with optional downstream completion.
 //! \details Assembly runs once per complete covering. Completion may
 //! inspect or finish the tentative step, returning false for a downstream
@@ -270,7 +302,14 @@ TypedCompletedNativeParameterStep<Raw> certify_and_assemble_native_step(
     const auto finish = [&](const auto& certified) {
         auto tentative = assemble_certified_native_step<Raw>(certified, assemble);
         if constexpr (!std::is_same_v<std::decay_t<Complete>, std::nullptr_t>) {
+            // Capture the pre-completion dimension, not the precision of
+            // an arbitrary result subsequently supplied by the callback.
+            const auto dimension = tentative.step.evolve().dimension();
             if (!std::invoke(complete, tentative)) return false;
+            if constexpr (std::is_same_v<Raw, FloatMP>) {
+                const auto precision = certified.certificates.front().evidence.errors.endpoint.front().precision();
+                validate_completed_native_mp_step_precision(tentative.step, precision, dimension);
+            }
         }
         completed.emplace(std::move(tentative));
         return true;
@@ -358,39 +397,13 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         tentative.step._parameter_partition = tentative.partition.lift_independent_suffix(suffix);
         if (complete || complete_fresh) {
             const auto duration = tentative.step.time_step();
-            // Completion may replace the representation, not its native
-            // arithmetic. Preserve the selected MP bit count as well as Raw.
-            const auto original_precision = [&]() {
-                if constexpr (std::is_same_v<Raw, FloatMP>) {
-                    const auto& endpoint = tentative.step.template native_evolve<Raw>();
-                    return endpoint.dimension() != 0u
-                        ? std::optional<MultiplePrecision>(endpoint[0u].lower_bound().raw().precision())
-                        : std::nullopt;
-                } else {
-                    return std::optional<MultiplePrecision>{};
-                }
-            }();
             if (complete_fresh) {
                 if (!tentative.fresh)
                     throw std::invalid_argument("Numerical output does not provide scoped fresh evidence");
                 if (!complete_fresh(tentative.step, *tentative.fresh)) return false;
             } else if (!complete(tentative.step)) return false;
-            if constexpr (std::is_same_v<Raw, FloatMP>) {
-                const auto& endpoint = tentative.step.template native_evolve<Raw>();
-                const auto& tube = tentative.step.template native_reach<Raw>();
-                if (endpoint.dimension() != request.initial().dimension() ||
-                    tube.dimension() != endpoint.dimension())
-                    throw std::logic_error("Completion changed the native state dimension");
-                if (original_precision.has_value()) {
-                    for (SizeType i = 0u; i != endpoint.dimension(); ++i) {
-                        if (endpoint[i].lower_bound().raw().precision() != *original_precision ||
-                            endpoint[i].upper_bound().raw().precision() != *original_precision ||
-                            tube[i].lower_bound().raw().precision() != *original_precision ||
-                            tube[i].upper_bound().raw().precision() != *original_precision)
-                            throw std::logic_error("Completion changed the native precision");
-                    }
-                }
-            }
+            // The common assembly transaction validates the completed MP
+            // map and box precision before accepting this covering.
             // Completion can replace the result representation (e.g. after
             // changing physical coordinates), but cannot silently replace
             // the original chart, duration or independent endpoint suffix.

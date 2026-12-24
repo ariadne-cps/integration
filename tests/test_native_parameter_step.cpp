@@ -7560,10 +7560,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ? MultiplePrecision(256_bits) : MultiplePrecision(128_bits);
                 const Sweeper<FloatMP> wrong_sweeper = TrivialSweeper<FloatMP>(wrong_precision);
                 auto wrong_maps = maps;
-                wrong_maps.endpoint = ValidatedVectorMultivariateFunctionPatch(
-                    MPModel::identity(endpoint->domain(), wrong_sweeper));
+                const auto wrong_coordinates = MPModel::identity(chart, wrong_sweeper);
+                const MPModel wrong_endpoint({wrong_coordinates[0u]});
+                wrong_maps.endpoint = ValidatedVectorMultivariateFunctionPatch(wrong_endpoint);
                 wrong_maps.reaches[0u] = ValidatedVectorMultivariateFunctionPatch(
-                    embed(MPModel::identity(chart, wrong_sweeper), ExactIntervalType(0u, h)));
+                    embed(wrong_endpoint, ExactIntervalType(0u, h)));
                 wrong_maps.fresh.reset();
                 ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
                     assemble_certified_native_step<FloatMP>(accepted,
@@ -7641,6 +7642,36 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     check_bounds(tentative.native_evolve<FloatMP>(), expected_end, tentative.evolve());
                     return true;
                 };
+                // Completion must not replace the structured maps with
+                // another precision even if its native box metadata still
+                // advertises the original bit count. The replacement keeps
+                // the same state dimension, chart, duration and time index.
+                const std::function<bool(ValidatedIntegrationStep&)> change_maps =
+                    [&](ValidatedIntegrationStep& tentative) {
+                        auto replacement_maps = wrong_maps;
+                        auto replacement = materialize_native_step_maps(h, replacement_maps);
+                        wrong_maps.retain_native_bounds(replacement,
+                            {tentative.native_reach<FloatMP>(), tentative.native_evolve<FloatMP>()});
+                        tentative = std::move(replacement);
+                        return true;
+                    };
+                ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                    NumericalProducerTestAccess::accept_native_prepared<FloatMP>(
+                        solver, prepared, producer, producer->minimum_duration(), producer->maximum_error(),
+                        generate_fixed, before_assembly, after_assembly, change_maps, &seed));
+
+                // Conversely the native boxes may not silently change bits
+                // while leaving all structured maps at the correct precision.
+                const std::function<bool(ValidatedIntegrationStep&)> change_bounds =
+                    [&](ValidatedIntegrationStep& tentative) {
+                        maps.retain_native_bounds(tentative, native_step_map_bounds(wrong_maps));
+                        return true;
+                    };
+                ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                    NumericalProducerTestAccess::accept_native_prepared<FloatMP>(
+                        solver, prepared, producer, producer->minimum_duration(), producer->maximum_error(),
+                        generate_fixed, before_assembly, after_assembly, change_bounds, &seed));
+
                 const auto committed = NumericalProducerTestAccess::accept_native_prepared<FloatMP>(
                     solver, prepared, producer, producer->minimum_duration(), producer->maximum_error(),
                     generate_fixed, before_assembly, after_assembly, std::function<bool(ValidatedIntegrationStep&)>{},
