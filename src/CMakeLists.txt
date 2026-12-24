@@ -1,5 +1,7 @@
 add_library(INTEGRATION_SRC OBJECT
-    integrator.cpp
+    integrator_types.cpp
+    integrator_base.cpp
+    single_flow_integrator.cpp
     preconditioning.cpp
     series_flow_evidence.cpp
     native_flow_chart.cpp
@@ -8,7 +10,6 @@ add_library(INTEGRATION_SRC OBJECT
     taylor_series_bounder_integrator.cpp
     taylor_picard_integrator.cpp
     graded_taylor_picard_integrator.cpp
-    integrator_accessors.cpp
     validated_integration_step.cpp
     integration_step_adapters.cpp
     validated_step_integrator.cpp

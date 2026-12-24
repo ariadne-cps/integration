@@ -1,5 +1,5 @@
 /***************************************************************************
- *            integrator.cpp
+ *            single_flow_integrator.cpp
  *
  *  Copyright  2006-20  Pieter Collins
  *
@@ -22,10 +22,11 @@
  *  along with Ariadne Integration. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/** @file src/integrator.cpp
- *  @brief Implement integrator operations.
+/** @file src/single_flow_integrator.cpp
+ *  @brief Single-flow and bounded integrator base implementation.
  */
 
+#include "integration/single_flow_integrator.hpp"
 #include "integration/integrator.hpp"
 
 #include <algorithm>
@@ -72,96 +73,10 @@
 
 namespace Ariadne {
 
-typedef ValidatedVectorMultivariateTaylorFunctionModelDP FlowStepTaylorModelType;
-
-
-OutputStream& operator<<(OutputStream& os, const FlowStepModelType& fsm) {
-    return os << static_cast<const ValidatedVectorMultivariateFunctionPatch&>(fsm);
-}
-
-OutputStream& operator<<(OutputStream& os, const FlowModelType& fm) {
-    os << "[ ";
-    for (SizeType i = 0; i != fm.size(); ++i) {
-        if (i != 0u) {
-            os << ",\n";
-        }
-        os << "  " << fm[i];
-    }
-    os << " ]";
-    return os;
-}
-IncompleteFlowException::IncompleteFlowException(const StringType& what, const FlowStepModelType& model)
-    : std::runtime_error(what), _computed_model(new FlowStepModelType(model)) {
-}
-
-IncompleteFlowException::IncompleteFlowException(const IncompleteFlowException& other)
-    : std::runtime_error(other),
-      _computed_model(new FlowStepModelType(other.computed_model())) {
-}
-
-IntegratorBase::IntegratorBase()
-    : IntegratorBase(ThresholdSweeper<FloatDP>(dp, 1e-10)) {}
-
-IntegratorBase::IntegratorBase(Sweeper<FloatDP> s)
-    : _function_factory(make_taylor_function_patch_factory(s)), _native_taylor_factory(true) {}
-
-IntegratorBase::IntegratorBase(const ValidatedFunctionPatchFactory& factory)
-    : _function_factory(factory) {}
+using FlowStepTaylorModelType = ValidatedVectorMultivariateTaylorFunctionModelDP;
 
 SingleFlowIntegratorBase::SingleFlowIntegratorBase(Sweeper<FloatDP> s)
     : IntegratorBase(s) {}
-
-Void IntegratorBase::set_function_factory(const ValidatedFunctionPatchFactory& factory) {
-    this->_function_factory = factory;
-    this->_native_taylor_factory = false;
-}
-
-Void IntegratorBase::_set_native_taylor_factory(const Sweeper<FloatDP>& sweeper) {
-    this->_function_factory = ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(sweeper));
-    this->_native_taylor_factory = true;
-}
-
-std::optional<LocalAccuracySettings> IntegratorBase::local_accuracy_settings() const {
-    if (!_native_taylor_factory) {
-        return std::nullopt;
-    }
-    return _local_accuracy_settings();
-}
-
-Void IntegratorBase::_apply_local_accuracy(const std::optional<ExactDouble>&,
-                                           const std::optional<Sweeper<FloatDP>>&) {
-    throw std::invalid_argument("Local accuracy retuning is not supported by this integrator");
-}
-
-std::unique_ptr<IntegratorBase> IntegratorBase::with_local_accuracy(const LocalAccuracyProposal& proposal) const {
-    const auto settings = local_accuracy_settings();
-    if (!settings) {
-        throw std::invalid_argument("Local accuracy retuning requires a supported native solver and factory");
-    }
-    if (proposal.absolute_sweep_threshold && proposal.ordinary_sweep_budget) {
-        throw std::invalid_argument("Specify only one local sweeping parameter");
-    }
-    if (proposal.step_maximum_error) {
-        const FloatDP tolerance(*proposal.step_maximum_error, dp);
-        if (!is_finite(tolerance) || !(tolerance > FloatDP(0u, dp))) {
-            throw std::invalid_argument("Local step accuracy tolerance must be finite and positive");
-        }
-    }
-    std::optional<Sweeper<FloatDP>> sweeper;
-    if (proposal.absolute_sweep_threshold) {
-        sweeper = settings->sweeper.with_absolute_sweep_threshold(*proposal.absolute_sweep_threshold);
-    } else if (proposal.ordinary_sweep_budget) {
-        sweeper = settings->sweeper.with_ordinary_sweep_budget(*proposal.ordinary_sweep_budget);
-    }
-    std::unique_ptr<IntegratorBase> trial(this->clone());
-    trial->_apply_local_accuracy(proposal.step_maximum_error, sweeper);
-    return trial;
-}
-
-const ValidatedFunctionPatchFactory&
-    IntegratorBase::function_factory() const {
-    return this->_function_factory;
-}
 
 namespace {
 
@@ -544,6 +459,5 @@ FlowStepModelType
     FlowStepModelType phi = this->flow_step(vf, dx, h, bx);
     return phi;
 }
-
 
 } // namespace Ariadne
