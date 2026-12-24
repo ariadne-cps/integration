@@ -7091,6 +7091,81 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Run both actual Picard methods through the shared native producer.
+    void test_mp_picard_common_producer() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using Feedback = TypedNativeProposalFeedback<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType initial{{0.125_x, 0.1875_x}};
+        const ExactBoxType parameters{{0.5_x, 0.75_x}};
+        const auto chart = product(initial, parameters);
+        const StepSizeType h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x*p});
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const auto coordinates = MPModel::identity(chart, sweeper);
+            const B shift(precision.bits() == 53u ? 0x1p-50_x : 0x1p-70_x, precision);
+            const MPModel mapping({coordinates[0u] + shift});
+            const ValidatedVectorMultivariateFunctionPatch erased(mapping);
+            const auto request = NumericalProducerTestAccess::fixed_request(
+                ValidatedIntegrationRequest(field, erased, StepSizeType(0u), suggest(h), parameters));
+            const Sweeper<FloatDP> dp_sweeper = TrivialSweeper<FloatDP>(dp);
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), dp_sweeper,
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            ordinary.set_function_factory(factory);
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(2u));
+            graded.set_function_factory(factory);
+            graded.set_maximum_error_refinement_iterations(2u);
+            const FloatMP limit(0.125_x, precision);
+            auto first = make_mp_picard_producer(ordinary, limit);
+            auto second = make_mp_picard_producer(graded, limit);
+            for (auto* producer : {first.get(), second.get()}) {
+                const auto seed = ParameterPartition(chart).certify(erased, 1u,
+                    [&](const ExactBoxType& leaf) { return !definitely(leaf == chart); },
+                    ParameterPartitionPolicy::STATIC);
+                ARIADNE_TESTING_REQUIRE(seed.has_value());
+                const auto prepare = [&](const StepSizeType& duration, SizeType slot, const std::optional<Feedback>& feedback) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(duration, h);
+                    auto candidate = producer->generate(FixedNumericalRequest(request), slot, feedback);
+                    ARIADNE_TESTING_REQUIRE(candidate != nullptr);
+                    return NumericalCandidateHandle{std::move(candidate)};
+                };
+                const auto prove = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& leaf) {
+                    return producer->certify(*candidate.value, leaf);
+                };
+                TypedNativeParameterStepTrial<FloatMP> trial{h, producer->minimum_duration(), false, 1u,
+                    ParameterPartitionPolicy::STATIC, limit};
+                const auto accepted = certify_native_parameter_step(chart, seed, trial, prepare, prove);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.certificates.size(), 2u);
+                for (const auto& leaf : accepted.certificates) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(leaf.evidence.errors.endpoint[0u].precision(), precision);
+                    ARIADNE_TESTING_REQUIRE(leaf.evidence.carried_errors.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(leaf.evidence.carried_errors->endpoint[0u].precision(), precision);
+                }
+                const auto maps = producer->assemble(*accepted.candidate.value, accepted.certificates);
+                const auto* endpoint = dynamic_cast<const MPModel*>(maps.endpoint.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->domain(), chart);
+                ARIADNE_TESTING_REQUIRE(maps.reaches.size() == 1u);
+                for (const auto& a : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
+                    for (const auto& b : {parameters[0u].lower_bound(), parameters[0u].upper_bound()}) {
+                        const B state(Dyadic(a), precision), parameter(Dyadic(b), precision);
+                        const B elapsed(Dyadic(h), precision), middle(Dyadic(hlf(h)), precision);
+                        ARIADNE_TESTING_PROVE(refines((state + shift) * exp(parameter * elapsed),
+                            (*endpoint)(Vector<B>{state, parameter})[0u]));
+                        ARIADNE_TESTING_PROVE(refines((state + shift) * exp(parameter * middle),
+                            maps.reaches[0u](Vector<B>{state, parameter, middle})[0u]));
+                    }
+                }
+            }
+        }
+    }
+
     //! \brief Reduce independent reach slabs and endpoint without narrowing MP evidence.
     void test_typed_mp_covering_errors() {
         using namespace Ariadne::IntegrationDetail;
@@ -7761,6 +7836,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);

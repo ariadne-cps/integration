@@ -2973,7 +2973,7 @@ struct GradedGronwallOrSeriesCandidate {
 };
 
 template<class NativeCandidate>
-const FlowStepTaylorModelType& ordinary_native_point(const NativeCandidate& candidate) {
+const auto& ordinary_native_point(const NativeCandidate& candidate) {
     return candidate.point;
 }
 
@@ -3001,7 +3001,7 @@ struct GradedGronwallOrSeriesLeafEvidence {
 };
 
 template<class Evidence>
-const std::vector<FloatDP>& ordinary_native_radii(const Evidence& proof) { return proof.radii; }
+const auto& ordinary_native_radii(const Evidence& proof) { return proof.radii; }
 
 const std::vector<FloatDP>& ordinary_native_radii(const GradedGronwallOrSeriesLeafEvidence& proof) {
     return proof.radii();
@@ -3011,31 +3011,40 @@ const std::vector<FloatDP>& ordinary_native_radii(const GradedGronwallOrSeriesLe
 //! \details The numerical recurrence and leaf proof remain native to each
 //! method; this adapter knows only the fixed point and additive evidence.
 template<class NativeCandidate, class LeafEvidence = IntegrationDetail::ClassicalSeriesLeafEvidence,
-         class PrepareNative, class EvaluateNative>
-std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_producer(
-    const std::optional<FloatDP>& limit,
+         class Raw = FloatDP, class PrepareNative, class EvaluateNative>
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinary_additive_producer(
+    const std::type_identity_t<std::optional<Raw>>& limit,
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
-    bool strict_maximum_error = false, bool extended_chart = false) {
+    bool strict_maximum_error = false, bool extended_chart = false,
+    const ValidatedFunctionPatchFactory* native_factory = nullptr) {
     using namespace IntegrationDetail;
+    using Model = std::decay_t<decltype(ordinary_native_point(std::declval<const NativeCandidate&>()))>;
+    using Maps = TypedNativeParameterAdditiveMaps<Model>;
+    using Composition = TypedNativeParameterAdditiveComposition<Model>;
+    using Envelope = TypedNativeParameterErrorEnvelope<Raw>;
+    using Proof = NativeParameterErrorProof<LeafEvidence, Raw>;
+    using Feedback = TypedNativeProposalFeedback<Raw>;
+    static_assert(std::is_same_v<Raw, RawFloat<typename Model::PrecisionType>>);
     struct SeriesCandidate {
         NativeCandidate native;
-        NativeParameterAdditiveMaps local;
-        NativeParameterAdditiveMaps carried;
-        std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition;
+        Maps local;
+        Maps carried;
+        std::shared_ptr<const Composition> interval_composition;
         StepSizeType initial_time;
         SizeType time_index;
         bool explicit_time;
         ExactBoxType parameters;
         StepSizeType time_offset;
         ExactBoxType native_parameters;
+        ExactBoxType carried_parameters;
         std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
         std::shared_ptr<const SymbolicTaylorState> symbolic;
         bool native_explicit_time;
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
-    auto generate = [prepare_native, extended_chart](const FixedNumericalRequest& request, SizeType proposal_index,
-                      const std::optional<NativeProposalFeedback>& previous) mutable -> std::optional<SeriesCandidate> {
+    auto generate = [prepare_native, extended_chart, native_factory](const FixedNumericalRequest& request, SizeType proposal_index,
+                      const std::optional<Feedback>& previous) mutable -> std::optional<SeriesCandidate> {
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
         if (field == nullptr || (!extended_chart && (request.has_explicit_time() || request.has_bounding_box() ||
             request.constant_parameter_domain().dimension() != 0u))) {
@@ -3043,8 +3052,43 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         }
         const auto& native_parameters = request.constant_parameter_domain();
         const auto parameters = request.carried_parameter_domain();
-        const auto mapping = native_initial_mapping(request);
-        const auto initial = native_initial_domain(request, mapping);
+        if constexpr (!std::is_same_v<Raw, FloatDP>) {
+            // These completion policies still consume DP fresh evidence.
+            // Do not silently run a DP policy on an MP producer.
+            if (request.symbolic_state() || request.affine_context())
+                throw std::invalid_argument("Native MP additive producer requires ordinary interval continuation");
+        }
+        const auto mapping = [&]() {
+            if constexpr (!std::is_same_v<Raw, FloatDP>) {
+                if (!request.has_initial_mapping() && request.factory_projection() == nullptr) {
+                    if (native_factory == nullptr)
+                        throw std::logic_error("Missing native projection factory");
+                    return native_factory->create_projection(product(request.initial(), parameters),
+                        range(0u, request.initial().dimension()));
+                }
+            }
+            return native_initial_mapping(request);
+        }();
+        const auto initial = [&]() {
+            if constexpr (std::is_same_v<Raw, FloatDP>) {
+                return native_initial_domain(request, mapping);
+            } else {
+                const auto& concrete = native_picard_model<Model>(mapping);
+                if (!request.has_initial_mapping()) {
+                    // A fresh factory projection has exact original coordinates.
+                    if (!definitely(concrete.domain() == product(request.initial(), parameters)) ||
+                        concrete.result_size() != request.initial().dimension())
+                        throw std::invalid_argument("Invalid native projection chart");
+                    for (SizeType i = 0u; i != concrete.result_size(); ++i)
+                        if (concrete.model(i).error().raw() != Raw(0u, concrete.precision()))
+                            throw std::invalid_argument("Inexact native factory projection");
+                    return request.initial();
+                }
+                return hull(outward_function_chart(concrete.range(), concrete.precision()),
+                    outward_function_chart(carried_argument_range(concrete, concrete.domain(), concrete.domain()),
+                        concrete.precision()));
+            }
+        }();
         const StepSizeType native_start = request.has_explicit_time() ? request.initial_time() : StepSizeType(0u);
         const StepSizeType native_end = native_start + request.time_step();
         const SeriesFlowChart reference_chart{initial, ExactIntervalType(native_start, native_end), native_parameters,
@@ -3061,10 +3105,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
             auto forward_domain = point.domain();
             forward_domain[time_index] = reference_chart.time;
             auto forward_point = restriction(point, forward_domain);
-            NativeParameterAdditiveMaps local{{forward_point},
+            Maps local{{forward_point},
                 partial_evaluate(forward_point, time_index, native_end)};
             const auto composition = request.has_initial_mapping() && !request.symbolic_state()
-                ? std::make_shared<const NativeParameterAdditiveComposition>(NativeParameterAdditiveComposition{
+                ? std::make_shared<const Composition>(Composition{
                     {native_additive_branch(point, mapping, parameters, time_index, reference_chart.time, request.conditioning())},
                     native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning())})
                 : nullptr;
@@ -3073,7 +3117,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
             const StepSizeType offset = request.has_explicit_time() ? StepSizeType(0u) : request.initial_time();
             return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), composition, request.initial_time(),
                 carried_time, request.result_has_explicit_time(), request.result_parameter_domain(), offset,
-                native_parameters, request.conditioning() != nullptr
+                native_parameters, parameters, request.conditioning() != nullptr
                     ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
                 request.symbolic_state(), request.has_explicit_time()};
         } catch (const FlowTimeStepException&) {
@@ -3081,50 +3125,75 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> make_ordinary_additive_pro
         }
     };
     const auto certify = [evaluate_native](const SeriesCandidate& candidate, const ExactBoxType& domain)
-        -> std::optional<NativeParameterErrorProof<LeafEvidence>> {
-        const auto observed = candidate.conditioning
-            ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,
-                  candidate.native_parameters, candidate.splitting_map().domain(), domain))
-            : std::nullopt;
+        -> std::optional<Proof> {
         auto proof = [&]() {
-            if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
-                return evaluate_native(candidate.native, domain, observed ? &*observed : nullptr);
+            if constexpr (std::is_same_v<Raw, FloatDP>) {
+                const auto observed = candidate.conditioning
+                    ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,
+                          candidate.native_parameters, candidate.splitting_map().domain(), domain))
+                    : std::nullopt;
+                if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
+                    return evaluate_native(candidate.native, domain, observed ? &*observed : nullptr);
+                } else {
+                    if (observed) throw std::logic_error("Native proof does not support conditioned observations");
+                    return evaluate_native(candidate.native, domain);
+                }
             } else {
-                if (observed) throw std::logic_error("Native proof does not support conditioned observations");
-                return evaluate_native(candidate.native, domain);
+                const auto& mapping = native_picard_model<Model>(candidate.splitting_map());
+                const Model* conditioning = candidate.conditioning
+                    ? &native_picard_model<Model>(*candidate.conditioning) : nullptr;
+                const auto combined = carried_state_parameter_range(mapping, candidate.carried_parameters, domain, conditioning);
+                const auto precision = mapping.precision();
+                using RangeBox = typename Model::RangeType;
+                using RangeInterval = typename RangeBox::IntervalType;
+                const SizeType n = mapping.result_size();
+                RangeBox states(n, RangeInterval(0, 0, precision));
+                RangeBox parameters(UpperBoxType(candidate.native_parameters), precision);
+                for (SizeType i = 0u; i != n; ++i) states[i] = combined[i];
+                for (SizeType j = 0u; j != candidate.carried_parameters.dimension(); ++j)
+                    parameters[j] = combined[n + j];
+                return evaluate_native(candidate.native, states, parameters);
             }
         }();
         if (!proof) return std::nullopt;
         const auto& radii = ordinary_native_radii(*proof);
-        const NativeParameterErrorEnvelope correction{{radii}, radii};
-        auto local_error = native_additive_error_envelope(candidate.local, correction);
+        const Envelope correction{{radii}, radii};
+        auto local_error = typed_native_additive_error_envelope(candidate.local, correction);
         if (!local_error) return std::nullopt;
         auto carried_error = candidate.symbolic ? std::nullopt
-            : native_additive_error_envelope(candidate.carried, correction);
+            : typed_native_additive_error_envelope(candidate.carried, correction);
         if (!candidate.symbolic && !carried_error) return std::nullopt;
-        return NativeParameterErrorProof<LeafEvidence>{std::move(*proof), std::move(*local_error),
+        return Proof{std::move(*proof), std::move(*local_error),
             std::move(carried_error)};
     };
     const auto assemble = [](const SeriesCandidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,
-            [](const NativeParameterErrorProof<LeafEvidence>& proof) {
+            [](const Proof& proof) {
                 const auto& radii = ordinary_native_radii(proof.native);
-                return NativeParameterErrorEnvelope{{radii}, radii};
+                return Envelope{{radii}, radii};
             });
-        if (candidate.symbolic)
-            return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
-                candidate.conditioning ? &*candidate.conditioning : nullptr,
-                candidate.initial_time, candidate.time_step(), candidate.local.endpoint.result_size(),
-                candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset);
-        auto maps = assemble_native_additive_maps(candidate.carried, correction, candidate.initial_time,
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            if (candidate.symbolic)
+                return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
+                    candidate.conditioning ? &*candidate.conditioning : nullptr,
+                    candidate.initial_time, candidate.time_step(), candidate.local.endpoint.result_size(),
+                    candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset);
+        }
+        auto maps = assemble_typed_native_additive_maps(candidate.carried, correction, candidate.initial_time,
             candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         maps.representation = FlowStepModelType(maps.reaches[0u]);
-        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
-            std::nullopt, candidate.interval_composition);
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
+                std::nullopt, candidate.interval_composition);
+        } else {
+            // Internal qualification boundary only: public MP dispatch
+            // must retain typed fresh evidence before downstream completion.
+            return maps;
+        }
     };
     // This is the common requested-duration-first qualification path;
     // the existing adaptive native flow_step remains unchanged.
-    return make_numerical_producer<SeriesCandidate, LeafEvidence>(
+    return make_numerical_producer<SeriesCandidate, LeafEvidence, Raw>(
         StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), limit, SizeType(63u),
         std::move(generate), certify, assemble, candidate_count, strict_maximum_error);
 }
@@ -3183,6 +3252,34 @@ IntegrationDetail::evaluate_mp_graded_picard_native_observation(
     const auto initial = enclosing_function_chart(states, candidate.reference_chart.initial, precision);
     const auto parameter_chart = enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
     return evaluate_graded_picard_observation(candidate, initial, &parameter_chart, &parameters, &states);
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+IntegrationDetail::make_mp_picard_producer(const TaylorPicardIntegrator& solver, const FloatMP& limit) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModelMP;
+    const auto prepare = [&solver](const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+        SizeType, const std::optional<TypedNativeProposalFeedback<FloatMP>>&) -> std::optional<MPTaylorPicardStepCandidate> {
+        return prepare_mp_taylor_picard_candidate(solver, field, mapping, chart);
+    };
+    const auto evaluate = [&solver](const MPTaylorPicardStepCandidate& candidate,
+        const Model::RangeType& states, const Model::RangeType& parameters) {
+        return evaluate_mp_taylor_picard_native_observation(solver.bounder(), candidate, states, parameters);
+    };
+    return make_ordinary_additive_producer<MPTaylorPicardStepCandidate, TypedTaylorPicardLeafEvidence<Model>, FloatMP>(
+        limit, prepare, evaluate, 1u, false, true, &solver.function_factory());
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+IntegrationDetail::make_mp_picard_producer(const GradedTaylorPicardIntegrator& solver, const FloatMP& limit) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModelMP;
+    const auto prepare = [&solver](const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+        SizeType, const std::optional<TypedNativeProposalFeedback<FloatMP>>&) -> std::optional<MPGradedPicardStepCandidate> {
+        return prepare_mp_graded_picard_candidate(solver, field, mapping, chart);
+    };
+    return make_ordinary_additive_producer<MPGradedPicardStepCandidate, TypedTaylorPicardLeafEvidence<Model>, FloatMP>(
+        limit, prepare, evaluate_mp_graded_picard_native_observation, 1u, false, true, &solver.function_factory());
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {

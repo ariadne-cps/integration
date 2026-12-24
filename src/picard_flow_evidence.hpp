@@ -127,6 +127,14 @@ evaluate_mp_graded_picard_native_observation(
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters);
 
+//! \brief Internal native producer qualification; solver must outlive the producer.
+//! \details Public dispatch and native fresh-evidence completion are not yet enabled.
+std::unique_ptr<NumericalProducerInterface<FloatMP>>
+make_mp_picard_producer(const TaylorPicardIntegrator& solver, const FloatMP& limit);
+
+std::unique_ptr<NumericalProducerInterface<FloatMP>>
+make_mp_picard_producer(const GradedTaylorPicardIntegrator& solver, const FloatMP& limit);
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif
