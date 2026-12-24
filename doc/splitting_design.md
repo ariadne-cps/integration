@@ -4617,3 +4617,7 @@ Move symbolic argument padding into flow_argument_coordinates.hpp, first-order i
 ## 2026-12-24 — R4d: consolidate local metadata and output compression
 
 Move the unchanged local step metadata contract and scalar output compression helper into native_parameter_step.hpp. Update production and test includes and remove superseded headers. Their final placement in the composition infrastructure will be considered in R6. No numerical or test logic changes. R4a–R4d constitute one batch; qualification at the batch tip, without a local build.
+
+## 2026-12-24 — R5a: isolate validated request construction
+
+Move request constructors, accessors and validation to validated_integration_request.cpp. Preserve the shared timed equation projection as one inline helper in flow_argument_coordinates.hpp, explicitly qualified at all existing call sites. Register the source in CMake. No numerical or test logic changes; prepare within the R5 batch.

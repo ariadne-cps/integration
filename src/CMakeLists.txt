@@ -12,6 +12,7 @@ add_library(INTEGRATION_SRC OBJECT
     graded_taylor_picard_integrator.cpp
     validated_integration_step.cpp
     integration_step_adapters.cpp
+    validated_integration_request.cpp
     validated_step_integrator.cpp
     symbolic_flow_step.cpp
     coordinated_integration_controller.cpp

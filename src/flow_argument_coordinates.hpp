@@ -21,6 +21,25 @@
 
 namespace Ariadne::IntegrationDetail {
 
+// The prescribed numerical chart always contains absolute time. A
+// parameter-only equation needs only a projection, not a new uncertain
+// input or a change to the original trajectory-constant parameter domain.
+inline ValidatedVectorMultivariateFunction timed_equation_field(
+    const ValidatedVectorMultivariateFunction& field, SizeType n, SizeType np) {
+    if (np == 0u || field.result_size() != n || field.argument_size() != n + np) {
+        return field;
+    }
+    const auto coordinates = ValidatedScalarMultivariateFunction::coordinates(n + 1u + np);
+    List<ValidatedScalarMultivariateFunction> arguments;
+    for (SizeType i = 0u; i != n; ++i) {
+        arguments.append(coordinates[i]);
+    }
+    for (SizeType i = 0u; i != np; ++i) {
+        arguments.append(coordinates[n + 1u + i]);
+    }
+    return compose(field, ValidatedVectorMultivariateFunction(arguments));
+}
+
 //! \brief Lift an independent exact coordinate, normalizing its chart if necessary.
 //! \details Physical DP scaling can have a rounded midpoint or half-width.
 //! If source and outer intervals agree, use the exact unit coordinate and
