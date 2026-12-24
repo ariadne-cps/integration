@@ -171,6 +171,9 @@ class EulerBounder final : public BounderBase {
   public:
     /** @brief Construct the integration object. */
     EulerBounder(LipschitzTolerance lipschitz = DEFAULT_LIPSCHITZ_TOLERANCE, MinimumStepSize = DEFAULT_MINIMUM_STEP_SIZE);
+    //! \brief Configure an exact dyadic Lipschitz budget without narrowing to DP.
+    static EulerBounder with_exact_lipschitz_tolerance(
+        const Dyadic& tolerance, MinimumStepSize minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
     using BounderBase::compute;
     /** @brief Compute the requested flow, enclosure, or integration step. */
     virtual Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const override;
@@ -189,6 +192,7 @@ class EulerBounder final : public BounderBase {
         bool has_explicit_time, const StepSizeType& duration, MultiplePrecision precision) const override;
 
   private:
+    Dyadic _exact_lipschitz_tolerance;
     //! \brief DP geometry adapter to the common native Lipschitz duration cap.
     StepSizeType _lipschitz_step(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
                                 const StepSizeType& t, const BoxDomainType& A, const StepSizeType& h) const;
