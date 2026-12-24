@@ -1367,7 +1367,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
                                          : IntegrationDetail::LocalDurationContract::Exact,
             output.has_explicit_time(), output.constant_parameter_domain(),
             "Native numerical proof returned incompatible request metadata");
-        if (tentative.step.native_evolve<Raw>().dimension() != request.initial().dimension() ||
+        if (tentative.step.template native_evolve<Raw>().dimension() != request.initial().dimension() ||
             !definitely(tentative.partition.domain() == chart)) {
             throw std::logic_error("Native numerical proof returned an incompatible carried result");
         }
@@ -1379,7 +1379,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
             // arithmetic. Preserve the selected MP bit count as well as Raw.
             const auto original_precision = [&]() {
                 if constexpr (std::is_same_v<Raw, FloatMP>) {
-                    const auto& endpoint = tentative.step.native_evolve<Raw>();
+                    const auto& endpoint = tentative.step.template native_evolve<Raw>();
                     return endpoint.dimension() != 0u
                         ? std::optional<MultiplePrecision>(endpoint[0u].lower_bound().raw().precision())
                         : std::nullopt;
@@ -1393,8 +1393,8 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
                 if (!complete_fresh(tentative.step, *tentative.fresh)) return false;
             } else if (!complete(tentative.step)) return false;
             if constexpr (std::is_same_v<Raw, FloatMP>) {
-                const auto& endpoint = tentative.step.native_evolve<Raw>();
-                const auto& tube = tentative.step.native_reach<Raw>();
+                const auto& endpoint = tentative.step.template native_evolve<Raw>();
+                const auto& tube = tentative.step.template native_reach<Raw>();
                 if (endpoint.dimension() != request.initial().dimension() ||
                     tube.dimension() != endpoint.dimension())
                     throw std::logic_error("Completion changed the native state dimension");
