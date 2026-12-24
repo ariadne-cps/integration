@@ -12,6 +12,7 @@
 
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 #include "function/function_patch.hpp"
 #include "function/taylor_function.hpp"
@@ -157,39 +158,103 @@ inline ExactBoxType carried_argument_observation(
         carried_argument_range(arguments, carried_chart, leaf, method, subdivision_depth)));
 }
 
-//! \brief Observe explicit conditioning maps on an original carried leaf.
+//! \brief Check containment of the represented native outer interval in a DP chart.
+//! \details The DP endpoints are exact domain data, not a numerical bound to
+//! be rounded to the selected precision before testing containment.
+template<class Interval, class Precision>
+bool conditioning_interval_within_chart(const Interval& enclosure,
+    const ExactIntervalType& chart, Precision precision) {
+    const auto lower = enclosure.lower_bound().raw();
+    const auto upper = enclosure.upper_bound().raw();
+    if (lower.precision() != precision || upper.precision() != precision || !(lower <= upper))
+        throw std::logic_error("Invalid native conditioning enclosure");
+    return lower >= chart.lower_bound() && upper <= chart.upper_bound();
+}
+
+//! \brief Shared conditioning observation with a representation boundary.
 //! \details The full parameter box is already a certified enclosure of the
 //! map. If a different leaf range algorithm returns a wider enclosure,
-//! retain the known full interval for that component.
+//! retain the known full interval for that component. Concrete native models
+//! preserve their range type; the legacy erased adapter supplies DP bounds.
+template<class Arguments, class Precision, class Convert>
+auto carried_conditioning_range_impl(const Arguments& conditioning,
+    const ExactBoxType& parameters, const ExactBoxType& chart, const ExactBoxType& leaf,
+    Precision precision, const Convert& convert) {
+    if (conditioning.result_size() != parameters.dimension() ||
+        !definitely(conditioning.domain() == chart)) {
+        throw std::invalid_argument("Invalid carried conditioning observation");
+    }
+    const auto full = convert(conditioning.range());
+    if (full.dimension() != parameters.dimension())
+        throw std::logic_error("Incompatible native conditioning range");
+    for (SizeType j = 0u; j != parameters.dimension(); ++j) {
+        if (!conditioning_interval_within_chart(full[j], parameters[j], precision))
+            throw std::invalid_argument("Invalid carried conditioning observation");
+    }
+    auto observed = convert(carried_argument_range(conditioning, chart, leaf));
+    if (observed.dimension() != parameters.dimension())
+        throw std::logic_error("Incompatible native conditioning observation");
+    using RangeBox = decltype(observed);
+    const RangeBox fallback(UpperBoxType(parameters), precision);
+    for (SizeType j = 0u; j != parameters.dimension(); ++j) {
+        if (!conditioning_interval_within_chart(observed[j], parameters[j], precision))
+            observed[j] = fallback[j];
+    }
+    return observed;
+}
+
+//! \brief Observe conditioning without discarding native numerical precision.
+template<class Model>
+typename Model::RangeType carried_conditioning_range(const Model& conditioning,
+    const ExactBoxType& parameters, const ExactBoxType& chart, const ExactBoxType& leaf) {
+    return carried_conditioning_range_impl(conditioning, parameters, chart, leaf,
+        conditioning.precision(), [](const auto& range) { return range; });
+}
+
+//! \brief Transitional DP chart adapter for existing conditioning proofs.
 inline ExactBoxType carried_conditioning_observation(
     const ValidatedVectorMultivariateFunctionPatch& conditioning,
     const ExactBoxType& parameters, const ExactBoxType& chart, const ExactBoxType& leaf) {
-    if (conditioning.result_size() != parameters.dimension() ||
-        !definitely(conditioning.domain() == chart) ||
-        !definitely(subset(cast_exact_box(UpperBoxType(conditioning.range())), parameters))) {
-        throw std::invalid_argument("Invalid carried conditioning observation");
-    }
-    auto observed = carried_argument_observation(conditioning, chart, leaf);
-    for (SizeType j = 0u; j != parameters.dimension(); ++j) {
-        if (!definitely(subset(observed[j], parameters[j]))) observed[j] = parameters[j];
-    }
-    return observed;
+    return cast_exact_box(carried_conditioning_range_impl(conditioning, parameters, chart, leaf,
+        dp, [](const auto& range) { return UpperBoxType(range); }));
 }
 
 //! \brief Observe a conditioned persistent prefix and retain every fresh native axis.
 //! \details Surrogate input parameters are independent of the original chart;
 //! their complete domains remain in each proof, even when clock/parameter
 //! observations shrink on a carried leaf.
-inline ExactBoxType carried_conditioning_with_suffix_observation(
-    const ValidatedVectorMultivariateFunctionPatch& conditioning,
-    const ExactBoxType& native_parameters, const ExactBoxType& chart, const ExactBoxType& leaf) {
+template<class Arguments, class Precision, class Convert>
+auto carried_conditioning_with_suffix_range_impl(const Arguments& conditioning,
+    const ExactBoxType& native_parameters, const ExactBoxType& chart, const ExactBoxType& leaf,
+    Precision precision, const Convert& convert) {
     const SizeType prefix = conditioning.result_size();
     if (prefix > native_parameters.dimension())
         throw std::invalid_argument("Conditioning prefix exceeds native parameters");
-    const auto observed = carried_conditioning_observation(conditioning,
-        ExactBoxType(native_parameters[range(0u, prefix)]), chart, leaf);
+    const auto observed = carried_conditioning_range_impl(conditioning,
+        ExactBoxType(native_parameters[range(0u, prefix)]), chart, leaf, precision, convert);
     if (prefix == native_parameters.dimension()) return observed;
-    return product(observed, ExactBoxType(native_parameters[range(prefix, native_parameters.dimension())]));
+    // Allocate the complete enclosure with native element characteristics.
+    // Avoid a generic box product that could use default MP precision.
+    using RangeBox = std::remove_cv_t<decltype(observed)>;
+    RangeBox result(UpperBoxType(native_parameters), precision);
+    for (SizeType j = 0u; j != prefix; ++j) result[j] = observed[j];
+    return result;
+}
+
+//! \brief Native conditioned prefix with independent fresh suffix.
+template<class Model>
+typename Model::RangeType carried_conditioning_with_suffix_range(const Model& conditioning,
+    const ExactBoxType& native_parameters, const ExactBoxType& chart, const ExactBoxType& leaf) {
+    return carried_conditioning_with_suffix_range_impl(conditioning, native_parameters, chart, leaf,
+        conditioning.precision(), [](const auto& range) { return range; });
+}
+
+//! \brief Transitional DP chart adapter for conditioning with a fresh suffix.
+inline ExactBoxType carried_conditioning_with_suffix_observation(
+    const ValidatedVectorMultivariateFunctionPatch& conditioning,
+    const ExactBoxType& native_parameters, const ExactBoxType& chart, const ExactBoxType& leaf) {
+    return cast_exact_box(carried_conditioning_with_suffix_range_impl(conditioning, native_parameters, chart, leaf,
+        dp, [](const auto& range) { return UpperBoxType(range); }));
 }
 
 //! \brief Observe the native [state, fixed parameters] chart on a carried leaf.

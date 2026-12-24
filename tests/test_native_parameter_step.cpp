@@ -6563,6 +6563,54 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Conditioning retains native precision and the full independent suffix.
+    void test_native_mp_conditioning_range() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.125_x, 0.25_x}, {0.5_x, 0.75_x}};
+        const ExactBoxType parameters{{0.375_x, 0.875_x}};
+        const ExactBoxType fresh{{-0.25_x, 0.25_x}};
+        const auto all_parameters = product(parameters, fresh);
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto coordinates = MPModel::identity(chart, sweeper);
+            const B shift = precision.bits() == 53u ? B(0x1p-50_x, precision) : B(0x1p-70_x, precision);
+            const MPModel conditioning({coordinates[1u] + shift});
+            const auto halves = chart.split(1u);
+            for (const auto& leaf : {chart, halves.first, halves.second}) {
+                const auto observed = carried_conditioning_range(conditioning, parameters, chart, leaf);
+                const auto with_suffix = carried_conditioning_with_suffix_range(conditioning, all_parameters, chart, leaf);
+                ARIADNE_TESTING_REQUIRE(observed.dimension() == 1u);
+                ARIADNE_TESTING_REQUIRE(with_suffix.dimension() == 2u);
+                const B lower = B(Dyadic(leaf[1u].lower_bound()), precision) + shift;
+                const B upper = B(Dyadic(leaf[1u].upper_bound()), precision) + shift;
+                ARIADNE_TESTING_EXPECT_EQUAL(observed[0u].lower_bound().raw(), lower.lower_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(observed[0u].upper_bound().raw(), upper.upper_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(with_suffix[0u].lower_bound().raw(), lower.lower_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(with_suffix[0u].upper_bound().raw(), upper.upper_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(Dyadic(with_suffix[1u].lower_bound().raw()), Dyadic(fresh[0u].lower_bound()));
+                ARIADNE_TESTING_EXPECT_EQUAL(Dyadic(with_suffix[1u].upper_bound().raw()), Dyadic(fresh[0u].upper_bound()));
+                for (SizeType j = 0u; j != with_suffix.dimension(); ++j) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(with_suffix[j].lower_bound().raw().precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(with_suffix[j].upper_bound().raw().precision(), precision);
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(observed[0u].lower_bound().raw().precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(observed[0u].upper_bound().raw().precision(), precision);
+            }
+            // The shift violates this hard DP parameter limit, even if it
+            // would be invisible in a nearest-rounded DP conversion.
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_conditioning_range(conditioning, ExactBoxType{{0.5_x, 0.75_x}}, chart, chart));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_conditioning_with_suffix_range(conditioning, ExactBoxType(0u), chart, chart));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_conditioning_range(conditioning, parameters, chart, ExactBoxType{{0.125_x, 0.25_x}}));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_conditioning_range(conditioning, parameters, halves.first, halves.first));
+        }
+    }
+
     //! \brief Distinct slabs and endpoint keep their pre-existing errors.
     void test_common_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -7392,6 +7440,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_additive_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_carried_argument_range);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_conditioning_range);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
