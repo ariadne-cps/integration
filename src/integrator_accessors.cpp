@@ -45,51 +45,6 @@ MaximumTemporalOrder::MaximumTemporalOrder(DegreeType v) : Attribute<DegreeType>
 FlowStepModelType::FlowStepModelType(const ValidatedVectorMultivariateFunctionPatch& fsmt) : ValidatedVectorMultivariateFunctionPatch(fsmt) {}
 
 
-DegreeType GradedTaylorSeriesIntegrator::minimum_spacial_order() const { return this->_minimum_spacial_order; }
-
-Void GradedTaylorSeriesIntegrator::set_minimum_spacial_order(DegreeType n) { this->_minimum_spacial_order = n; }
-
-DegreeType GradedTaylorSeriesIntegrator::minimum_temporal_order() const { return this->_minimum_temporal_order; }
-
-Void GradedTaylorSeriesIntegrator::set_minimum_temporal_order(DegreeType m) { this->_minimum_temporal_order = m; }
-
-DegreeType GradedTaylorSeriesIntegrator::maximum_spacial_order() const { return this->_maximum_spacial_order; }
-
-Void GradedTaylorSeriesIntegrator::set_maximum_spacial_order(DegreeType n) { this->_maximum_spacial_order = n; }
-
-DegreeType GradedTaylorSeriesIntegrator::maximum_temporal_order() const { return this->_maximum_temporal_order; }
-
-Void GradedTaylorSeriesIntegrator::set_maximum_temporal_order(DegreeType m) { this->_maximum_temporal_order = m; }
-
-const Sweeper<FloatDP>& GradedTaylorSeriesIntegrator::sweeper() const { return this->_sweeper; }
-
-Void GradedTaylorSeriesIntegrator::set_sweeper(const Sweeper<FloatDP>& sweeper) {
-    _sweeper = sweeper;
-    this->_set_native_taylor_factory(_sweeper);
-}
-
-ExactDouble GradedTaylorSeriesIntegrator::step_maximum_error() const { return this->_step_maximum_error; }
-
-Void GradedTaylorSeriesIntegrator::set_step_maximum_error(ApproximateDouble e) { _step_maximum_error = cast_exact(e); }
-
-GradedTaylorSeriesIntegrator* GradedTaylorSeriesIntegrator::clone() const { return new GradedTaylorSeriesIntegrator(*this); }
-
-
-std::optional<LocalAccuracySettings> GradedTaylorSeriesIntegrator::_local_accuracy_settings() const {
-    return LocalAccuracySettings{_step_maximum_error, _sweeper};
-}
-
-Void GradedTaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
-                                                         const std::optional<Sweeper<FloatDP>>& sweeper) {
-    if (tolerance) {
-        _step_maximum_error = *tolerance;
-    }
-    if (sweeper) {
-        _sweeper = *sweeper;
-        this->_set_native_taylor_factory(_sweeper);
-    }
-}
-
 Bool PreconditionedState::has_physical_mapping() const { return static_cast<Bool>(_physical_mapping != nullptr); }
 
 const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::physical_mapping() const { return *_physical_mapping; }

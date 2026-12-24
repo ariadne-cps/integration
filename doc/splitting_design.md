@@ -4585,3 +4585,7 @@ The supplied macOS Clang Release diagnostics identify two unresolved calls to tr
 ## 2026-12-24 — Structural cleanup R2b: extract classical and self-bounding Taylor Series
 
 Parent ca5cb7e passed Ubuntu, macOS, Coverage and Sanitizers; Windows running at inspection. Move TaylorSeriesIntegrator and TaylorSeriesBounderIntegrator definitions, constructors, accessors and native producers into their matching translation units. Retain shared coefficient assembly and recurrences in the existing source until the graded Series extraction. Expose the unchanged self-bounding proposal helpers in series_flow_evidence.hpp; share the existing sweep threshold ratio. Register both translation units in CMake. Preserve legacy entry points, common producer path, numerical operations, tests, policies and dependencies. No local full build; exact-SHA CI pending. Remaining R2: graded Series and shared Series kernels. P2 and early benchmark checkpoint unchanged.
+
+## 2026-12-24 — R2c: graded Series implementation extraction
+
+Prepare the graded Series translation unit and relocate method accessors. Maintainer requires chained structural commits published in batches by a single fast-forward update, rather than one CI cycle per integrator. Qualification applies to the batch tip. No local build performed.
