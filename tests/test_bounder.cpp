@@ -245,6 +245,37 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         Logger::instance().configuration().set_verbosity(previous_verbosity);
     }
 
+    //! \brief Fixed native proof retains sub-binary64 offsets in both inputs.
+    Void test_fixed_native_mp() {
+        EulerBounder bounder;
+        const StepSizeType start(0.25_x), duration(0.125_x);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{parameter});
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            using B = FloatMPBounds;
+            const FloatMP offset(precision.bits() == 53u ? 0x1p-40_x :
+                                 precision.bits() == 128u ? 0x1p-80_x : 0x1p-160_x, precision);
+            const auto initial = B(FloatMP(1u, precision)) + B(offset);
+            const auto value = B(FloatMP(1u, precision)) + B(offset);
+            const Vector<B> states{initial}, parameters{value};
+            const auto proof = bounder.try_compute_fixed_mp(field, states, start, parameters, true, duration, precision);
+            ARIADNE_TESTING_REQUIRE(proof.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(proof->size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL((*proof)[0u].lower_raw().precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL((*proof)[0u].upper_raw().precision(), precision);
+            const B expected = initial + B(Dyadic(0u), Dyadic(duration), precision) * value;
+            ARIADNE_TESTING_PROVE(refines(expected, (*proof)[0u]));
+            // Constant velocity makes the first-order image exact here:
+            // a DP round trip would widen the interval at MP128/256.
+            ARIADNE_TESTING_PROVE(refines((*proof)[0u], expected));
+            const MultiplePrecision wrong(precision.bits() == 53u ? 128_bits : 53_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                bounder.try_compute_fixed_mp(field, states, start, parameters, true, duration, wrong));
+            const auto rejected = bounder.try_compute_fixed_mp(field, states, start, parameters, true, StepSizeType(1u), precision);
+            ARIADNE_TESTING_PROVE(!rejected.has_value());
+        }
+    }
+
     Void test_time_variant_dimension_errors() {
         EulerBounder bounder;
         StepSizeType step(0.125_x);
@@ -273,6 +304,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_time_variant_with_parameter);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_handle_forwarding);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_time_variant_dimension_errors);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_fixed_native_mp);
     auto bounder_v3 = Ariadne::Testing::fixture_variant<TestBounder>(ariadne_test_suite, "EulerBounder/verbosity=3", [](Ariadne::Testing::Context& ctx) { return TestBounder(ctx, EulerBounder(), 3u); });
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_print_name);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_D_mismatch);
@@ -286,5 +318,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_time_variant_with_parameter);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_handle_forwarding);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_time_variant_dimension_errors);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_fixed_native_mp);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

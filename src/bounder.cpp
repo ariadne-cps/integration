@@ -30,6 +30,10 @@
 #include "affine_step_profile.hpp"
 
 #include <stdexcept>
+#include <utility>
+
+#include "algebra/differential.hpp"
+#include "numeric/float_bounds.hpp"
 
 #include "function/formula.hpp"
 #include "function/taylor_model.hpp"
@@ -83,6 +87,13 @@ std::optional<UpperBoxType> BounderInterface::try_compute_fixed(
         return std::nullopt;
     }
 }
+std::optional<Vector<FloatMPBounds>> BounderInterface::try_compute_fixed_mp(
+    const ValidatedVectorMultivariateFunction&, const Vector<FloatMPBounds>&,
+    const StepSizeType&, const Vector<FloatMPBounds>&, bool, const StepSizeType&,
+    MultiplePrecision) const {
+    throw std::invalid_argument("Bounder does not support native MP fixed-duration proofs");
+}
+
 std::optional<UpperBoxType> BounderHandle::try_compute_fixed(
     const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
     const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
@@ -142,40 +153,174 @@ StepSizeType EulerBounder::_lipschitz_step(
     return static_cast<StepSizeType>(cast_exact(this->_lipschitz_tolerance.value() / lipschitz));
 }
 
+namespace {
+
+// The numerical chart remains exact DP geometry. Embed its represented
+// endpoints outward; never round a native observation through that chart.
+template<class Raw>
+Vector<Bounds<Raw>> embed_euler_chart(const ExactBoxType& box, typename Raw::PrecisionType precision) {
+    Vector<Bounds<Raw>> result(box.dimension(), precision);
+    for (SizeType i = 0u; i != box.dimension(); ++i)
+        result.set(i, Bounds<Raw>(Dyadic(box[i].lower_bound()), Dyadic(box[i].upper_bound()), precision));
+    return result;
+}
+
+template<class Raw>
+bool valid_euler_rectangle(const Vector<Bounds<Raw>>& box, typename Raw::PrecisionType precision) {
+    for (SizeType i = 0u; i != box.size(); ++i) {
+        const auto lower = box[i].lower_raw();
+        const auto upper = box[i].upper_raw();
+        if (lower.precision() != precision || upper.precision() != precision ||
+            !is_finite(lower) || !is_finite(upper) || !(lower <= upper))
+            return false;
+    }
+    return true;
+}
+
+template<class Raw>
+bool euler_subset(const Vector<Bounds<Raw>>& inner, const Vector<Bounds<Raw>>& outer) {
+    if (inner.size() != outer.size()) return false;
+    for (SizeType i = 0u; i != inner.size(); ++i)
+        if (!refines(inner[i], outer[i])) return false;
+    return true;
+}
+
+// Explicit native allocation avoids default-precision intermediates in
+// generic product/hull operations.
+template<class Raw>
+Vector<Bounds<Raw>> euler_arguments(const Vector<Bounds<Raw>>& states,
+    const Bounds<Raw>& time, const Vector<Bounds<Raw>>& parameters, bool timed) {
+    Vector<Bounds<Raw>> result(states.size() + (timed ? 1u : 0u) + parameters.size(), time.precision());
+    for (SizeType i = 0u; i != states.size(); ++i)
+        result.set(i, states[i]);
+    if (timed) result.set(states.size(), time);
+    for (SizeType i = 0u; i != parameters.size(); ++i)
+        result.set(states.size() + (timed ? 1u : 0u) + i, parameters[i]);
+    return result;
+}
+
+// One formula and one contraction/refinement schedule for both arithmetic
+// instantiations. No duration selection or partition decision lives here.
+template<class Raw>
+std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
+    const ValidatedVectorMultivariateFunction& field,
+    const Vector<Bounds<Raw>>& initial, const Vector<Bounds<Raw>>& parameters,
+    const StepSizeType& start, const StepSizeType& duration, bool timed,
+    typename Raw::PrecisionType precision) {
+    using B = Bounds<Raw>;
+    using Rectangle = Vector<B>;
+    LOGGING_SCOPE_CREATE;
+    const B time(Dyadic(start), Dyadic(start + duration), precision);
+    const B elapsed(Dyadic(0u), Dyadic(duration), precision);
+    const Raw one(1u, precision);
+    const Raw initial_widening(0.25_x, precision);
+    const Raw starting_widening(2u, precision);
+    const Raw refining_widening(1.125_x, precision);
+    const CounterType expansion_steps = 4;
+    const CounterType refinement_steps = 4;
+    const auto formula = [&](const Rectangle& trial, const Raw& box_widening,
+                             const Raw& vector_widening) -> std::optional<Rectangle> {
+        if (!valid_euler_rectangle(trial, precision)) return std::nullopt;
+        const auto velocities = field(euler_arguments(trial, time, parameters, timed));
+        if (velocities.size() != initial.size() || !valid_euler_rectangle(velocities, precision))
+            return std::nullopt;
+        Rectangle image(initial.size(), precision);
+        const B scale = vector_widening * elapsed;
+        for (SizeType i = 0u; i != initial.size(); ++i) {
+            const B widened = box_widening == one ? initial[i]
+                : initial[i] + box_widening * (initial[i] - initial[i].value());
+            image.set(i, widened + scale * velocities[i]);
+        }
+        if (!valid_euler_rectangle(image, precision)) return std::nullopt;
+        return image;
+    };
+    LOGGING_PRINTLN("Finding contraction");
+    auto proposal = formula(initial, initial_widening, starting_widening);
+    if (!proposal) return std::nullopt;
+    for (CounterType i = 0; i < expansion_steps; ++i) {
+        auto image = formula(*proposal, one, one);
+        if (!image) return std::nullopt;
+        if (euler_subset(*image, *proposal)) {
+            // The interval image is enclosed by the trial tube. Its
+            // refinement is also a valid enclosure of the same solution.
+            LOGGING_PRINTLN("Found contraction; refining B");
+            auto certified = std::move(*image);
+            for (CounterType k = 0; k < refinement_steps; ++k) {
+                auto refined = formula(certified, one, one);
+                // Keep the last certified enclosure if finite-precision
+                // rounding prevents a nested refinement.
+                if (!refined || !euler_subset(*refined, certified)) break;
+                certified = std::move(*refined);
+            }
+            return certified;
+        }
+        proposal = formula(*proposal, one, refining_widening);
+        if (!proposal) return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+// Infinity norm of the complete argument Jacobian, matching the original
+// Euler step policy. Accumulate upper bounds at the selected precision.
+template<class Raw>
+std::optional<Raw> euler_native_jacobian_norm(
+    const ValidatedVectorMultivariateFunction& field,
+    const Vector<Bounds<Raw>>& arguments, typename Raw::PrecisionType precision) {
+    const auto derivatives = field.differential(arguments, 1u);
+    Raw maximum(0u, precision);
+    for (SizeType i = 0u; i != derivatives.size(); ++i) {
+        Raw row(0u, precision);
+        const auto gradient = derivatives[i].gradient();
+        for (SizeType j = 0u; j != arguments.size(); ++j) {
+            const auto term = mag(gradient[j]).raw();
+            if (term.precision() != precision || !is_finite(term)) return std::nullopt;
+            row = add(up, row, term);
+            if (!is_finite(row)) return std::nullopt;
+        }
+        maximum = max(maximum, row);
+    }
+    return maximum;
+}
+
+} // namespace
+
 std::optional<UpperBoxType> EulerBounder::_certify_duration(
     const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t,
     const BoxDomainType& A, const StepSizeType& h) const {
-    LOGGING_SCOPE_CREATE;
-    const PositiveFloatDP BOX_RADIUS_WIDENING = cast_positive(0.25_exact);
-    const PositiveFloatDP NO_WIDENING = cast_positive(1.0_exact);
-    const PositiveFloatDP INITIAL_STARTING_WIDENING = cast_positive(2.0_exact);
-    const PositiveFloatDP INITIAL_REFINING_WIDENING = cast_positive(1.125_exact);
-    const CounterType EXPANSION_STEPS = 4;
-    const CounterType REFINEMENT_STEPS = 4;
-    const IntervalDomainType T = to_time_bounds(t, t + h);
+    auto proof = certify_euler_rectangle(f, embed_euler_chart<FloatDP>(D, dp),
+        embed_euler_chart<FloatDP>(A, dp), t, h, f.argument_size() == D.dimension() + 1u + A.dimension(), dp);
+    if (!proof) return std::nullopt;
+    return UpperBoxType(proof->size(), [&](SizeType i) {
+        return UpperIntervalType((*proof)[i].lower(), (*proof)[i].upper());
+    });
+}
 
-    LOGGING_PRINTLN("Finding contraction");
-    UpperBoxType B = this->_formula(f, D, T, A, D, BOX_RADIUS_WIDENING, INITIAL_STARTING_WIDENING);
-    for (CounterType i = 0; i < EXPANSION_STEPS; ++i) {
-        UpperBoxType Br = this->_refinement(f, D, T, A, B);
-        if (not definitely(is_bounded(Br))) {
-            LOGGING_PRINTLN_AT(1, "B is not bounded.");
-            return std::nullopt;
-        }
-        if (refines(Br, B)) {
-            B = Br;
-            LOGGING_PRINTLN_AT(1, "Found contraction of B=" << B);
-            LOGGING_PRINTLN("Refining B");
-            for (CounterType refinement_index = 0; refinement_index < REFINEMENT_STEPS; ++refinement_index) {
-                B = this->_refinement(f, D, T, A, B);
-                LOGGING_PRINTLN_AT(1, "B=" << B);
-            }
-            return B;
-        }
-        B = this->_formula(f, D, T, A, B, NO_WIDENING, INITIAL_REFINING_WIDENING);
-        LOGGING_PRINTLN_AT(1, "Expanding B to " << B);
+std::optional<Vector<FloatMPBounds>> EulerBounder::try_compute_fixed_mp(
+    const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+    const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+    bool has_explicit_time, const StepSizeType& duration, MultiplePrecision precision) const {
+    if (f.result_size() != state_domain.size() ||
+        f.argument_size() != state_domain.size() + parameter_domain.size() + (has_explicit_time ? 1u : 0u) ||
+        !is_finite(initial_time) || !is_finite(duration) || !(duration > StepSizeType(0u)) ||
+        !valid_euler_rectangle(state_domain, precision) || !valid_euler_rectangle(parameter_domain, precision))
+        throw std::invalid_argument("Invalid native MP Euler bounder domain, precision or duration");
+
+    using IntegrationDetail::AffineProfileEvent;
+    using IntegrationDetail::record_affine_profile_event;
+    record_affine_profile_event(AffineProfileEvent::EulerFixedCalls);
+    const FloatMPBounds time(Dyadic(initial_time), Dyadic(initial_time + duration), precision);
+    const auto norm = euler_native_jacobian_norm(f,
+        euler_arguments(state_domain, time, parameter_domain, has_explicit_time), precision);
+    const auto h = FloatMPBounds(duration, precision).upper_raw();
+    const auto tolerance = FloatMPBounds(_lipschitz_tolerance.value(), precision).lower_raw();
+    if (!norm || !is_finite(h) || !(mul(up, h, *norm) <= tolerance)) {
+        record_affine_profile_event(AffineProfileEvent::EulerFixedLipschitzRejected);
+        return std::nullopt;
     }
-    return std::nullopt;
+    auto result = certify_euler_rectangle(f, state_domain, parameter_domain, initial_time,
+        duration, has_explicit_time, precision);
+    if (!result) record_affine_profile_event(AffineProfileEvent::EulerFixedContractionRejected);
+    return result;
 }
 
 std::optional<UpperBoxType> EulerBounder::try_compute_fixed(
@@ -226,24 +371,6 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMul
         if (h < this->_minimum_step_size.value())
             ARIADNE_THROW(BoundingNotFoundException, "EulerBounder::_compute", "The step size is lower than the minimum (" << this->_minimum_step_size.value() << ") allowed, bounding could not be found.");
     }
-}
-
-UpperBoxType EulerBounder::_refinement(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const IntervalDomainType& T, const BoxDomainType& A, const UpperBoxType& B) const {
-    const PositiveFloatDP NO_WIDENING = cast_positive(1.0_exact);
-    return _formula(f, D, T, A, B, NO_WIDENING, NO_WIDENING);
-}
-
-UpperBoxType EulerBounder::_formula(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const IntervalDomainType& T, const BoxDomainType& A, const UpperBoxType& B, PositiveFloatDP INITIAL_BOX_WIDENING, PositiveFloatDP VECTOR_WIDENING) const {
-    const UpperIntervalType rT(T);
-    const UpperBoxType rA(A);
-    const UpperIntervalType rH = rT - T.lower_bound();
-
-    const bool is_autonomous = (f.argument_size() == D.dimension() + A.dimension());
-    UpperBoxType dom = is_autonomous ? product(B, rA) : product(B, rT, rA);
-
-    UpperBoxType wD = (INITIAL_BOX_WIDENING != 1) ? D : D + INITIAL_BOX_WIDENING * (D - D.midpoint());
-
-    return wD + (VECTOR_WIDENING * rH) * cast_vector(apply(f, dom));
 }
 
 } // namespace Ariadne

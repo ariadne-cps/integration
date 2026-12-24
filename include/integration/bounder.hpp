@@ -125,6 +125,15 @@ class BounderInterface {
         const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
         bool has_explicit_time, const StepSizeType& duration) const;
 
+    //! \brief Fixed-duration MP proof on native state and parameter rectangles.
+    //! \details The explicit bit count applies to every numerical argument,
+    //! evaluation and result. Legacy bounders reject this capability rather
+    //! than silently narrowing the proof to DP.
+    virtual std::optional<Vector<FloatMPBounds>> try_compute_fixed_mp(
+        const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+        const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+        bool has_explicit_time, const StepSizeType& duration, MultiplePrecision precision) const;
+
   public:
     /** @brief Perform the integration operation. */
     virtual Void _write(OutputStream& os) const = 0;
@@ -174,6 +183,10 @@ class EulerBounder final : public BounderBase {
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
         const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
         bool has_explicit_time, const StepSizeType& duration) const override;
+    std::optional<Vector<FloatMPBounds>> try_compute_fixed_mp(
+        const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+        const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+        bool has_explicit_time, const StepSizeType& duration, MultiplePrecision precision) const override;
 
   private:
     //! \brief Original Lipschitz step cap, shared with the adaptive entry point.
@@ -186,12 +199,7 @@ class EulerBounder final : public BounderBase {
     // Compute the bounds on the reach set of dx/dt = f(x,t,a) starting at time t, for a suggested step size of h.
     /** @brief Perform the integration operation. */
     Pair<StepSizeType, UpperBoxType> _compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const;
-    // Compute a bounding box for the flow of f starting in D at T.lower() to time T.upper() with parameters A, assuming flow remains in B,
-    // but widening D by INITIAL_WIDENING and the flow vectors by VECTOR_WIDENING.
-    /** @brief Perform the integration operation. */
-    UpperBoxType _formula(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const IntervalDomainType& T, const BoxDomainType& A, const UpperBoxType& B, PositiveFloatDP INITIAL_WIDENING, PositiveFloatDP VECTOR_WIDENING) const;
-    /** @brief Perform the integration operation. */
-    UpperBoxType _refinement(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const IntervalDomainType& T, const BoxDomainType& A, const UpperBoxType& B) const;
+
 };
 
 /** @brief Type representing bounder handle in integration algorithms. */
