@@ -9,25 +9,26 @@
  */
 
 #include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 #include <chrono>
-#include <cmath>
 #include <sstream>
 
-#include "affine_step_profile.hpp"
-#include "bounding_search_context.hpp"
 #include "coordinated_accuracy_controller.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
-#include "integration/exponential_integration_profile.hpp"
 #include "integration/flow_composition_profile.hpp"
 #include "integration/integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "native_parameter_step.hpp"
 #include "numerical_producer.hpp"
-#include "sweeping_step_profile.hpp"
-#include "timed_step.hpp"
 #include "step_orchestration.hpp"
 
 namespace Ariadne {

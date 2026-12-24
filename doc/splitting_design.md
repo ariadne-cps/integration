@@ -4645,3 +4645,7 @@ Move the existing native step maps, symbolic composition declarations, additive 
 ## 2026-12-24 — R6c: Separate prepared numerical requests from producer type erasure
 
 Move the existing affine numerical context, checked factory projection, fixed and prepared numerical requests and native initial map/domain helpers into numerical_request.hpp. Numerical producer retains candidate, certificate, type erasure, paired proposals and the test-access boundary; include the request header for compatibility. No request-validation, method, test or public API changes. R6a–R6c are a single unpublished batch until R5 qualifies, then qualify the final R6 tip. P2 and early DP53/MP53 checkpoint unchanged. No local build.
+
+## 2026-12-24 — R7a: audit orchestration translation-unit includes
+
+Remove copied unused profiling, timed-step and standard-library includes from the three R5 orchestration units; explicitly include the standard-library facilities used by each. Preserve all non-include source text, public interfaces, numerical and test logic. No local build. Prepare on the R6 tip without moving main; publish only in the R7 batch after R6 qualification.
