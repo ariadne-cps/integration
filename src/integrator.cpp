@@ -3059,13 +3059,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 throw std::invalid_argument("Native MP additive producer requires ordinary interval continuation");
         }
         const auto mapping = [&]() {
-            if constexpr (!std::is_same_v<Raw, FloatDP>) {
-                if (!request.has_initial_mapping() && request.factory_projection() == nullptr) {
-                    if (native_factory == nullptr)
-                        throw std::logic_error("Missing native projection factory");
+            if (!request.has_initial_mapping() && request.factory_projection() == nullptr) {
+                // A supplied native factory is usable at either precision.
+                // Existing DP callers omit it and retain their original
+                // projection; MP must never fall back to a DP projection.
+                if (native_factory != nullptr)
                     return native_factory->create_projection(product(request.initial(), parameters),
                         range(0u, request.initial().dimension()));
-                }
+                if constexpr (!std::is_same_v<Raw, FloatDP>)
+                    throw std::logic_error("Missing native projection factory");
             }
             return native_initial_mapping(request);
         }();
