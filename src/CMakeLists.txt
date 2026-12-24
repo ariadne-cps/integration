@@ -1,5 +1,6 @@
 add_library(INTEGRATION_SRC OBJECT
     integrator.cpp
+    preconditioning.cpp
     series_flow_evidence.cpp
     native_flow_chart.cpp
     taylor_series_integrator.cpp
