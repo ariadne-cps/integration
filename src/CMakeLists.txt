@@ -14,6 +14,7 @@ add_library(INTEGRATION_SRC OBJECT
     integration_step_adapters.cpp
     validated_integration_request.cpp
     validated_step_integrator.cpp
+    affine_step_integrator.cpp
     validated_numerical_step.cpp
     symbolic_flow_step.cpp
     coordinated_integration_controller.cpp
