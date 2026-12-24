@@ -399,7 +399,7 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_REQUIRE(fixed.has_value());
             // The chosen duration is not exactly representable in binary64.
             ARIADNE_TESTING_PROVE(expected != StepSizeType(expected.get_d()));
-            const auto adaptive = bounder.compute(field, states, start, parameters, suggest(cap));
+            const auto adaptive = bounder.compute(field, states, parameters, suggest(cap));
             ARIADNE_TESTING_EXPECT_EQUAL(adaptive.first, expected);
             ARIADNE_TESTING_PROVE(refines(*fixed, adaptive.second));
             ARIADNE_TESTING_PROVE(refines(adaptive.second, *fixed));
@@ -454,20 +454,20 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         const Dyadic tolerance(0.5_x);
         const Dyadic delta(FloatMP(0x1p-80_x, MultiplePrecision(128_bits)));
 
-        const auto first = baseline.compute(field, states, start, parameters, suggest(cap));
+        const auto first = baseline.compute(field, states, parameters, suggest(cap));
         ARIADNE_TESTING_REQUIRE(first.first < cap);
         const auto below = EulerBounder::with_exact_configuration(tolerance, first.first - delta);
         const auto equal = EulerBounder::with_exact_configuration(tolerance, first.first);
         const auto above = EulerBounder::with_exact_configuration(tolerance, first.first + delta);
         std::unique_ptr<BounderInterface> cloned(above.clone());
-        ARIADNE_TESTING_EXPECT_EQUAL(below.compute(field, states, start, parameters, suggest(cap)).first, first.first);
-        ARIADNE_TESTING_EXPECT_EQUAL(equal.compute(field, states, start, parameters, suggest(cap)).first, first.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(below.compute(field, states, parameters, suggest(cap)).first, first.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(equal.compute(field, states, parameters, suggest(cap)).first, first.first);
         ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
-            cloned->compute(field, states, start, parameters, suggest(cap)));
+            cloned->compute(field, states, parameters, suggest(cap)));
         // A fixed proof and a successful initial proposal do not consume
         // a retry; the floor is not an absolute prohibition on small steps.
         ARIADNE_TESTING_PROVE(above.try_compute_fixed(field, states, start, parameters, false, first.first).has_value());
-        ARIADNE_TESTING_EXPECT_EQUAL(above.compute(field, states, start, parameters, suggest(first.first)).first, first.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(above.compute(field, states, parameters, suggest(first.first)).first, first.first);
 
         for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
             using B = FloatMPBounds;
