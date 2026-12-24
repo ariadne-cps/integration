@@ -1,5 +1,7 @@
 add_library(INTEGRATION_SRC OBJECT
     integrator.cpp
+    series_flow_evidence.cpp
+    native_flow_chart.cpp
     taylor_series_integrator.cpp
     graded_taylor_series_integrator.cpp
     taylor_series_bounder_integrator.cpp

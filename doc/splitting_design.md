@@ -4589,3 +4589,7 @@ Parent ca5cb7e passed Ubuntu, macOS, Coverage and Sanitizers; Windows running at
 ## 2026-12-24 — R2c: graded Series implementation extraction
 
 Prepare the graded Series translation unit and relocate method accessors. Maintainer requires chained structural commits published in batches by a single fast-forward update, rather than one CI cycle per integrator. Qualification applies to the batch tip. No local build performed.
+
+## 2026-12-24 — R2d: isolate shared Series kernels and native chart bounds
+
+Move the existing shared Series recurrence and evidence implementations to series_flow_evidence.cpp and the fixed-duration tube helpers to native_flow_chart.cpp. Retain the existing box arithmetic overloads in one shared internal header. All seven validated method implementations now have dedicated source files. No numerical changes intended; no local build. R2c and R2d form one publication batch and require CI at its final tip before publishing R3. Do not combine separate R phases. P2 and early benchmark checkpoint unchanged.
