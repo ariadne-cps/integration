@@ -2989,7 +2989,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const TypedNativeParameterRestartPolicy<Raw> restart{1u,
                     [&](const StepSizeType& duration, bool may_shorten) -> std::optional<Plan> {
                         ++restarts;
-                        ARIADNE_TESTING_EXPECT_EQUAL(may_shorten, floor < h);
+                        ARIADNE_TESTING_EXPECT_EQUAL(may_shorten, static_cast<bool>(floor < h));
                         return Plan{may_shorten ? floor : duration, radius, 1u, false};
                     }};
                 TypedNativeParameterStepTrial<Raw> trial{h, floor, true, 0u,
