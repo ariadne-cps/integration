@@ -43,6 +43,7 @@ namespace Ariadne {
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
 struct NumericalProducerTestAccess;
+struct CertifiedFlowBoundAccess;
 }
 
 /** @brief Validated step request, independent of the algorithm.
@@ -73,6 +74,7 @@ class ValidatedIntegrationRequest {
     StepSizeType _time_step;
     StepSizeType _initial_time;
     std::optional<UpperBoxType> _bounding_box;
+    bool _bounding_box_is_existence_evidence = false;
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
@@ -88,6 +90,7 @@ class ValidatedIntegrationRequest {
     friend class IntegratorBase;
     friend class IntegrationDetail::CoordinatedAccuracyController;
     friend struct IntegrationDetail::NumericalProducerTestAccess;
+    friend struct IntegrationDetail::CertifiedFlowBoundAccess;
     bool _maximum_step = false;
     bool _has_explicit_time = false;
     ExactBoxType _constant_parameter_domain = ExactBoxType(0u);
@@ -289,6 +292,10 @@ class ValidatedIntegrationRequest {
     const StepSizeType& initial_time() const;
     bool step_size_is_maximum() const;
     bool has_bounding_box() const;
+    //! \brief A caller-imposed state constraint, distinct from an internal certified tube.
+    bool has_state_bound_constraint() const {
+        return has_bounding_box() && !_bounding_box_is_existence_evidence;
+    }
     /** @throws std::logic_error if the solver must choose its own bound. */
     const UpperBoxType& bounding_box() const;
     /** @brief Generic numerical metadata, also valid for timed inclusions. */

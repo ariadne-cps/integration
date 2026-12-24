@@ -41,6 +41,28 @@
 
 namespace Ariadne::IntegrationDetail {
 
+//! \brief Attach a separately certified existence tube to a fixed equation trial.
+//! \details Only internal orchestration uses this operation, after proving the
+//! full duration on the numerical initial rectangle. Never relabel a caller's
+//! hard bound or use this mechanism for a differential inclusion.
+struct CertifiedFlowBoundAccess {
+    static ValidatedIntegrationRequest fixed(ValidatedIntegrationRequest request,
+                                            const UpperBoxType& tube) {
+        const auto exact = cast_exact_box(tube);
+        if (request.has_bounding_box() ||
+            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            exact.dimension() != request.initial().dimension() ||
+            exact.is_empty() || !exact.is_bounded() ||
+            !definitely(subset(request.initial(), exact)))
+            throw std::invalid_argument("Invalid internal certified equation tube");
+        request._bounding_box = tube;
+        request._bounding_box_is_existence_evidence = true;
+        request._maximum_step = false;
+        request.validate();
+        return request;
+    }
+};
+
 //! \brief Immutable provenance for a numerical equation expressed in an affine frame.
 //! \details The transformed field remains the field used for existence
 //! proofs. Producers may evaluate the original physical field instead,
@@ -194,6 +216,7 @@ class FixedNumericalRequest {
         return _independent_mapping != nullptr ? *_independent_mapping : _request.initial_mapping();
     }
     bool has_bounding_box() const { return _request.has_bounding_box(); }
+    bool has_state_bound_constraint() const { return _request.has_state_bound_constraint(); }
     const UpperBoxType& bounding_box() const { return _request.bounding_box(); }
 };
 

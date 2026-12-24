@@ -964,9 +964,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> ExponentialSeriesIntegrato
             throw std::invalid_argument("Exponential producer field dimension mismatch");
         const EquationCoordinates coordinates{request.has_explicit_time(), request.initial_time(), parameters};
         const auto argument_domain = product(initial, parameters);
-        const auto supplied = request.has_bounding_box()
+        // A certified Euler tube is not a hard constraint on the range
+        // of a separately certified flow model.
+        const auto supplied = request.has_state_bound_constraint()
             ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt;
-        if (supplied && !definitely(subset(initial, cast_exact_box(*supplied)))) return std::nullopt;
+        if (request.has_bounding_box() &&
+            !definitely(subset(initial, cast_exact_box(request.bounding_box())))) return std::nullopt;
         auto predecessor = std::move(previous_reference);
         previous_reference.reset();
         try {
@@ -1112,14 +1115,14 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_unconditioned_step(const 
         try {
             auto result = _step(*field, current, duration, request.initial_time(),
                                 request.constant_parameter_domain(), request.has_explicit_time());
-            if (request.has_bounding_box()) {
+            if (request.has_state_bound_constraint()) {
                 if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
                     throw FlowTimeStepException("Exponential flow exceeds the supplied state bound");
                 }
             }
             if (_compress_output) {
                 auto compressed = compress_certified_output(result, FloatDP(cast_exact(_tolerance.value()), dp));
-                if (!request.has_bounding_box() ||
+                if (!request.has_state_bound_constraint() ||
                     definitely(subset(cast_exact_box(compressed.reach()), cast_exact_box(request.bounding_box())))) {
                     result = std::move(compressed);
                 }

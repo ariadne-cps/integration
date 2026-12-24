@@ -3876,6 +3876,49 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Internal existence evidence cannot silently replace a caller's constraint.
+    void test_certified_equation_tube_provenance() {
+        using namespace IntegrationDetail;
+        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const ExactBoxType parameters{{0.5_x, 0.75_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{parameter});
+        const EulerBounder bounder;
+        const auto tube = bounder.try_compute_fixed(field, initial, start, parameters, true, h);
+        ARIADNE_TESTING_REQUIRE(tube.has_value());
+        const ValidatedIntegrationRequest adaptive(field, initial, start, suggest(h), parameters);
+        const auto internal = CertifiedFlowBoundAccess::fixed(adaptive, *tube);
+        const ValidatedIntegrationRequest external(field, initial, start, h, parameters, *tube);
+        const ValidatedIntegrationRequest impossible(field, initial, start, h, parameters, UpperBoxType(initial));
+        ARIADNE_TESTING_PROVE(internal.has_bounding_box());
+        ARIADNE_TESTING_PROVE(!internal.has_state_bound_constraint());
+        ARIADNE_TESTING_PROVE(!internal.step_size_is_maximum());
+        ARIADNE_TESTING_PROVE(external.has_state_bound_constraint());
+        ARIADNE_TESTING_PROVE(!FixedNumericalRequest(internal).has_state_bound_constraint());
+        ARIADNE_TESTING_PROVE(FixedNumericalRequest(external).has_state_bound_constraint());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, CertifiedFlowBoundAccess::fixed(external, *tube));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, CertifiedFlowBoundAccess::fixed(adaptive, UpperBoxType(ExactBoxType{{0, 0}})));
+        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 1u);
+        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+        for (IntegratorBase* solver : std::vector<IntegratorBase*>{&exponential, &posterior}) {
+            for (const bool common : {false, true}) {
+                if (common)
+                    NumericalProducerTestAccess::enable(*solver, 0u, ParameterPartitionPolicy::STATIC);
+                const auto result = solver->step(internal);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), start);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), product(initial, parameters));
+                for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)})
+                    for (const X& p : {X(0.5_x, dp), X(0.75_x, dp)})
+                        ARIADNE_TESTING_PROVE(refines(sample + X(h, dp)*p,
+                            result.evolve_model()(Vector<X>{sample, p})[0u]));
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver->step(impossible));
+            }
+        }
+    }
+
     //! \brief Explicit factories are accepted by their actual patch representation.
     void test_common_external_patch_factory() {
         using namespace IntegrationDetail;
@@ -8105,6 +8148,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_symbolic_composition_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_horner_rollback_retry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_certified_equation_tube_provenance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_external_patch_factory);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_legacy_external_factory_representation_baseline);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_composition_matrix);

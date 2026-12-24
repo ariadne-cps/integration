@@ -112,9 +112,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         if (prepare_bound && !prepared_bound) return std::nullopt;
         std::optional<ValidatedIntegrationRequest> bounded;
         if (prepared_bound) {
-            bounded.emplace(fixed);
-            bounded->_bounding_box = prepared_bound->local;
-            bounded->validate();
+            bounded.emplace(CertifiedFlowBoundAccess::fixed(fixed, prepared_bound->local));
         }
         return generate_prepared_numerical_candidate(*producer, prepared, bounded ? *bounded : fixed,
             proposal_index, previous, prepared_bound ? prepared_bound->physical : std::nullopt,
@@ -209,7 +207,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
                     if (operation(compressed, compressed_fresh.get()) &&
                         cast_exact_box(compressed.reach()).is_bounded() &&
                         cast_exact_box(compressed.evolve()).is_bounded() &&
-                        (!request.has_bounding_box() || _affine_configuration ||
+                        (!request.has_state_bound_constraint() || _affine_configuration ||
                          (definitely(subset(cast_exact_box(compressed.reach()), cast_exact_box(request.bounding_box()))) &&
                           definitely(subset(cast_exact_box(compressed.evolve()), cast_exact_box(request.bounding_box())))))) {
                         tentative = std::move(compressed);

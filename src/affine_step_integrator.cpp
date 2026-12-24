@@ -773,8 +773,9 @@ PreconditionedFlowStep timed_preconditioned_flow_step(
                                               equation, previous, accepted, bound, physical_bound,
                                               initial_time, true, constant_parameters);
                                       }
-                                      return integrator.step(ValidatedIntegrationRequest(
-                                          transformed, previous.local_domain(), initial_time, accepted, constant_parameters, bound));
+                                      return integrator.step(IntegrationDetail::CertifiedFlowBoundAccess::fixed(
+                                          ValidatedIntegrationRequest(transformed, previous.local_domain(), initial_time,
+                                              suggest(accepted), constant_parameters), bound));
                                   });
                                   IntegrationDetail::validate_local_step_metadata(
                                       local, initial_time, accepted, IntegrationDetail::LocalDurationContract::Exact,
@@ -855,9 +856,9 @@ PreconditionedFlowStep conditioned_preconditioned_flow_step(
             if (!(attempted > StepSizeType(0u))) {
                 throw std::invalid_argument("Conditioned bounder returned a nonpositive duration");
             }
-            const auto local = integrator.step(ValidatedIntegrationRequest(
-                transformed, previous.local_domain(), StepSizeType(0u), attempted,
-                conditioning_domain, bounded.second));
+            const auto local = integrator.step(IntegrationDetail::CertifiedFlowBoundAccess::fixed(
+                ValidatedIntegrationRequest(transformed, previous.local_domain(), StepSizeType(0u),
+                    suggest(attempted), conditioning_domain), bounded.second));
             IntegrationDetail::validate_local_step_metadata(
                 local, StepSizeType(0u), attempted, IntegrationDetail::LocalDurationContract::Exact,
                 true, conditioning_domain, "Preconditioned backend returned inconsistent conditioned metadata");

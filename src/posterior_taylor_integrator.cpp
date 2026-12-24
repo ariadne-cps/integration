@@ -364,9 +364,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> PosteriorTaylorIntegrator:
         }
         const auto mapping = native_initial_mapping(request);
         const auto initial = native_initial_domain(request, mapping);
-        const auto supplied = request.has_bounding_box()
+        // A certified Euler tube is not a hard constraint on the range
+        // of a separately certified flow model.
+        const auto supplied = request.has_state_bound_constraint()
             ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt;
-        if (supplied && !definitely(subset(initial, cast_exact_box(*supplied)))) return std::nullopt;
+        if (request.has_bounding_box() &&
+            !definitely(subset(initial, cast_exact_box(request.bounding_box())))) return std::nullopt;
         try {
             auto native = prepare_posterior_flow_evidence(*field, initial, request.time_step(),
                 request.initial_time(), parameters, request.has_explicit_time(), limit,
@@ -478,7 +481,7 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_unconditioned_step(const Va
         try {
             auto result = _step(*field, current, duration, request.initial_time(),
                                 request.constant_parameter_domain(), request.has_explicit_time());
-            if (request.has_bounding_box()) {
+            if (request.has_state_bound_constraint()) {
                 if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
                     throw FlowTimeStepException("Taylor posterior flow exceeds supplied state bound");
                 }
