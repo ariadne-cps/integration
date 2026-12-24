@@ -77,7 +77,6 @@ struct TypedNativeParameterRestartPolicy {
 };
 
 using NativeParameterRestartPlan = TypedNativeParameterRestartPlan<FloatDP>;
-using NativeParameterRestartPolicy = TypedNativeParameterRestartPolicy<FloatDP>;
 
 //! \brief One numerical request; the partition policy is independent of the method.
 //! \details The duration is the requested duration, not a shorter step returned

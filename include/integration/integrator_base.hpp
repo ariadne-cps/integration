@@ -51,7 +51,8 @@ class CoordinatedAccuracyController;
 class NumericalProducer;
 class PreparedNumericalStep;
 struct NativeParameterFreshEvidence;
-struct NativeParameterRestartPolicy;
+template<class Raw> struct TypedNativeParameterRestartPolicy;
+using NativeParameterRestartPolicy = TypedNativeParameterRestartPolicy<FloatDP>;
 struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
 
