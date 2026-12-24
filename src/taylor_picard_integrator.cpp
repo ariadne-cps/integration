@@ -224,16 +224,6 @@ using TaylorPicardStepCandidate = IntegrationDetail::TypedTaylorPicardStepCandid
 //! \brief A certified solution box and finite Picard induction radii.
 using TaylorPicardLeafEvidence = IntegrationDetail::TypedTaylorPicardLeafEvidence<FlowStepTaylorModelType>;
 
-std::optional<UpperBoxType> try_native_solution_bound(
-    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
-    const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation) {
-    if (chart.supplied_bound) return try_fixed_flow_tube(bounder, field, chart, observation);
-    const StepSizeType start(chart.time.lower_bound());
-    const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
-    return bounder.try_compute_fixed(field, observation, start, chart.parameters,
-        field.argument_size() == chart.initial.dimension() + 1u + chart.parameters.dimension(), duration);
-}
-
 template<class Model = FlowStepTaylorModelType>
 IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,

@@ -1679,6 +1679,17 @@ std::optional<UpperBoxType> IntegrationDetail::try_fixed_flow_tube(
     return supplied;
 }
 
+std::optional<UpperBoxType> IntegrationDetail::try_native_solution_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation) {
+    if (chart.supplied_bound) return try_fixed_flow_tube(bounder, field, chart, observation);
+    const StepSizeType start(chart.time.lower_bound());
+    const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
+    return bounder.try_compute_fixed(field, observation, start, chart.parameters,
+        field.argument_size() == chart.initial.dimension() + 1u + chart.parameters.dimension(), duration);
+}
+
+
 std::optional<UpperBoxType> IntegrationDetail::try_series_interpolation_bound(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const SeriesFlowChart& chart, const ExactBoxType& initial_observation) {

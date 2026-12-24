@@ -60,6 +60,11 @@ std::optional<UpperBoxType> try_fixed_flow_tube(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const SeriesFlowChart& chart, const ExactBoxType& observation);
 
+//! \brief Obtain a fixed-duration native solution enclosure for Picard and Gronwall proofs.
+std::optional<UpperBoxType> try_native_solution_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation);
+
 //! \brief Strip only the error of the selected reference polynomial.
 //! \details Never return this proposal as a certified flow.
 template<class Model>
