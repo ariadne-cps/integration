@@ -6995,6 +6995,102 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Erase the method evidence but not the native error arithmetic.
+    void test_mp_numerical_producer_erasure() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using Proof = NativeParameterErrorProof<FloatMP, FloatMP>;
+        using Feedback = TypedNativeProposalFeedback<FloatMP>;
+        using Points = TypedNativeParameterAdditiveMaps<MPModel>;
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const StepSizeType h(0.25_x), floor_duration(0.0625_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
+        const auto request = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, chart, suggest(h)));
+        struct NativeCandidate {
+            StepSizeType duration;
+            ValidatedVectorMultivariateFunctionPatch mapping;
+            Points points;
+            FloatMP radius;
+            const StepSizeType& time_step() const { return duration; }
+            const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+        };
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto endpoint = MPModel::identity(chart, sweeper);
+            const auto reach = embed(endpoint, ExactIntervalType(0u, h));
+            const FloatMP base(0.125_x, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-50_x : 0x1p-70_x, precision);
+            const auto limit = add(up, base, delta);
+            const auto above = add(up, limit, delta);
+            SizeType generations = 0u, proofs = 0u, assemblies = 0u;
+            const auto generate = [&](const FixedNumericalRequest& fixed, SizeType slot,
+                                      const std::optional<Feedback>& feedback) -> std::optional<NativeCandidate> {
+                ++generations;
+                ARIADNE_TESTING_EXPECT_EQUAL(fixed.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(feedback.has_value(), slot != 0u);
+                if (slot != 0u) {
+                    ARIADNE_TESTING_REQUIRE(feedback.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_status.value(), NativeParameterProofStatus::AboveTolerance);
+                    ARIADNE_TESTING_REQUIRE(feedback->root_errors.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_errors->endpoint[0u], above);
+                    ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_errors->endpoint[0u].precision(), precision);
+                }
+                return NativeCandidate{fixed.time_step(), ValidatedVectorMultivariateFunctionPatch(endpoint),
+                    Points{{reach}, endpoint}, slot == 0u ? above : limit};
+            };
+            const auto certify = [&](const NativeCandidate& candidate, const ExactBoxType& leaf) -> std::optional<Proof> {
+                ++proofs;
+                ARIADNE_TESTING_EXPECT_EQUAL(leaf, chart);
+                const TypedNativeParameterErrorEnvelope<FloatMP> correction{{{candidate.radius}}, {candidate.radius}};
+                const auto errors = typed_native_additive_error_envelope(candidate.points, correction);
+                if (!errors) return std::nullopt;
+                return Proof{candidate.radius, *errors, *errors};
+            };
+            const auto assemble = [&](const NativeCandidate& candidate,
+                                      const std::vector<NativeParameterLeafCertificate<Proof>>& covering) {
+                ++assemblies;
+                ARIADNE_TESTING_REQUIRE(covering.size() == 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(covering[0u].evidence.native, limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(covering[0u].evidence.errors.endpoint[0u], limit);
+                ARIADNE_TESTING_REQUIRE(covering[0u].evidence.carried_errors.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(covering[0u].evidence.carried_errors->endpoint[0u], limit);
+                const auto correction = covering_parameter_errors(covering, [](const Proof& proof) {
+                    return TypedNativeParameterErrorEnvelope<FloatMP>{{{proof.native}}, {proof.native}};
+                });
+                return assemble_typed_native_additive_maps(candidate.points, correction,
+                    StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+            };
+            auto producer = make_numerical_producer<NativeCandidate, FloatMP, FloatMP>(
+                floor_duration, limit, SizeType(0u), generate, certify, assemble, 2u);
+            const auto prepare = [&](const StepSizeType& duration, SizeType slot, const std::optional<Feedback>& feedback) {
+                ARIADNE_TESTING_EXPECT_EQUAL(duration, h);
+                return NumericalCandidateHandle{producer->generate(FixedNumericalRequest(request), slot, feedback)};
+            };
+            const auto prove = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& leaf) {
+                return producer->certify(*candidate.value, leaf);
+            };
+            TypedNativeParameterStepTrial<FloatMP> trial{h, producer->minimum_duration(), false, 0u,
+                ParameterPartitionPolicy::STATIC, producer->maximum_error(), producer->maximum_temporal_retries(),
+                producer->candidate_count(), producer->strict_maximum_error()};
+            const auto accepted = certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.proof_counts.above_tolerance, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(generations, 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(proofs, 2u);
+            const auto maps = producer->assemble(*accepted.candidate.value, accepted.certificates);
+            ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 1u);
+            const auto* native = dynamic_cast<const MPModel*>(maps.endpoint.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->model(0u).error().raw(), limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+            using B = FloatMPBounds;
+            const B sample(0.1875_x, precision);
+            ARIADNE_TESTING_PROVE(refines(sample, maps.endpoint(Vector<B>{sample})[0u]));
+            ARIADNE_TESTING_EXPECT_EQUAL(endpoint.model(0u).error().raw(), FloatMP(0u, precision));
+        }
+    }
+
     //! \brief Reduce independent reach slabs and endpoint without narrowing MP evidence.
     void test_typed_mp_covering_errors() {
         using namespace Ariadne::IntegrationDetail;
@@ -7664,6 +7760,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);

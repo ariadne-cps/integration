@@ -48,7 +48,8 @@ struct PreconditionedFlowStep;
 
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
-class NumericalProducer;
+template<class Raw> class NumericalProducerInterface;
+using NumericalProducer = NumericalProducerInterface<FloatDP>;
 class PreparedNumericalStep;
 struct NativeParameterFreshEvidence;
 template<class Raw> struct TypedNativeParameterRestartPolicy;

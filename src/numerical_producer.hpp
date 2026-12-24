@@ -319,15 +319,22 @@ class NumericalCandidate {
     virtual const ValidatedVectorMultivariateFunctionPatch& splitting_map() const = 0;
 };
 
-using NumericalCertificate = NativeParameterErrorProof<std::any>;
-using NumericalCovering = std::vector<NativeParameterLeafCertificate<NumericalCertificate>>;
+template<class Raw>
+using TypedNumericalCertificate = NativeParameterErrorProof<std::any, Raw>;
+
+template<class Raw>
+using TypedNumericalCovering = std::vector<NativeParameterLeafCertificate<TypedNumericalCertificate<Raw>>>;
+
+using NumericalCertificate = TypedNumericalCertificate<FloatDP>;
+using NumericalCovering = TypedNumericalCovering<FloatDP>;
 
 //! \brief Generate, certify and assemble; never accept or select geometry.
-class NumericalProducer {
+template<class Raw>
+class NumericalProducerInterface {
   public:
-    virtual ~NumericalProducer() = default;
+    virtual ~NumericalProducerInterface() = default;
     virtual StepSizeType minimum_duration() const = 0;
-    virtual std::optional<FloatDP> maximum_error() const = 0;
+    virtual std::optional<Raw> maximum_error() const = 0;
     //! \brief Native accuracy relation, independent of geometry or retry policy.
     virtual bool strict_maximum_error() const = 0;
     virtual std::optional<SizeType> maximum_temporal_retries() const = 0;
@@ -338,9 +345,9 @@ class NumericalProducer {
     //! may retain native numerical order/iteration state for this duration.
     virtual std::unique_ptr<const NumericalCandidate> generate(
         const FixedNumericalRequest&, SizeType proposal_index,
-        const std::optional<NativeProposalFeedback>& previous) = 0;
-    virtual std::optional<NumericalCertificate> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
-    virtual NativeParameterStepMaps assemble(const NumericalCandidate&, const NumericalCovering&) const = 0;
+        const std::optional<TypedNativeProposalFeedback<Raw>>& previous) = 0;
+    virtual std::optional<TypedNumericalCertificate<Raw>> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
+    virtual NativeParameterStepMaps assemble(const NumericalCandidate&, const TypedNumericalCovering<Raw>&) const = 0;
 };
 
 //! \brief Ordered product of two independent native proposal sequences.
@@ -350,32 +357,36 @@ class NumericalProducer {
 //! row-major order the first source stays fixed while the second advances;
 //! at the next row restart the second source and advance the first.
 //! No acceptance, geometric data, cached certificate or retry policy.
-class PairedNumericalProposals {
+template<class Raw>
+class TypedPairedNumericalProposals {
+    using Producer = NumericalProducerInterface<Raw>;
+    using Feedback = TypedNativeProposalFeedback<Raw>;
+    using Certificate = TypedNumericalCertificate<Raw>;
     using CandidatePointer = std::shared_ptr<const NumericalCandidate>;
     struct Cursor {
-        std::shared_ptr<NumericalProducer> producer;
+        std::shared_ptr<Producer> producer;
         CandidatePointer candidate;
-        std::optional<NativeProposalFeedback> feedback;
+        std::optional<Feedback> feedback;
 
-        explicit Cursor(std::shared_ptr<NumericalProducer> source)
+        explicit Cursor(std::shared_ptr<Producer> source)
             : producer(std::move(source)) {}
 
         void advance(const FixedNumericalRequest& request, SizeType index) {
             if (index == 0u) feedback.reset();
             else if (!feedback) throw std::logic_error("Missing native branch proposal feedback");
             candidate = producer->generate(request, index, feedback);
-            feedback = NativeProposalFeedback{};
+            feedback = Feedback{};
             feedback->generated = static_cast<bool>(candidate);
         }
 
         void observe_root(const NumericalCandidate& source,
-                          const std::optional<NumericalCertificate>& proof) {
+                          const std::optional<Certificate>& proof) {
             // Diagnostics from another, no longer current, candidate must
             // never steer this cursor. Retain only numerical feedback.
             if (candidate.get() != &source) return;
             feedback->root_status = native_parameter_proof_status(
                 proof, producer->maximum_error(), producer->strict_maximum_error());
-            feedback->root_errors = proof ? std::optional<NativeParameterErrorEnvelope>(proof->errors)
+            feedback->root_errors = proof ? std::optional<TypedNativeParameterErrorEnvelope<Raw>>(proof->errors)
                                           : std::nullopt;
         }
     };
@@ -384,8 +395,8 @@ class PairedNumericalProposals {
     SizeType _count;
 
   public:
-    PairedNumericalProposals(std::shared_ptr<NumericalProducer> first,
-                             std::shared_ptr<NumericalProducer> second)
+    TypedPairedNumericalProposals(std::shared_ptr<Producer> first,
+                             std::shared_ptr<Producer> second)
         : _first(std::move(first)), _second(std::move(second)), _count(0u) {
         if (!_first.producer || !_second.producer || _first.producer == _second.producer)
             throw std::invalid_argument("Paired proposals require independent native cursors");
@@ -401,7 +412,7 @@ class PairedNumericalProposals {
 
     std::optional<std::pair<CandidatePointer, CandidatePointer>> generate(
         const FixedNumericalRequest& first, const FixedNumericalRequest& second,
-        SizeType index, const std::optional<NativeProposalFeedback>& previous) {
+        SizeType index, const std::optional<Feedback>& previous) {
         if (index >= _count || ((index == 0u) != !previous))
             throw std::logic_error("Invalid paired numerical proposal slot");
         const SizeType columns = _second.producer->candidate_count();
@@ -416,12 +427,14 @@ class PairedNumericalProposals {
         return std::make_pair(_first.candidate, _second.candidate);
     }
 
-    void observe_root(const NumericalCandidate& first, const std::optional<NumericalCertificate>& first_proof,
-                      const NumericalCandidate& second, const std::optional<NumericalCertificate>& second_proof) {
+    void observe_root(const NumericalCandidate& first, const std::optional<Certificate>& first_proof,
+                      const NumericalCandidate& second, const std::optional<Certificate>& second_proof) {
         _first.observe_root(first, first_proof);
         _second.observe_root(second, second_proof);
     }
 };
+
+using PairedNumericalProposals = TypedPairedNumericalProposals<FloatDP>;
 
 //! \brief Own the immutable erased candidate in the existing covering transaction.
 struct NumericalCandidateHandle {
@@ -438,8 +451,11 @@ struct NumericalCandidateHandle {
 //! \brief Keep native candidate and evidence types checked at the erasure boundary.
 //! \details A producer supplies typed operations; no solver tags or casts
 //! occur in the common acceptance driver. Evidence must be copyable.
-template<class Candidate, class Evidence, class Generate, class Certify, class Assemble>
-class TypedNumericalProducer final : public NumericalProducer {
+template<class Candidate, class Evidence, class Generate, class Certify, class Assemble, class Raw = FloatDP>
+class TypedNumericalProducer final : public NumericalProducerInterface<Raw> {
+    using Feedback = TypedNativeProposalFeedback<Raw>;
+    using Certificate = TypedNumericalCertificate<Raw>;
+    using Covering = TypedNumericalCovering<Raw>;
     struct StoredCandidate final : NumericalCandidate {
         const Candidate native;
         explicit StoredCandidate(Candidate value) : native(std::move(value)) {}
@@ -447,7 +463,7 @@ class TypedNumericalProducer final : public NumericalProducer {
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const override { return native.splitting_map(); }
     };
     StepSizeType _minimum;
-    std::optional<FloatDP> _limit;
+    std::optional<Raw> _limit;
     std::optional<SizeType> _retries;
     SizeType _candidate_count;
     bool _strict_maximum_error;
@@ -462,41 +478,41 @@ class TypedNumericalProducer final : public NumericalProducer {
     }
 
   public:
-    TypedNumericalProducer(StepSizeType minimum, std::optional<FloatDP> limit,
+    TypedNumericalProducer(StepSizeType minimum, std::optional<Raw> limit,
                            std::optional<SizeType> retries, Generate generate,
                            Certify certify, Assemble assemble, SizeType candidate_count, bool strict_maximum_error)
         : _minimum(std::move(minimum)), _limit(std::move(limit)), _retries(retries),
           _candidate_count(candidate_count), _strict_maximum_error(strict_maximum_error), _generate(std::move(generate)),
           _certify(std::move(certify)), _assemble(std::move(assemble)) {
         if (_candidate_count == 0u) throw std::invalid_argument("Empty numerical proposal sequence");
-        if constexpr (!NativeParameterStepDetail::indexed_preparation<Generate, FixedNumericalRequest>) {
+        if constexpr (!NativeParameterStepDetail::indexed_preparation<Generate, FixedNumericalRequest, Raw>) {
             if (_candidate_count != 1u) throw std::invalid_argument("Alternatives require indexed generation");
         }
     }
     StepSizeType minimum_duration() const override { return _minimum; }
-    std::optional<FloatDP> maximum_error() const override { return _limit; }
+    std::optional<Raw> maximum_error() const override { return _limit; }
     bool strict_maximum_error() const override { return _strict_maximum_error; }
     std::optional<SizeType> maximum_temporal_retries() const override { return _retries; }
     SizeType candidate_count() const override { return _candidate_count; }
     std::unique_ptr<const NumericalCandidate> generate(
         const FixedNumericalRequest& request, SizeType proposal_index,
-        const std::optional<NativeProposalFeedback>& previous) override {
+        const std::optional<Feedback>& previous) override {
         if (proposal_index >= _candidate_count) throw std::logic_error("Invalid numerical proposal index");
         auto result = NativeParameterStepDetail::prepare_candidate(_generate, request, proposal_index, previous);
         if (!result) return nullptr;
         return std::make_unique<StoredCandidate>(std::move(*result));
     }
-    std::optional<NumericalCertificate> certify(const NumericalCandidate& candidate,
+    std::optional<Certificate> certify(const NumericalCandidate& candidate,
                                                 const ExactBoxType& domain) const override {
         auto result = _certify(checked(candidate), domain);
         if (!result) return std::nullopt;
-        return NumericalCertificate{std::any(std::move(result->native)), std::move(result->errors),
+        return Certificate{std::any(std::move(result->native)), std::move(result->errors),
             std::move(result->carried_errors)};
     }
     NativeParameterStepMaps assemble(const NumericalCandidate& candidate,
-                                     const NumericalCovering& covering) const override {
+                                     const Covering& covering) const override {
         const auto& native = checked(candidate);
-        std::vector<NativeParameterLeafCertificate<NativeParameterErrorProof<Evidence>>> typed;
+        std::vector<NativeParameterLeafCertificate<NativeParameterErrorProof<Evidence, Raw>>> typed;
         typed.reserve(covering.size());
         for (const auto& leaf : covering) {
             const auto* evidence = std::any_cast<Evidence>(&leaf.evidence.native);
@@ -507,12 +523,12 @@ class TypedNumericalProducer final : public NumericalProducer {
     }
 };
 
-template<class Candidate, class Evidence, class Generate, class Certify, class Assemble>
-std::unique_ptr<NumericalProducer> make_numerical_producer(
-    const StepSizeType& minimum, const std::optional<FloatDP>& limit,
+template<class Candidate, class Evidence, class Raw = FloatDP, class Generate, class Certify, class Assemble>
+std::unique_ptr<NumericalProducerInterface<Raw>> make_numerical_producer(
+    const StepSizeType& minimum, const std::type_identity_t<std::optional<Raw>>& limit,
     const std::optional<SizeType>& retries, Generate generate, Certify certify, Assemble assemble,
     SizeType candidate_count = 1u, bool strict_maximum_error = false) {
-    return std::make_unique<TypedNumericalProducer<Candidate, Evidence, Generate, Certify, Assemble>>(
+    return std::make_unique<TypedNumericalProducer<Candidate, Evidence, Generate, Certify, Assemble, Raw>>(
         minimum, limit, retries, std::move(generate), std::move(certify), std::move(assemble),
         candidate_count, strict_maximum_error);
 }
