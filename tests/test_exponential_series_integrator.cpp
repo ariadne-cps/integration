@@ -26,7 +26,7 @@
  *  @brief Analytic and failure tests of polynomial convolution and residual certification.
  */
 
-#include "../src/directional_flow_chart.hpp"
+#include "../src/directional_flow.hpp"
 #include "../src/exponential_polynomial.hpp"
 #include "../src/output_compression.hpp"
 #include "../src/numerical_producer.hpp"

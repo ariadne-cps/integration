@@ -8,7 +8,7 @@
  *  @brief Certified directional continuation of validated physical steps.
  */
 
-#include "directional_flow_certificate.hpp"
+#include "directional_flow.hpp"
 #include "integration/exponential_bounder.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"

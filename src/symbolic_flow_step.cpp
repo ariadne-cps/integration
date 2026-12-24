@@ -35,7 +35,7 @@
 
 #include "affine_step_profile.hpp"
 #include "coordinated_accuracy_controller.hpp"
-#include "coordinated_symbolic_composition.hpp"
+#include "coordinated_composition.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/multifunction_integrator.hpp"

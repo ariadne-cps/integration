@@ -4605,3 +4605,7 @@ Move the remaining integration attribute generators, constructors, flow result o
 ## 2026-12-24 — Structural cleanup R4a: consolidate exponential polynomial kernels
 
 Combine the existing validated coefficient matrix action and normalized temporal polynomial assembly into exponential_polynomial.hpp, preserving both implementation bodies and their order. Update production and test includes, remove the two superseded private headers. No numerical or test logic changes. Prepare within the R4 batch; no individual main update or local build.
+
+## 2026-12-24 — R4b: consolidate directional and coordinated composition headers
+
+Merge directional chart and certificate implementations into directional_flow.hpp, and symbolic composition declarations and threshold prediction into coordinated_composition.hpp. Preserve bodies and dependency order; update production, test and benchmark include paths. R3 passed all five workflows. No individual main update or local build.

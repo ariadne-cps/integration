@@ -28,8 +28,8 @@
 
 #include "../src/coordinated_accuracy_allocation.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
-#include "../src/coordinated_symbolic_composition.hpp"
-#include "../src/directional_flow_certificate.hpp"
+#include "../src/coordinated_composition.hpp"
+#include "../src/directional_flow.hpp"
 #include "../src/flow_argument_coordinates.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "../src/symbolic_flow_arguments.hpp"

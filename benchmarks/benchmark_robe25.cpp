@@ -34,7 +34,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "../src/directional_flow_chart.hpp"
+#include "../src/directional_flow.hpp"
 #include "carried_affine_comparison.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"

@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <utility>
 
-#include "coordinated_threshold_prediction.hpp"
+#include "coordinated_composition.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/coordinated_integration_controller.hpp"
 #include "integration/integrator_base.hpp"

@@ -34,7 +34,7 @@
 #include <vector>
 
 #include "../src/affine_step_profile.hpp"
-#include "../src/directional_flow_certificate.hpp"
+#include "../src/directional_flow.hpp"
 #include "function/symbolic_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/flow_composition_profile.hpp"
