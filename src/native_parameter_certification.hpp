@@ -420,10 +420,17 @@ auto certify_native_parameter_step(
     auto maximum_error = trial.maximum_error;
     auto candidate_count = trial.candidate_count;
     auto strict_maximum_error = trial.strict_maximum_error;
-    const auto validate_budget = [](const std::optional<Raw>& limit) {
+    // A transaction must not change arithmetic when the tolerance is
+    // removed, a proposal is rejected, or a completion restarts. An
+    // untoleranced trial binds its precision on the first typed proof.
+    std::optional<typename Raw::PrecisionType> transaction_precision;
+    const auto validate_budget = [&](const std::optional<Raw>& limit) {
         if (limit.has_value()) {
             if (!is_finite(*limit) || *limit < Raw(0u, limit->precision()))
                 throw std::invalid_argument("Invalid native local error budget");
+            if (transaction_precision && *transaction_precision != limit->precision())
+                throw std::invalid_argument("Completion restart changed native budget precision");
+            transaction_precision = limit->precision();
         }
     };
     validate_budget(maximum_error);
@@ -462,6 +469,21 @@ auto certify_native_parameter_step(
                     if (proven.find(leaf_domain) != proven.end()) return true;
                     auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
                     const auto status = native_parameter_proof_status(evidence, maximum_error, strict_maximum_error);
+                    if constexpr (requires { typename Evidence::NativeErrorRaw; }) {
+                        if (evidence) {
+                            // The status check has already validated the complete
+                            // local envelope, including its nonempty endpoint.
+                            const auto precision = evidence->errors.endpoint.front().precision();
+                            if (transaction_precision && *transaction_precision != precision)
+                                throw std::logic_error("Native proof changed transaction precision");
+                            transaction_precision = precision;
+                            if (evidence->carried_errors) {
+                                (void)typed_native_parameter_errors_fit(*evidence->carried_errors, std::nullopt);
+                                if (evidence->carried_errors->endpoint.front().precision() != precision)
+                                    throw std::logic_error("Incompatible native carried error precision");
+                            }
+                        }
+                    }
                     if (proposal_index + 1u < candidate_count && definitely(leaf_domain == chart)) {
                         previous->root_status = status;
                         previous->root_errors = NativeParameterStepDetail::proposal_errors(evidence);

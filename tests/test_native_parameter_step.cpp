@@ -7050,6 +7050,80 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief A retry must retain the actual MP precision even without a budget.
+    void test_mp_native_transaction_precision() {
+        using namespace Ariadne::IntegrationDetail;
+        using Proof = NativeParameterErrorProof<FloatMP, FloatMP>;
+        using Plan = TypedNativeParameterRestartPlan<FloatMP>;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType h(0.25_x), floor_duration(0.0625_x);
+        const FloatMP radius(0.125_x, MultiplePrecision(128_bits));
+        const FloatMP other(0.125_x, MultiplePrecision(256_bits));
+        SizeType generations = 0u;
+        const auto prepare = [&](const StepSizeType& duration, SizeType) {
+            ++generations;
+            return make_candidate(duration, chart);
+        };
+        const auto prove = [&](const Candidate&, const ExactBoxType&) -> std::optional<Proof> {
+            return Proof{radius, {{{radius}}, {radius}}};
+        };
+        const auto reject = [](const auto&) { return false; };
+        TypedNativeParameterStepTrial<FloatMP> trial{h, floor_duration, false, 0u,
+            ParameterPartitionPolicy::STATIC, radius};
+        const TypedNativeParameterRestartPolicy<FloatMP> mismatched{1u,
+            [&](const StepSizeType&, bool) -> std::optional<Plan> {
+                return Plan{h, other, 1u, false};
+            }};
+        trial.restart_policy = &mismatched;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove, reject));
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 1u);
+
+        // A missing initial tolerance must not leave the restart unbound.
+        generations = 0u;
+        trial.maximum_error.reset();
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove, reject));
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 1u);
+
+        // Removing the tolerance does not allow the next proof to change bits.
+        const TypedNativeParameterRestartPolicy<FloatMP> remove_limit{1u,
+            [&](const StepSizeType&, bool) -> std::optional<Plan> {
+                return Plan{h, std::nullopt, 1u, false};
+            }};
+        trial.restart_policy = &remove_limit;
+        trial.maximum_error = radius;
+        generations = 0u;
+        const auto change_proof = [&](const Candidate&, const ExactBoxType&) -> std::optional<Proof> {
+            const auto& error = generations == 1u ? radius : other;
+            return Proof{error, {{{error}}, {error}}};
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, change_proof, reject));
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 2u);
+
+        // A rejected covering may expose another proposal, but not another
+        // precision, even if neither proposal has an accuracy limit.
+        trial.restart_policy = nullptr;
+        trial.maximum_error.reset();
+        trial.candidate_count = 2u;
+        generations = 0u;
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, change_proof, reject));
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 2u);
+
+        // Carried arithmetic evidence is not charged to the local budget,
+        // but must use the same arithmetic as the local certificate.
+        trial.candidate_count = 1u;
+        const auto mixed = [&](const Candidate&, const ExactBoxType&) -> std::optional<Proof> {
+            Proof proof{radius, {{{radius}}, {radius}}};
+            proof.carried_errors = TypedNativeParameterErrorEnvelope<FloatMP>{{{other}}, {other}};
+            return proof;
+        };
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, mixed));
+    }
+
     //! \brief Erase the method evidence but not the native error arithmetic.
     void test_mp_numerical_producer_erasure() {
         using namespace Ariadne::IntegrationDetail;
@@ -8245,6 +8319,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_transaction_precision);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);
