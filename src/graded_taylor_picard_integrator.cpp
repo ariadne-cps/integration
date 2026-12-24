@@ -395,21 +395,18 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     // Mandatory native validation update. Its proof is deferred to the
     // observed domain, not inferred from global scalar error comparison.
     retain_update("validation_fphi", "validation_phi", 1u);
-    auto errors = phi.errors();
-    // Preserve the native global refinement selection, including its
-    // mandatory first update and zero (unlimited) iteration cap.
-    std::optional<MultiplePrecision> mp_precision;
-    if constexpr (std::is_same_v<Model, ValidatedVectorMultivariateTaylorFunctionModelMP>)
-        mp_precision = point.precision();
+    auto errors = picard_component_radii(native_picard_model<Model>(phi));
+    // Preserve the mandatory first update and zero (unlimited) iteration
+    // cap. Both precisions compare the actual represented radii.
     SizeType iteration = 1u;
     for (;; ++iteration) {
         integral = graded_picard_point_update(field, point, native_picard_model<Model>(phi0), native_picard_model<Model>(ta));
         retain_update("refinement_fphi", "refinement_phi", iteration);
-        const auto new_errors = phi.errors();
+        const auto new_errors = picard_component_radii(native_picard_model<Model>(phi));
         if (solver.maximum_error_refinement_iterations() != 0u &&
             iteration >= solver.maximum_error_refinement_iterations()) break;
-        if (!graded_picard_has_improved(errors, new_errors,
-                solver.error_refinement_minimum_improvement_percentage(), mp_precision)) break;
+        if (!picard_refinement_improved(errors, new_errors,
+                solver.error_refinement_minimum_improvement_percentage())) break;
         errors = new_errors;
     }
     graded_picard_diagnostic(diagnostics, "final", iteration, phi);
@@ -473,8 +470,8 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
         // directly, without narrowing the native tube or widening the limit.
         // P3 will migrate the supplied enclosure itself to native precision.
         if (chart.supplied_bound) {
-            if (!((*chart.supplied_bound)[i].lower_bound().raw() <= lower &&
-                  upper <= (*chart.supplied_bound)[i].upper_bound().raw()))
+            if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(lower) &&
+                  Dyadic(upper) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
                 return std::nullopt;
         }
     }

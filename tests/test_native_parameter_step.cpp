@@ -7175,6 +7175,43 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Shared native order/refinement decision boundaries.
+    void test_shared_picard_native_selection() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto check = [&]<class Raw>(const Raw& threshold, const Raw& delta) {
+            const auto pr = threshold.precision();
+            const Raw zero(0u, pr), one(1u, pr);
+            const auto low = sub(Raw::ROUND_DOWNWARD, threshold, delta);
+            const auto high = add(Raw::ROUND_UPWARD, threshold, delta);
+            ARIADNE_TESTING_PROVE(picard_order_budget_met(std::vector<Raw>{low, zero}, threshold, 2u, 2u));
+            ARIADNE_TESTING_PROVE(!picard_order_budget_met(std::vector<Raw>{low, zero}, threshold, 1u, 2u));
+            ARIADNE_TESTING_PROVE(!picard_order_budget_met(std::vector<Raw>{low, threshold}, threshold, 2u, 2u));
+            ARIADNE_TESTING_PROVE(!picard_order_budget_met(std::vector<Raw>{high, zero}, threshold, 2u, 2u));
+            // Exact fractional improvement of 1/2 is inclusive. A radius
+            // just above the halfway point fails, even below DP resolution.
+            ARIADNE_TESTING_PROVE(picard_refinement_improved(std::vector<Raw>{one},
+                std::vector<Raw>{threshold}, 0.5_x));
+            ARIADNE_TESTING_PROVE(!picard_refinement_improved(std::vector<Raw>{one},
+                std::vector<Raw>{high}, 0.5_x));
+            ARIADNE_TESTING_PROVE(picard_refinement_improved(std::vector<Raw>{zero, one},
+                std::vector<Raw>{zero, low}, 0.5_x));
+            ARIADNE_TESTING_PROVE(!picard_refinement_improved(std::vector<Raw>{zero},
+                std::vector<Raw>{zero}, 0.5_x));
+        };
+        check(FloatDP(0.5_x, dp), FloatDP(0x1p-52_x, dp));
+        for (const MultiplePrecision pr : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const FloatMP delta(pr.bits() == 53u ? 0x1p-52_x :
+                pr.bits() == 128u ? 0x1p-80_x : 0x1p-160_x, pr);
+            check(FloatMP(0.5_x, pr), delta);
+        }
+        const MultiplePrecision p(128_bits), q(256_bits);
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            picard_order_budget_met(std::vector<FloatMP>{FloatMP(0u, q)}, FloatMP(1u, p), 1u, 0u));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            picard_refinement_improved(std::vector<FloatMP>{FloatMP(1u, p)},
+                std::vector<FloatMP>{FloatMP(0u, q)}, 0.5_x));
+    }
+
     //! \brief The native MP tolerance, not the legacy DP configuration,
     //! selects the retained finite Picard update sequence.
     void test_mp_picard_native_order_tolerance() {
@@ -8210,6 +8247,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);

@@ -123,8 +123,8 @@ std::optional<Vector<FloatMPBounds>> IntegrationDetail::try_native_solution_boun
         for (SizeType i = 0u; i != rectangle.size(); ++i) {
             // The supplied DP enclosure is a hard limit during migration.
             // Compare exact stored endpoints; do not widen this constraint.
-            if (!((*chart.supplied_bound)[i].lower_bound().raw() <= rectangle[i].lower_raw() &&
-                  rectangle[i].upper_raw() <= (*chart.supplied_bound)[i].upper_bound().raw()))
+            if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(rectangle[i].lower_raw()) &&
+                  Dyadic(rectangle[i].upper_raw()) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
                 return false;
         }
         return true;

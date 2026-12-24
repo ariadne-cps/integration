@@ -40,6 +40,61 @@ namespace Ariadne::IntegrationDetail {
 template<class Model>
 using PicardRaw = RawFloat<typename Model::PrecisionType>;
 
+//! \brief Read the exact stored component radii without a type-erased budget view.
+template<class Model>
+std::vector<PicardRaw<Model>> picard_component_radii(const Model& model) {
+    std::vector<PicardRaw<Model>> radii;
+    radii.reserve(model.result_size());
+    for (SizeType i = 0u; i != model.result_size(); ++i)
+        radii.push_back(model.model(i).error().raw());
+    return radii;
+}
+
+//! \brief Strict early-order selection on the previous enclosure, not acceptance.
+//! \details The update must still be performed. A nonfinite radius cannot
+//! justify stopping; mismatched arithmetic is a programming error.
+template<class Raw>
+bool picard_order_budget_met(const std::vector<Raw>& radii, const Raw& tolerance,
+    DegreeType iteration, DegreeType minimum_order) {
+    const auto precision = tolerance.precision();
+    const Raw zero(0u, precision);
+    if (!is_finite(tolerance) || !(tolerance > zero))
+        throw std::invalid_argument("Invalid native Picard order tolerance");
+    if (radii.empty()) throw std::logic_error("Missing native Picard radii");
+    bool acceptable = iteration >= minimum_order;
+    for (const auto& radius : radii) {
+        if (radius.precision() != precision || radius < zero)
+            throw std::logic_error("Invalid native Picard order radius");
+        if (!is_finite(radius) || !(radius < tolerance)) acceptable = false;
+    }
+    return acceptable;
+}
+
+//! \brief Compare relative refinement on stored radii without a rounded quotient.
+//! \details The exact dyadic inequality (before-after) >= fraction*before
+//! is common to DP and MP. Exact arithmetic here is a decision on represented
+//! native radii, not an additional arithmetic precision for the model.
+template<class Raw>
+bool picard_refinement_improved(const std::vector<Raw>& before,
+    const std::vector<Raw>& after, const ExactDouble& fraction) {
+    if (before.empty() || before.size() != after.size())
+        throw std::logic_error("Incompatible Picard refinement radii");
+    const auto precision = before.front().precision();
+    const Raw zero(0u, precision);
+    const Dyadic threshold(fraction);
+    bool improved = false;
+    for (SizeType i = 0u; i != before.size(); ++i) {
+        if (before[i].precision() != precision || after[i].precision() != precision ||
+            before[i] < zero || after[i] < zero)
+            throw std::logic_error("Invalid native Picard refinement radius");
+        if (!is_finite(before[i]) || !is_finite(after[i]) || !(before[i] > zero))
+            continue;
+        const Dyadic previous(before[i]), next(after[i]);
+        if (previous - next >= threshold * previous) improved = true;
+    }
+    return improved;
+}
+
 template<class Model>
 struct TypedPicardUpdateEvidence {
     Model previous;

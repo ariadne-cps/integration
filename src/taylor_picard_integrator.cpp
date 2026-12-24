@@ -282,18 +282,11 @@ IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_c
         // Preserve the original native selection metric on the symmetric
         // chart. An uncertified seed cannot justify early termination.
         const bool stop_after_update = global_bound && [&]() {
-            if constexpr (std::is_same_v<Model, FlowStepTaylorModelType>) {
-                return taylor_picard_stop_after_update(phi, k,
-                    solver.minimum_temporal_order(), solver.step_maximum_error());
-            } else {
-                const auto& native = native_picard_model<Model>(phi);
-                const auto tolerance = limit ? *limit :
-                    IntegrationDetail::PicardRaw<Model>(solver.step_maximum_error(), native.precision());
-                if (k < solver.minimum_temporal_order()) return false;
-                for (SizeType i = 0u; i != native.result_size(); ++i)
-                    if (!(native.model(i).error().raw() < tolerance)) return false;
-                return true;
-            }
+            const auto& native = native_picard_model<Model>(phi);
+            const auto tolerance = limit ? *limit :
+                IntegrationDetail::PicardRaw<Model>(solver.step_maximum_error(), native.precision());
+            return picard_order_budget_met(picard_component_radii(native), tolerance,
+                k, solver.minimum_temporal_order());
         }();
         // Original global validated recurrence, factory and sweeper.
         FlowStepModelType fphi = compose(field, join(phi, ta));
@@ -310,14 +303,10 @@ IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_c
     }
     std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> global_errors;
     if (global_bound) {
-        std::vector<IntegrationDetail::PicardRaw<Model>> errors;
-        errors.reserve(n);
+        auto errors = picard_component_radii(native_picard_model<Model>(phi));
         bool finite = true;
-        for (SizeType i = 0u; i != n; ++i) {
-            const auto radius = native_picard_model<Model>(phi).model(i).error().raw();
+        for (const auto& radius : errors)
             if (!is_finite(radius)) finite = false;
-            errors.push_back(radius);
-        }
         if (finite) global_errors = std::move(errors);
     }
     return {h, field, mapping, chart, std::move(global_bound),
