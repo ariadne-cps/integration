@@ -7091,6 +7091,35 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Splitting decisions preserve native MP column scores and singleton axes.
+    void test_mp_partition_native_scores() {
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}, {0.5_x, 0.5_x}};
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto coordinates = MPModel::identity(chart, sweeper);
+            const B tiny(precision.bits() == 53u ? 0x1p-50_x : 0x1p-70_x, precision);
+            const B coefficient = B(1u, precision) + tiny;
+            const MPModel mapping({coordinates[0u] + coefficient * coordinates[1u]});
+            const ValidatedVectorMultivariateFunctionPatch erased(mapping);
+            const auto split = ParameterPartition(chart).certify(erased, 1u,
+                [&](const ExactBoxType& leaf) { return !definitely(leaf == chart); },
+                ParameterPartitionPolicy::STATIC);
+            ARIADNE_TESTING_REQUIRE(split.has_value());
+            const auto leaves = split->subdomains();
+            const auto expected = chart.split(1u);
+            ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], expected.first);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], expected.second);
+            const MPModel constant({coordinates[0u] - coordinates[0u]});
+            const auto unsplittable = ParameterPartition(chart).certify(
+                ValidatedVectorMultivariateFunctionPatch(constant), 1u,
+                [](const ExactBoxType&) { return false; }, ParameterPartitionPolicy::STATIC);
+            ARIADNE_TESTING_PROVE(!unsplittable.has_value());
+        }
+    }
+
     //! \brief Run both actual Picard methods through the shared native producer.
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -7836,6 +7865,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);

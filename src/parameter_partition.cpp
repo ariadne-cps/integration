@@ -31,6 +31,7 @@
 
 #include "algebra/matrix.hpp"
 #include "function/function.hpp"
+#include "function/taylor_function.hpp"
 #include "geometry/box.hpp"
 #include "integration/parameter_partition.hpp"
 #include "numeric/numeric.hpp"
@@ -76,24 +77,62 @@ std::vector<PartitionNodeId> partition_nodes(const PartitionTree& partition_tree
 
 // Same criterion as Enclosure::splitting_index_zeroth_order. A zero score
 // in every direction provides no axis; do not fall back to geometric splits.
-std::optional<SizeType> partition_split_axis(
-    const ValidatedVectorMultivariateFunction& state_mapping,
-    const ExactBoxType& parameter_box) {
-    const Matrix<UpperIntervalType> jacobian = Ariadne::jacobian_range(state_mapping, cast_vector(parameter_box));
+// The Jacobian and its radius weights must use the same native arithmetic.
+template<class Error, class Jacobian, class Weight>
+std::optional<SizeType> weighted_partition_split_axis(
+    const Jacobian& jacobian, const ExactBoxType& parameter_box,
+    const Error& zero, const Weight& weight) {
     std::optional<SizeType> selected_axis;
-    FloatDPError max_column_norm(0u, dp);
+    auto max_column_norm = zero;
     for (SizeType axis_index = 0u; axis_index != parameter_box.dimension(); ++axis_index) {
-        FloatDPError column_norm(0u, dp);
-        for (SizeType component_index = 0u; component_index != state_mapping.result_size(); ++component_index) {
+        if (parameter_box[axis_index].lower_bound() == parameter_box[axis_index].upper_bound())
+            continue;
+        auto column_norm = zero;
+        for (SizeType component_index = 0u; component_index != jacobian.row_size(); ++component_index) {
             column_norm += mag(jacobian[component_index][axis_index]);
         }
-        column_norm *= parameter_box[axis_index].radius();
+        column_norm *= weight(axis_index);
         if (column_norm.raw() > max_column_norm.raw()) {
             max_column_norm = column_norm;
             selected_axis = axis_index;
         }
     }
     return selected_axis;
+}
+
+// For a concrete MP Taylor map, differentiate its stored polynomial in
+// normalized coordinates. This is a splitting heuristic, not a derivative
+// certificate for its uniform remainder. The physical radius-weighted
+// column score equals the normalized column score times leaf radius /
+// original radius. Using that exact dyadic ratio avoids division by zero
+// on singleton coordinates and any conversion of numerical scores to DP.
+template<class Model>
+std::optional<SizeType> native_polynomial_split_axis(
+    const Model& mapping, const ExactBoxType& parameter_box) {
+    using Bounds = typename Model::ValidatedNumericType;
+    using RangeBox = typename Model::RangeType;
+    const auto precision = mapping.precision();
+    const auto point = cast_singleton(RangeBox(UpperBoxType(parameter_box), precision));
+    const auto normalized = Ariadne::unscale(point, mapping.domain());
+    Matrix<Bounds> jacobian(mapping.result_size(), parameter_box.dimension(), Bounds(0u, precision));
+    for (SizeType i = 0u; i != mapping.result_size(); ++i)
+        jacobian[i] = mapping.model(i).unchecked_polynomial_gradient(normalized);
+    return weighted_partition_split_axis(jacobian, parameter_box, typename Model::ErrorType(0u, precision),
+        [&](SizeType axis) {
+            return mag(Bounds(rad(parameter_box[axis]) / rad(mapping.domain()[axis]), precision));
+        });
+}
+
+std::optional<SizeType> partition_split_axis(
+    const ValidatedVectorMultivariateFunctionPatch& candidate_map,
+    const ExactBoxType& parameter_box) {
+    if (const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelMP*>(candidate_map.raw_pointer()))
+        return native_polynomial_split_axis(*native, parameter_box);
+    // Keep the general DP function derivative interface for existing maps.
+    const ValidatedVectorMultivariateFunction state_mapping(candidate_map);
+    const Matrix<UpperIntervalType> jacobian = Ariadne::jacobian_range(state_mapping, cast_vector(parameter_box));
+    return weighted_partition_split_axis(jacobian, parameter_box, FloatDPError(0u, dp),
+        [&](SizeType axis) { return parameter_box[axis].radius(); });
 }
 
 } // namespace
@@ -262,13 +301,12 @@ std::optional<ParameterPartition> ParameterPartition::certify(
             return ParameterPartition(_storage);
         }
     } else {
-        // Adapt the shared map to the original derivative interface once.
         // No restricted or autonomous local function models are constructed.
-        const ValidatedVectorMultivariateFunction state_mapping(candidate_map);
+        // Select the derivative arithmetic of the original shared map.
         for (std::size_t next_failure = 0u; next_failure != failed.size(); ++next_failure) {
             const auto failed_id = failed[next_failure];
             const auto& parameter_box = trial_tree.object(failed_id);
-            const auto axis_index = partition_split_axis(state_mapping, parameter_box);
+            const auto axis_index = partition_split_axis(candidate_map, parameter_box);
             if (!axis_index) {
                 return std::nullopt;
             }
