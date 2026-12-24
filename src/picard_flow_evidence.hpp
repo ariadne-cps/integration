@@ -53,7 +53,7 @@ struct TypedTaylorPicardStepCandidate {
     ValidatedVectorMultivariateFunction field;
     ValidatedVectorMultivariateFunctionPatch mapping;
     IntegrationDetail::SeriesFlowChart reference_chart;
-    std::optional<UpperBoxType> global_bound;
+    std::optional<typename Model::RangeType> global_bound;
     std::vector<TypedPicardUpdateEvidence<Model>> updates;
     Model point;
     // Independent uniform cap, only when the global seed was certified.
@@ -103,7 +103,7 @@ MPGradedPicardStepCandidate prepare_mp_graded_picard_candidate(
 //! \brief Certify the same global finite Picard proposal on an observed rectangle.
 //! \details The caller supplies an exact enclosure of the carried initial
 //! image; this entry does not infer a new carried geometry or accept a step.
-//! The existing rectangular bounder still supplies the existence enclosure.
+//! The rectangular bounder supplies existence evidence in the selected precision.
 std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
 evaluate_mp_taylor_picard_observation(
     const BounderInterface& bounder, const MPTaylorPicardStepCandidate& candidate,
@@ -118,8 +118,8 @@ evaluate_mp_graded_picard_observation(
     const ExactBoxType& observation, const ExactBoxType* observed_parameters = nullptr);
 
 //! \brief Certify MP Picard on a native carried observation, preserving its enclosure.
-//! \details Only the Taylor range subdomain and transitional existence bounder
-//! use the enclosing DP chart. Native parameter evidence is used by the Jacobian.
+//! \details Only the Taylor range subdomain uses the enclosing DP chart.
+//! The existence proof and Jacobian use native state and parameter evidence.
 std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
 evaluate_mp_taylor_picard_native_observation(
     const BounderInterface& bounder, const MPTaylorPicardStepCandidate& candidate,

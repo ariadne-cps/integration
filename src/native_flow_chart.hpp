@@ -65,6 +65,14 @@ std::optional<UpperBoxType> try_native_solution_bound(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation);
 
+//! \brief Fixed native proof with independently retained state and parameter observations.
+//! \details The DP chart describes the function's domain only. The proof and
+//! its return value use the supplied native rectangles and explicit bit count.
+std::optional<Vector<FloatMPBounds>> try_native_solution_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const SeriesFlowChart& chart, const Vector<FloatMPBounds>& observation,
+    const Vector<FloatMPBounds>& parameters, MultiplePrecision precision);
+
 //! \brief Strip only the error of the selected reference polynomial.
 //! \details Never return this proposal as a certified flow.
 template<class Model>
@@ -94,6 +102,31 @@ const Model& native_picard_model(const ValidatedVectorMultivariateFunctionPatch&
 
 namespace Ariadne::IntegrationDetail {
 
+// Shared strict forward self-inclusion on represented native rectangles.
+template<class Raw>
+bool first_order_inclusion_holds(
+    const Vector<Bounds<Raw>>& initial, const Bounds<Raw>& elapsed,
+    const Vector<Bounds<Raw>>& bound, const Vector<Bounds<Raw>>& values) {
+    if (initial.size() != bound.size() || initial.size() != values.size())
+        throw std::invalid_argument("Invalid first-order inclusion dimensions");
+    const auto precision = elapsed.precision();
+    for (SizeType i = 0u; i != initial.size(); ++i) {
+        const auto valid = [&](const Bounds<Raw>& interval) {
+            return interval.lower_raw().precision() == precision &&
+                interval.upper_raw().precision() == precision &&
+                is_finite(interval.lower_raw()) && is_finite(interval.upper_raw()) &&
+                interval.lower_raw() <= interval.upper_raw();
+        };
+        if (!valid(initial[i]) || !valid(bound[i]) || !valid(values[i]))
+            throw std::invalid_argument("Invalid first-order inclusion rectangle");
+        const auto image = initial[i] + elapsed * values[i];
+        if (!(bound[i].lower_raw() < image.lower_raw()) ||
+            !(image.upper_raw() < bound[i].upper_raw()))
+            return false;
+    }
+    return true;
+}
+
 // Numerical continuation proof for the entire observed initial enclosure.
 inline bool first_order_inclusion_holds(
     const ExactBoxType& initial, const StepSizeType& h,
@@ -103,12 +136,8 @@ inline bool first_order_inclusion_holds(
         throw std::invalid_argument("Invalid first-order inclusion velocity enclosure");
     }
     const UpperIntervalType duration(0u, h);
-    UpperBoxType reach(initial.dimension());
-    for (SizeType i = 0u; i != initial.dimension(); ++i) {
-        const UpperIntervalType x(initial[i]);
-        reach[i] = x + duration * values[i];
-    }
-    return definitely(inside(reach, cast_exact_box(bound)));
+    return first_order_inclusion_holds(cast_singleton(UpperBoxType(initial)),
+        cast_singleton(duration), cast_singleton(bound), cast_singleton(values));
 }
 
 } // namespace Ariadne::IntegrationDetail

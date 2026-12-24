@@ -6903,6 +6903,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const auto bp = evaluate_mp_graded_picard_native_observation(b, states, params);
                 ARIADNE_TESTING_REQUIRE(ap.has_value());
                 ARIADNE_TESTING_REQUIRE(bp.has_value());
+                // The existence proof must use the actual native carried
+                // rectangle, not the outward DP subdomain of the Taylor model.
+                const auto direct = ordinary.bounder().try_compute_fixed_mp(field,
+                    cast_singleton(states), StepSizeType(0u), cast_singleton(params), false, h, precision);
+                ARIADNE_TESTING_REQUIRE(direct.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(ap->solution_bound.dimension(), direct->size());
+                for (SizeType i = 0u; i != direct->size(); ++i) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(ap->solution_bound[i].lower_bound().raw().precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(ap->solution_bound[i].upper_bound().raw().precision(), precision);
+                    ARIADNE_TESTING_PROVE(refines(cast_singleton(ap->solution_bound[i]), (*direct)[i]));
+                    ARIADNE_TESTING_PROVE(refines((*direct)[i], cast_singleton(ap->solution_bound[i])));
+                }
                 auto pa = a.point;
                 auto pb = b.point;
                 pa.model(0u).set_error(FloatMPError(ap->radii[0u]));

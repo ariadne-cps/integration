@@ -224,6 +224,36 @@ using TaylorPicardStepCandidate = IntegrationDetail::TypedTaylorPicardStepCandid
 //! \brief A certified solution box and finite Picard induction radii.
 using TaylorPicardLeafEvidence = IntegrationDetail::TypedTaylorPicardLeafEvidence<FlowStepTaylorModelType>;
 
+// The DP chart is the function domain, not the numerical proof rectangle.
+// Both precisions share Picard's seed, acceptance and finite induction;
+// only the existing bounder capability adapter differs during migration.
+template<class Model>
+std::optional<typename Model::RangeType> picard_solution_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation,
+    typename Model::PrecisionType precision, const ExactBoxType* observed_parameters = nullptr,
+    const typename Model::RangeType* native_states = nullptr,
+    const typename Model::RangeType* native_parameters = nullptr) {
+    using RangeBox = typename Model::RangeType;
+    if constexpr (std::is_same_v<IntegrationDetail::PicardRaw<Model>, FloatDP>) {
+        const auto proof = IntegrationDetail::try_native_solution_bound(bounder, field, chart, observation);
+        if (!proof) return std::nullopt;
+        return RangeBox(*proof, precision);
+    } else {
+        const RangeBox initial = native_states ? *native_states : RangeBox(UpperBoxType(observation), precision);
+        const RangeBox parameters = native_parameters ? *native_parameters :
+            RangeBox(UpperBoxType(observed_parameters ? *observed_parameters : chart.parameters), precision);
+        const auto proof = IntegrationDetail::try_native_solution_bound(bounder, field, chart,
+            cast_singleton(initial), cast_singleton(parameters), precision);
+        if (!proof) return std::nullopt;
+        using Interval = typename RangeBox::IntervalType;
+        RangeBox result(proof->size(), Interval(0, 0, precision));
+        for (SizeType i = 0u; i != proof->size(); ++i)
+            result[i] = Interval((*proof)[i].lower(), (*proof)[i].upper());
+        return result;
+    }
+}
+
 template<class Model = FlowStepTaylorModelType>
 IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
@@ -233,16 +263,18 @@ IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_c
     const SizeType n = chart.initial.dimension();
     const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     const auto start = StepSizeType(chart.time.lower_bound());
-    auto global_bound = try_native_solution_bound(solver.bounder(), field, chart, chart.initial);
     const auto wide_domain = product(chart.initial, ExactIntervalType(start - h, start + h), chart.parameters);
     const auto& factory = solver.function_factory();
     const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
     const FlowStepModelType ta = factory.create_projection(wide_domain, picard_argument_suffix(field, chart));
     check_picard_precision<Model>(mapping, phi0, limit);
+    using RangeBox = typename Model::RangeType;
+    const auto precision = native_picard_model<Model>(phi0).precision();
+    auto global_bound = picard_solution_bound<Model>(solver.bounder(), field, chart, chart.initial, precision);
     // An uncertified seed is proposal data only, not a solution enclosure.
-    const UpperBoxType seed = chart.supplied_bound ? *chart.supplied_bound
-        : (global_bound ? *global_bound : UpperBoxType(chart.initial));
-    FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(seed));
+    const RangeBox seed = chart.supplied_bound ? RangeBox(*chart.supplied_bound, precision)
+        : (global_bound ? *global_bound : RangeBox(UpperBoxType(chart.initial), precision));
+    FlowStepModelType phi = factory.create_constants(wide_domain, Vector<ValidatedNumber>(cast_singleton(seed)));
     auto point = series_point_reference(native_picard_model<Model>(phi));
     std::vector<IntegrationDetail::TypedPicardUpdateEvidence<Model>> updates;
     updates.reserve(solver.maximum_temporal_order());
@@ -302,7 +334,8 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const BounderInterface& bounder,
     const IntegrationDetail::TypedTaylorPicardStepCandidate<Model>& candidate,
     const ExactBoxType& observation, const ExactBoxType* observed_parameters,
-    const typename Model::RangeType* native_parameters = nullptr) {
+    const typename Model::RangeType* native_parameters = nullptr,
+    const typename Model::RangeType* native_states = nullptr) {
     using namespace IntegrationDetail;
     using Raw = PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
@@ -311,22 +344,32 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const auto& chart = candidate.reference_chart;
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Picard observation outside the reference chart");
-    auto bound = definitely(observation == chart.initial) ? candidate.global_bound
-        : try_native_solution_bound(bounder, candidate.field, chart, observation);
+    // A native observation may be strictly smaller than its enclosing DP
+    // function chart, even when that chart equals the global chart.
+    const bool use_global = native_states == nullptr && native_parameters == nullptr &&
+        (observed_parameters == nullptr || definitely(*observed_parameters == chart.parameters)) &&
+        definitely(observation == chart.initial);
+    auto bound = use_global ? candidate.global_bound :
+        picard_solution_bound<Model>(bounder, candidate.field, chart, observation, precision,
+            observed_parameters, native_states, native_parameters);
     if (!bound) bound = candidate.global_bound;
     if (!bound || candidate.updates.empty()) return std::nullopt;
-    const auto exact_bound = cast_exact_box(*bound);
-    if (exact_bound.is_empty() || !exact_bound.is_bounded() ||
-        !definitely(subset(observation, exact_bound))) return std::nullopt;
+    const RangeBox initial = native_states ? *native_states : RangeBox(UpperBoxType(observation), precision);
+    if (bound->dimension() != initial.dimension()) return std::nullopt;
+    for (SizeType i = 0u; i != initial.dimension(); ++i) {
+        const auto lower = (*bound)[i].lower_bound().raw(), upper = (*bound)[i].upper_bound().raw();
+        if (lower.precision() != precision || upper.precision() != precision ||
+            !is_finite(lower) || !is_finite(upper) || !(lower <= upper) ||
+            !(lower <= initial[i].lower_bound().raw()) || !(initial[i].upper_bound().raw() <= upper))
+            return std::nullopt;
+    }
     const auto tube = product(observation, chart.time,
         observed_parameters ? *observed_parameters : chart.parameters);
     const SizeType n = chart.initial.dimension();
     const Raw H = Bounds(candidate.duration, precision).upper_raw();
     const Raw zero(0u, precision);
     if (!(H > zero) || !is_finite(H)) return std::nullopt;
-    // The existing existence proof is still supplied by the common DP
-    // bounder. Embed it outward, without narrowing any native model range.
-    const RangeBox native_bound(*bound, precision);
+    const RangeBox& native_bound = *bound;
     const RangeBox initial_point(candidate.updates.front().previous.range(tube, BoundingMethod::Bernstein, 0u));
     std::vector<Raw> errors(n, zero);
     for (SizeType i = 0u; i != n; ++i) {
@@ -380,7 +423,7 @@ IntegrationDetail::evaluate_mp_taylor_picard_native_observation(
     const auto precision = candidate.point.precision();
     const auto initial = enclosing_function_chart(states, candidate.reference_chart.initial, precision);
     const auto parameter_chart = enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
-    return evaluate_taylor_picard_observation(bounder, candidate, initial, &parameter_chart, &parameters);
+    return evaluate_taylor_picard_observation(bounder, candidate, initial, &parameter_chart, &parameters, &states);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
