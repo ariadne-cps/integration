@@ -212,33 +212,35 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
     LOGGING_SCOPE_CREATE;
     const B time(Dyadic(start), Dyadic(start + duration), precision);
     const B elapsed(Dyadic(0u), Dyadic(duration), precision);
+    const Raw zero(0u, precision);
     const Raw one(1u, precision);
-    const Raw initial_widening(0.25_x, precision);
-    const Raw starting_widening(2u, precision);
-    const Raw refining_widening(1.125_x, precision);
+    // Padding belongs to the search for a proof, not its refinement.
+    const Raw initial_radius_padding(0.25_x, precision);
+    const Raw initial_velocity_scale(2u, precision);
+    const Raw retry_velocity_scale(1.125_x, precision);
     const CounterType expansion_steps = 4;
     const CounterType refinement_steps = 4;
-    const auto formula = [&](const Rectangle& trial, const Raw& box_widening,
-                             const Raw& vector_widening) -> std::optional<Rectangle> {
+    const auto formula = [&](const Rectangle& trial, const Raw& radius_padding,
+                             const Raw& velocity_scale) -> std::optional<Rectangle> {
         if (!valid_euler_rectangle(trial, precision)) return std::nullopt;
         const auto velocities = field(euler_arguments(trial, time, parameters, timed));
         if (velocities.size() != initial.size() || !valid_euler_rectangle(velocities, precision))
             return std::nullopt;
         Rectangle image(initial.size(), precision);
-        const B scale = vector_widening * elapsed;
+        const B scale = velocity_scale * elapsed;
         for (SizeType i = 0u; i != initial.size(); ++i) {
-            const B widened = box_widening == one ? initial[i]
-                : initial[i] + box_widening * (initial[i] - initial[i].value());
+            const B widened = radius_padding == zero ? initial[i]
+                : initial[i] + radius_padding * (initial[i] - initial[i].value());
             image.set(i, widened + scale * velocities[i]);
         }
         if (!valid_euler_rectangle(image, precision)) return std::nullopt;
         return image;
     };
     LOGGING_PRINTLN("Finding contraction");
-    auto proposal = formula(initial, initial_widening, starting_widening);
+    auto proposal = formula(initial, initial_radius_padding, initial_velocity_scale);
     if (!proposal) return std::nullopt;
     for (CounterType i = 0; i < expansion_steps; ++i) {
-        auto image = formula(*proposal, one, one);
+        auto image = formula(*proposal, zero, one);
         if (!image) return std::nullopt;
         if (euler_subset(*image, *proposal)) {
             // The interval image is enclosed by the trial tube. Its
@@ -246,7 +248,7 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
             LOGGING_PRINTLN("Found contraction; refining B");
             auto certified = std::move(*image);
             for (CounterType k = 0; k < refinement_steps; ++k) {
-                auto refined = formula(certified, one, one);
+                auto refined = formula(certified, zero, one);
                 // Keep the last certified enclosure if finite-precision
                 // rounding prevents a nested refinement.
                 if (!refined || !euler_subset(*refined, certified)) break;
@@ -254,7 +256,7 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
             }
             return certified;
         }
-        proposal = formula(*proposal, one, refining_widening);
+        proposal = formula(*proposal, zero, retry_velocity_scale);
         if (!proposal) return std::nullopt;
     }
     return std::nullopt;
