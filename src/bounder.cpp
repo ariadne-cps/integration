@@ -148,7 +148,8 @@ Pair<StepSizeType, UpperBoxType> BounderBase::compute(const ValidatedVectorMulti
 }
 
 EulerBounder::EulerBounder(LipschitzTolerance lipschitz, MinimumStepSize minimum_step)
-    : BounderBase(lipschitz, minimum_step), _exact_lipschitz_tolerance(lipschitz.value()) {}
+    : BounderBase(lipschitz, minimum_step), _exact_lipschitz_tolerance(lipschitz.value()),
+      _exact_minimum_duration(minimum_step.value()) {}
 
 EulerBounder EulerBounder::with_exact_lipschitz_tolerance(
     const Dyadic& tolerance, MinimumStepSize minimum_step) {
@@ -156,6 +157,15 @@ EulerBounder EulerBounder::with_exact_lipschitz_tolerance(
         throw std::invalid_argument("Invalid exact Euler Lipschitz tolerance");
     EulerBounder result(DEFAULT_LIPSCHITZ_TOLERANCE, minimum_step);
     result._exact_lipschitz_tolerance = tolerance;
+    return result;
+}
+
+EulerBounder EulerBounder::with_exact_configuration(
+    const Dyadic& tolerance, const Dyadic& minimum_duration) {
+    if (!is_finite(minimum_duration) || !(minimum_duration > Dyadic(0u)))
+        throw std::invalid_argument("Invalid exact Euler minimum duration");
+    auto result = with_exact_lipschitz_tolerance(tolerance);
+    result._exact_minimum_duration = minimum_duration;
     return result;
 }
 
@@ -452,7 +462,7 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(
     const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
     auto result = compute_adaptive_euler(f, embed_euler_chart<FloatDP>(D, dp),
         embed_euler_chart<FloatDP>(A, dp), t, hsug, f.argument_size() == D.dimension() + 1u + A.dimension(),
-        _exact_lipschitz_tolerance, Dyadic(_minimum_step_size.value()), dp);
+        _exact_lipschitz_tolerance, _exact_minimum_duration, dp);
     return {result.first, UpperBoxType(result.second.size(), [&](SizeType i) {
         return UpperIntervalType(result.second[i].lower(), result.second[i].upper());
     })};
@@ -470,7 +480,7 @@ Pair<StepSizeType, Vector<FloatMPBounds>> EulerBounder::compute_mp(
         !valid_euler_rectangle(state_domain, precision) || !valid_euler_rectangle(parameter_domain, precision))
         throw std::invalid_argument("Invalid native MP adaptive Euler domain, precision or duration");
     return compute_adaptive_euler(f, state_domain, parameter_domain, initial_time, suggested_time_step,
-        has_explicit_time, _exact_lipschitz_tolerance, Dyadic(_minimum_step_size.value()), precision);
+        has_explicit_time, _exact_lipschitz_tolerance, _exact_minimum_duration, precision);
 }
 
 } // namespace Ariadne

@@ -444,6 +444,55 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Retry floors distinguish exact durations even below a DP ulp.
+    Void test_exact_euler_retry_floor() {
+        const EulerBounder baseline;
+        const StepSizeType start(0u), cap(0.5_x);
+        const auto x0 = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x0-x0+1});
+        const ExactBoxType states{{1, 2}}, parameters(0u);
+        const Dyadic tolerance(0.5_x);
+        const Dyadic delta(FloatMP(0x1p-80_x, MultiplePrecision(128_bits)));
+
+        const auto first = baseline.compute(field, states, start, parameters, suggest(cap));
+        ARIADNE_TESTING_REQUIRE(first.first < cap);
+        const auto below = EulerBounder::with_exact_configuration(tolerance, first.first - delta);
+        const auto equal = EulerBounder::with_exact_configuration(tolerance, first.first);
+        const auto above = EulerBounder::with_exact_configuration(tolerance, first.first + delta);
+        std::unique_ptr<BounderInterface> cloned(above.clone());
+        ARIADNE_TESTING_EXPECT_EQUAL(below.compute(field, states, start, parameters, suggest(cap)).first, first.first);
+        ARIADNE_TESTING_EXPECT_EQUAL(equal.compute(field, states, start, parameters, suggest(cap)).first, first.first);
+        ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+            cloned->compute(field, states, start, parameters, suggest(cap)));
+        // A fixed proof and a successful initial proposal do not consume
+        // a retry; the floor is not an absolute prohibition on small steps.
+        ARIADNE_TESTING_PROVE(above.try_compute_fixed(field, states, start, parameters, false, first.first).has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(above.compute(field, states, start, parameters, suggest(first.first)).first, first.first);
+
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            using B = FloatMPBounds;
+            const Vector<B> native_states{B(Dyadic(1u), Dyadic(2u), precision)};
+            const Vector<B> native_parameters(0u, precision);
+            const auto native = baseline.compute_mp(field, native_states, start, native_parameters,
+                false, suggest(cap), precision);
+            ARIADNE_TESTING_REQUIRE(native.first < cap);
+            const auto allowed = EulerBounder::with_exact_configuration(tolerance, native.first);
+            const auto rejected = EulerBounder::with_exact_configuration(tolerance, native.first + delta);
+            const BounderHandle handle(rejected);
+            const auto result = allowed.compute_mp(field, native_states, start, native_parameters,
+                false, suggest(cap), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.first, native.first);
+            ARIADNE_TESTING_PROVE(refines(result.second[0u], native.second[0u]));
+            ARIADNE_TESTING_PROVE(refines(native.second[0u], result.second[0u]));
+            ARIADNE_TESTING_EXPECT_THROWS(BoundingNotFoundException,
+                handle.compute_mp(field, native_states, start, native_parameters, false, suggest(cap), precision));
+            ARIADNE_TESTING_PROVE(rejected.try_compute_fixed_mp(field, native_states, start, native_parameters,
+                false, native.first, precision).has_value());
+        }
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            EulerBounder::with_exact_configuration(tolerance, Dyadic(0u)));
+    }
+
     //! \brief Exact configuration offsets must survive MP bounder cloning.
     Void test_exact_lipschitz_configuration() {
         const StepSizeType start(0u), h(0.5_x);
@@ -503,6 +552,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_lipschitz_configuration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_adaptive_euler_duration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_adaptive_native_mp);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_euler_retry_floor);
     auto bounder_v3 = Ariadne::Testing::fixture_variant<TestBounder>(ariadne_test_suite, "EulerBounder/verbosity=3", [](Ariadne::Testing::Context& ctx) { return TestBounder(ctx, EulerBounder(), 3u); });
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_print_name);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_D_mismatch);
@@ -522,5 +572,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_lipschitz_configuration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_adaptive_euler_duration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_adaptive_native_mp);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_euler_retry_floor);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

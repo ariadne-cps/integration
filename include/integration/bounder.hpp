@@ -184,6 +184,11 @@ class EulerBounder final : public BounderBase {
     //! \brief Configure an exact dyadic Lipschitz budget without narrowing to DP.
     static EulerBounder with_exact_lipschitz_tolerance(
         const Dyadic& tolerance, MinimumStepSize minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
+    //! \brief Configure both the Lipschitz budget and retry floor as exact dyadics.
+    //! \details The floor constrains retries, not a successful initial proposal
+    //! or a separately requested fixed-duration proof.
+    static EulerBounder with_exact_configuration(
+        const Dyadic& tolerance, const Dyadic& minimum_duration);
     using BounderBase::compute;
     /** @brief Compute the requested flow, enclosure, or integration step. */
     virtual Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const override;
@@ -209,6 +214,7 @@ class EulerBounder final : public BounderBase {
 
   private:
     Dyadic _exact_lipschitz_tolerance;
+    Dyadic _exact_minimum_duration;
     //! \brief DP geometry adapter to the common native Lipschitz duration cap.
     StepSizeType _lipschitz_step(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
                                 const StepSizeType& t, const BoxDomainType& A, const StepSizeType& h) const;
