@@ -6756,6 +6756,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             malformed = certificates;
             malformed[1u].evidence.endpoint[0u] = -a;
             ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, covering_parameter_errors(malformed, project));
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                typed_native_parameter_errors_fit(malformed[1u].evidence, std::nullopt));
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                typed_native_parameter_errors_fit(malformed[1u].evidence, no_limit));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                typed_native_parameter_errors_fit(combined, -a));
             malformed = certificates;
             malformed[1u].evidence.reach.pop_back();
             ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, covering_parameter_errors(malformed, project));
@@ -7215,6 +7221,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(native_parameter_errors_fit(endpoint_above->errors, no_limit));
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, native_parameter_errors_fit(malformed->errors, std::nullopt));
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, native_parameter_errors_fit(malformed->errors, no_limit));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            native_parameter_errors_fit(at_limit->errors, FloatDP(-0.125_x, dp)));
     }
 
     void test_failure_contract() {

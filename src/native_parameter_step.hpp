@@ -148,15 +148,23 @@ struct NativeParameterProofCounts {
 template<class Raw>
 bool check_native_parameter_errors(const TypedNativeParameterErrorEnvelope<Raw>& errors,
     const std::type_identity_t<Raw>* limit, bool strict) {
-    if (limit != nullptr &&
-        (!is_finite(*limit) || *limit < Raw(0u, limit->precision())))
-        throw std::invalid_argument("Invalid native local error budget");
+    // FloatDP comparisons return Ariadne::Boolean, whose overloaded
+    // logical operators evaluate both operands. A built-in pointer guard
+    // must not share a logical expression with a numerical predicate.
+    if (limit != nullptr) {
+        if (!is_finite(*limit))
+            throw std::invalid_argument("Invalid native local error budget");
+        if (*limit < Raw(0u, limit->precision()))
+            throw std::invalid_argument("Invalid native local error budget");
+    }
     if (errors.reach.empty() || errors.endpoint.empty())
         throw std::logic_error("Missing native reach or endpoint radii");
     const auto precision = errors.endpoint.front().precision();
     const Raw zero(0u, precision);
-    if (limit != nullptr && limit->precision() != precision)
-        throw std::invalid_argument("Incompatible native local error budget precision");
+    if (limit != nullptr) {
+        if (limit->precision() != precision)
+            throw std::invalid_argument("Incompatible native local error budget precision");
+    }
     bool accepted = true;
     const auto check = [&](const std::vector<Raw>& radii) {
         if (radii.size() != errors.endpoint.size())
@@ -183,8 +191,8 @@ bool typed_native_parameter_errors_fit(const TypedNativeParameterErrorEnvelope<R
 
 //! \brief Validate evidence without an accuracy limit.
 //! \details Do not materialize an empty optional numerical object on this
-//! path. GCC 13 ARM Release can misdiagnose reads of its inactive storage
-//! after inlining, despite the engagement guard.
+//! path. The common kernel uses separate control-flow guards because
+//! Ariadne logical conjunction does not guarantee short-circuit evaluation.
 template<class Raw>
 bool typed_native_parameter_errors_fit(const TypedNativeParameterErrorEnvelope<Raw>& errors,
     std::nullopt_t, bool strict = false) {
