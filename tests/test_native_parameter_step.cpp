@@ -6658,6 +6658,62 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Reduce independent reach slabs and endpoint without narrowing MP evidence.
+    void test_typed_mp_covering_errors() {
+        using namespace Ariadne::IntegrationDetail;
+        using Envelope = TypedNativeParameterErrorEnvelope<FloatMP>;
+        using Certificate = NativeParameterLeafCertificate<Envelope>;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const auto halves = chart.split(0u);
+        for (const MultiplePrecision precision : {MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision);
+            const FloatMP a(0.125_x, precision), b(0.25_x, precision);
+            const FloatMP delta(0x1p-70_x, precision);
+            const FloatMP a_high = add(up, a, delta), b_high = add(up, b, delta);
+            const std::vector<Certificate> certificates{
+                {halves.first, {{{a_high, zero}, {b, a}}, {a, b_high}}},
+                {halves.second, {{{a, b}, {b_high, zero}}, {a_high, b}}}
+            };
+            const auto project = [](const Envelope& proof) { return proof; };
+            const auto combined = covering_parameter_errors(certificates, project);
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.reach.size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.reach[0u][0u], a_high);
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.reach[0u][1u], b);
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.reach[1u][0u], b_high);
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.reach[1u][1u], a);
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.endpoint[0u], a_high);
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.endpoint[1u], b_high);
+            for (const auto& slab : combined.reach)
+                for (const auto& radius : slab)
+                    ARIADNE_TESTING_EXPECT_EQUAL(radius.precision(), precision);
+            for (const auto& radius : combined.endpoint)
+                ARIADNE_TESTING_EXPECT_EQUAL(radius.precision(), precision);
+            ARIADNE_TESTING_PROVE(Dyadic(b_high) > Dyadic(b));
+            ARIADNE_TESTING_PROVE(!typed_native_parameter_errors_fit(combined, b));
+            ARIADNE_TESTING_PROVE(typed_native_parameter_errors_fit(combined, b_high));
+            ARIADNE_TESTING_PROVE(!typed_native_parameter_errors_fit(combined, b_high, true));
+            ARIADNE_TESTING_PROVE(typed_native_parameter_errors_fit(combined, add(up, b_high, delta), true));
+            const auto other = precision == MultiplePrecision(128_bits)
+                ? MultiplePrecision(256_bits) : MultiplePrecision(128_bits);
+            auto malformed = certificates;
+            malformed[1u].evidence.reach[0u][0u] = FloatMP(0u, other);
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, covering_parameter_errors(malformed, project));
+            malformed = certificates;
+            malformed[1u].evidence = Envelope{
+                {{FloatMP(0u, other), FloatMP(0u, other)}, {FloatMP(0u, other), FloatMP(0u, other)}},
+                {FloatMP(0u, other), FloatMP(0u, other)}};
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, covering_parameter_errors(malformed, project));
+            malformed = certificates;
+            malformed[1u].evidence.endpoint[0u] = -a;
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, covering_parameter_errors(malformed, project));
+            malformed = certificates;
+            malformed[1u].evidence.reach.pop_back();
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, covering_parameter_errors(malformed, project));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                typed_native_parameter_errors_fit(combined, FloatMP(1u, other)));
+        }
+    }
+
     //! \brief MP evidence attaches native radii, reporting only an outward DP budget.
     void test_typed_mp_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -7228,6 +7284,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);

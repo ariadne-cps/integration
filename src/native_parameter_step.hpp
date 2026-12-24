@@ -145,20 +145,24 @@ struct NativeParameterProofCounts {
 
 //! \brief Validate and compare the reported complete local error radii.
 //! \details Invalid evidence is a programming error, not a refinement trigger.
-inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& errors,
-                                        const std::optional<FloatDP>& limit, bool strict = false) {
-    if (limit.has_value()) {
-        if (!is_finite(*limit) || *limit < FloatDP(0u, dp))
-            throw std::invalid_argument("Invalid native local error budget");
-    }
+template<class Raw>
+bool typed_native_parameter_errors_fit(const TypedNativeParameterErrorEnvelope<Raw>& errors,
+    const std::type_identity_t<std::optional<Raw>>& limit, bool strict = false) {
+    if (limit.has_value() &&
+        (!is_finite(*limit) || *limit < Raw(0u, limit->precision())))
+        throw std::invalid_argument("Invalid native local error budget");
     if (errors.reach.empty() || errors.endpoint.empty())
         throw std::logic_error("Missing native reach or endpoint radii");
+    const auto precision = errors.endpoint.front().precision();
+    const Raw zero(0u, precision);
+    if (limit.has_value() && limit->precision() != precision)
+        throw std::invalid_argument("Incompatible native local error budget precision");
     bool accepted = true;
-    const auto check = [&](const std::vector<FloatDP>& radii) {
+    const auto check = [&](const std::vector<Raw>& radii) {
         if (radii.size() != errors.endpoint.size())
             throw std::logic_error("Incompatible native component radii");
         for (const auto& radius : radii) {
-            if (!is_finite(radius) || radius < FloatDP(0u, dp))
+            if (radius.precision() != precision || !is_finite(radius) || radius < zero)
                 throw std::logic_error("Invalid certified native radius");
             if (limit.has_value()) {
                 if (strict ? radius >= *limit : radius > *limit) accepted = false;
@@ -168,6 +172,12 @@ inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& erro
     check(errors.endpoint);
     for (const auto& slab : errors.reach) check(slab);
     return accepted;
+}
+
+//! \brief Transitional DP transaction boundary; use the shared typed check.
+inline bool native_parameter_errors_fit(const NativeParameterErrorEnvelope& errors,
+                                        const std::optional<FloatDP>& limit, bool strict = false) {
+    return typed_native_parameter_errors_fit(errors, limit, strict);
 }
 
 //! \brief Legacy proof values have already discharged all native tolerances.
@@ -546,21 +556,21 @@ auto certify_native_parameter_step(
 //! must have established the numerical budget including assembly roundoff
 //! wherever the native contract requires it.
 template<class Evidence, class Project>
-NativeParameterErrorEnvelope covering_parameter_errors(
+auto covering_parameter_errors(
     const std::vector<NativeParameterLeafCertificate<Evidence>>& certificates,
     Project&& project) {
     if (certificates.empty()) throw std::logic_error("Missing native covering certificates");
-    const auto validate = [](const NativeParameterErrorEnvelope& value) {
-        (void)native_parameter_errors_fit(value, std::nullopt);
-    };
     auto result = std::invoke(project, certificates.front().evidence);
-    validate(result);
+    (void)typed_native_parameter_errors_fit(result, std::nullopt);
+    const auto precision = result.endpoint.front().precision();
     for (SizeType i = 1u; i != certificates.size(); ++i) {
         const auto local = std::invoke(project, certificates[i].evidence);
-        validate(local);
+        (void)typed_native_parameter_errors_fit(local, std::nullopt);
         if (local.reach.size() != result.reach.size() || local.endpoint.size() != result.endpoint.size()) {
             throw std::logic_error("Incompatible native covering error shapes");
         }
+        if (local.endpoint.front().precision() != precision)
+            throw std::logic_error("Incompatible native covering error precision");
         for (SizeType j = 0u; j != result.endpoint.size(); ++j) {
             result.endpoint[j] = max(result.endpoint[j], local.endpoint[j]);
             for (SizeType slab = 0u; slab != result.reach.size(); ++slab) {
