@@ -7121,6 +7121,37 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Run both actual Picard methods through the shared native producer.
+    //! \brief The native MP tolerance, not the legacy DP configuration,
+    //! selects the retained finite Picard update sequence.
+    void test_mp_picard_native_order_tolerance() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const StepSizeType h(0.03125_x);
+        const UpperBoxType bound{{0, 2}};
+        const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), bound};
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const ValidatedVectorMultivariateFunctionPatch mapping(MPModel::identity(initial, sweeper));
+            const Sweeper<FloatDP> dp_sweeper = TrivialSweeper<FloatDP>(dp);
+            TaylorPicardIntegrator solver(StepMaximumError(1e-6), dp_sweeper,
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(0u), MaximumTemporalOrder(4u));
+            solver.set_function_factory(factory);
+            const auto broad = prepare_mp_taylor_picard_candidate(solver, field, mapping, chart,
+                FloatMP(2u, precision));
+            const auto strict = prepare_mp_taylor_picard_candidate(solver, field, mapping, chart,
+                FloatMP(0x1p-70_x, precision));
+            ARIADNE_TESTING_REQUIRE(broad.global_bound.has_value());
+            ARIADNE_TESTING_REQUIRE(strict.global_bound.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(broad.updates.size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(strict.updates.size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(strict.point.precision(), precision);
+        }
+    }
+
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
         using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -7152,6 +7183,28 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const FloatMP limit(0.125_x, precision);
             auto first = make_mp_picard_producer(ordinary, limit);
             auto second = make_mp_picard_producer(graded, limit);
+            // Reject mixed bit counts rather than silently rounding either
+            // the carried model or the configured native tolerance.
+            const MultiplePrecision other_precision(precision.bits() == 53u ? 128_bits : 53_bits);
+            const FloatMP mismatched_limit(0.125_x, other_precision);
+            for (auto* incompatible : {first.get(), second.get()}) {
+                const Sweeper<FloatMP> other_sweeper = TrivialSweeper<FloatMP>(other_precision);
+                const ValidatedVectorMultivariateFunctionPatch other_mapping(MPModel::identity(chart, other_sweeper));
+                const auto other_request = NumericalProducerTestAccess::fixed_request(
+                    ValidatedIntegrationRequest(field, other_mapping, StepSizeType(0u), suggest(h), parameters));
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    incompatible->generate(FixedNumericalRequest(other_request), 0u, std::nullopt));
+            }
+            auto wrong_first = make_mp_picard_producer(ordinary, mismatched_limit);
+            auto wrong_second = make_mp_picard_producer(graded, mismatched_limit);
+            for (auto* incompatible : {wrong_first.get(), wrong_second.get()}) {
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    incompatible->generate(FixedNumericalRequest(request), 0u, std::nullopt));
+            }
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                make_mp_picard_producer(ordinary, FloatMP(0u, precision)));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                make_mp_picard_producer(graded, FloatMP(0u, precision)));
             NumericalProducerTestAccess::enable(ordinary, 1u, ParameterPartitionPolicy::STATIC);
             NumericalProducerTestAccess::enable(graded, 1u, ParameterPartitionPolicy::STATIC);
             for (auto* producer : {first.get(), second.get()}) {
@@ -8034,6 +8087,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);

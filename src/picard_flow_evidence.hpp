@@ -88,11 +88,13 @@ using MPGradedPicardStepCandidate = TypedGradedPicardStepCandidate<ValidatedVect
 //! \details These are retained proposal data, not certified flow maps.
 MPTaylorPicardStepCandidate prepare_mp_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart);
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    const std::optional<FloatMP>& limit = std::nullopt);
 
 MPGradedPicardStepCandidate prepare_mp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart);
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    const std::optional<FloatMP>& limit = std::nullopt);
 
 //! \brief Certify the same global finite Picard proposal on an observed rectangle.
 //! \details The caller supplies an exact enclosure of the carried initial

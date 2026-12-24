@@ -2466,6 +2466,22 @@ const Model& native_picard_model(const ValidatedVectorMultivariateFunctionPatch&
 template<class Model>
 const Model& native_picard_model(const ValidatedVectorMultivariateFunctionPatch&&) = delete;
 
+//! \brief Reject inconsistent arithmetic before generating a native proposal.
+//! \details The model's actual bit count, not the erased factory's identity,
+//! defines the arithmetic. The MP limit is shared by order selection and
+//! common acceptance; no legacy DP tolerance is substituted.
+template<class Model>
+void check_picard_precision(const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const ValidatedVectorMultivariateFunctionPatch& projection,
+    const std::optional<IntegrationDetail::PicardRaw<Model>>& limit = std::nullopt) {
+    const auto precision = native_picard_model<Model>(mapping).precision();
+    if (native_picard_model<Model>(projection).precision() != precision)
+        throw std::invalid_argument("Picard factory and carried model have different native precision");
+    if (limit && (limit->precision() != precision || !is_finite(*limit) ||
+                  !(*limit > IntegrationDetail::PicardRaw<Model>(0u, precision))))
+        throw std::invalid_argument("Picard tolerance must be positive, finite and match native precision");
+}
+
 // The native Picard integral has state arguments followed by the
 // optional physical clock and the complete fixed parameter domain.
 Range picard_argument_suffix(const ValidatedVectorMultivariateFunction& field,
@@ -2495,7 +2511,8 @@ template<class Model = FlowStepTaylorModelType>
 IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const IntegrationDetail::SeriesFlowChart& chart) {
+    const IntegrationDetail::SeriesFlowChart& chart,
+    const std::optional<IntegrationDetail::PicardRaw<Model>>& limit = std::nullopt) {
     const SizeType n = chart.initial.dimension();
     const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     const auto start = StepSizeType(chart.time.lower_bound());
@@ -2504,6 +2521,7 @@ IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_c
     const auto& factory = solver.function_factory();
     const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
     const FlowStepModelType ta = factory.create_projection(wide_domain, picard_argument_suffix(field, chart));
+    check_picard_precision<Model>(mapping, phi0, limit);
     // An uncertified seed is proposal data only, not a solution enclosure.
     const UpperBoxType seed = chart.supplied_bound ? *chart.supplied_bound
         : (global_bound ? *global_bound : UpperBoxType(chart.initial));
@@ -2514,8 +2532,20 @@ IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_c
     for (DegreeType k = 0u; k != solver.maximum_temporal_order(); ++k) {
         // Preserve the original native selection metric on the symmetric
         // chart. An uncertified seed cannot justify early termination.
-        const bool stop_after_update = global_bound && taylor_picard_stop_after_update(
-            phi, k, solver.minimum_temporal_order(), solver.step_maximum_error());
+        const bool stop_after_update = global_bound && [&]() {
+            if constexpr (std::is_same_v<Model, FlowStepTaylorModelType>) {
+                return taylor_picard_stop_after_update(phi, k,
+                    solver.minimum_temporal_order(), solver.step_maximum_error());
+            } else {
+                const auto& native = native_picard_model<Model>(phi);
+                const auto tolerance = limit ? *limit :
+                    IntegrationDetail::PicardRaw<Model>(solver.step_maximum_error(), native.precision());
+                if (k < solver.minimum_temporal_order()) return false;
+                for (SizeType i = 0u; i != native.result_size(); ++i)
+                    if (!(native.model(i).error().raw() < tolerance)) return false;
+                return true;
+            }
+        }();
         // Original global validated recurrence, factory and sweeper.
         FlowStepModelType fphi = compose(field, join(phi, ta));
         phi = antiderivative(fphi, n) + phi0;
@@ -2701,7 +2731,8 @@ template<class Model = FlowStepTaylorModelType>
 IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const IntegrationDetail::SeriesFlowChart& chart, bool diagnostics) {
+    const IntegrationDetail::SeriesFlowChart& chart, bool diagnostics,
+    const std::optional<IntegrationDetail::PicardRaw<Model>>& limit = std::nullopt) {
     const SizeType n = chart.initial.dimension();
     const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     const auto start = StepSizeType(chart.time.lower_bound());
@@ -2709,6 +2740,7 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     const auto& factory = solver.function_factory();
     const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
     const FlowStepModelType ta = factory.create_projection(wide_domain, picard_argument_suffix(field, chart));
+    check_picard_precision<Model>(mapping, phi0, limit);
     const UpperBoxType seed = chart.supplied_bound ? *chart.supplied_bound : UpperBoxType(chart.initial);
     FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(seed));
     const auto update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
@@ -3204,11 +3236,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
 
 IntegrationDetail::MPTaylorPicardStepCandidate IntegrationDetail::prepare_mp_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart) {
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    const std::optional<FloatMP>& limit) {
     if (!valid_picard_chart(field, chart) || solver.maximum_temporal_order() == 0u)
         throw std::invalid_argument("Invalid MP Taylor Picard proposal chart or order");
     return prepare_taylor_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
-        solver, field, mapping, chart);
+        solver, field, mapping, chart, limit);
 }
 
 std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
@@ -3220,11 +3253,12 @@ IntegrationDetail::evaluate_mp_taylor_picard_observation(
 
 IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart) {
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    const std::optional<FloatMP>& limit) {
     if (!valid_picard_chart(field, chart) || solver.order() == 0u)
         throw std::invalid_argument("Invalid MP graded Picard proposal chart or order");
     return prepare_graded_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
-        solver, field, mapping, chart, false);
+        solver, field, mapping, chart, false, limit);
 }
 
 std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
@@ -3259,10 +3293,12 @@ IntegrationDetail::evaluate_mp_graded_picard_native_observation(
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
 IntegrationDetail::make_mp_picard_producer(const TaylorPicardIntegrator& solver, const FloatMP& limit) {
     using Model = ValidatedVectorMultivariateTaylorFunctionModelMP;
-    const auto prepare = [&solver](const ValidatedVectorMultivariateFunction& field,
+    if (!is_finite(limit) || !(limit > FloatMP(0u, limit.precision())))
+        throw std::invalid_argument("Native MP Picard requires a finite positive tolerance");
+    const auto prepare = [&solver, limit](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<TypedNativeProposalFeedback<FloatMP>>&) -> std::optional<MPTaylorPicardStepCandidate> {
-        return prepare_mp_taylor_picard_candidate(solver, field, mapping, chart);
+        return prepare_mp_taylor_picard_candidate(solver, field, mapping, chart, limit);
     };
     const auto evaluate = [&solver](const MPTaylorPicardStepCandidate& candidate,
         const Model::RangeType& states, const Model::RangeType& parameters) {
@@ -3275,10 +3311,12 @@ IntegrationDetail::make_mp_picard_producer(const TaylorPicardIntegrator& solver,
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
 IntegrationDetail::make_mp_picard_producer(const GradedTaylorPicardIntegrator& solver, const FloatMP& limit) {
     using Model = ValidatedVectorMultivariateTaylorFunctionModelMP;
-    const auto prepare = [&solver](const ValidatedVectorMultivariateFunction& field,
+    if (!is_finite(limit) || !(limit > FloatMP(0u, limit.precision())))
+        throw std::invalid_argument("Native MP Picard requires a finite positive tolerance");
+    const auto prepare = [&solver, limit](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<TypedNativeProposalFeedback<FloatMP>>&) -> std::optional<MPGradedPicardStepCandidate> {
-        return prepare_mp_graded_picard_candidate(solver, field, mapping, chart);
+        return prepare_mp_graded_picard_candidate(solver, field, mapping, chart, limit);
     };
     return make_ordinary_additive_producer<MPGradedPicardStepCandidate, TypedTaylorPicardLeafEvidence<Model>, FloatMP>(
         limit, prepare, evaluate_mp_graded_picard_native_observation, 1u, false, true, &solver.function_factory());
