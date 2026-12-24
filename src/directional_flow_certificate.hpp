@@ -34,7 +34,7 @@
 #include <optional>
 #include <vector>
 
-#include "exponential_coefficient_matrix.hpp"
+#include "exponential_polynomial.hpp"
 #include "integration/validated_integration_step.hpp"
 #include "state_jacobian_bound.hpp"
 

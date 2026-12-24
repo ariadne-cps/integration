@@ -4601,3 +4601,7 @@ Move the existing PreconditionedState constructors and accessors and affine stat
 ## 2026-12-24 — Structural cleanup R3b: separate common integrator types and base implementations
 
 Move the remaining integration attribute generators, constructors, flow result operators and IncompleteFlowException definitions into integrator_types.cpp; move IntegratorBase factory and accuracy configuration into integrator_base.cpp; move SingleFlowIntegratorBase, BoundedIntegratorBase and their private partitioned bounder adapter into single_flow_integrator.cpp. Remove the emptied integrator.cpp and integrator_accessors.cpp, updating the CMake source list. Preserve public signatures, numerical operations and the existing orchestration in validated_step_integrator.cpp pending R5. No local build; qualify the complete R3 batch only after R2 passes all workflows.
+
+## 2026-12-24 — Structural cleanup R4a: consolidate exponential polynomial kernels
+
+Combine the existing validated coefficient matrix action and normalized temporal polynomial assembly into exponential_polynomial.hpp, preserving both implementation bodies and their order. Update production and test includes, remove the two superseded private headers. No numerical or test logic changes. Prepare within the R4 batch; no individual main update or local build.

@@ -34,7 +34,7 @@
 #include <vector>
 
 #include "algebra/matrix_semigroup.hpp"
-#include "exponential_coefficient_matrix.hpp"
+#include "exponential_polynomial.hpp"
 #include "output_compression.hpp"
 #include "function/taylor_function.hpp"
 #include "graded_flow_candidate.hpp"

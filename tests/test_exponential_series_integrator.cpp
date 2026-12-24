@@ -27,9 +27,8 @@
  */
 
 #include "../src/directional_flow_chart.hpp"
-#include "../src/exponential_coefficient_matrix.hpp"
+#include "../src/exponential_polynomial.hpp"
 #include "../src/output_compression.hpp"
-#include "../src/exponential_temporal_polynomial.hpp"
 #include "../src/numerical_producer.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/exponential_series_integrator.hpp"

@@ -35,8 +35,7 @@
 
 #include "algebra/matrix_phi_functions.hpp"
 #include "algebra/matrix_semigroup.hpp"
-#include "exponential_coefficient_matrix.hpp"
-#include "exponential_temporal_polynomial.hpp"
+#include "exponential_polynomial.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/exponential_polynomial_step.hpp"
