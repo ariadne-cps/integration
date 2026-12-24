@@ -51,12 +51,12 @@ using namespace Ariadne;
 
 namespace {
 
-using X = FloatDPBounds;
-using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+using NativeParameterTestDPBounds = FloatDPBounds;
+using NativeParameterTestDPModel = ValidatedVectorMultivariateTaylorFunctionModelDP;
 
 //! \brief Inspect the concrete DP error without assuming the type-erased error has raw().
 FloatDP native_test_error(const ValidatedVectorMultivariateFunctionPatch& patch) {
-    const auto* native = dynamic_cast<const Model*>(patch.raw_pointer());
+    const auto* native = dynamic_cast<const NativeParameterTestDPModel*>(patch.raw_pointer());
     if (native == nullptr) throw std::logic_error("Expected a native DP Taylor test patch");
     return native->error().raw();
 }
@@ -171,16 +171,16 @@ struct Candidate {
 };
 
 Candidate make_candidate(const StepSizeType& duration, const ExactBoxType& chart) {
-    const auto coordinates = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+    const auto coordinates = NativeParameterTestDPModel::identity(chart, TrivialSweeper<FloatDP>(dp));
     const auto parameter = coordinates.get(0u);
-    return {duration, ValidatedVectorMultivariateFunctionPatch(Model({parameter})),
-            ValidatedVectorMultivariateFunctionPatch(Model({parameter - sqr(parameter)}))};
+    return {duration, ValidatedVectorMultivariateFunctionPatch(NativeParameterTestDPModel({parameter})),
+            ValidatedVectorMultivariateFunctionPatch(NativeParameterTestDPModel({parameter - sqr(parameter)}))};
 }
 
 //! \brief Real numerical local error proof before assigning a uniform radius.
 std::optional<FloatDP> certify_correction(const Candidate& candidate, const ExactBoxType& leaf_domain) {
     const UpperBoxType residual_range(candidate.residual.range(leaf_domain, BoundingMethod::Bernstein, 0u));
-    const FloatDP defect = (X(candidate.time_step(), dp) * X(mag(residual_range[0u]).raw())).upper_raw();
+    const FloatDP defect = (NativeParameterTestDPBounds(candidate.time_step(), dp) * NativeParameterTestDPBounds(mag(residual_range[0u]).raw())).upper_raw();
     const PosteriorCorrectionBounds bounds{defect, FloatDP(0u, dp)};
     return certify_contractive_correction({{bounds, bounds}}, FloatDP(0.1875_x, dp));
 }
@@ -193,7 +193,7 @@ struct ClassicalSeriesCandidate {
     ValidatedVectorMultivariateFunctionPatch mapping;
     IntegrationDetail::SeriesFlowChart reference_chart;
     IntegrationDetail::SeriesDerivatives centre;
-    Model point;
+    NativeParameterTestDPModel point;
     IntegrationDetail::NativeParameterAdditiveMaps composed;
 
     const StepSizeType& time_step() const { return duration; }
@@ -236,8 +236,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // Both boxes enclose every needed forward trajectory for x'=x^2.
         // Narrower evidence is obtained without recomputing the centre jet.
         const MultiIndex time_index{0u, 3u};
-        const X broad_coefficient = ranges[0u][time_index];
-        const X narrow_coefficient = narrower_ranges[0u][time_index];
+        const NativeParameterTestDPBounds broad_coefficient = ranges[0u][time_index];
+        const NativeParameterTestDPBounds narrow_coefficient = narrower_ranges[0u][time_index];
         ARIADNE_TESTING_PROVE(refines(narrow_coefficient, broad_coefficient));
 
         std::optional<SeriesAssemblyEvidence> classical_evidence;
@@ -288,10 +288,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             spatial_degree, temporal_degree));
 
         // Independently check the same forward flow at a nonzero endpoint.
-        const X exact = X(0.125_x, dp) / (X(1u, dp) - X(0.125_x, dp) * X(duration, dp));
-        const Vector<X> argument{X(0.125_x, dp), X(duration, dp)};
-        const X classical_value = assembled(argument)[0u];
-        const X graded_value = graded_model(argument)[0u];
+        const NativeParameterTestDPBounds exact = NativeParameterTestDPBounds(0.125_x, dp) / (NativeParameterTestDPBounds(1u, dp) - NativeParameterTestDPBounds(0.125_x, dp) * NativeParameterTestDPBounds(duration, dp));
+        const Vector<NativeParameterTestDPBounds> argument{NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(duration, dp)};
+        const NativeParameterTestDPBounds classical_value = assembled(argument)[0u];
+        const NativeParameterTestDPBounds graded_value = graded_model(argument)[0u];
         ARIADNE_TESTING_PROVE(refines(exact, classical_value));
         ARIADNE_TESTING_PROVE(refines(exact, graded_value));
         for (const auto* captured : {&*classical_evidence, &*graded_evidence}) {
@@ -300,7 +300,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_REQUIRE(radii.has_value());
             ARIADNE_TESTING_REQUIRE(radii->size() == 1u);
             const auto radius = (*radii)[0u];
-            const X enclosure = captured->point(argument)[0u] + X(-radius, radius);
+            const NativeParameterTestDPBounds enclosure = captured->point(argument)[0u] + NativeParameterTestDPBounds(-radius, radius);
             ARIADNE_TESTING_PROVE(refines(exact, enclosure));
         }
     }
@@ -315,9 +315,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     void test_classical_series_partition_proof() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
-        const auto coordinates = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, TrivialSweeper<FloatDP>(dp));
         const auto parameter = coordinates.get(0u);
-        const Model initial_map({parameter - sqr(parameter)});
+        const NativeParameterTestDPModel initial_map({parameter - sqr(parameter)});
         const ValidatedVectorMultivariateFunctionPatch mapping(initial_map);
         const auto coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-sqr(coordinate)});
@@ -471,17 +471,17 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto& endpoint = completed.step.evolve_model();
         ARIADNE_TESTING_PROVE(native_test_error(reach) <= tolerance);
         ARIADNE_TESTING_PROVE(native_test_error(endpoint) <= tolerance);
-        for (const X& sample_parameter : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial = sample_parameter * (X(1u, dp) - sample_parameter);
-            for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
-                const X exact = initial / (X(1u, dp) + initial * elapsed);
-                const X value = reach(Vector<X>{sample_parameter, elapsed})[0u];
+        for (const NativeParameterTestDPBounds& sample_parameter : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial = sample_parameter * (NativeParameterTestDPBounds(1u, dp) - sample_parameter);
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(smaller, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                const NativeParameterTestDPBounds exact = initial / (NativeParameterTestDPBounds(1u, dp) + initial * elapsed);
+                const NativeParameterTestDPBounds value = reach(Vector<NativeParameterTestDPBounds>{sample_parameter, elapsed})[0u];
                 ARIADNE_TESTING_PROVE(refines(exact, value));
             }
-            const X exact = initial / (X(1u, dp) + initial * X(requested, dp));
-            const X value = endpoint(Vector<X>{sample_parameter})[0u];
+            const NativeParameterTestDPBounds exact = initial / (NativeParameterTestDPBounds(1u, dp) + initial * NativeParameterTestDPBounds(requested, dp));
+            const NativeParameterTestDPBounds value = endpoint(Vector<NativeParameterTestDPBounds>{sample_parameter})[0u];
             ARIADNE_TESTING_PROVE(refines(exact, value));
-            ARIADNE_TESTING_PROVE(refines(exact, public_step.evolve_model()(Vector<X>{sample_parameter})[0u]));
+            ARIADNE_TESTING_PROVE(refines(exact, public_step.evolve_model()(Vector<NativeParameterTestDPBounds>{sample_parameter})[0u]));
         }
     }
 
@@ -537,11 +537,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto radii = series_polynomial_error(point, evidence, product(observation, short_chart.time, parameters));
         ARIADNE_TESTING_REQUIRE(radii.has_value());
         ARIADNE_TESTING_REQUIRE(radii->size() == 1u);
-        const X initial(0.125_x, dp);
-        const X elapsed(0.125_x, dp);
-        const X exact = initial / (X(1u, dp) + initial * elapsed);
-        const X value = point(Vector<X>{initial, elapsed})[0u] +
-            X(-(*radii)[0u], (*radii)[0u]);
+        const NativeParameterTestDPBounds initial(0.125_x, dp);
+        const NativeParameterTestDPBounds elapsed(0.125_x, dp);
+        const NativeParameterTestDPBounds exact = initial / (NativeParameterTestDPBounds(1u, dp) + initial * elapsed);
+        const NativeParameterTestDPBounds value = point(Vector<NativeParameterTestDPBounds>{initial, elapsed})[0u] +
+            NativeParameterTestDPBounds(-(*radii)[0u], (*radii)[0u]);
         ARIADNE_TESTING_PROVE(refines(exact, value));
     }
 
@@ -551,9 +551,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p - sqr(p)}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({p - sqr(p)}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-sqr(x)});
         const EulerBounder bounder;
@@ -594,10 +594,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto radius = evidence.radii[0u];
             // Both halves of the original chart contain initial states
             // covering [0,1/4]. Use the SAME point and current leaf radius.
-            for (const X& initial : {X(0u, dp), X(0.125_x, dp), X(0.25_x, dp)}) {
-                for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
-                    const X exact = initial / (X(1u, dp) + initial * elapsed);
-                    const X value = partitioned.candidate.point(Vector<X>{initial, elapsed})[0u] + X(-radius, radius);
+            for (const NativeParameterTestDPBounds& initial : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(smaller, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                    const NativeParameterTestDPBounds exact = initial / (NativeParameterTestDPBounds(1u, dp) + initial * elapsed);
+                    const NativeParameterTestDPBounds value = partitioned.candidate.point(Vector<NativeParameterTestDPBounds>{initial, elapsed})[0u] + NativeParameterTestDPBounds(-radius, radius);
                     ARIADNE_TESTING_PROVE(refines(exact, value));
                 }
             }
@@ -620,9 +620,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto p = Model::identity(chart, sweeper).get(0u);
+        const auto p = NativeParameterTestDPModel::identity(chart, sweeper).get(0u);
         // The odd cubic has tighter Bernstein observations on both halves.
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({(p - sqr(p)) * (p + p - NativeParameterTestDPBounds(1u, dp))}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
         const StepSizeType requested(0.125_x), start(0.5_x);
@@ -677,14 +677,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(result->reach_time_offset(), start);
             ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
             ARIADNE_TESTING_EXPECT_EQUAL(result->reach_parameter_domain(0u), chart);
-            for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-                const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+                const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+                for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
                     ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed),
-                        result->reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                        result->reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
                 }
-                ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
-                    result->evolve_model()(Vector<X>{sample})[0u]));
+                ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)),
+                    result->evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
             }
         }
 
@@ -701,14 +701,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(split.reach_time_offset(), start);
         ARIADNE_TESTING_EXPECT_EQUAL(split.evolve_model().domain(), chart);
         ARIADNE_TESTING_EXPECT_EQUAL(split.reach_parameter_domain(0u), chart);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
-                const auto actual = split.reach_models()[0u](Vector<X>{sample, elapsed});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                const auto actual = split.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed});
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), actual[0u]));
             }
-            const auto actual = split.evolve_model()(Vector<X>{sample});
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), actual[0u]));
+            const auto actual = split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)), actual[0u]));
         }
 
     }
@@ -734,9 +734,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         graded_picard.set_maximum_error_refinement_iterations(1u);
         const ValidatedIntegrationRequest request(field, initial, start, h, parameters, bound);
         const auto chart = product(initial, parameters);
-        const auto expected = [](const X& x0, const X& a, const X& time) {
-            const X elapsed = time - X(1u, dp);
-            return x0 + a * elapsed + (sqr(time) - X(1u, dp)) / X(2u, dp);
+        const auto expected = [](const NativeParameterTestDPBounds& x0, const NativeParameterTestDPBounds& a, const NativeParameterTestDPBounds& time) {
+            const NativeParameterTestDPBounds elapsed = time - NativeParameterTestDPBounds(1u, dp);
+            return x0 + a * elapsed + (sqr(time) - NativeParameterTestDPBounds(1u, dp)) / NativeParameterTestDPBounds(2u, dp);
         };
         const auto check_public = [&](IntegratorBase* solver, const StepSizeType& offset) {
             NumericalProducerTestAccess::enable(*solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
@@ -751,18 +751,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto second = solver->step(ValidatedIntegrationRequest(field, first, h, bound));
             ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), start + h);
             ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), chart);
-            for (const X& x0 : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-                for (const X& a : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+            for (const NativeParameterTestDPBounds& x0 : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& a : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
                     const auto sections = first.reach_sections(start + hlf(h));
                     ARIADNE_TESTING_REQUIRE(sections.size() != 0u);
                     for (const auto& section : sections) {
-                        const auto reach = section(Vector<X>{x0, a});
-                        ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + hlf(h), dp)), reach[0u]));
+                        const auto reach = section(Vector<NativeParameterTestDPBounds>{x0, a});
+                        ARIADNE_TESTING_PROVE(refines(expected(x0, a, NativeParameterTestDPBounds(start + hlf(h), dp)), reach[0u]));
                     }
-                    const auto endpoint = first.evolve_model()(Vector<X>{x0, a});
-                    const auto continued = second.evolve_model()(Vector<X>{x0, a});
-                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h, dp)), endpoint[0u]));
-                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h + h, dp)), continued[0u]));
+                    const auto endpoint = first.evolve_model()(Vector<NativeParameterTestDPBounds>{x0, a});
+                    const auto continued = second.evolve_model()(Vector<NativeParameterTestDPBounds>{x0, a});
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, NativeParameterTestDPBounds(start + h, dp)), endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, NativeParameterTestDPBounds(start + h + h, dp)), continued[0u]));
                 }
             }
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
@@ -803,9 +803,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(maps.constant_parameters, parameters);
             ARIADNE_TESTING_EXPECT_EQUAL(maps.time_index, 2u);
             ARIADNE_TESTING_EXPECT_EQUAL(maps.time_offset, start);
-            for (const X& a : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                ARIADNE_TESTING_PROVE(refines(expected(X(0u, dp), a, X(start + h, dp)),
-                    maps.endpoint(Vector<X>{X(0u, dp), a})[0u]));
+            for (const NativeParameterTestDPBounds& a : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(expected(NativeParameterTestDPBounds(0u, dp), a, NativeParameterTestDPBounds(start + h, dp)),
+                    maps.endpoint(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp), a})[0u]));
             }
         }
 
@@ -815,7 +815,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             // In a nested numerical subproblem the native parameter axes
             // are fresh inputs, not coordinates of the outer partition.
             // Observe both state leaves on the SAME global candidate.
-            const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(initial, sweeper));
+            const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel::identity(initial, sweeper));
             const auto producer = NumericalProducerTestAccess::producer(*solver);
             const auto candidate = producer->generate(FixedNumericalRequest(request, mapping), 0u, std::nullopt);
             ARIADNE_TESTING_REQUIRE(candidate != nullptr);
@@ -833,12 +833,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(maps.endpoint.domain(), chart);
             ARIADNE_TESTING_REQUIRE(maps.reaches.size() == 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(maps.reaches[0u].domain()[2u], parameters[0u]);
-            for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& a : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                    const auto endpoint = maps.endpoint(Vector<X>{x0, a});
-                    const auto reach = maps.reaches[0u](Vector<X>{x0, X(start + hlf(h), dp), a});
-                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + h, dp)), endpoint[0u]));
-                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, X(start + hlf(h), dp)), reach[0u]));
+            for (const NativeParameterTestDPBounds& x0 : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& a : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    const auto endpoint = maps.endpoint(Vector<NativeParameterTestDPBounds>{x0, a});
+                    const auto reach = maps.reaches[0u](Vector<NativeParameterTestDPBounds>{x0, NativeParameterTestDPBounds(start + hlf(h), dp), a});
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, NativeParameterTestDPBounds(start + h, dp)), endpoint[0u]));
+                    ARIADNE_TESTING_PROVE(refines(expected(x0, a, NativeParameterTestDPBounds(start + hlf(h), dp)), reach[0u]));
                 }
             }
         }
@@ -882,15 +882,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto step = solver->step(request);
             ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
             ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), product(initial, parameters));
-            for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& a : {X(-1, dp), X(1, dp)}) {
-                    for (const X& elapsed : {X(0u, dp), X(0.015625_x, dp), X(h, dp)}) {
-                        const auto exact = x0 + X(32u, dp) * sqr(elapsed) + a * elapsed;
-                        const auto value = step.reach_models()[0u](Vector<X>{x0, X(start, dp) + elapsed, a});
+            for (const NativeParameterTestDPBounds& x0 : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& a : {NativeParameterTestDPBounds(-1, dp), NativeParameterTestDPBounds(1, dp)}) {
+                    for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.015625_x, dp), NativeParameterTestDPBounds(h, dp)}) {
+                        const auto exact = x0 + NativeParameterTestDPBounds(32u, dp) * sqr(elapsed) + a * elapsed;
+                        const auto value = step.reach_models()[0u](Vector<NativeParameterTestDPBounds>{x0, NativeParameterTestDPBounds(start, dp) + elapsed, a});
                         ARIADNE_TESTING_PROVE(refines(exact, value[0u]));
                     }
-                    const X exact = x0 + X(32u, dp) * sqr(X(h, dp)) + a * X(h, dp);
-                    ARIADNE_TESTING_PROVE(refines(exact, step.evolve_model()(Vector<X>{x0, a})[0u]));
+                    const NativeParameterTestDPBounds exact = x0 + NativeParameterTestDPBounds(32u, dp) * sqr(NativeParameterTestDPBounds(h, dp)) + a * NativeParameterTestDPBounds(h, dp);
+                    ARIADNE_TESTING_PROVE(refines(exact, step.evolve_model()(Vector<NativeParameterTestDPBounds>{x0, a})[0u]));
                 }
             }
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
@@ -903,8 +903,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto p = Model::identity(chart, sweeper).get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto p = NativeParameterTestDPModel::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({(p - sqr(p)) * (p + p - NativeParameterTestDPBounds(1u, dp))}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
         const StepSizeType requested(0.125_x), start(0.5_x);
@@ -974,16 +974,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_partition()->maximum_depth(), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), split.final_time());
         ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
-        for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.875_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed),
-                    split.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                    split.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
             }
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
-                split.evolve_model()(Vector<X>{sample})[0u]));
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested + short_step, dp)),
-                next.evolve_model()(Vector<X>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)),
+                split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested + short_step, dp)),
+                next.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
 
         // On this narrow positive box the widened centre proposal does
@@ -1032,13 +1032,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto middle = start + hlf(h);
             const auto sections = result.reach_sections(middle);
             ARIADNE_TESTING_REQUIRE(!sections.empty());
-            for (const X& x0 : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& a : {X(0.25_x, dp), X(0.5_x, dp)}) {
-                    const Vector<X> sample{x0, a};
+            for (const NativeParameterTestDPBounds& x0 : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& a : {NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp)}) {
+                    const Vector<NativeParameterTestDPBounds> sample{x0, a};
                     const auto exact = [&](const StepSizeType& instant) {
-                        X value = x0 + a * X(instant - start, dp);
+                        NativeParameterTestDPBounds value = x0 + a * NativeParameterTestDPBounds(instant - start, dp);
                         if (timed)
-                            value += (sqr(X(instant, dp)) - sqr(X(start, dp))) * X(0.5_x, dp);
+                            value += (sqr(NativeParameterTestDPBounds(instant, dp)) - sqr(NativeParameterTestDPBounds(start, dp))) * NativeParameterTestDPBounds(0.5_x, dp);
                         return value;
                     };
                     ARIADNE_TESTING_PROVE(refines(exact(start + h), result.evolve_model()(sample)[0u]));
@@ -1059,8 +1059,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto p = Model::identity(chart, sweeper).get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto p = NativeParameterTestDPModel::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({(p - sqr(p)) * (p + p - NativeParameterTestDPBounds(1u, dp))}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
         const StepSizeType requested(0.125_x), start(0.5_x);
@@ -1113,16 +1113,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_partition()->maximum_depth(), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), split.final_time());
         ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
-        for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.875_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed),
-                    split.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                    split.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
             }
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
-                split.evolve_model()(Vector<X>{sample})[0u]));
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested + short_step, dp)),
-                next.evolve_model()(Vector<X>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)),
+                split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested + short_step, dp)),
+                next.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
 
         // Without any existence certificate the point recurrence is only
@@ -1146,10 +1146,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(adaptive_split.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(adaptive_split.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(adaptive_split.parameter_partition()->maximum_depth(), 1u);
-        for (const X& sample : {X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
-                adaptive_split.evolve_model()(Vector<X>{sample})[0u]));
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.875_x, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)),
+                adaptive_split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
     }
 
@@ -1182,11 +1182,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // This distinguishes iteration counts even when both validated
         // enclosures contain the exact solution.
         const auto point_value = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
-            const auto* native = dynamic_cast<const Model*>(patch.raw_pointer());
+            const auto* native = dynamic_cast<const NativeParameterTestDPModel*>(patch.raw_pointer());
             if (native == nullptr) throw std::logic_error("Expected native Picard point");
             auto point = *native;
             point.model(0u).set_error(0u);
-            return point(Vector<X>{X(1.015625_x, dp), X(duration, dp)})[0u];
+            return point(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(1.015625_x, dp), NativeParameterTestDPBounds(duration, dp)})[0u];
         };
         const auto check = [&](double tolerance, DegreeType minimum,
                                DegreeType expected_count, DegreeType other_count) {
@@ -1212,13 +1212,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto selected_point = point_value(step.reach_models()[0u]);
             ARIADNE_TESTING_PROVE(refines(selected_point, expected_point));
             ARIADNE_TESTING_PROVE(refines(expected_point, selected_point));
-            for (const X& sample : {X(1u, dp), X(1.0078125_x, dp), X(1.015625_x, dp)}) {
-                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(duration, dp)}) {
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(1u, dp), NativeParameterTestDPBounds(1.0078125_x, dp), NativeParameterTestDPBounds(1.015625_x, dp)}) {
+                for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(duration, dp)}) {
                     ARIADNE_TESTING_PROVE(refines(sample * exp(elapsed),
-                        step.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                        step.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
                 }
-                ARIADNE_TESTING_PROVE(refines(sample * exp(X(duration, dp)),
-                    step.evolve_model()(Vector<X>{sample})[0u]));
+                ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(duration, dp)),
+                    step.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
             }
         };
         // A seed already below tolerance still requires one update.
@@ -1235,8 +1235,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto p = Model::identity(chart, sweeper).get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto p = NativeParameterTestDPModel::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({(p - sqr(p)) * (p + p - NativeParameterTestDPBounds(1u, dp))}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
         const StepSizeType requested(0.125_x), start(0.5_x);
@@ -1299,20 +1299,20 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         NumericalProducerTestAccess::enable(unlimited, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
         const auto refined = unlimited.step(fixed);
         ARIADNE_TESTING_EXPECT_EQUAL(refined.time_step(), requested);
-        for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.875_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed),
-                    split.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                    split.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed),
-                    refined.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                    refined.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
             }
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
-                split.evolve_model()(Vector<X>{sample})[0u]));
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
-                refined.evolve_model()(Vector<X>{sample})[0u]));
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested + short_step, dp)),
-                next.evolve_model()(Vector<X>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)),
+                split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)),
+                refined.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested + short_step, dp)),
+                next.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
 
         // Diagnostics observe the same proposal, proof, and completion,
@@ -1334,20 +1334,20 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(observed.parameter_partition()->domain(), chart);
             ARIADNE_TESTING_EXPECT_EQUAL(observed.evolve_model().domain(), chart);
             ARIADNE_TESTING_EXPECT_EQUAL(observed.reach_models().size(), baseline.reach_models().size());
-            for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
-                const auto initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-                for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
-                    const auto a = baseline.reach_models()[0u](Vector<X>{sample, elapsed})[0u];
-                    const auto b = observed.reach_models()[0u](Vector<X>{sample, elapsed})[0u];
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.875_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+                const auto initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+                for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                    const auto a = baseline.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u];
+                    const auto b = observed.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u];
                     ARIADNE_TESTING_PROVE(refines(a, b));
                     ARIADNE_TESTING_PROVE(refines(b, a));
                     ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), b));
                 }
-                const auto a = baseline.evolve_model()(Vector<X>{sample})[0u];
-                const auto b = observed.evolve_model()(Vector<X>{sample})[0u];
+                const auto a = baseline.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u];
+                const auto b = observed.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u];
                 ARIADNE_TESTING_PROVE(refines(a, b));
                 ARIADNE_TESTING_PROVE(refines(b, a));
-                ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), b));
+                ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)), b));
             }
         }
 
@@ -1395,9 +1395,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_REQUIRE(half_radii.has_value());
         ARIADNE_TESTING_PROVE((*half_radii)[0u] <= (*radii)[0u]);
         point.model(0u).set_error(FloatDPError((*radii)[0u]));
-        const X initial_value(0.125_x, dp);
-        const X exact = initial_value / (X(1u, dp) - initial_value * X(duration, dp));
-        const X value = point(Vector<X>{initial_value, X(duration, dp)})[0u];
+        const NativeParameterTestDPBounds initial_value(0.125_x, dp);
+        const NativeParameterTestDPBounds exact = initial_value / (NativeParameterTestDPBounds(1u, dp) - initial_value * NativeParameterTestDPBounds(duration, dp));
+        const NativeParameterTestDPBounds value = point(Vector<NativeParameterTestDPBounds>{initial_value, NativeParameterTestDPBounds(duration, dp)})[0u];
         ARIADNE_TESTING_PROVE(refines(exact, value));
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
             series_polynomial_error(point, evidence, observation));
@@ -1414,7 +1414,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // inside both supplied rectangular tubes, including interpolation.
         const Vector<FloatDP> translation(1u, FloatDP(2u, dp));
         const Matrix<FloatDP> linear(1u, 1u, FloatDP(-4, dp));
-        const Matrix<FloatDPBounds> inverse_linear(1u, 1u, X(-0.25_x, dp));
+        const Matrix<FloatDPBounds> inverse_linear(1u, 1u, NativeParameterTestDPBounds(-0.25_x, dp));
         const ExactBoxType initial{{0.0_x, 0.125_x}};
         const StepSizeType duration(0.125_x);
         const SeriesFlowChart chart{initial, ExactIntervalType(0u, duration), ExactBoxType(0u)};
@@ -1437,10 +1437,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_REQUIRE(global.has_value());
             ARIADNE_TESTING_PROVE((*radii)[0u] <= (*global)[0u]);
             point.model(0u).set_error(FloatDPError((*radii)[0u]));
-            for (const X& y : {X(0u, dp), X(0.03125_x, dp), X(0.0625_x, dp)}) {
-                for (const X& t : {X(0u, dp), X(0.0625_x, dp), X(duration, dp)}) {
-                    const X exact = X(0.5_x, dp) + (y - X(0.5_x, dp)) * exp(t);
-                    ARIADNE_TESTING_PROVE(refines(exact, point(Vector<X>{y, t})[0u]));
+            for (const NativeParameterTestDPBounds& y : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.03125_x, dp), NativeParameterTestDPBounds(0.0625_x, dp)}) {
+                for (const NativeParameterTestDPBounds& t : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(duration, dp)}) {
+                    const NativeParameterTestDPBounds exact = NativeParameterTestDPBounds(0.5_x, dp) + (y - NativeParameterTestDPBounds(0.5_x, dp)) * exp(t);
+                    ARIADNE_TESTING_PROVE(refines(exact, point(Vector<NativeParameterTestDPBounds>{y, t})[0u]));
                 }
             }
         }
@@ -1462,7 +1462,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const GradedTaylorSeriesIntegrator solver(StepMaximumError(1.0), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
             MinimumSpacialOrder(3u), MinimumTemporalOrder(3u), MaximumSpacialOrder(3u), MaximumTemporalOrder(3u));
-        const auto mapping = ValidatedVectorMultivariateFunctionPatch(Model::identity(initial, sweeper));
+        const auto mapping = ValidatedVectorMultivariateFunctionPatch(NativeParameterTestDPModel::identity(initial, sweeper));
         const auto context = std::make_shared<const AffineNumericalContext>(AffineNumericalContext{
             field, translation, linear, inverse(linear), solver.function_factory()});
         const ValidatedIntegrationRequest fixed(transformed, initial, h, local_tube);
@@ -1485,10 +1485,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_REQUIRE(proof.has_value());
         auto point = candidate.point;
         point.model(0u).set_error(FloatDPError(proof->radii[0u]));
-        for (const X& sample : {X(0u, dp), X(0.0625_x, dp), X(0.125_x, dp)}) {
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(h, dp)}) {
-                const X exact = X(0.5_x, dp) + (sample - X(0.5_x, dp)) * exp(elapsed);
-                ARIADNE_TESTING_PROVE(refines(exact, point(Vector<X>{sample, elapsed})[0u]));
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(h, dp)}) {
+                const NativeParameterTestDPBounds exact = NativeParameterTestDPBounds(0.5_x, dp) + (sample - NativeParameterTestDPBounds(0.5_x, dp)) * exp(elapsed);
+                ARIADNE_TESTING_PROVE(refines(exact, point(Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
             }
         }
     }
@@ -1498,8 +1498,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto p = Model::identity(chart, sweeper).get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto p = NativeParameterTestDPModel::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({(p - sqr(p)) * (p + p - NativeParameterTestDPBounds(1u, dp))}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
         const StepSizeType requested(0.125_x), start(0.5_x);
@@ -1554,16 +1554,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(recombined.parameter_partition()->maximum_depth(), 0u);
         ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(recombined.evolve_model().domain(), chart);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
-                const auto actual = split.reach_models()[0u](Vector<X>{sample, elapsed});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                const auto actual = split.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed});
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), actual[0u]));
             }
-            const auto actual = split.evolve_model()(Vector<X>{sample});
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), actual[0u]));
-            const auto continued = recombined.evolve_model()(Vector<X>{sample});
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested + short_step, dp)), continued[0u]));
+            const auto actual = split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)), actual[0u]));
+            const auto continued = recombined.evolve_model()(Vector<NativeParameterTestDPBounds>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested + short_step, dp)), continued[0u]));
         }
 
         // The native error metric must be the same as the legacy graded
@@ -1586,14 +1586,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(adapted.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(adapted.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(adapted.parameter_partition()->maximum_depth(), 0u);
-        for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp), X(0.75_x, dp), X(0.875_x, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
-                const auto reach = adapted.reach_models()[0u](Vector<X>{sample, elapsed});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(0.875_x, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                const auto reach = adapted.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed});
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), reach[0u]));
             }
-            const auto actual = adapted.evolve_model()(Vector<X>{sample});
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)), actual[0u]));
+            const auto actual = adapted.evolve_model()(Vector<NativeParameterTestDPBounds>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)), actual[0u]));
         }
         // A physical affine patch is not an ordinary local proposal.
         solver.set_maximum_temporal_order(1u);
@@ -1607,8 +1607,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto p = Model::identity(chart, sweeper).get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({(p - sqr(p)) * (p + p - X(1u, dp))}));
+        const auto p = NativeParameterTestDPModel::identity(chart, sweeper).get(0u);
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({(p - sqr(p)) * (p + p - NativeParameterTestDPBounds(1u, dp))}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
         const StepSizeType requested(0.125_x), start(0.5_x);
@@ -1654,14 +1654,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(split.initial_time(), start);
         ARIADNE_TESTING_EXPECT_EQUAL(split.evolve_model().domain(), chart);
-        for (const X& sample : {X(0u, dp), X(0.125_x, dp), X(0.5_x, dp), X(0.875_x, dp), X(1u, dp)}) {
-            const X initial_value = sample * (X(1u, dp) - sample) * (sample + sample - X(1u, dp));
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
-                const auto actual = split.reach_models()[0u](Vector<X>{sample, elapsed});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.875_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial_value = sample * (NativeParameterTestDPBounds(1u, dp) - sample) * (sample + sample - NativeParameterTestDPBounds(1u, dp));
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                const auto actual = split.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed});
                 ARIADNE_TESTING_PROVE(refines(initial_value * exp(elapsed), actual[0u]));
             }
-            ARIADNE_TESTING_PROVE(refines(initial_value * exp(X(requested, dp)),
-                split.evolve_model()(Vector<X>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(initial_value * exp(NativeParameterTestDPBounds(requested, dp)),
+                split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
         const StepSizeType short_step(0.0009765625_x);
         const auto next = solver.step(ValidatedIntegrationRequest(field, split, suggest(short_step)));
@@ -1711,13 +1711,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(accepted.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(accepted.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameter_partition()->maximum_depth(), 0u);
-        for (const X& sample : {X(1u, dp), X(1.0078125_x, dp), X(1.015625_x, dp)}) {
-            for (const X& elapsed : {X(0u, dp), X(0.0625_x, dp), X(requested, dp)}) {
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(1u, dp), NativeParameterTestDPBounds(1.0078125_x, dp), NativeParameterTestDPBounds(1.015625_x, dp)}) {
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.0625_x, dp), NativeParameterTestDPBounds(requested, dp)}) {
                 ARIADNE_TESTING_PROVE(refines(sample * exp(elapsed),
-                    accepted.reach_models()[0u](Vector<X>{sample, elapsed})[0u]));
+                    accepted.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed})[0u]));
             }
-            ARIADNE_TESTING_PROVE(refines(sample * exp(X(requested, dp)),
-                accepted.evolve_model()(Vector<X>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(requested, dp)),
+                accepted.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
     }
 
@@ -1757,15 +1757,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(second.evolve_model().domain(), initial);
             ARIADNE_TESTING_REQUIRE(second.parameter_partition().has_value());
             ARIADNE_TESTING_EXPECT_EQUAL(second.parameter_partition()->domain(), initial);
-            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
                 const auto exact = [&](const StepSizeType& elapsed) {
-                    return sample / (X(1u, dp) - sample * X(elapsed, dp));
+                    return sample / (NativeParameterTestDPBounds(1u, dp) - sample * NativeParameterTestDPBounds(elapsed, dp));
                 };
-                ARIADNE_TESTING_PROVE(refines(exact(h), maps.endpoint(Vector<X>{sample})[0u]));
+                ARIADNE_TESTING_PROVE(refines(exact(h), maps.endpoint(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                 ARIADNE_TESTING_PROVE(refines(exact(hlf(h)),
-                    maps.reaches[0u](Vector<X>{sample, X(hlf(h), dp)})[0u]));
-                ARIADNE_TESTING_PROVE(refines(exact(h), first.evolve_model()(Vector<X>{sample})[0u]));
-                ARIADNE_TESTING_PROVE(refines(exact(h + h), second.evolve_model()(Vector<X>{sample})[0u]));
+                    maps.reaches[0u](Vector<NativeParameterTestDPBounds>{sample, NativeParameterTestDPBounds(hlf(h), dp)})[0u]));
+                ARIADNE_TESTING_PROVE(refines(exact(h), first.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
+                ARIADNE_TESTING_PROVE(refines(exact(h + h), second.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
             }
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
                 solver.step(ValidatedIntegrationRequest(field, initial, h, insufficient, start)));
@@ -1774,8 +1774,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto unbounded = solver.step(NumericalProducerTestAccess::fixed_request(
                 ValidatedIntegrationRequest(field, initial, suggest(h), start)));
             ARIADNE_TESTING_EXPECT_EQUAL(unbounded.time_step(), h);
-            ARIADNE_TESTING_PROVE(refines(X(0.125_x, dp) / (X(1u, dp) - X(0.125_x, dp) * X(h, dp)),
-                unbounded.evolve_model()(Vector<X>{X(0.125_x, dp)})[0u]));
+            ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(0.125_x, dp) / (NativeParameterTestDPBounds(1u, dp) - NativeParameterTestDPBounds(0.125_x, dp) * NativeParameterTestDPBounds(h, dp)),
+                unbounded.evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0.125_x, dp)})[0u]));
         }
     }
 
@@ -1839,7 +1839,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_REQUIRE(exact.has_value());
                 ARIADNE_TESTING_EXPECT_EQUAL(legacy.calls, before + 1u);
                 ARIADNE_TESTING_EXPECT_EQUAL(legacy.convention, (timed ? 1u : 0u) + (parametric ? 2u : 0u));
-                ARIADNE_TESTING_PROVE(refines(X(0.25_x, dp) * exp(X(h, dp)), cast_singleton((*exact)[0u])));
+                ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(0.25_x, dp) * exp(NativeParameterTestDPBounds(h, dp)), cast_singleton((*exact)[0u])));
                 legacy.mode = LegacyBounder::Mode::SHORT;
                 ARIADNE_TESTING_PROVE(!legacy.try_compute_fixed(field, chart, start, fixed_parameters, timed, h).has_value());
                 ARIADNE_TESTING_EXPECT_EQUAL(legacy.calls, before + 2u);
@@ -1865,8 +1865,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto result = solver.step(fixed);
         ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
         ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
-        ARIADNE_TESTING_PROVE(refines(X(0.25_x, dp) * exp(X(h, dp)),
-            result.evolve_model()(Vector<X>{X(0.25_x, dp)})[0u]));
+        ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(0.25_x, dp) * exp(NativeParameterTestDPBounds(h, dp)),
+            result.evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0.25_x, dp)})[0u]));
         legacy.mode = LegacyBounder::Mode::SHORT;
         solver.set_bounder(legacy);
         ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step(fixed));
@@ -1881,9 +1881,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     void test_fixed_duration_bounding() {
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const StepSizeType requested(0.75_x), smaller(0.375_x), floor_duration(0.0625_x);
-        const auto coordinates = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, TrivialSweeper<FloatDP>(dp));
         const auto parameter = coordinates.get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({parameter - sqr(parameter)}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({parameter - sqr(parameter)}));
         const auto state_coordinate = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{-sqr(state_coordinate)});
         const EulerBounder euler;
@@ -2011,10 +2011,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), requested);
         ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), initial);
         ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().size(), 1u);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            for (const X& y : {X(-0.25_x, dp), X(0u, dp), X(0.25_x, dp)}) {
-                const X exact = y + X(requested, dp) * sample * sqr(X(1u, dp) - sample);
-                const auto endpoint = step.evolve_model()(Vector<X>{sample, y});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            for (const NativeParameterTestDPBounds& y : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                const NativeParameterTestDPBounds exact = y + NativeParameterTestDPBounds(requested, dp) * sample * sqr(NativeParameterTestDPBounds(1u, dp) - sample);
+                const auto endpoint = step.evolve_model()(Vector<NativeParameterTestDPBounds>{sample, y});
                 ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
                 ARIADNE_TESTING_PROVE(refines(exact, endpoint[1u]));
             }
@@ -2067,11 +2067,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(retried_step.time_step(), requested);
         ARIADNE_TESTING_EXPECT_EQUAL(retried_step.evolve_model().domain(), initial);
         ARIADNE_TESTING_EXPECT_EQUAL(retried_step.reach_models().size(), 1u);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X y(0.125_x, dp);
-            const auto endpoint = retried_step.evolve_model()(Vector<X>{sample, y});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds y(0.125_x, dp);
+            const auto endpoint = retried_step.evolve_model()(Vector<NativeParameterTestDPBounds>{sample, y});
             ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
-            ARIADNE_TESTING_PROVE(refines(y + X(requested, dp) * sample * sqr(X(1u, dp) - sample), endpoint[1u]));
+            ARIADNE_TESTING_PROVE(refines(y + NativeParameterTestDPBounds(requested, dp) * sample * sqr(NativeParameterTestDPBounds(1u, dp) - sample), endpoint[1u]));
         }
 
         // At budget one, two successive increases can both use exactly
@@ -2270,16 +2270,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(count(prepared_profile, AffineProfileEvent::CoveringAccepted) > 0u);
             const auto sections = prepared.reach_sections(hlf(requested));
             ARIADNE_TESTING_REQUIRE(!sections.empty());
-            for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-                for (const X& y : {X(-0.25_x, dp), X(0u, dp), X(0.25_x, dp)}) {
-                    const auto velocity = sample * sqr(X(1u, dp) - sample);
-                    const auto endpoint = prepared.evolve_model()(Vector<X>{sample, y});
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+                for (const NativeParameterTestDPBounds& y : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    const auto velocity = sample * sqr(NativeParameterTestDPBounds(1u, dp) - sample);
+                    const auto endpoint = prepared.evolve_model()(Vector<NativeParameterTestDPBounds>{sample, y});
                     ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
-                    ARIADNE_TESTING_PROVE(refines(y + X(requested, dp) * velocity, endpoint[1u]));
+                    ARIADNE_TESTING_PROVE(refines(y + NativeParameterTestDPBounds(requested, dp) * velocity, endpoint[1u]));
                     for (const auto& section : sections) {
-                        const auto value = section(Vector<X>{sample, y});
+                        const auto value = section(Vector<NativeParameterTestDPBounds>{sample, y});
                         ARIADNE_TESTING_PROVE(refines(sample, value[0u]));
-                        ARIADNE_TESTING_PROVE(refines(y + X(hlf(requested), dp) * velocity, value[1u]));
+                        ARIADNE_TESTING_PROVE(refines(y + NativeParameterTestDPBounds(hlf(requested), dp) * velocity, value[1u]));
                     }
                 }
             }
@@ -2403,11 +2403,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(prepared_count(AffineProfileEvent::EulerAdaptiveCalls), 0u);
         ARIADNE_TESTING_PROVE(prepared_count(AffineProfileEvent::CoveringRejected) > 0u);
         ARIADNE_TESTING_PROVE(prepared_count(AffineProfileEvent::CoveringAccepted) > 0u);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X y(0.125_x, dp);
-            const auto endpoint = prepared_second.evolve_model()(Vector<X>{sample, y});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds y(0.125_x, dp);
+            const auto endpoint = prepared_second.evolve_model()(Vector<NativeParameterTestDPBounds>{sample, y});
             ARIADNE_TESTING_PROVE(refines(sample, endpoint[0u]));
-            ARIADNE_TESTING_PROVE(refines(y + X(half + three_eighths, dp) * sample * sqr(X(1u, dp) - sample), endpoint[1u]));
+            ARIADNE_TESTING_PROVE(refines(y + NativeParameterTestDPBounds(half + three_eighths, dp) * sample * sqr(NativeParameterTestDPBounds(1u, dp) - sample), endpoint[1u]));
         }
         AffineStepProfile prepared_fresh_profile;
         {
@@ -2554,7 +2554,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const StepSizeType& time_step() const { return native.duration; }
             const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.mapping; }
         };
-        const auto mapping = ValidatedVectorMultivariateFunctionPatch(Model::identity(chart, TrivialSweeper<FloatDP>(dp)));
+        const auto mapping = ValidatedVectorMultivariateFunctionPatch(NativeParameterTestDPModel::identity(chart, TrivialSweeper<FloatDP>(dp)));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
         std::vector<std::pair<StepSizeType, SizeType>> proposals;
@@ -2615,7 +2615,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     throw std::logic_error("Certificate belongs to a rejected numerical proposal");
             }
             const auto errors = covering_parameter_errors(certificates, [](const auto& proof) { return proof.errors; });
-            const auto identity = Model::identity(chart, TrivialSweeper<FloatDP>(dp));
+            const auto identity = NativeParameterTestDPModel::identity(chart, TrivialSweeper<FloatDP>(dp));
             const NativeParameterAdditiveMaps maps{{embed(identity, ExactIntervalType(0u, candidate.time_step()))}, identity};
             return assemble_native_additive_maps(maps, errors, StepSizeType(0u), 1u, false,
                 ExactBoxType(0u), StepSizeType(0u));
@@ -2648,9 +2648,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(observations[3u].second, chart);
         ARIADNE_TESTING_EXPECT_EQUAL(observations[4u].second, halves.first);
         ARIADNE_TESTING_EXPECT_EQUAL(observations[5u].second, halves.second);
-        for (const X& sample : {X(0u, dp), X(0.5_x, dp), X(1u, dp)}) {
-            ARIADNE_TESTING_PROVE(refines(sample, result.evolve_model()(Vector<X>{sample})[0u]));
-            ARIADNE_TESTING_PROVE(refines(sample, result.reach_models()[0u](Vector<X>{sample, X(requested, dp)})[0u]));
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            ARIADNE_TESTING_PROVE(refines(sample, result.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
+            ARIADNE_TESTING_PROVE(refines(sample, result.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, NativeParameterTestDPBounds(requested, dp)})[0u]));
         }
 
         // Exhaust every proposal before reducing h, then restart the
@@ -2718,7 +2718,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             });
             // The analytic constant-in-time point x=p is the same on every
             // leaf. Attach its independently proved correction only once.
-            const auto p = Model::identity(chart, sweeper);
+            const auto p = NativeParameterTestDPModel::identity(chart, sweeper);
             auto reach = embed(p, ExactIntervalType(0u, candidate.duration));
             auto endpoint = p;
             reach.model(0u).set_error(reach.model(0u).error() + FloatDPError(errors.reach[0u][0u]));
@@ -2817,11 +2817,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const FloatDP total(0.125_x, dp), reserved(0.03125_x, dp);
         const auto root_radius = certify_correction(make_candidate(smaller, chart), chart);
         ARIADNE_TESTING_REQUIRE(root_radius.has_value());
-        ARIADNE_TESTING_PROVE(X(*root_radius) + X(reserved) > X(total));
+        ARIADNE_TESTING_PROVE(NativeParameterTestDPBounds(*root_radius) + NativeParameterTestDPBounds(reserved) > NativeParameterTestDPBounds(total));
         for (const auto& leaf : complete.partition.subdomains()) {
             const auto leaf_radius = certify_correction(make_candidate(smaller, chart), leaf);
             ARIADNE_TESTING_REQUIRE(leaf_radius.has_value());
-            ARIADNE_TESTING_PROVE(X(*leaf_radius) + X(reserved) <= X(total));
+            ARIADNE_TESTING_PROVE(NativeParameterTestDPBounds(*leaf_radius) + NativeParameterTestDPBounds(reserved) <= NativeParameterTestDPBounds(total));
         }
         observations.clear();
         SizeType preparations = 0u;
@@ -2832,7 +2832,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         };
         const auto budget_finish = [&](CompletedNativeParameterStep& tentative) {
             completion_depths.push_back(tentative.partition.maximum_depth());
-            return definitely(X(native_test_error(tentative.step.evolve_model())) + X(reserved) <= X(total));
+            return definitely(NativeParameterTestDPBounds(native_test_error(tentative.step.evolve_model())) + NativeParameterTestDPBounds(reserved) <= NativeParameterTestDPBounds(total));
         };
         const NativeParameterRestartPolicy unexpected_restart{1u,
             [](const StepSizeType&, bool) -> std::optional<NativeParameterRestartPlan> {
@@ -2914,7 +2914,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         };
         const auto assemble = [&](const Candidate& candidate, const auto& certificates) {
             const auto errors = covering_parameter_errors(certificates, [](const auto& proof) { return proof.errors; });
-            auto endpoint = Model::identity(chart, sweeper);
+            auto endpoint = NativeParameterTestDPModel::identity(chart, sweeper);
             auto reach = embed(endpoint, ExactIntervalType(0u, candidate.duration));
             reach.model(0u).set_error(reach.model(0u).error() + FloatDPError(errors.reach[0u][0u]));
             endpoint.model(0u).set_error(endpoint.model(0u).error() + FloatDPError(errors.endpoint[0u]));
@@ -2987,7 +2987,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.25_x), smaller(0.125_x);
         const FloatDP root_radius(0.0625_x, dp), leaf_radius(0.03125_x, dp);
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto identity = Model::identity(chart, sweeper);
+        const auto identity = NativeParameterTestDPModel::identity(chart, sweeper);
         const ValidatedVectorMultivariateFunctionPatch mapping(identity);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
@@ -3056,7 +3056,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(*attempt.local->proposal.step_maximum_error, dp), root_radius);
         ARIADNE_TESTING_PROVE(!history.local.has_value());
         ARIADNE_TESTING_PROVE(!attempt.accepted);
-        ARIADNE_TESTING_PROVE(refines(X(0.5_x, dp), retained.evolve_model()(Vector<X>{X(0.5_x, dp)})[0u]));
+        ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(0.5_x, dp), retained.evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0.5_x, dp)})[0u]));
 
         // Without local retuning, the same common boundary may shorten an
         // adaptive step. A prescribed step or an exhausted counter may not.
@@ -3140,7 +3140,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
         PosteriorTaylorIntegrator solver(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
         NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
-        solver.set_directional_directions(Matrix<X>(1u, 1u, X(1u, dp)));
+        solver.set_directional_directions(Matrix<NativeParameterTestDPBounds>(1u, 1u, NativeParameterTestDPBounds(1u, dp)));
         const auto first = solver.step(ValidatedIntegrationRequest(field, initial, h, bound, start));
         const auto second = solver.step(ValidatedIntegrationRequest(field, first, h, bound));
         for (const auto* step : {&first, &second}) {
@@ -3151,10 +3151,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto& row = rows.front();
             ARIADNE_TESTING_EXPECT_EQUAL(row.evolve_model.domain(), step->evolve_model().domain());
             ARIADNE_TESTING_REQUIRE(row.reach_models.size() == step->reach_models().size());
-            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-                ARIADNE_TESTING_PROVE(refines(sample, row.evolve_model(Vector<X>{sample})));
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(sample, row.evolve_model(Vector<NativeParameterTestDPBounds>{sample})));
                 ARIADNE_TESTING_PROVE(refines(sample,
-                    row.reach_models[0u](Vector<X>{sample, X(hlf(h), dp)})));
+                    row.reach_models[0u](Vector<NativeParameterTestDPBounds>{sample, NativeParameterTestDPBounds(hlf(h), dp)})));
             }
         }
         ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
@@ -3168,10 +3168,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const UpperBoxType bound{{-2, 2}};
         const StepSizeType h(0.125_x);
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
         const auto q = coordinates.get(1u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p + p + q}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({p + p + q}));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x});
         const ValidatedIntegrationRequest numerical(field, native_box, h, bound);
@@ -3207,11 +3207,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(accepted_leaves[i], leaves[i]);
         ARIADNE_TESTING_EXPECT_EQUAL(result.reach_parameter_domain(0u), chart);
         ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
-        for (const X& a : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-            for (const X& b : {X(-0.25_x, dp), X(0.25_x, dp)}) {
+        for (const NativeParameterTestDPBounds& a : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+            for (const NativeParameterTestDPBounds& b : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
                 const auto expected = a + a + b;
-                ARIADNE_TESTING_PROVE(refines(expected, result.evolve_model()(Vector<X>{a, b})[0u]));
-                ARIADNE_TESTING_PROVE(refines(expected, result.reach_models()[0u](Vector<X>{a, b, X(hlf(h), dp)})[0u]));
+                ARIADNE_TESTING_PROVE(refines(expected, result.evolve_model()(Vector<NativeParameterTestDPBounds>{a, b})[0u]));
+                ARIADNE_TESTING_PROVE(refines(expected, result.reach_models()[0u](Vector<NativeParameterTestDPBounds>{a, b, NativeParameterTestDPBounds(hlf(h), dp)})[0u]));
             }
         }
 
@@ -3296,13 +3296,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        auto polynomial = Model::identity(chart, sweeper);
+        auto polynomial = NativeParameterTestDPModel::identity(chart, sweeper);
         const FloatDP radius(0.03125_x, dp), limit(0.0009765625_x, dp), zero(0u, dp);
         const SymbolicRemainderPolicy policy(16u);
         const SymbolicTaylorState symbolic(polynomial,
             SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero),
                 Matrix<FloatDP>(1u, 1u, radius), Vector<FloatDP>(1u, zero)), policy);
-        polynomial.model(0u).set_error(Model::ErrorType(radius));
+        polynomial.model(0u).set_error(NativeParameterTestDPModel::ErrorType(radius));
         const ValidatedVectorMultivariateFunctionPatch mapping(polynomial);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
             EffectiveScalarMultivariateFunction::constant(1u, Real(1))});
@@ -3343,10 +3343,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_REQUIRE(accepted.parameter_partition().has_value());
                     ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameter_partition()->domain(), chart);
                     ARIADNE_TESTING_PROVE(native_test_error(accepted.evolve_model()) >= radius);
-                    for (const X& sample : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                        const auto value = accepted.evolve_model()(Vector<X>{sample})[0u];
-                        ARIADNE_TESTING_PROVE(refines(sample + X(elapsed, dp) - X(radius), value));
-                        ARIADNE_TESTING_PROVE(refines(sample + X(elapsed, dp) + X(radius), value));
+                    for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                        const auto value = accepted.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u];
+                        ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(elapsed, dp) - NativeParameterTestDPBounds(radius), value));
+                        ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(elapsed, dp) + NativeParameterTestDPBounds(radius), value));
                     }
                 };
                 check(first, h);
@@ -3374,10 +3374,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const FloatDP threshold(0.00000095367431640625_x, dp);
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, threshold);
-        auto polynomial = Model::identity(chart, carried_sweeper);
+        auto polynomial = NativeParameterTestDPModel::identity(chart, carried_sweeper);
         const FloatDP radius(0.03125_x, dp), reach_budget(0.0009765625_x, dp),
                       endpoint_budget(0.00048828125_x, dp);
-        polynomial.model(0u).set_error(Model::ErrorType(radius));
+        polynomial.model(0u).set_error(NativeParameterTestDPModel::ErrorType(radius));
         const ValidatedVectorMultivariateFunctionPatch mapping(polynomial);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
             EffectiveScalarMultivariateFunction::constant(1u, Real(1))});
@@ -3388,8 +3388,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // not an accuracy rejection that may consume a numerical retry.
         // Keep this case separate from the valid composition regression.
         if (check_unsupported) {
-            auto unsupported = Model::identity(chart, sweeper);
-            unsupported.model(0u).set_error(Model::ErrorType(radius));
+            auto unsupported = NativeParameterTestDPModel::identity(chart, sweeper);
+            unsupported.model(0u).set_error(NativeParameterTestDPModel::ErrorType(radius));
             const ValidatedVectorMultivariateFunctionPatch unsupported_mapping(unsupported);
             TaylorSeriesIntegrator unsupported_solver(StepMaximumError(0.01), sweeper,
                 DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
@@ -3441,19 +3441,19 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 };
                 for (const auto& reach : report.record.reaches) check(reach, reach_budget);
                 if (report.record.endpoint) check(*report.record.endpoint, endpoint_budget);
-                for (const X& sample : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                    const auto value = accepted.evolve_model()(Vector<X>{sample})[0u];
-                    ARIADNE_TESTING_PROVE(refines(sample + X(h, dp) - X(radius), value));
-                    ARIADNE_TESTING_PROVE(refines(sample + X(h, dp) + X(radius), value));
+                for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                    const auto value = accepted.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u];
+                    ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(h, dp) - NativeParameterTestDPBounds(radius), value));
+                    ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(h, dp) + NativeParameterTestDPBounds(radius), value));
                     for (const auto& reach : accepted.reach_sections(hlf(h))) {
-                        const auto mid = reach(Vector<X>{sample})[0u];
-                        ARIADNE_TESTING_PROVE(refines(sample + X(hlf(h), dp) - X(radius), mid));
-                        ARIADNE_TESTING_PROVE(refines(sample + X(hlf(h), dp) + X(radius), mid));
+                        const auto mid = reach(Vector<NativeParameterTestDPBounds>{sample})[0u];
+                        ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(hlf(h), dp) - NativeParameterTestDPBounds(radius), mid));
+                        ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(hlf(h), dp) + NativeParameterTestDPBounds(radius), mid));
                     }
                 }
                 ARIADNE_TESTING_PROVE(native_test_error(accepted.evolve_model()) >= radius);
                 ARIADNE_TESTING_PROVE(solver.local_accuracy_settings()->step_maximum_error == baseline->step_maximum_error);
-                const auto* carried = dynamic_cast<const Model*>(accepted.evolve_model().raw_pointer());
+                const auto* carried = dynamic_cast<const NativeParameterTestDPModel*>(accepted.evolve_model().raw_pointer());
                 ARIADNE_TESTING_REQUIRE(carried != nullptr);
                 ARIADNE_TESTING_PROVE(carried->properties().supports_graded_threshold_trials());
                 ARIADNE_TESTING_REQUIRE(carried->properties().absolute_sweep_threshold().has_value());
@@ -3530,7 +3530,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                             ARIADNE_TESTING_EXPECT_EQUAL(state.remainder_policy().max_generators, 32u);
                             ARIADNE_TESTING_PROVE(state.properties().supports_graded_threshold_trials());
                         }
-                        const auto* carried = dynamic_cast<const Model*>(step.evolve_model().raw_pointer());
+                        const auto* carried = dynamic_cast<const NativeParameterTestDPModel*>(step.evolve_model().raw_pointer());
                         ARIADNE_TESTING_REQUIRE(carried != nullptr);
                         ARIADNE_TESTING_PROVE(carried->properties().supports_graded_threshold_trials());
                         ARIADNE_TESTING_REQUIRE(carried->properties().absolute_sweep_threshold().has_value());
@@ -3561,12 +3561,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         const auto middle = step.initial_time() + hlf(h);
                         const auto sections = step.reach_sections(middle);
                         ARIADNE_TESTING_REQUIRE(!sections.empty());
-                        for (const X& x : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                            for (const X& p : {X(0.25_x, dp), X(0.5_x, dp)}) {
-                                const auto sample = timed ? Vector<X>{x, p} : Vector<X>{x};
+                        for (const NativeParameterTestDPBounds& x : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                            for (const NativeParameterTestDPBounds& p : {NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp)}) {
+                                const auto sample = timed ? Vector<NativeParameterTestDPBounds>{x, p} : Vector<NativeParameterTestDPBounds>{x};
                                 const auto exact = [&](const StepSizeType& instant) {
-                                    const X elapsed(instant - start, dp);
-                                    return timed ? x + (X(start, dp) + p) * elapsed + sqr(elapsed) / X(2u, dp)
+                                    const NativeParameterTestDPBounds elapsed(instant - start, dp);
+                                    return timed ? x + (NativeParameterTestDPBounds(start, dp) + p) * elapsed + sqr(elapsed) / NativeParameterTestDPBounds(2u, dp)
                                                  : x + elapsed;
                                 };
                                 ARIADNE_TESTING_PROVE(refines(exact(step.final_time()), step.evolve_model()(sample)[0u]));
@@ -3622,7 +3622,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> native_sweeper = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 1u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(chart, carried_sweeper));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel::identity(chart, carried_sweeper));
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const auto stationary = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
         const ValidatedVectorMultivariateFunction zero_field(EffectiveVectorMultivariateFunction{stationary, stationary});
@@ -3648,12 +3648,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto dt = request.time_step();
             if (!seed) generations.push_back(dt);
             const auto time = ExactIntervalType(0u, dt);
-            const auto coordinates = Model::identity(chart, native_sweeper);
-            const auto tube_coordinates = Model::identity(product(chart, ExactBoxType{time}), native_sweeper);
+            const auto coordinates = NativeParameterTestDPModel::identity(chart, native_sweeper);
+            const auto tube_coordinates = NativeParameterTestDPModel::identity(product(chart, ExactBoxType{time}), native_sweeper);
             const auto p = coordinates.get(0u), q = coordinates.get(1u);
             const auto u = tube_coordinates.get(0u), v = tube_coordinates.get(1u), t = tube_coordinates.get(2u);
-            const Model endpoint({seed ? p : p + sqr(q) * X(dt, dp), q});
-            const Model reach({seed ? u : u + t * sqr(v), v});
+            const NativeParameterTestDPModel endpoint({seed ? p : p + sqr(q) * NativeParameterTestDPBounds(dt, dp), q});
+            const NativeParameterTestDPModel reach({seed ? u : u + t * sqr(v), v});
             const auto& carried = request.initial_mapping();
             auto operands = std::make_shared<const NativeParameterAdditiveComposition>(
                 NativeParameterAdditiveComposition{{native_additive_branch(reach, carried,
@@ -3719,10 +3719,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(composition_certificate(*report.record.endpoint).complete());
             ARIADNE_TESTING_PROVE(report.record.endpoint->certified_scalar_errors[0u] <= budget);
             ARIADNE_TESTING_PROVE(report.record.reaches.empty());
-            for (const X& p : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& q : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-                    const auto value = result.evolve_model()(Vector<X>{p, q});
-                    ARIADNE_TESTING_PROVE(refines(p + X(smaller, dp) * sqr(q), value[0u]));
+            for (const NativeParameterTestDPBounds& p : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& q : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                    const auto value = result.evolve_model()(Vector<NativeParameterTestDPBounds>{p, q});
+                    ARIADNE_TESTING_PROVE(refines(p + NativeParameterTestDPBounds(smaller, dp) * sqr(q), value[0u]));
                     ARIADNE_TESTING_PROVE(refines(q, value[1u]));
                 }
             }
@@ -3765,7 +3765,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
         const SymbolicRemainderPolicy policy(16u);
-        const SymbolicTaylorState initial(Model::identity(chart, carried_sweeper),
+        const SymbolicTaylorState initial(NativeParameterTestDPModel::identity(chart, carried_sweeper),
             SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
                 Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)), policy);
         const auto one = EffectiveScalarMultivariateFunction::constant(2u, Real(1));
@@ -3816,11 +3816,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         // of the shared inherited generator in this direction.
                         ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < reach_budget);
                         ARIADNE_TESTING_PROVE(remainder.support(sum).raw() >= FloatDP(0.0625_x, dp));
-                        const Vector<X> sample{X(-0.125_x, dp), X(0.125_x, dp)};
+                        const Vector<NativeParameterTestDPBounds> sample{NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)};
                         const auto enclosure = branch(sample);
                         for (SizeType i = 0u; i != 2u; ++i) {
-                            ARIADNE_TESTING_PROVE(refines(sample[i] + X(drift, dp) - X(radius), enclosure[i]));
-                            ARIADNE_TESTING_PROVE(refines(sample[i] + X(drift, dp) + X(radius), enclosure[i]));
+                            ARIADNE_TESTING_PROVE(refines(sample[i] + NativeParameterTestDPBounds(drift, dp) - NativeParameterTestDPBounds(radius), enclosure[i]));
+                            ARIADNE_TESTING_PROVE(refines(sample[i] + NativeParameterTestDPBounds(drift, dp) + NativeParameterTestDPBounds(radius), enclosure[i]));
                         }
                     };
                     check_branch(symbolic->evolve_model(), elapsed);
@@ -3910,10 +3910,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
                 ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), start);
                 ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), product(initial, parameters));
-                for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)})
-                    for (const X& p : {X(0.5_x, dp), X(0.75_x, dp)})
-                        ARIADNE_TESTING_PROVE(refines(sample + X(h, dp)*p,
-                            result.evolve_model()(Vector<X>{sample, p})[0u]));
+                for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp)})
+                    for (const NativeParameterTestDPBounds& p : {NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp)})
+                        ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(h, dp)*p,
+                            result.evolve_model()(Vector<NativeParameterTestDPBounds>{sample, p})[0u]));
                 ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver->step(impossible));
             }
         }
@@ -3937,7 +3937,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto numerical = prepared.fixed(fixed, std::nullopt, &projection);
         ARIADNE_TESTING_PROVE(!numerical.has_initial_mapping());
         const auto mapping = native_initial_mapping(numerical);
-        const auto* native = dynamic_cast<const Model*>(mapping.raw_pointer());
+        const auto* native = dynamic_cast<const NativeParameterTestDPModel*>(mapping.raw_pointer());
         ARIADNE_TESTING_REQUIRE(native != nullptr);
         ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
         ARIADNE_TESTING_REQUIRE(native->properties().absolute_sweep_threshold().has_value());
@@ -3963,9 +3963,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
                     ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
                     ARIADNE_TESTING_EXPECT_EQUAL(result->has_affine_continuation(), affine);
-                    for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)})
-                        ARIADNE_TESTING_PROVE(refines(sample + X(result->final_time() - start, dp),
-                            result->evolve_model()(Vector<X>{sample})[0u]));
+                    for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp)})
+                        ARIADNE_TESTING_PROVE(refines(sample + NativeParameterTestDPBounds(result->final_time() - start, dp),
+                            result->evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                 }
             }
         });
@@ -4037,7 +4037,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     if (expect_mp) {
                         ARIADNE_TESTING_REQUIRE(dynamic_cast<const MPModel*>(patch.raw_pointer()) != nullptr);
                     } else {
-                        ARIADNE_TESTING_REQUIRE(dynamic_cast<const Model*>(patch.raw_pointer()) != nullptr);
+                        ARIADNE_TESTING_REQUIRE(dynamic_cast<const NativeParameterTestDPModel*>(patch.raw_pointer()) != nullptr);
                     }
                 };
                 check_representation(result->evolve_model());
@@ -4094,10 +4094,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType native_box{{-1, 1}};
         const StepSizeType h(0.125_x);
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
         const auto q = coordinates.get(1u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p + q}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({p + q}));
         const PreconditionedState frame(Vector<FloatDP>(1u, FloatDP(2u, dp)),
             Matrix<FloatDP>(1u, 1u, FloatDP(-4, dp)), native_box, mapping);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -4115,7 +4115,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
         // Independent exact point maps check absolute-matrix transport
         // and distinct reach and endpoint radii.
-        const auto endpoint = Model::identity(native_box, sweeper);
+        const auto endpoint = NativeParameterTestDPModel::identity(native_box, sweeper);
         const auto reach = embed(endpoint, ExactIntervalType(0u, h));
         const NativeParameterFreshEvidence fixture{{{reach}, endpoint},
             {{{FloatDP(0.125_x, dp)}}, {FloatDP(0.0625_x, dp)}}};
@@ -4143,9 +4143,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
         ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->maximum_depth(), 1u);
-        for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-            for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                ARIADNE_TESTING_PROVE(refines(u + v + X(h, dp), result.evolve_model()(Vector<X>{u, v})[0u]));
+        for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+            for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(u + v + NativeParameterTestDPBounds(h, dp), result.evolve_model()(Vector<NativeParameterTestDPBounds>{u, v})[0u]));
             }
         }
         SizeType rejected = 0u;
@@ -4167,10 +4167,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
         const auto q = coordinates.get(1u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p + q + X(2u, dp), q + X(3u, dp)}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({p + q + NativeParameterTestDPBounds(2u, dp), q + NativeParameterTestDPBounds(3u, dp)}));
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
             EffectiveScalarMultivariateFunction::constant(2u, Real(1)),
             EffectiveScalarMultivariateFunction::constant(2u, Real(0))});
@@ -4207,18 +4207,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const auto middle = result->initial_time() + hlf(result->time_step());
                 const auto sections = result->reach_sections(middle);
                 ARIADNE_TESTING_REQUIRE(!sections.empty());
-                for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                    for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                        const Vector<X> sample{u, v};
-                        const X elapsed(result->final_time() - start, dp);
-                        const Vector<X> exact{u + v + X(2u, dp) + elapsed, v + X(3u, dp)};
+                for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                    for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                        const Vector<NativeParameterTestDPBounds> sample{u, v};
+                        const NativeParameterTestDPBounds elapsed(result->final_time() - start, dp);
+                        const Vector<NativeParameterTestDPBounds> exact{u + v + NativeParameterTestDPBounds(2u, dp) + elapsed, v + NativeParameterTestDPBounds(3u, dp)};
                         const auto value = result->evolve_model()(sample);
                         const auto carried = next.normalised_mapping()(sample);
                         const auto retained = next.physical_mapping()(sample);
                         for (SizeType j = 0u; j != 2u; ++j) {
-                            X reconstructed(next.centre()[j]);
+                            NativeParameterTestDPBounds reconstructed(next.centre()[j]);
                             for (SizeType k = 0u; k != 2u; ++k)
-                                reconstructed += X(next.linear_map()[j][k]) * carried[k];
+                                reconstructed += NativeParameterTestDPBounds(next.linear_map()[j][k]) * carried[k];
                             ARIADNE_TESTING_PROVE(refines(exact[j], value[j]));
                             ARIADNE_TESTING_PROVE(refines(exact[j], retained[j]));
                             ARIADNE_TESTING_PROVE(refines(exact[j], reconstructed));
@@ -4226,7 +4226,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_PROVE(refines(value[1u], exact[1u]));
                         for (const auto& section : sections) {
                             const auto at_middle = section(sample);
-                            ARIADNE_TESTING_PROVE(refines(u + v + X(2u, dp) + X(middle - start, dp), at_middle[0u]));
+                            ARIADNE_TESTING_PROVE(refines(u + v + NativeParameterTestDPBounds(2u, dp) + NativeParameterTestDPBounds(middle - start, dp), at_middle[0u]));
                             ARIADNE_TESTING_PROVE(refines(at_middle[1u], exact[1u]));
                             ARIADNE_TESTING_PROVE(refines(exact[1u], at_middle[1u]));
                         }
@@ -4251,11 +4251,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
-        const auto coordinates = Model::identity(chart, carried_sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, carried_sweeper);
         const auto p = coordinates.get(0u), q = coordinates.get(1u);
-        auto polynomial = Model({p + q + X(2u, dp), q + X(3u, dp)});
+        auto polynomial = NativeParameterTestDPModel({p + q + NativeParameterTestDPBounds(2u, dp), q + NativeParameterTestDPBounds(3u, dp)});
         const FloatDP zero(0u, dp), radius(0.03125_x, dp);
-        polynomial.model(0u).set_error(Model::ErrorType(radius));
+        polynomial.model(0u).set_error(NativeParameterTestDPModel::ErrorType(radius));
         const ValidatedVectorMultivariateFunctionPatch mapping(polynomial);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
             EffectiveScalarMultivariateFunction::constant(2u, Real(1)),
@@ -4307,15 +4307,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         const auto middle = step.initial_time() + hlf(h);
                         const auto sections = step.reach_sections(middle);
                         ARIADNE_TESTING_REQUIRE(!sections.empty());
-                        for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                            for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                                const Vector<X> sample{u, v};
+                        for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                            for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                                const Vector<NativeParameterTestDPBounds> sample{u, v};
                                 const auto check_map = [&](const auto& map, const StepSizeType& time) {
                                     const auto actual = map(sample);
-                                    const auto nominal = u + v + X(2u, dp) + X(time - start, dp);
-                                    const auto stationary = v + X(3u, dp);
-                                    ARIADNE_TESTING_PROVE(refines(nominal - X(radius), actual[0u]));
-                                    ARIADNE_TESTING_PROVE(refines(nominal + X(radius), actual[0u]));
+                                    const auto nominal = u + v + NativeParameterTestDPBounds(2u, dp) + NativeParameterTestDPBounds(time - start, dp);
+                                    const auto stationary = v + NativeParameterTestDPBounds(3u, dp);
+                                    ARIADNE_TESTING_PROVE(refines(nominal - NativeParameterTestDPBounds(radius), actual[0u]));
+                                    ARIADNE_TESTING_PROVE(refines(nominal + NativeParameterTestDPBounds(radius), actual[0u]));
                                     ARIADNE_TESTING_PROVE(refines(actual[1u], stationary));
                                     ARIADNE_TESTING_PROVE(refines(stationary, actual[1u]));
                                 };
@@ -4389,12 +4389,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const auto middle = result->initial_time() + hlf(h);
                 const auto sections = result->reach_sections(middle);
                 ARIADNE_TESTING_REQUIRE(!sections.empty());
-                for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
-                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(result->final_time() - start, dp)),
-                        result->evolve_model()(Vector<X>{sample})[0u]));
+                for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(result->final_time() - start, dp)),
+                        result->evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                     for (const auto& section : sections)
-                        ARIADNE_TESTING_PROVE(refines(sample * exp(X(middle - start, dp)),
-                            section(Vector<X>{sample})[0u]));
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(middle - start, dp)),
+                            section(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                 }
             }
         }
@@ -4411,7 +4411,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType requested(0.125_x);
         const auto fixed = NumericalProducerTestAccess::fixed_request(
             ValidatedIntegrationRequest(linear_field, narrow, suggest(requested)));
-        const auto mapping = ValidatedVectorMultivariateFunctionPatch(Model::identity(narrow, sweeper));
+        const auto mapping = ValidatedVectorMultivariateFunctionPatch(NativeParameterTestDPModel::identity(narrow, sweeper));
         const auto make_solver = [&](double tolerance, DegreeType series_order, GradedTaylorSeriesCandidate construction) {
             GradedTaylorSeriesIntegrator solver(StepMaximumError(tolerance), sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
                 MinimumSpacialOrder(series_order), MinimumTemporalOrder(series_order),
@@ -4455,9 +4455,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(accepted.time_step(), requested);
             ARIADNE_TESTING_REQUIRE(accepted.parameter_partition().has_value());
             ARIADNE_TESTING_EXPECT_EQUAL(accepted.parameter_partition()->maximum_depth(), 0u);
-            for (const X& sample : {X(1u, dp), X(1.0078125_x, dp), X(1.015625_x, dp)}) {
-                ARIADNE_TESTING_PROVE(refines(sample * exp(X(requested, dp)),
-                    accepted.evolve_model()(Vector<X>{sample})[0u]));
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(1u, dp), NativeParameterTestDPBounds(1.0078125_x, dp), NativeParameterTestDPBounds(1.015625_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(requested, dp)),
+                    accepted.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
             }
 
             // Public continuation with nonzero translation, nonlinear
@@ -4486,14 +4486,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                             const auto middle = result->initial_time() + hlf(h);
                             const auto sections = result->reach_sections(middle);
                             ARIADNE_TESTING_REQUIRE(!sections.empty());
-                            for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
+                            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
                                 const auto exact = [&](const StepSizeType& time) {
-                                    return sample / (X(1u, dp) - sample * X(time - start, dp));
+                                    return sample / (NativeParameterTestDPBounds(1u, dp) - sample * NativeParameterTestDPBounds(time - start, dp));
                                 };
                                 ARIADNE_TESTING_PROVE(refines(exact(result->final_time()),
-                                    result->evolve_model()(Vector<X>{sample})[0u]));
+                                    result->evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                                 for (const auto& section : sections)
-                                    ARIADNE_TESTING_PROVE(refines(exact(middle), section(Vector<X>{sample})[0u]));
+                                    ARIADNE_TESTING_PROVE(refines(exact(middle), section(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                             }
                         }
                     }
@@ -4555,12 +4555,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(count(AffineProfileEvent::CoveringAscentAttempt), 0u);
                 const auto sections = result.reach_sections(start + hlf(accepted));
                 ARIADNE_TESTING_REQUIRE(!sections.empty());
-                for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
-                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(accepted, dp)),
-                        result.evolve_model()(Vector<X>{sample})[0u]));
+                for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(accepted, dp)),
+                        result.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                     for (const auto& section : sections)
-                        ARIADNE_TESTING_PROVE(refines(sample * exp(X(hlf(accepted), dp)),
-                            section(Vector<X>{sample})[0u]));
+                        ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(hlf(accepted), dp)),
+                            section(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                 }
             }
         }
@@ -4597,12 +4597,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto middle = result->initial_time() + hlf(h);
             const auto sections = result->reach_sections(middle);
             ARIADNE_TESTING_REQUIRE(!sections.empty());
-            for (const X& sample : {X(0.125_x, dp), X(0.1875_x, dp), X(0.25_x, dp)}) {
-                ARIADNE_TESTING_PROVE(refines(sample * exp(X(result->final_time() - start, dp)),
-                    result->evolve_model()(Vector<X>{sample})[0u]));
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.1875_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(result->final_time() - start, dp)),
+                    result->evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
                 for (const auto& section : sections)
-                    ARIADNE_TESTING_PROVE(refines(sample * exp(X(middle - start, dp)),
-                        section(Vector<X>{sample})[0u]));
+                    ARIADNE_TESTING_PROVE(refines(sample * exp(NativeParameterTestDPBounds(middle - start, dp)),
+                        section(Vector<NativeParameterTestDPBounds>{sample})[0u]));
             }
         }
         // Preserve the single-flow and autonomous capability boundaries.
@@ -4631,11 +4631,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
         const auto q = coordinates.get(1u);
         // A non-axis-aligned Jacobian gives QR an actual rotated frame.
-        const Model polynomial({p + q + X(2u, dp), p - q + X(3u, dp)});
+        const NativeParameterTestDPModel polynomial({p + q + NativeParameterTestDPBounds(2u, dp), p - q + NativeParameterTestDPBounds(3u, dp)});
         const FloatDP zero(0u, dp), radius(0.03125_x, dp);
         const SymbolicRemainderPolicy policy(32u);
         const SymbolicTaylorState initial(polynomial,
@@ -4686,33 +4686,33 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const auto middle = result->initial_time() + hlf(h);
                 const auto sections = symbolic->reach_sections(middle);
                 ARIADNE_TESTING_REQUIRE(!sections.empty());
-                const auto check_branch = [&](const SymbolicTaylorState& branch, const X& elapsed) {
+                const auto check_branch = [&](const SymbolicTaylorState& branch, const NativeParameterTestDPBounds& elapsed) {
                     ARIADNE_TESTING_PROVE(branch.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
-                    for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                        for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                            const Vector<X> sample{u, v};
-                            const Vector<X> exact{u + v + X(2u, dp) + elapsed, u - v + X(3u, dp) + elapsed};
+                    for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                        for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                            const Vector<NativeParameterTestDPBounds> sample{u, v};
+                            const Vector<NativeParameterTestDPBounds> exact{u + v + NativeParameterTestDPBounds(2u, dp) + elapsed, u - v + NativeParameterTestDPBounds(3u, dp) + elapsed};
                             const auto value = branch(sample);
                             for (SizeType j = 0u; j != 2u; ++j) {
-                                ARIADNE_TESTING_PROVE(refines(exact[j] - X(radius), value[j]));
-                                ARIADNE_TESTING_PROVE(refines(exact[j] + X(radius), value[j]));
+                                ARIADNE_TESTING_PROVE(refines(exact[j] - NativeParameterTestDPBounds(radius), value[j]));
+                                ARIADNE_TESTING_PROVE(refines(exact[j] + NativeParameterTestDPBounds(radius), value[j]));
                             }
                         }
                     }
                 };
-                check_branch(symbolic->evolve_model(), X(result->final_time() - start, dp));
+                check_branch(symbolic->evolve_model(), NativeParameterTestDPBounds(result->final_time() - start, dp));
                 for (const auto& section : sections)
-                    check_branch(section, X(middle - start, dp));
-                const auto retained = next.physical_mapping()(Vector<X>{X(0u, dp), X(0u, dp)});
-                const auto carried = next_physical(Vector<X>{X(0u, dp), X(0u, dp)});
-                const X elapsed(result->final_time() - start, dp);
+                    check_branch(section, NativeParameterTestDPBounds(middle - start, dp));
+                const auto retained = next.physical_mapping()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0u, dp)});
+                const auto carried = next_physical(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0u, dp)});
+                const NativeParameterTestDPBounds elapsed(result->final_time() - start, dp);
                 for (SizeType j = 0u; j != 2u; ++j) {
-                    const X exact = X(2u + j, dp) + elapsed;
-                    const X reconstructed = X(next.centre()[j]) + carried[j];
-                    ARIADNE_TESTING_PROVE(refines(exact - X(radius), retained[j]));
-                    ARIADNE_TESTING_PROVE(refines(exact + X(radius), retained[j]));
-                    ARIADNE_TESTING_PROVE(refines(exact - X(radius), reconstructed));
-                    ARIADNE_TESTING_PROVE(refines(exact + X(radius), reconstructed));
+                    const NativeParameterTestDPBounds exact = NativeParameterTestDPBounds(2u + j, dp) + elapsed;
+                    const NativeParameterTestDPBounds reconstructed = NativeParameterTestDPBounds(next.centre()[j]) + carried[j];
+                    ARIADNE_TESTING_PROVE(refines(exact - NativeParameterTestDPBounds(radius), retained[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact + NativeParameterTestDPBounds(radius), retained[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact - NativeParameterTestDPBounds(radius), reconstructed));
+                    ARIADNE_TESTING_PROVE(refines(exact + NativeParameterTestDPBounds(radius), reconstructed));
                 }
             }
             const auto second_leaves = second.parameter_partition()->subdomains();
@@ -4728,11 +4728,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
-        const auto coordinates = Model::identity(chart, carried_sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, carried_sweeper);
         const auto p = coordinates.get(0u), q = coordinates.get(1u);
         const FloatDP zero(0u, dp), radius(0.03125_x, dp);
         const SymbolicRemainderPolicy policy(64u);
-        const SymbolicTaylorState initial(Model({p + q + X(2u, dp), p - q + X(3u, dp)}),
+        const SymbolicTaylorState initial(NativeParameterTestDPModel({p + q + NativeParameterTestDPBounds(2u, dp), p - q + NativeParameterTestDPBounds(3u, dp)}),
             SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
                 Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)), policy);
         const StepSizeType start(0.5_x), h(0.03125_x);
@@ -4797,16 +4797,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                 ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < reach_budget);
                                 ARIADNE_TESTING_PROVE(remainder.support(sum).raw() >= FloatDP(0.0625_x, dp));
                                 ARIADNE_TESTING_PROVE(branch.properties().supports_graded_threshold_trials());
-                                const X elapsed(time - start, dp);
-                                for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                                    for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                                        const Vector<X> sample{u, v};
-                                        const Vector<X> exact{u + v + X(2u, dp) + elapsed,
-                                            u - v + X(3u, dp) + (stationary ? X(zero) : elapsed)};
+                                const NativeParameterTestDPBounds elapsed(time - start, dp);
+                                for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                                    for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                                        const Vector<NativeParameterTestDPBounds> sample{u, v};
+                                        const Vector<NativeParameterTestDPBounds> exact{u + v + NativeParameterTestDPBounds(2u, dp) + elapsed,
+                                            u - v + NativeParameterTestDPBounds(3u, dp) + (stationary ? NativeParameterTestDPBounds(zero) : elapsed)};
                                         const auto actual = branch(sample);
                                         for (SizeType i = 0u; i != 2u; ++i) {
-                                            ARIADNE_TESTING_PROVE(refines(exact[i] - X(radius), actual[i]));
-                                            ARIADNE_TESTING_PROVE(refines(exact[i] + X(radius), actual[i]));
+                                            ARIADNE_TESTING_PROVE(refines(exact[i] - NativeParameterTestDPBounds(radius), actual[i]));
+                                            ARIADNE_TESTING_PROVE(refines(exact[i] + NativeParameterTestDPBounds(radius), actual[i]));
                                         }
                                     }
                                 }
@@ -4878,7 +4878,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             dp, 6u, GradedSweepMode::Threshold, threshold);
         const SymbolicRemainderPolicy policy(16u);
         const auto initial = SymbolicTaylorState::identity(chart, carried, policy);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(chart, carried));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel::identity(chart, carried));
         const auto one = EffectiveScalarMultivariateFunction::constant(2u, Real(1));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
         for (bool joint : {false, true}) {
@@ -4936,9 +4936,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         for (const auto& reach : report.affine_record->reaches) check_record(reach);
                     }
                     const auto check_map = [&](const auto& map, const StepSizeType& instant) {
-                        const Vector<X> sample{X(0.125_x, dp), X(zero)};
-                        const X elapsed(instant - start, dp);
-                        const X decay = X(0.125_x, dp) * exp(-elapsed);
+                        const Vector<NativeParameterTestDPBounds> sample{NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(zero)};
+                        const NativeParameterTestDPBounds elapsed(instant - start, dp);
+                        const NativeParameterTestDPBounds decay = NativeParameterTestDPBounds(0.125_x, dp) * exp(-elapsed);
                         const auto value = map(sample);
                         ARIADNE_TESTING_PROVE(refines(scalar_only ? decay : sample[0u] + elapsed, value[0u]));
                         ARIADNE_TESTING_PROVE(refines(scalar_only ? sample[0u] - decay : elapsed, value[1u]));
@@ -5060,7 +5060,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType chart{{0.125_x, 0.25_x}};
         const FloatDP zero(0u, dp), radius(0.00390625_x, dp);
         const SymbolicRemainderPolicy policy(32u);
-        const SymbolicTaylorState initial(Model::identity(chart, sweeper),
+        const SymbolicTaylorState initial(NativeParameterTestDPModel::identity(chart, sweeper),
             SymbolicTaylorState::Remainder(Vector<FloatDP>(1u, zero),
                 Matrix<FloatDP>(1u, 1u, radius), Vector<FloatDP>(1u, zero)), policy);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -5081,11 +5081,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
             const auto& endpoint = result->symbolic_continuation()->evolve_model();
             ARIADNE_TESTING_EXPECT_EQUAL(endpoint.domain(), chart);
-            const X elapsed(result->final_time() - start, dp);
-            for (const X& sample : {X(0.125_x, dp), X(0.25_x, dp)}) {
-                const auto actual = endpoint(Vector<X>{sample});
-                ARIADNE_TESTING_PROVE(refines((sample - X(radius)) * exp(elapsed), actual[0u]));
-                ARIADNE_TESTING_PROVE(refines((sample + X(radius)) * exp(elapsed), actual[0u]));
+            const NativeParameterTestDPBounds elapsed(result->final_time() - start, dp);
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0.125_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                const auto actual = endpoint(Vector<NativeParameterTestDPBounds>{sample});
+                ARIADNE_TESTING_PROVE(refines((sample - NativeParameterTestDPBounds(radius)) * exp(elapsed), actual[0u]));
+                ARIADNE_TESTING_PROVE(refines((sample + NativeParameterTestDPBounds(radius)) * exp(elapsed), actual[0u]));
             }
         }
     }
@@ -5103,13 +5103,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
         const auto q = coordinates.get(1u);
         const FloatDP zero(0u, dp), radius(0.03125_x, dp);
         const FloatDP centre(0.015625_x, dp), independent(0.00390625_x, dp);
         const SymbolicRemainderPolicy policy(64u);
-        const SymbolicTaylorState initial(Model({p + q + X(2u, dp), p - q + X(3u, dp)}),
+        const SymbolicTaylorState initial(NativeParameterTestDPModel({p + q + NativeParameterTestDPBounds(2u, dp), p - q + NativeParameterTestDPBounds(3u, dp)}),
             SymbolicTaylorState::Remainder(Vector<FloatDP>{zero, centre},
                 Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>{zero, independent}), policy);
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
@@ -5122,23 +5122,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(state.symbolic_remainder().support(difference).raw() < radius);
             ARIADNE_TESTING_PROVE(state.symbolic_remainder().support(-difference).raw() < radius);
         };
-        const auto check_branch = [&](const SymbolicTaylorState& branch, const X& elapsed) {
+        const auto check_branch = [&](const SymbolicTaylorState& branch, const NativeParameterTestDPBounds& elapsed) {
             ARIADNE_TESTING_EXPECT_EQUAL(branch.domain(), chart);
             ARIADNE_TESTING_EXPECT_EQUAL(branch.remainder_policy().max_generators, policy.max_generators);
             check_support(branch);
-            for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                    const Vector<X> sample{u, v};
+            for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    const Vector<NativeParameterTestDPBounds> sample{u, v};
                     const auto value = branch(sample);
                     const auto before = initial(sample);
                     ARIADNE_TESTING_PROVE(refines(before[1u], value[1u]));
                     ARIADNE_TESTING_PROVE(refines(value[1u], before[1u]));
-                    const X x0 = u + v + X(2u, dp);
-                    const X y0 = u - v + X(3u, dp) + X(centre);
-                    for (const X& sign : {X(-1, dp), X(1u, dp)}) {
-                        for (const X& axis : {X(-1, dp), X(1u, dp)}) {
-                            const X actual_y = y0 + sign * X(radius) + axis * X(independent);
-                            const X actual_x = x0 + sign * X(radius) + elapsed * actual_y;
+                    const NativeParameterTestDPBounds x0 = u + v + NativeParameterTestDPBounds(2u, dp);
+                    const NativeParameterTestDPBounds y0 = u - v + NativeParameterTestDPBounds(3u, dp) + NativeParameterTestDPBounds(centre);
+                    for (const NativeParameterTestDPBounds& sign : {NativeParameterTestDPBounds(-1, dp), NativeParameterTestDPBounds(1u, dp)}) {
+                        for (const NativeParameterTestDPBounds& axis : {NativeParameterTestDPBounds(-1, dp), NativeParameterTestDPBounds(1u, dp)}) {
+                            const NativeParameterTestDPBounds actual_y = y0 + sign * NativeParameterTestDPBounds(radius) + axis * NativeParameterTestDPBounds(independent);
+                            const NativeParameterTestDPBounds actual_x = x0 + sign * NativeParameterTestDPBounds(radius) + elapsed * actual_y;
                             ARIADNE_TESTING_PROVE(refines(actual_x, value[0u]));
                             ARIADNE_TESTING_PROVE(refines(actual_y, value[1u]));
                         }
@@ -5184,18 +5184,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_REQUIRE(result->symbolic_continuation() != nullptr);
                 ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
                 const auto* symbolic = result->symbolic_continuation();
-                check_branch(symbolic->evolve_model(), X(result->final_time() - start, dp));
+                check_branch(symbolic->evolve_model(), NativeParameterTestDPBounds(result->final_time() - start, dp));
                 const auto middle = result->initial_time() + hlf(h);
                 const auto sections = symbolic->reach_sections(middle);
                 ARIADNE_TESTING_REQUIRE(!sections.empty());
                 for (const auto& section : sections)
-                    check_branch(section, X(middle - start, dp));
+                    check_branch(section, NativeParameterTestDPBounds(middle - start, dp));
                 const auto& next = result->affine_continuation()->state;
                 ARIADNE_TESTING_REQUIRE(next.symbolic_mapping() != nullptr);
                 ARIADNE_TESTING_REQUIRE(next.has_physical_mapping());
                 ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_domain(), chart);
                 check_support(next.symbolic_mapping()->local.linear_image(next.linear_map()));
-                const Vector<X> sample{X(0u, dp), X(0u, dp)};
+                const Vector<NativeParameterTestDPBounds> sample{NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0u, dp)};
                 const auto before = initial(sample);
                 const auto retained = next.physical_mapping()(sample);
                 ARIADNE_TESTING_PROVE(refines(before[1u], retained[1u]));
@@ -5229,8 +5229,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType parameters{{-0.25_x, 0.25_x}};
         const auto timed_chart = product(chart, parameters);
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
-        const auto timed_coordinates = Model::identity(timed_chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
+        const auto timed_coordinates = NativeParameterTestDPModel::identity(timed_chart, sweeper);
         const auto p = coordinates.get(0u);
         const auto q = coordinates.get(1u);
         const auto u = timed_coordinates.get(0u);
@@ -5240,12 +5240,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const SymbolicRemainderPolicy policy(32u);
         const SymbolicTaylorState::Remainder remainder(Vector<FloatDP>(2u, zero),
             Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero));
-        const SymbolicTaylorState initial(Model({p + q + X(2u, dp), p - q + X(3u, dp)}),
+        const SymbolicTaylorState initial(NativeParameterTestDPModel({p + q + NativeParameterTestDPBounds(2u, dp), p - q + NativeParameterTestDPBounds(3u, dp)}),
             remainder, policy);
-        const SymbolicTaylorState timed_initial(Model({u + v + a0 + X(2u, dp), u - v + a0 + X(3u, dp)}),
+        const SymbolicTaylorState timed_initial(NativeParameterTestDPModel({u + v + a0 + NativeParameterTestDPBounds(2u, dp), u - v + a0 + NativeParameterTestDPBounds(3u, dp)}),
             remainder, policy);
-        const ValidatedScalarMultivariateFunctionPatch clock(p + X(1u, dp));
-        const ValidatedVectorMultivariateFunctionPatch parameter_map(Model({p + q}));
+        const ValidatedScalarMultivariateFunctionPatch clock(p + NativeParameterTestDPBounds(1u, dp));
+        const ValidatedVectorMultivariateFunctionPatch parameter_map(NativeParameterTestDPModel({p + q}));
         const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto a = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + a, time + a});
@@ -5285,23 +5285,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(next_physical.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
         };
         const auto check_fibre = [&](const ValidatedIntegrationStep& result,
-            const StepSizeType& elapsed_before, const Vector<X>& sample,
-            const Vector<X>& initial_value, const X& clock0, const X& fixed) {
-            const auto exact = [&](SizeType j, const X& elapsed) {
-                return initial_value[j] + (clock0 + fixed) * elapsed + sqr(elapsed) / X(2u, dp);
+            const StepSizeType& elapsed_before, const Vector<NativeParameterTestDPBounds>& sample,
+            const Vector<NativeParameterTestDPBounds>& initial_value, const NativeParameterTestDPBounds& clock0, const NativeParameterTestDPBounds& fixed) {
+            const auto exact = [&](SizeType j, const NativeParameterTestDPBounds& elapsed) {
+                return initial_value[j] + (clock0 + fixed) * elapsed + sqr(elapsed) / NativeParameterTestDPBounds(2u, dp);
             };
             const auto* symbolic = result.symbolic_continuation();
             const auto& next = result.affine_continuation()->state;
             const auto next_physical = next.symbolic_mapping()->local.linear_image(next.linear_map());
-            const X elapsed(elapsed_before + result.time_step(), dp);
+            const NativeParameterTestDPBounds elapsed(elapsed_before + result.time_step(), dp);
             const auto endpoint = symbolic->evolve_model()(sample);
             const auto ordinary = result.evolve_model()(sample);
             const auto retained = next.physical_mapping()(sample);
             const auto carried = next_physical(sample);
             for (SizeType j = 0u; j != 2u; ++j) {
-                const auto lower = exact(j, elapsed) - X(radius);
-                const auto upper = exact(j, elapsed) + X(radius);
-                const auto reconstructed = X(next.centre()[j]) + carried[j];
+                const auto lower = exact(j, elapsed) - NativeParameterTestDPBounds(radius);
+                const auto upper = exact(j, elapsed) + NativeParameterTestDPBounds(radius);
+                const auto reconstructed = NativeParameterTestDPBounds(next.centre()[j]) + carried[j];
                 ARIADNE_TESTING_PROVE(refines(lower, endpoint[j]));
                 ARIADNE_TESTING_PROVE(refines(upper, endpoint[j]));
                 ARIADNE_TESTING_PROVE(refines(lower, ordinary[j]));
@@ -5312,15 +5312,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(refines(upper, reconstructed));
             }
             const auto middle = result.initial_time() + hlf(result.time_step());
-            const X middle_elapsed(elapsed_before + hlf(result.time_step()), dp);
+            const NativeParameterTestDPBounds middle_elapsed(elapsed_before + hlf(result.time_step()), dp);
             const auto sections = symbolic->reach_sections(middle);
             ARIADNE_TESTING_REQUIRE(!sections.empty());
             for (const auto& section : sections) {
                 ARIADNE_TESTING_PROVE(section.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
                 const auto value = section(sample);
                 for (SizeType j = 0u; j != 2u; ++j) {
-                    ARIADNE_TESTING_PROVE(refines(exact(j, middle_elapsed) - X(radius), value[j]));
-                    ARIADNE_TESTING_PROVE(refines(exact(j, middle_elapsed) + X(radius), value[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact(j, middle_elapsed) - NativeParameterTestDPBounds(radius), value[j]));
+                    ARIADNE_TESTING_PROVE(refines(exact(j, middle_elapsed) + NativeParameterTestDPBounds(radius), value[j]));
                 }
             }
         };
@@ -5346,13 +5346,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(continued[i], leaves[i]);
             };
             check_geometry(first, second);
-            for (const X& r : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& t : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                    for (const X& fixed : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                        const Vector<X> sample{r, t, fixed};
-                        const Vector<X> value{r + t + fixed + X(2u, dp), r - t + fixed + X(3u, dp)};
-                        check_fibre(first, StepSizeType(0u), sample, value, X(start, dp), fixed);
-                        check_fibre(second, first.time_step(), sample, value, X(start, dp), fixed);
+            for (const NativeParameterTestDPBounds& r : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& t : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    for (const NativeParameterTestDPBounds& fixed : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                        const Vector<NativeParameterTestDPBounds> sample{r, t, fixed};
+                        const Vector<NativeParameterTestDPBounds> value{r + t + fixed + NativeParameterTestDPBounds(2u, dp), r - t + fixed + NativeParameterTestDPBounds(3u, dp)};
+                        check_fibre(first, StepSizeType(0u), sample, value, NativeParameterTestDPBounds(start, dp), fixed);
+                        check_fibre(second, first.time_step(), sample, value, NativeParameterTestDPBounds(start, dp), fixed);
                     }
                 }
             }
@@ -5370,13 +5370,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 field, correlated_first, next_clock, parameter_map, suggest(h)));
             check_result(correlated_second, chart, ExactBoxType(0u), false, StepSizeType(0u), strategy);
             check_geometry(correlated_first, correlated_second);
-            for (const X& r : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& t : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                    const Vector<X> sample{r, t};
-                    const Vector<X> value{r + t + X(2u, dp), r - t + X(3u, dp)};
-                    check_fibre(correlated_first, StepSizeType(0u), sample, value, r + X(1u, dp), r + t);
-                    check_fibre(correlated_second, correlated_first.time_step(), sample, value, r + X(1u, dp), r + t);
-                    ARIADNE_TESTING_PROVE(refines(r + X(1u, dp) + X(correlated_first.time_step(), dp), next_clock(sample)));
+            for (const NativeParameterTestDPBounds& r : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& t : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    const Vector<NativeParameterTestDPBounds> sample{r, t};
+                    const Vector<NativeParameterTestDPBounds> value{r + t + NativeParameterTestDPBounds(2u, dp), r - t + NativeParameterTestDPBounds(3u, dp)};
+                    check_fibre(correlated_first, StepSizeType(0u), sample, value, r + NativeParameterTestDPBounds(1u, dp), r + t);
+                    check_fibre(correlated_second, correlated_first.time_step(), sample, value, r + NativeParameterTestDPBounds(1u, dp), r + t);
+                    ARIADNE_TESTING_PROVE(refines(r + NativeParameterTestDPBounds(1u, dp) + NativeParameterTestDPBounds(correlated_first.time_step(), dp), next_clock(sample)));
                 }
             }
         }
@@ -5437,17 +5437,17 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType start(0.5_x), h(0.03125_x);
         const UpperBoxType bound{{-1, 5}, {-1, 5}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto timed_coordinates = Model::identity(timed_chart, sweeper);
-        const auto correlated_coordinates = Model::identity(states, sweeper);
+        const auto timed_coordinates = NativeParameterTestDPModel::identity(timed_chart, sweeper);
+        const auto correlated_coordinates = NativeParameterTestDPModel::identity(states, sweeper);
         const auto p = correlated_coordinates.get(0u);
         const auto q = correlated_coordinates.get(1u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({
-            p + q + X(2u, dp), q + X(3u, dp)}));
-        const ValidatedScalarMultivariateFunctionPatch clock(p + X(1u, dp));
-        const ValidatedVectorMultivariateFunctionPatch correlated_parameters(Model({p + q}));
-        const ValidatedVectorMultivariateFunctionPatch timed_mapping(Model({
-            timed_coordinates.get(0u) + timed_coordinates.get(2u) + X(2u, dp),
-            timed_coordinates.get(1u) + X(3u, dp)}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({
+            p + q + NativeParameterTestDPBounds(2u, dp), q + NativeParameterTestDPBounds(3u, dp)}));
+        const ValidatedScalarMultivariateFunctionPatch clock(p + NativeParameterTestDPBounds(1u, dp));
+        const ValidatedVectorMultivariateFunctionPatch correlated_parameters(NativeParameterTestDPModel({p + q}));
+        const ValidatedVectorMultivariateFunctionPatch timed_mapping(NativeParameterTestDPModel({
+            timed_coordinates.get(0u) + timed_coordinates.get(2u) + NativeParameterTestDPBounds(2u, dp),
+            timed_coordinates.get(1u) + NativeParameterTestDPBounds(3u, dp)}));
         const auto time = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
         const auto a = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
         const auto zero = EffectiveScalarMultivariateFunction::constant(4u, Real(0));
@@ -5460,8 +5460,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
             const auto check_result = [&](const ValidatedIntegrationStep& result, const ExactBoxType& chart,
                 const ExactBoxType& fixed, bool timed, const StepSizeType& expected_start,
-                const StepSizeType& elapsed_before, const Vector<X>& sample,
-                const X& x0, const X& y0, const X& clock0, const X& parameter) {
+                const StepSizeType& elapsed_before, const Vector<NativeParameterTestDPBounds>& sample,
+                const NativeParameterTestDPBounds& x0, const NativeParameterTestDPBounds& y0, const NativeParameterTestDPBounds& clock0, const NativeParameterTestDPBounds& parameter) {
                 ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), expected_start);
                 ARIADNE_TESTING_EXPECT_EQUAL(result.has_explicit_time(), timed);
                 ARIADNE_TESTING_EXPECT_EQUAL(result.constant_parameter_domain(), fixed);
@@ -5475,18 +5475,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const auto& next = result.affine_continuation()->state;
                 ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_domain(), chart);
                 ARIADNE_TESTING_REQUIRE(next.has_physical_mapping());
-                const auto exact_x = [&](const X& elapsed) {
+                const auto exact_x = [&](const NativeParameterTestDPBounds& elapsed) {
                     return x0 + (clock0 + parameter) * elapsed + hlf(sqr(elapsed));
                 };
-                const X end(elapsed_before + result.time_step(), dp);
+                const NativeParameterTestDPBounds end(elapsed_before + result.time_step(), dp);
                 const auto value = result.evolve_model()(sample);
                 const auto retained = next.physical_mapping()(sample);
                 const auto carried = next.normalised_mapping()(sample);
-                const Vector<X> exact{exact_x(end), y0};
+                const Vector<NativeParameterTestDPBounds> exact{exact_x(end), y0};
                 for (SizeType j = 0u; j != 2u; ++j) {
-                    X reconstructed(next.centre()[j]);
+                    NativeParameterTestDPBounds reconstructed(next.centre()[j]);
                     for (SizeType k = 0u; k != 2u; ++k)
-                        reconstructed += X(next.linear_map()[j][k]) * carried[k];
+                        reconstructed += NativeParameterTestDPBounds(next.linear_map()[j][k]) * carried[k];
                     ARIADNE_TESTING_PROVE(refines(exact[j], value[j]));
                     ARIADNE_TESTING_PROVE(refines(exact[j], retained[j]));
                     ARIADNE_TESTING_PROVE(refines(exact[j], reconstructed));
@@ -5496,7 +5496,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(result.reach_parameter_domain(slab), chart);
                 const auto sections = result.reach_sections(expected_start + hlf(result.time_step()));
                 ARIADNE_TESTING_REQUIRE(!sections.empty());
-                const X middle(elapsed_before + hlf(result.time_step()), dp);
+                const NativeParameterTestDPBounds middle(elapsed_before + hlf(result.time_step()), dp);
                 for (const auto& section : sections) {
                     const auto v = section(sample);
                     ARIADNE_TESTING_PROVE(refines(exact_x(middle), v[0u]));
@@ -5513,21 +5513,21 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto next_clock = correlated_first.endpoint_clock_map(clock);
             const auto correlated_second = solver.step(ValidatedIntegrationRequest::with_conditioning(
                 field, correlated_first, next_clock, correlated_parameters, suggest(h)));
-            for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                    for (const X& fixed : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                        const Vector<X> sample{u, v, fixed};
+            for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                    for (const NativeParameterTestDPBounds& fixed : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                        const Vector<NativeParameterTestDPBounds> sample{u, v, fixed};
                         check_result(first, timed_chart, parameters, true, start, StepSizeType(0u),
-                            sample, u + fixed + X(2u, dp), v + X(3u, dp), X(start, dp), fixed);
+                            sample, u + fixed + NativeParameterTestDPBounds(2u, dp), v + NativeParameterTestDPBounds(3u, dp), NativeParameterTestDPBounds(start, dp), fixed);
                         check_result(second, timed_chart, parameters, true, first.final_time(), first.time_step(),
-                            sample, u + fixed + X(2u, dp), v + X(3u, dp), X(start, dp), fixed);
+                            sample, u + fixed + NativeParameterTestDPBounds(2u, dp), v + NativeParameterTestDPBounds(3u, dp), NativeParameterTestDPBounds(start, dp), fixed);
                     }
-                    const Vector<X> sample{u, v};
+                    const Vector<NativeParameterTestDPBounds> sample{u, v};
                     check_result(correlated_first, states, ExactBoxType(0u), false, StepSizeType(0u), StepSizeType(0u),
-                        sample, u + v + X(2u, dp), v + X(3u, dp), u + X(1u, dp), u + v);
+                        sample, u + v + NativeParameterTestDPBounds(2u, dp), v + NativeParameterTestDPBounds(3u, dp), u + NativeParameterTestDPBounds(1u, dp), u + v);
                     check_result(correlated_second, states, ExactBoxType(0u), false, StepSizeType(0u), correlated_first.time_step(),
-                        sample, u + v + X(2u, dp), v + X(3u, dp), u + X(1u, dp), u + v);
-                    ARIADNE_TESTING_PROVE(refines(u + X(1u, dp) + X(correlated_first.time_step(), dp), next_clock(sample)));
+                        sample, u + v + NativeParameterTestDPBounds(2u, dp), v + NativeParameterTestDPBounds(3u, dp), u + NativeParameterTestDPBounds(1u, dp), u + v);
+                    ARIADNE_TESTING_PROVE(refines(u + NativeParameterTestDPBounds(1u, dp) + NativeParameterTestDPBounds(correlated_first.time_step(), dp), next_clock(sample)));
                 }
             }
         }
@@ -5539,12 +5539,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.25_x, 0.25_x}};
         const StepSizeType h(0.125_x);
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
         const auto q = coordinates.get(1u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p - q}));
-        const ValidatedScalarMultivariateFunctionPatch clock(p + X(1u, dp));
-        const ValidatedVectorMultivariateFunctionPatch parameters(Model({p + q}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({p - q}));
+        const ValidatedScalarMultivariateFunctionPatch clock(p + NativeParameterTestDPBounds(1u, dp));
+        const ValidatedVectorMultivariateFunctionPatch parameters(NativeParameterTestDPModel({p + q}));
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto a = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + a});
@@ -5589,15 +5589,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(result->reach_parameter_domain(slab), chart);
                 const auto sections = result->reach_sections(hlf(h));
                 ARIADNE_TESTING_REQUIRE(sections.size() != 0u);
-                for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                    for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                        const auto exact = [&](const X& elapsed) {
-                            return u - v + (X(1u, dp) + u + u + v) * elapsed + sqr(elapsed) / X(2u, dp);
+                for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                    for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                        const auto exact = [&](const NativeParameterTestDPBounds& elapsed) {
+                            return u - v + (NativeParameterTestDPBounds(1u, dp) + u + u + v) * elapsed + sqr(elapsed) / NativeParameterTestDPBounds(2u, dp);
                         };
                         const StepSizeType offset = result == &first ? StepSizeType(0u) : h;
-                        ARIADNE_TESTING_PROVE(refines(exact(X(offset + h, dp)), result->evolve_model()(Vector<X>{u, v})[0u]));
+                        ARIADNE_TESTING_PROVE(refines(exact(NativeParameterTestDPBounds(offset + h, dp)), result->evolve_model()(Vector<NativeParameterTestDPBounds>{u, v})[0u]));
                         for (const auto& section : sections)
-                            ARIADNE_TESTING_PROVE(refines(exact(X(offset + hlf(h), dp)), section(Vector<X>{u, v})[0u]));
+                            ARIADNE_TESTING_PROVE(refines(exact(NativeParameterTestDPBounds(offset + hlf(h), dp)), section(Vector<NativeParameterTestDPBounds>{u, v})[0u]));
                     }
                 }
             }
@@ -5611,11 +5611,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.125_x);
         const Sweeper<FloatDP> carried_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.00000095367431640625_x, dp));
-        const auto coordinates = Model::identity(chart, carried_sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, carried_sweeper);
         const auto p = coordinates.get(0u), q = coordinates.get(1u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p - q}));
-        const ValidatedScalarMultivariateFunctionPatch clock(p + X(1u, dp));
-        const ValidatedVectorMultivariateFunctionPatch parameters(Model({p + q}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({p - q}));
+        const ValidatedScalarMultivariateFunctionPatch clock(p + NativeParameterTestDPBounds(1u, dp));
+        const ValidatedVectorMultivariateFunctionPatch parameters(NativeParameterTestDPModel({p + q}));
         const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
         const auto a = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + a});
@@ -5680,14 +5680,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     }
                     const auto sections = result.reach_sections(hlf(h));
                     ARIADNE_TESTING_REQUIRE(!sections.empty());
-                    for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                        for (const X& v : {X(-0.25_x, dp), X(0.25_x, dp)}) {
-                            const auto exact = [&](const X& elapsed) {
-                                return u - v + (X(1u, dp) + u + u + v) * elapsed + sqr(elapsed) / X(2u, dp);
+                    for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                        for (const NativeParameterTestDPBounds& v : {NativeParameterTestDPBounds(-0.25_x, dp), NativeParameterTestDPBounds(0.25_x, dp)}) {
+                            const auto exact = [&](const NativeParameterTestDPBounds& elapsed) {
+                                return u - v + (NativeParameterTestDPBounds(1u, dp) + u + u + v) * elapsed + sqr(elapsed) / NativeParameterTestDPBounds(2u, dp);
                             };
-                            ARIADNE_TESTING_PROVE(refines(exact(X(offset + h, dp)), result.evolve_model()(Vector<X>{u, v})[0u]));
+                            ARIADNE_TESTING_PROVE(refines(exact(NativeParameterTestDPBounds(offset + h, dp)), result.evolve_model()(Vector<NativeParameterTestDPBounds>{u, v})[0u]));
                             for (const auto& section : sections)
-                                ARIADNE_TESTING_PROVE(refines(exact(X(offset + hlf(h), dp)), section(Vector<X>{u, v})[0u]));
+                                ARIADNE_TESTING_PROVE(refines(exact(NativeParameterTestDPBounds(offset + hlf(h), dp)), section(Vector<NativeParameterTestDPBounds>{u, v})[0u]));
                         }
                     }
                 };
@@ -5695,10 +5695,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 check(first, StepSizeType(0u));
                 const auto next_clock = first.endpoint_clock_map(clock);
                 ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), chart);
-                for (const X& u : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                    const Vector<X> sample{u, X(0u, dp)};
-                    ARIADNE_TESTING_PROVE(refines(X(1u, dp) + u + X(h, dp), next_clock(sample)));
-                    ARIADNE_TESTING_PROVE(refines(X(1u, dp) + u, clock(sample)));
+                for (const NativeParameterTestDPBounds& u : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                    const Vector<NativeParameterTestDPBounds> sample{u, NativeParameterTestDPBounds(0u, dp)};
+                    ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(1u, dp) + u + NativeParameterTestDPBounds(h, dp), next_clock(sample)));
+                    ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(1u, dp) + u, clock(sample)));
                 }
                 const auto second = controller.step(solver, ValidatedIntegrationRequest::with_conditioning(
                     field, first, next_clock, parameters, suggest(h)));
@@ -5742,7 +5742,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto polynomial = Model::identity(chart, sweeper);
+        const auto polynomial = NativeParameterTestDPModel::identity(chart, sweeper);
         const FloatDP zero(0u, dp), radius(0.03125_x, dp);
         const SymbolicTaylorState initial(polynomial,
             SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
@@ -5753,7 +5753,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x - x + 1, y - y + 1});
         const StepSizeType start(0.5_x), h(0.125_x);
         const Vector<FloatDP> difference({FloatDP(1u, dp), FloatDP(-1, dp)});
-        const Vector<X> sample(2u, X(0u, dp));
+        const Vector<NativeParameterTestDPBounds> sample(2u, NativeParameterTestDPBounds(0u, dp));
         solver->set_remainder_policy(initial.remainder_policy());
         NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
         const auto first = [&]() {
@@ -5805,21 +5805,21 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const auto& remainder = symbolic->evolve_model().symbolic_remainder();
             ARIADNE_TESTING_PROVE(remainder.support(difference).raw() < FloatDP(0.0009765625_x, dp));
             const auto value = symbolic->evolve_model()(sample);
-            const X elapsed(result->final_time() - start, dp);
+            const NativeParameterTestDPBounds elapsed(result->final_time() - start, dp);
             for (SizeType j = 0u; j != 2u; ++j) {
-                ARIADNE_TESTING_PROVE(refines(elapsed - X(radius), value[j]));
-                ARIADNE_TESTING_PROVE(refines(elapsed + X(radius), value[j]));
+                ARIADNE_TESTING_PROVE(refines(elapsed - NativeParameterTestDPBounds(radius), value[j]));
+                ARIADNE_TESTING_PROVE(refines(elapsed + NativeParameterTestDPBounds(radius), value[j]));
             }
             const auto middle_time = result->initial_time() + hlf(result->time_step());
             const auto sections = symbolic->reach_sections(middle_time);
             ARIADNE_TESTING_REQUIRE(!sections.empty());
-            const X middle_elapsed(middle_time - start, dp);
+            const NativeParameterTestDPBounds middle_elapsed(middle_time - start, dp);
             for (const auto& middle : sections) {
                 ARIADNE_TESTING_PROVE(middle.symbolic_remainder().support(difference).raw() < FloatDP(0.0009765625_x, dp));
                 const auto middle_value = middle(sample);
                 for (SizeType j = 0u; j != 2u; ++j) {
-                    ARIADNE_TESTING_PROVE(refines(middle_elapsed - X(radius), middle_value[j]));
-                    ARIADNE_TESTING_PROVE(refines(middle_elapsed + X(radius), middle_value[j]));
+                    ARIADNE_TESTING_PROVE(refines(middle_elapsed - NativeParameterTestDPBounds(radius), middle_value[j]));
+                    ARIADNE_TESTING_PROVE(refines(middle_elapsed + NativeParameterTestDPBounds(radius), middle_value[j]));
                 }
             }
         }
@@ -5881,7 +5881,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const FloatDP zero(0u, dp), radius(0.03125_x, dp);
-        const SymbolicTaylorState initial(Model::identity(chart, sweeper),
+        const SymbolicTaylorState initial(NativeParameterTestDPModel::identity(chart, sweeper),
             SymbolicTaylorState::Remainder(Vector<FloatDP>(2u, zero),
                 Matrix<FloatDP>(2u, 1u, radius), Vector<FloatDP>(2u, zero)),
             SymbolicRemainderPolicy(32u));
@@ -5927,13 +5927,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 [&]() { return producer->assemble(*candidate, NumericalCovering{{domain, *proof}}); });
             ARIADNE_TESTING_EXPECT_EQUAL(maps.endpoint.domain(), domain);
             ARIADNE_TESTING_EXPECT_EQUAL(static_cast<bool>(maps.symbolic), symbolic);
-            const Vector<X> sample(2u, X(0u, dp));
+            const Vector<NativeParameterTestDPBounds> sample(2u, NativeParameterTestDPBounds(0u, dp));
             const auto value = maps.endpoint(sample);
             for (SizeType i = 0u; i != 2u; ++i) {
-                ARIADNE_TESTING_PROVE(refines(X(h, dp), value[i]));
+                ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(h, dp), value[i]));
                 if (symbolic) {
-                    ARIADNE_TESTING_PROVE(refines(X(h, dp) - X(radius), value[i]));
-                    ARIADNE_TESTING_PROVE(refines(X(h, dp) + X(radius), value[i]));
+                    ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(h, dp) - NativeParameterTestDPBounds(radius), value[i]));
+                    ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(h, dp) + NativeParameterTestDPBounds(radius), value[i]));
                 }
             }
         };
@@ -5959,9 +5959,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}}, native_initial{{0.0_x, 0.5_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
-        const Model carried({p - sqr(p)});
+        const NativeParameterTestDPModel carried({p - sqr(p)});
         const ValidatedVectorMultivariateFunctionPatch mapping(carried);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
@@ -6033,15 +6033,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.partition.maximum_depth(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.step.reach_parameter_domain(0u), chart);
         ARIADNE_TESTING_EXPECT_EQUAL(partitioned.step.evolve_model().domain(), chart);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial = sample * (X(1u, dp) - sample);
-            for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
-                const X exact = initial * exp(elapsed);
-                const auto actual = partitioned.step.reach_models()[0u](Vector<X>{sample, elapsed});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial = sample * (NativeParameterTestDPBounds(1u, dp) - sample);
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(smaller, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                const NativeParameterTestDPBounds exact = initial * exp(elapsed);
+                const auto actual = partitioned.step.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed});
                 ARIADNE_TESTING_PROVE(refines(exact, actual[0u]));
             }
-            const X exact = initial * exp(X(requested, dp));
-            const auto actual = partitioned.step.evolve_model()(Vector<X>{sample});
+            const NativeParameterTestDPBounds exact = initial * exp(NativeParameterTestDPBounds(requested, dp));
+            const auto actual = partitioned.step.evolve_model()(Vector<NativeParameterTestDPBounds>{sample});
             ARIADNE_TESTING_PROVE(refines(exact, actual[0u]));
         }
         const auto recombined = certify_and_assemble_native_step(chart, partitioned.partition,
@@ -6091,14 +6091,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(native_split.time_step(), requested);
         ARIADNE_TESTING_REQUIRE(native_split.parameter_partition().has_value());
         ARIADNE_TESTING_EXPECT_EQUAL(native_split.parameter_partition()->maximum_depth(), 1u);
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial = sample * (X(1u, dp) - sample);
-            for (const X& elapsed : {X(0u, dp), X(smaller, dp), X(requested, dp)}) {
-                const auto actual = native_split.reach_models()[0u](Vector<X>{sample, elapsed});
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial = sample * (NativeParameterTestDPBounds(1u, dp) - sample);
+            for (const NativeParameterTestDPBounds& elapsed : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(smaller, dp), NativeParameterTestDPBounds(requested, dp)}) {
+                const auto actual = native_split.reach_models()[0u](Vector<NativeParameterTestDPBounds>{sample, elapsed});
                 ARIADNE_TESTING_PROVE(refines(initial * exp(elapsed), actual[0u]));
             }
-            const auto actual = native_split.evolve_model()(Vector<X>{sample});
-            ARIADNE_TESTING_PROVE(refines(initial * exp(X(requested, dp)), actual[0u]));
+            const auto actual = native_split.evolve_model()(Vector<NativeParameterTestDPBounds>{sample});
+            ARIADNE_TESTING_PROVE(refines(initial * exp(NativeParameterTestDPBounds(requested, dp)), actual[0u]));
         }
         const ValidatedIntegrationRequest native_next(field, native_split, suggest(floor_duration));
         const auto native_recombined = native_producer.step(native_next);
@@ -6224,10 +6224,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!target_controller.last_attempt_summary().accepted);
         ARIADNE_TESTING_EXPECT_EQUAL(preparations, before_blocked);
 
-        for (const X& sample : {X(0u, dp), X(0.25_x, dp), X(0.5_x, dp), X(0.75_x, dp), X(1u, dp)}) {
-            const X initial = sample * (X(1u, dp) - sample);
-            const X exact = initial * exp(X(second.final_time(), dp));
-            ARIADNE_TESTING_PROVE(refines(exact, second.evolve_model()(Vector<X>{sample})[0u]));
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.25_x, dp), NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(0.75_x, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const NativeParameterTestDPBounds initial = sample * (NativeParameterTestDPBounds(1u, dp) - sample);
+            const NativeParameterTestDPBounds exact = initial * exp(NativeParameterTestDPBounds(second.final_time(), dp));
+            ARIADNE_TESTING_PROVE(refines(exact, second.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
 
         // An independent endpoint suffix extends geometry, not certificates.
@@ -6377,9 +6377,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType parameters{{2.0_x, 3.0_x}};
         const ExactBoxType leaf{{0.0_x, 0.5_x}, {2.0_x, 2.5_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto coordinates = Model::identity(chart, sweeper);
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, sweeper);
         const auto p = coordinates.get(0u);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model({p - sqr(p)}));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel({p - sqr(p)}));
         const ExactBoxType native_reach{{0.0_x, 0.5_x}, {0.25_x, 0.5_x},
                                        {2.0_x, 3.0_x}, {-1.0_x, 1.0_x}};
         const auto args = carried_flow_arguments(mapping, native_reach, parameters, 1u);
@@ -6394,7 +6394,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(observed[3u] == native_reach[3u]);
 
         // Conditioning is an explicit map, not a new independent axis.
-        const ValidatedVectorMultivariateFunctionPatch conditioning(Model({coordinates.get(1u)}));
+        const ValidatedVectorMultivariateFunctionPatch conditioning(NativeParameterTestDPModel({coordinates.get(1u)}));
         const ExactBoxType native_endpoint{{0.0_x, 0.5_x}, {2.0_x, 3.0_x}, {0.0_x, 1.0_x}};
         const auto endpoint = carried_flow_arguments(mapping, native_endpoint, parameters,
             std::nullopt, &conditioning);
@@ -6414,7 +6414,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // Test a nonzero starting time with fixed parameters and a time
         // axis following those parameters.
         const ExactBoxType auxiliary{{0.0_x, 1.0_x}, {2.0_x, 3.0_x}, {0.0_x, 2.0_x}};
-        const auto point = Model::projection(auxiliary, range(0u, 1u), sweeper);
+        const auto point = NativeParameterTestDPModel::projection(auxiliary, range(0u, 1u), sweeper);
         const ExactIntervalType forward(1.0_x, 1.5_x);
         const auto branch = native_additive_branch(point, mapping, parameters, 2u, forward);
         ARIADNE_TESTING_EXPECT_EQUAL(branch.point.domain(), auxiliary);
@@ -6443,7 +6443,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ExactBoxType parameters{
             IntervalDomainType(FloatDP(0.5_x, dp), FloatDP(ExactDouble(0.7500000000000001), dp))};
         const auto chart = product(states, parameters);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model::projection(chart, range(0u, 1u), carried));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel::projection(chart, range(0u, 1u), carried));
         const auto check = [&](const NativeParameterAdditiveBranch& branch, const auto& original,
                                bool reach, const ExactBoxType& domain) {
             ARIADNE_TESTING_EXPECT_EQUAL(branch.arguments.domain(), domain);
@@ -6452,19 +6452,19 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             CompositionAccuracyRecord record;
             const auto controlled = compose_with_scoped_accuracy(branch.point, branch.arguments,
                 std::vector<FloatDP>{threshold}, std::vector<FloatDP>{budget}, record,
-                [](Model result, const std::vector<FloatDP>& correction) {
-                    result.model(0u).error() += Model::ErrorType(correction[0u]);
+                [](NativeParameterTestDPModel result, const std::vector<FloatDP>& correction) {
+                    result.model(0u).error() += NativeParameterTestDPModel::ErrorType(correction[0u]);
                     return result;
                 });
             ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
             ARIADNE_TESTING_PROVE(record.certified_scalar_errors[0u] <= budget);
             ARIADNE_TESTING_EXPECT_EQUAL(ordinary.domain(), domain);
             ARIADNE_TESTING_EXPECT_EQUAL(controlled.domain(), domain);
-            for (const X& x : {X(-0.125_x, dp), X(0.125_x, dp)}) {
-                for (const X& p : {X(0.5_x, dp), X(FloatDP(ExactDouble(0.7500000000000001), dp))}) {
+            for (const NativeParameterTestDPBounds& x : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                for (const NativeParameterTestDPBounds& p : {NativeParameterTestDPBounds(0.5_x, dp), NativeParameterTestDPBounds(FloatDP(ExactDouble(0.7500000000000001), dp))}) {
                     for (const auto& instant : {start, finish}) {
-                        const Vector<X> sample = reach ? Vector<X>{x, p, X(instant, dp)} : Vector<X>{x, p};
-                        const X expected = x + X((reach ? instant : finish) - start, dp) * p;
+                        const Vector<NativeParameterTestDPBounds> sample = reach ? Vector<NativeParameterTestDPBounds>{x, p, NativeParameterTestDPBounds(instant, dp)} : Vector<NativeParameterTestDPBounds>{x, p};
+                        const NativeParameterTestDPBounds expected = x + NativeParameterTestDPBounds((reach ? instant : finish) - start, dp) * p;
                         ARIADNE_TESTING_PROVE(refines(expected, ordinary(sample)[0u]));
                         ARIADNE_TESTING_PROVE(refines(expected, controlled(sample)[0u]));
                     }
@@ -6474,10 +6474,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // Full matching time and fixed-parameter intervals require exact
         // unit coordinates; their physical projections round outwards.
         const auto native_chart = product(product(states, clock), parameters);
-        const auto coordinates = Model::identity(native_chart, exact);
+        const auto coordinates = NativeParameterTestDPModel::identity(native_chart, exact);
         ARIADNE_TESTING_PROVE(coordinates.model(1u).error().raw() > zero);
         ARIADNE_TESTING_PROVE(coordinates.model(2u).error().raw() > zero);
-        const Model point({coordinates[0u] + (coordinates[1u] - X(start, dp)) * coordinates[2u]});
+        const NativeParameterTestDPModel point({coordinates[0u] + (coordinates[1u] - NativeParameterTestDPBounds(start, dp)) * coordinates[2u]});
         const auto reach = native_additive_branch(point, mapping, parameters, 1u, clock);
         ARIADNE_TESTING_PROVE(reach.point.domain()[1u] == ExactIntervalType(-1, 1));
         ARIADNE_TESTING_PROVE(reach.point.domain()[2u] == ExactIntervalType(-1, 1));
@@ -6486,8 +6486,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(point.domain(), native_chart);
         check(reach, point, true, product(chart, clock));
 
-        const auto endpoint_coordinates = Model::identity(chart, exact);
-        const Model endpoint({endpoint_coordinates[0u] + X(finish - start, dp) * endpoint_coordinates[1u]});
+        const auto endpoint_coordinates = NativeParameterTestDPModel::identity(chart, exact);
+        const NativeParameterTestDPModel endpoint({endpoint_coordinates[0u] + NativeParameterTestDPBounds(finish - start, dp) * endpoint_coordinates[1u]});
         const auto end = native_additive_branch(endpoint, mapping, parameters, std::nullopt, std::nullopt);
         ARIADNE_TESTING_PROVE(end.point.domain()[1u] == ExactIntervalType(-1, 1));
         check(end, endpoint, false, chart);
@@ -6495,8 +6495,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // A proper forward subinterval must NOT reinterpret the original
         // time scaling. Only the matching parameter axis is normalized.
         const auto wider_chart = product(product(states, ExactIntervalType(0u, 1u)), parameters);
-        const auto wider = Model::identity(wider_chart, exact);
-        const Model wider_point({wider[0u] + (wider[1u] - X(start, dp)) * wider[2u]});
+        const auto wider = NativeParameterTestDPModel::identity(wider_chart, exact);
+        const NativeParameterTestDPModel wider_point({wider[0u] + (wider[1u] - NativeParameterTestDPBounds(start, dp)) * wider[2u]});
         const auto restricted = native_additive_branch(wider_point, mapping, parameters, 1u, clock);
         ARIADNE_TESTING_PROVE(restricted.point.domain()[1u] == wider_chart[1u]);
         ARIADNE_TESTING_PROVE(restricted.point.domain()[2u] == ExactIntervalType(-1, 1));
@@ -6505,7 +6505,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // An explicitly conditioned parameter is a physical map, even
         // when its domain coincides with the native parameter interval.
         const auto conditioned = ValidatedVectorMultivariateFunctionPatch(
-            Model({endpoint_coordinates[0u] * X(zero) + X(0.625_x, dp)}));
+            NativeParameterTestDPModel({endpoint_coordinates[0u] * NativeParameterTestDPBounds(zero) + NativeParameterTestDPBounds(0.625_x, dp)}));
         const auto fixed = native_additive_branch(endpoint, mapping, parameters, std::nullopt, std::nullopt, &conditioned);
         ARIADNE_TESTING_EXPECT_EQUAL(fixed.point.domain(), endpoint.domain());
         ARIADNE_TESTING_EXPECT_EQUAL(compose_native_parameter_branch(fixed).domain(), chart);
@@ -6718,7 +6718,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const auto identity = Model::identity(chart, sweeper);
+        const auto identity = NativeParameterTestDPModel::identity(chart, sweeper);
         auto first = embed(identity, ExactIntervalType(0.0_x, 0.25_x));
         auto second = embed(identity, ExactIntervalType(0.25_x, 0.5_x));
         auto endpoint = identity;
@@ -8056,9 +8056,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             dp, 4u, GradedSweepMode::Threshold, FloatDP(0.0009765625_x, dp));
         const FloatDP small(0.0078125_x, dp), original_error(0.00390625_x, dp);
         const FloatDP correction(0.015625_x, dp), limit(0.02734375_x, dp);
-        const auto coordinates = Model::identity(chart, exact);
-        auto endpoint = Model({coordinates[0u] + sqr(coordinates[0u]) * X(small)});
-        endpoint.model(0u).set_error(Model::ErrorType(original_error));
+        const auto coordinates = NativeParameterTestDPModel::identity(chart, exact);
+        auto endpoint = NativeParameterTestDPModel({coordinates[0u] + sqr(coordinates[0u]) * NativeParameterTestDPBounds(small)});
+        endpoint.model(0u).set_error(NativeParameterTestDPModel::ErrorType(original_error));
         const auto reach = embed(endpoint, ExactIntervalType(0u, 1u));
         const NativeParameterAdditiveMaps points{{reach}, endpoint};
         const NativeParameterErrorEnvelope radii{{{correction}}, {correction}};
@@ -8072,27 +8072,27 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).error().raw(), original_error);
         ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).number_of_terms(), 2u);
         ARIADNE_TESTING_PROVE(native_additive_errors_fit(*compressed, radii, limit));
-        auto inner = Model::identity(chart, carried);
+        auto inner = NativeParameterTestDPModel::identity(chart, carried);
         // Keep the carried map inside the point domain, even with inherited error.
-        inner = Model({inner[0u] * X(0.5_x, dp)});
-        inner.model(0u).set_error(Model::ErrorType(FloatDP(0.125_x, dp)));
+        inner = NativeParameterTestDPModel({inner[0u] * NativeParameterTestDPBounds(0.5_x, dp)});
+        inner.model(0u).set_error(NativeParameterTestDPModel::ErrorType(FloatDP(0.125_x, dp)));
         CompositionAccuracyRecord record;
         const auto result = compose_with_scoped_accuracy(compressed->endpoint, inner,
             radii.endpoint, std::vector<FloatDP>{limit}, record,
-            [](Model composed, const std::vector<FloatDP>& extra) {
-                composed.model(0u).error() += Model::ErrorType(extra[0u]);
+            [](NativeParameterTestDPModel composed, const std::vector<FloatDP>& extra) {
+                composed.model(0u).error() += NativeParameterTestDPModel::ErrorType(extra[0u]);
                 return composed;
             });
         ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
         ARIADNE_TESTING_EXPECT_EQUAL(record.certified_scalar_errors[0u], limit);
-        for (const X& sample : {X(-1, dp), X(1u, dp)}) {
-            const auto nominal = sample * X(0.5_x, dp);
-            const auto enclosure = result(Vector<X>{sample})[0u];
-            for (const X& sign : {X(-1, dp), X(1u, dp)}) {
-                const auto actual = nominal + sign * X(0.125_x, dp);
-                const auto value = actual + sqr(actual) * X(small);
-                ARIADNE_TESTING_PROVE(refines(value - X(correction), enclosure));
-                ARIADNE_TESTING_PROVE(refines(value + X(correction), enclosure));
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-1, dp), NativeParameterTestDPBounds(1u, dp)}) {
+            const auto nominal = sample * NativeParameterTestDPBounds(0.5_x, dp);
+            const auto enclosure = result(Vector<NativeParameterTestDPBounds>{sample})[0u];
+            for (const NativeParameterTestDPBounds& sign : {NativeParameterTestDPBounds(-1, dp), NativeParameterTestDPBounds(1u, dp)}) {
+                const auto actual = nominal + sign * NativeParameterTestDPBounds(0.125_x, dp);
+                const auto value = actual + sqr(actual) * NativeParameterTestDPBounds(small);
+                ARIADNE_TESTING_PROVE(refines(value - NativeParameterTestDPBounds(correction), enclosure));
+                ARIADNE_TESTING_PROVE(refines(value + NativeParameterTestDPBounds(correction), enclosure));
             }
         }
         ARIADNE_TESTING_EXPECT_EQUAL(inner.model(0u).error().raw(), FloatDP(0.125_x, dp));
@@ -8107,7 +8107,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, zero);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(chart, carried));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel::identity(chart, carried));
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const auto stationary = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(y), stationary});
@@ -8126,10 +8126,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ++generations;
             const auto dt = request.time_step();
             const auto slab = ExactIntervalType(0u, dt);
-            const auto coordinates = Model::identity(chart, exact);
-            const auto tube = Model::identity(product(chart, ExactBoxType{slab}), exact);
-            const Model endpoint({coordinates[0u] + sqr(coordinates[1u]) * X(dt, dp), coordinates[1u]});
-            const Model reach({tube[0u] + tube[2u] * sqr(tube[1u]), tube[1u]});
+            const auto coordinates = NativeParameterTestDPModel::identity(chart, exact);
+            const auto tube = NativeParameterTestDPModel::identity(product(chart, ExactBoxType{slab}), exact);
+            const NativeParameterTestDPModel endpoint({coordinates[0u] + sqr(coordinates[1u]) * NativeParameterTestDPBounds(dt, dp), coordinates[1u]});
+            const NativeParameterTestDPModel reach({tube[0u] + tube[2u] * sqr(tube[1u]), tube[1u]});
             const auto& initial = request.initial_mapping();
             auto operands = std::make_shared<const NativeParameterAdditiveComposition>(
                 NativeParameterAdditiveComposition{{native_additive_branch(reach, initial,
@@ -8184,9 +8184,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(composition_certificate(*report.record.endpoint).complete());
         ARIADNE_TESTING_EXPECT_EQUAL(report.record.endpoint->certified_scalar_errors[0u], zero);
         ARIADNE_TESTING_EXPECT_EQUAL(report.local->endpoint[0u], zero);
-        for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-            const auto value = result.evolve_model()(Vector<X>{X(0u, dp), sample});
-            ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+            const auto value = result.evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp), sample});
+            ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(h, dp) * sqr(sample), value[0u]));
             ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
         }
 
@@ -8213,9 +8213,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(accepted.record.endpoint->allocation.local_errors[0u],
             accepted.local->endpoint[0u]);
         ARIADNE_TESTING_PROVE(accepted.record.endpoint->certified_scalar_errors[0u] <= limit);
-        for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-            const auto value = sparse.evolve_model()(Vector<X>{X(0u, dp), sample});
-            ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
+        for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+            const auto value = sparse.evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp), sample});
+            ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(h, dp) * sqr(sample), value[0u]));
             ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
         }
 
@@ -8231,7 +8231,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> predictive_sweeper = GradedPolicySweeper<FloatDP>(
             dp, 4u, GradedSweepMode::Threshold, threshold);
         const ValidatedVectorMultivariateFunctionPatch predictive_mapping(
-            Model::identity(chart, predictive_sweeper));
+            NativeParameterTestDPModel::identity(chart, predictive_sweeper));
         auto predictive_settings = settings;
         predictive_settings.predict_thresholds = true;
         predictive_settings.local->predict = true;
@@ -8250,7 +8250,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(first_endpoint.composition.thresholds[0u].back(), zero);
         ARIADNE_TESTING_REQUIRE(predictive.suggestions().endpoint.size() == 2u);
         const auto suggestion = predictive.suggestions().endpoint[0u];
-        ARIADNE_TESTING_EXPECT_EQUAL(suggestion, (X(threshold) * X(0.5_x, dp)).lower_raw());
+        ARIADNE_TESTING_EXPECT_EQUAL(suggestion, (NativeParameterTestDPBounds(threshold) * NativeParameterTestDPBounds(0.5_x, dp)).lower_raw());
         ARIADNE_TESTING_REQUIRE(predictive.local_suggestion().has_value());
         const auto previous_tolerance = predictive.local_suggestion()->step_maximum_error;
         auto fork = predictive;
@@ -8270,9 +8270,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(assemblies, 2u);
         for (const auto* step : {&first_prediction, &second_prediction}) {
             ARIADNE_TESTING_EXPECT_EQUAL(step->time_step(), h);
-            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-                const auto value = step->evolve_model()(Vector<X>{X(0u, dp), sample});
-                ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                const auto value = step->evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp), sample});
+                ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(h, dp) * sqr(sample), value[0u]));
                 ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
             }
         }
@@ -8304,7 +8304,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> exact = TrivialSweeper<FloatDP>(dp);
         const Sweeper<FloatDP> carried = GradedPolicySweeper<FloatDP>(
             dp, 1u, GradedSweepMode::Threshold, zero);
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(chart, carried));
+        const ValidatedVectorMultivariateFunctionPatch mapping(NativeParameterTestDPModel::identity(chart, carried));
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
         const auto stationary = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(y), stationary});
@@ -8324,10 +8324,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             proposals.push_back(tolerance);
             const auto dt = request.time_step();
             const auto slab = ExactIntervalType(0u, dt);
-            const auto coordinates = Model::identity(chart, exact);
-            const auto tube = Model::identity(product(chart, ExactBoxType{slab}), exact);
-            const Model endpoint({coordinates[0u] + sqr(coordinates[1u]) * X(dt, dp), coordinates[1u]});
-            const Model reach({tube[0u] + tube[2u] * sqr(tube[1u]), tube[1u]});
+            const auto coordinates = NativeParameterTestDPModel::identity(chart, exact);
+            const auto tube = NativeParameterTestDPModel::identity(product(chart, ExactBoxType{slab}), exact);
+            const NativeParameterTestDPModel endpoint({coordinates[0u] + sqr(coordinates[1u]) * NativeParameterTestDPBounds(dt, dp), coordinates[1u]});
+            const NativeParameterTestDPModel reach({tube[0u] + tube[2u] * sqr(tube[1u]), tube[1u]});
             const auto& initial = request.initial_mapping();
             auto operands = std::make_shared<const NativeParameterAdditiveComposition>(
                 NativeParameterAdditiveComposition{{native_additive_branch(reach, initial,
@@ -8384,13 +8384,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(record.allocation.local_errors[0u], radius);
             ARIADNE_TESTING_EXPECT_EQUAL(record.composition.attempts[0u].back().raw(), mandatory_tail);
             ARIADNE_TESTING_EXPECT_EQUAL(record.certified_scalar_errors[0u],
-                (X(radius) + X(mandatory_tail)).upper_raw());
+                (NativeParameterTestDPBounds(radius) + NativeParameterTestDPBounds(mandatory_tail)).upper_raw());
             ARIADNE_TESTING_PROVE(record.certified_scalar_errors[0u] <= budget);
             ARIADNE_TESTING_REQUIRE(step.parameter_partition().has_value());
             ARIADNE_TESTING_EXPECT_EQUAL(step.parameter_partition()->maximum_depth(), 0u);
-            for (const X& sample : {X(-0.125_x, dp), X(0u, dp), X(0.125_x, dp)}) {
-                const auto value = step.evolve_model()(Vector<X>{X(0u, dp), sample});
-                ARIADNE_TESTING_PROVE(refines(X(h, dp) * sqr(sample), value[0u]));
+            for (const NativeParameterTestDPBounds& sample : {NativeParameterTestDPBounds(-0.125_x, dp), NativeParameterTestDPBounds(0u, dp), NativeParameterTestDPBounds(0.125_x, dp)}) {
+                const auto value = step.evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp), sample});
+                ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(h, dp) * sqr(sample), value[0u]));
                 ARIADNE_TESTING_PROVE(refines(sample, value[1u]));
             }
             ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(*fixture.local_accuracy_settings()->step_maximum_error, dp),

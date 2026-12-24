@@ -4815,3 +4815,8 @@ User supplied GCC 13 ARM Debug diagnostic at test_native_parameter_step.cpp: the
 ### P3 — Fix MSVC precision metadata narrowing in Euler benchmark (2026-12-24)
 
 User supplied Windows Release C4267/C2220 at benchmark_euler_bounding.cpp:225: MultiplePrecision::bits() returns size_t but the shared measurement function accepts unsigned. Use std::size_t for the reporting parameter, preserving its full width and the existing CSV output, precision configuration and workloads. No explicit narrowing cast, numerical changes, warning suppression, workflow edits or benchmark execution. Build/test qualification pending.
+
+
+### P3 — Remove global test alias collisions with MSVC template instantiation (2026-12-24)
+
+User supplied Windows Debug C4459/C2220 diagnostics: anonymous-namespace aliases X and Model in test_native_parameter_step.cpp hide/collide with declarations in geometry/box.hpp and native_parameter_step.hpp at template instantiation. Rename the two test aliases and all their token references to NativeParameterTestDPBounds and NativeParameterTestDPModel, respectively. Verified exact inverse substitution against the prior source, with no change to aliased types, assertions, test cases or numerical code. Fix the source of the collision rather than changing downstream geometry or disabling warnings. No workflow or benchmark changes. Build/test qualification pending.
