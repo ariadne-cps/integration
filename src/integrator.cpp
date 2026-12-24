@@ -2451,14 +2451,20 @@ using GradedPicardStepCandidate = IntegrationDetail::TypedGradedPicardStepCandid
 //! \brief A certified solution box and finite Picard induction radii.
 using TaylorPicardLeafEvidence = IntegrationDetail::TypedTaylorPicardLeafEvidence<FlowStepTaylorModelType>;
 
-//! \brief Check the representation at the native proposal boundary.
+//! \brief Borrow the concrete representation directly from its owning patch.
+//! \details Accept the common patch base, not FlowStepModelType: converting
+//! a carried patch to that derived wrapper creates a temporary owner.
 template<class Model>
-const Model& native_picard_model(const FlowStepModelType& model) {
-    const auto* native = dynamic_cast<const Model*>(&model.reference());
+const Model& native_picard_model(const ValidatedVectorMultivariateFunctionPatch& model) {
+    const auto* native = dynamic_cast<const Model*>(model.raw_pointer());
     if (native == nullptr)
         throw std::invalid_argument("Taylor Picard proposal requires the selected native Taylor representation");
     return *native;
 }
+
+//! \brief Do not return a borrowed model from a temporary patch wrapper.
+template<class Model>
+const Model& native_picard_model(const ValidatedVectorMultivariateFunctionPatch&&) = delete;
 
 // The native Picard integral has state arguments followed by the
 // optional physical clock and the complete fixed parameter domain.
