@@ -640,7 +640,8 @@ auto covering_parameter_errors(
 //! entire ranges must be covered by the native proof on every leaf.
 //! The provider attaches its own certified evidence, not a local map;
 //! no common assumption about SERIES, posterior errors or input surrogates.
-struct NativeParameterStepMaps {
+template<class Raw>
+struct TypedNativeParameterStepMaps {
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     ValidatedVectorMultivariateFunctionPatch endpoint;
     StepSizeType initial_time;
@@ -650,7 +651,7 @@ struct NativeParameterStepMaps {
     StepSizeType time_offset;
     std::any representation = {};
     std::shared_ptr<const SymbolicTaylorFlowStep> symbolic = nullptr;
-    std::shared_ptr<const NativeParameterFreshEvidence> fresh = nullptr;
+    std::shared_ptr<const TypedNativeParameterFreshEvidence<Raw>> fresh = nullptr;
 
     //! \brief Attach the symbolic source of these materialized maps, if present.
     //! \details Only the common assembly calls this after validating the
@@ -673,10 +674,13 @@ struct NativeParameterStepMaps {
 
 //! \brief Optional native output sparsification using the existing local allowance.
 //! \details This is an offer, never a new acceptance tolerance or retry policy.
-struct NativeParameterOutputCompression {
-    FloatDP threshold;
-    FloatDP limit;
+template<class Raw>
+struct TypedNativeParameterOutputCompression {
+    Raw threshold;
+    Raw limit;
 };
+
+using NativeParameterOutputCompression = TypedNativeParameterOutputCompression<FloatDP>;
 
 //! \brief Compose the shared numerical points on the retained symbolic state.
 //! \details The radii are proved only on the carried covering. Compose the
@@ -853,34 +857,38 @@ struct TypedNativeParameterAdditiveMaps {
 //! of the accepted partition; it is NOT a rectangular flow certificate.
 //! This private evidence is available to downstream completion, not
 //! published as the representation of the accepted step.
-struct NativeParameterFreshEvidence {
-    NativeParameterAdditiveMaps points;
-    NativeParameterErrorEnvelope correction;
+template<class Raw>
+struct TypedNativeParameterFreshEvidence {
+    using Model = VectorScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>>;
+    TypedNativeParameterAdditiveMaps<Model> points;
+    TypedNativeParameterErrorEnvelope<Raw> correction;
     // The carried symbolic tube always appends time last, which need
     // not be the native point's time argument. Retain the native index
     // when symbolic assembly has the information.
     std::optional<SizeType> symbolic_native_time_index = std::nullopt;
     // Present only when the interval result is assembled from these exact
     // operands. It belongs to this candidate and accepted covering only.
-    std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition = nullptr;
+    std::shared_ptr<const TypedNativeParameterAdditiveComposition<Model>> interval_composition = nullptr;
     // Opt in only when the carried operands use these very same native
     // points, possibly on a structurally normalized interval domain.
-    std::optional<NativeParameterOutputCompression> output_compression = std::nullopt;
+    std::optional<TypedNativeParameterOutputCompression<Raw>> output_compression = std::nullopt;
 };
 
 //! \brief Retain the same fresh proof alongside the assembled carried maps.
 //! \details Optional output representations that modify these maps must
 //! explicitly establish their own evidence before offering this boundary.
-inline NativeParameterStepMaps retain_native_fresh_evidence(
-    NativeParameterStepMaps maps, const NativeParameterAdditiveMaps& points,
-    const NativeParameterErrorEnvelope& correction,
+template<class Raw>
+TypedNativeParameterStepMaps<Raw> retain_native_fresh_evidence(
+    TypedNativeParameterStepMaps<Raw> maps,
+    const TypedNativeParameterAdditiveMaps<typename TypedNativeParameterFreshEvidence<Raw>::Model>& points,
+    const std::type_identity_t<TypedNativeParameterErrorEnvelope<Raw>>& correction,
     std::optional<SizeType> symbolic_native_time_index = std::nullopt,
-    std::shared_ptr<const NativeParameterAdditiveComposition> interval_composition = nullptr,
-    std::optional<NativeParameterOutputCompression> output_compression = std::nullopt) {
+    std::type_identity_t<std::shared_ptr<const TypedNativeParameterAdditiveComposition<typename TypedNativeParameterFreshEvidence<Raw>::Model>>> interval_composition = nullptr,
+    std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<Raw>>> output_compression = std::nullopt) {
     if (interval_composition && interval_composition->reaches.size() != points.reaches.size())
         throw std::logic_error("Inconsistent native interval composition evidence");
-    maps.fresh = std::make_shared<const NativeParameterFreshEvidence>(
-        NativeParameterFreshEvidence{points, correction, symbolic_native_time_index,
+    maps.fresh = std::make_shared<const TypedNativeParameterFreshEvidence<Raw>>(
+        TypedNativeParameterFreshEvidence<Raw>{points, correction, symbolic_native_time_index,
             std::move(interval_composition), std::move(output_compression)});
     return maps;
 }
@@ -1058,7 +1066,7 @@ inline std::optional<NativeParameterAdditiveMaps> compress_native_additive_point
 //! here. The exact same arithmetic used by native_additive_errors_fit is
 //! used to attach errors; independent endpoint arithmetic is not lost.
 template<class Model, class Raw>
-NativeParameterStepMaps assemble_typed_native_additive_maps(
+TypedNativeParameterStepMaps<Raw> assemble_typed_native_additive_maps(
     const TypedNativeParameterAdditiveMaps<Model>& maps,
     const TypedNativeParameterErrorEnvelope<Raw>& errors,
     const StepSizeType& initial_time, SizeType time_index, bool has_explicit_time,
@@ -1159,19 +1167,23 @@ inline std::optional<NativeParameterStepMaps> compressed_native_output_maps(
 //! Keeping these together prevents a failed assembly from publishing a
 //! partition. Production dispatch must commit both along with its other
 //! continuation metadata only after all numerical checks succeed.
-struct CompletedNativeParameterStep {
+template<class Raw>
+struct TypedCompletedNativeParameterStep {
     ValidatedIntegrationStep step;
     ParameterPartition partition;
     SizeType temporal_retries;
     NativeParameterProofCounts proof_counts;
-    std::shared_ptr<const NativeParameterFreshEvidence> fresh = nullptr;
+    std::shared_ptr<const TypedNativeParameterFreshEvidence<Raw>> fresh = nullptr;
 };
+
+using CompletedNativeParameterStep = TypedCompletedNativeParameterStep<FloatDP>;
 
 //! \brief Build validated structured bounds from completed native maps.
 //! \details Use the same metadata and range checks for the original
 //! assembly and for a downstream replacement of a carried representation.
-inline ValidatedIntegrationStep materialize_native_step_maps(
-    const StepSizeType& duration, NativeParameterStepMaps& maps) {
+template<class Raw>
+ValidatedIntegrationStep materialize_native_step_maps(
+    const StepSizeType& duration, TypedNativeParameterStepMaps<Raw>& maps) {
     if (maps.reaches.empty()) throw std::logic_error("Missing native reach maps");
     std::optional<UpperBoxType> tube;
     for (const auto& reach : maps.reaches) {
@@ -1196,8 +1208,8 @@ inline ValidatedIntegrationStep materialize_native_step_maps(
 //! physical bounds and validates time coverage and carried chart provenance.
 //! Native algebra/representation work remains in the supplied primitive.
 //! An exception aborts the transaction, not a partial step publication.
-template<class Candidate, class Evidence, class Assemble>
-CompletedNativeParameterStep assemble_certified_native_step(
+template<class Raw = FloatDP, class Candidate, class Evidence, class Assemble>
+TypedCompletedNativeParameterStep<Raw> assemble_certified_native_step(
     const CertifiedNativeParameterStep<Candidate, Evidence>& certified,
     Assemble&& assemble) {
     const auto leaves = certified.partition.subdomains();
@@ -1232,13 +1244,13 @@ CompletedNativeParameterStep assemble_certified_native_step(
 //! errors, never splitting triggers. Only the existing driver owns
 //! alternatives, duration and geometry.
 template<class Raw, class Prepare, class Certify, class Assemble, class Complete = std::nullptr_t>
-CompletedNativeParameterStep certify_and_assemble_native_step(
+TypedCompletedNativeParameterStep<Raw> certify_and_assemble_native_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
     const TypedNativeParameterStepTrial<Raw>& trial, Prepare&& prepare, Certify&& certify_domain,
     Assemble&& assemble, Complete&& complete = nullptr) {
-    std::optional<CompletedNativeParameterStep> completed;
+    std::optional<TypedCompletedNativeParameterStep<Raw>> completed;
     const auto finish = [&](const auto& certified) {
-        auto tentative = assemble_certified_native_step(certified, assemble);
+        auto tentative = assemble_certified_native_step<Raw>(certified, assemble);
         if constexpr (!std::is_same_v<std::decay_t<Complete>, std::nullptr_t>) {
             if (!std::invoke(complete, tentative)) return false;
         }

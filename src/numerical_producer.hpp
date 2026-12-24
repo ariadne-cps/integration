@@ -347,7 +347,7 @@ class NumericalProducerInterface {
         const FixedNumericalRequest&, SizeType proposal_index,
         const std::optional<TypedNativeProposalFeedback<Raw>>& previous) = 0;
     virtual std::optional<TypedNumericalCertificate<Raw>> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
-    virtual NativeParameterStepMaps assemble(const NumericalCandidate&, const TypedNumericalCovering<Raw>&) const = 0;
+    virtual TypedNativeParameterStepMaps<Raw> assemble(const NumericalCandidate&, const TypedNumericalCovering<Raw>&) const = 0;
 };
 
 //! \brief Ordered product of two independent native proposal sequences.
@@ -509,7 +509,7 @@ class TypedNumericalProducer final : public NumericalProducerInterface<Raw> {
         return Certificate{std::any(std::move(result->native)), std::move(result->errors),
             std::move(result->carried_errors)};
     }
-    NativeParameterStepMaps assemble(const NumericalCandidate& candidate,
+    TypedNativeParameterStepMaps<Raw> assemble(const NumericalCandidate& candidate,
                                      const Covering& covering) const override {
         const auto& native = checked(candidate);
         std::vector<NativeParameterLeafCertificate<NativeParameterErrorProof<Evidence, Raw>>> typed;

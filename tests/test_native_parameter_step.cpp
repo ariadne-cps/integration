@@ -7176,9 +7176,25 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(leaf.evidence.carried_errors->endpoint[0u].precision(), precision);
                 }
                 const auto maps = producer->assemble(*accepted.candidate.value, accepted.certificates);
+                ARIADNE_TESTING_REQUIRE(maps.fresh != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(maps.fresh->points.endpoint.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(maps.fresh->correction.endpoint[0u].precision(), precision);
+                ARIADNE_TESTING_REQUIRE(maps.fresh->interval_composition != nullptr);
+                const auto& operands = *maps.fresh->interval_composition;
+                ARIADNE_TESTING_EXPECT_EQUAL(operands.endpoint.point.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(operands.endpoint.arguments.precision(), precision);
+                ARIADNE_TESTING_REQUIRE(!maps.fresh->symbolic_native_time_index.has_value());
+                ARIADNE_TESTING_REQUIRE(!maps.fresh->output_compression.has_value());
+                const auto replay = assemble_typed_native_additive_maps(
+                    prepare_native_additive_maps(operands), maps.fresh->correction,
+                    maps.initial_time, maps.time_index, maps.has_explicit_time,
+                    maps.constant_parameters, maps.time_offset);
+                const auto* replay_endpoint = dynamic_cast<const MPModel*>(replay.endpoint.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(replay_endpoint != nullptr);
                 const auto* endpoint = dynamic_cast<const MPModel*>(maps.endpoint.raw_pointer());
                 ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
                 ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->model(0u).error().raw(), replay_endpoint->model(0u).error().raw());
                 ARIADNE_TESTING_EXPECT_EQUAL(endpoint->domain(), chart);
                 ARIADNE_TESTING_REQUIRE(maps.reaches.size() == 1u);
                 for (const auto& a : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {

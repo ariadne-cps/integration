@@ -3190,14 +3190,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         auto maps = assemble_typed_native_additive_maps(candidate.carried, correction, candidate.initial_time,
             candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         maps.representation = FlowStepModelType(maps.reaches[0u]);
-        if constexpr (std::is_same_v<Raw, FloatDP>) {
-            return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
-                std::nullopt, candidate.interval_composition);
-        } else {
-            // Internal qualification boundary only: public MP dispatch
-            // must retain typed fresh evidence before downstream completion.
-            return maps;
-        }
+        return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
+            std::nullopt, candidate.interval_composition);
     };
     // This is the common requested-duration-first qualification path;
     // the existing adaptive native flow_step remains unchanged.
