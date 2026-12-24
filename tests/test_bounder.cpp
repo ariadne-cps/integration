@@ -316,10 +316,28 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         const auto adaptive = bounder.compute(field, states, start, parameters, suggest(too_long));
         ARIADNE_TESTING_EXPECT_EQUAL(adaptive.first, h);
 
-        // A zero Jacobian has no Lipschitz duration restriction.
+        // Isolate the zero Jacobian duration cap from interval dependency
+        // in the subsequent Euler inclusion proof. A literal constant has
+        // exact range [1,1], unlike the unsimplified expression x-x+1.
+        const auto one = EffectiveScalarMultivariateFunction::constant(1u, 1);
+        const ValidatedVectorMultivariateFunction constant(EffectiveVectorMultivariateFunction{one});
+        const auto constant_proof = bounder.try_compute_fixed(constant, states, start,
+            ExactBoxType(0u), false, too_long);
+        ARIADNE_TESTING_REQUIRE(constant_proof.has_value());
+        const UpperBoxType exact_constant_tube{{1, 2.5_x}};
+        ARIADNE_TESTING_PROVE(refines(exact_constant_tube, *constant_proof));
+        ARIADNE_TESTING_PROVE(refines(*constant_proof, exact_constant_tube));
+
+        // Preserve the dependent expression at a duration for which the
+        // interval Euler operator can certify a finite rectangle. A zero
+        // analytic Jacobian does not imply exact interval evaluation.
         const auto x0 = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
-        const ValidatedVectorMultivariateFunction constant(EffectiveVectorMultivariateFunction{x0-x0+1});
-        ARIADNE_TESTING_PROVE(bounder.try_compute_fixed(constant, states, start, ExactBoxType(0u), false, too_long).has_value());
+        const ValidatedVectorMultivariateFunction dependent(EffectiveVectorMultivariateFunction{x0-x0+1});
+        const StepSizeType dependency_duration(0.125_x);
+        const auto dependency_proof = bounder.try_compute_fixed(dependent, states, start,
+            ExactBoxType(0u), false, dependency_duration);
+        ARIADNE_TESTING_REQUIRE(dependency_proof.has_value());
+        ARIADNE_TESTING_PROVE(refines(UpperBoxType(ExactBoxType{{1, 2.125_x}}), *dependency_proof));
         for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
             using B = FloatMPBounds;
             const Vector<B> initial{B(Dyadic(1u), Dyadic(2u), precision)};
@@ -327,7 +345,19 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
             const Vector<B> no_parameters(0u, precision);
             ARIADNE_TESTING_PROVE(bounder.try_compute_fixed_mp(field, initial, start, values, true, h, precision).has_value());
             ARIADNE_TESTING_PROVE(!bounder.try_compute_fixed_mp(field, initial, start, values, true, too_long, precision).has_value());
-            ARIADNE_TESTING_PROVE(bounder.try_compute_fixed_mp(constant, initial, start, no_parameters, false, too_long, precision).has_value());
+            const auto native_constant = bounder.try_compute_fixed_mp(constant, initial, start,
+                no_parameters, false, too_long, precision);
+            ARIADNE_TESTING_REQUIRE(native_constant.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(native_constant->size(), 1u);
+            const B exact_constant(Dyadic(1u), Dyadic(2.5_x), precision);
+            ARIADNE_TESTING_PROVE(refines(exact_constant, (*native_constant)[0u]));
+            ARIADNE_TESTING_PROVE(refines((*native_constant)[0u], exact_constant));
+            const auto native_dependency = bounder.try_compute_fixed_mp(dependent, initial, start,
+                no_parameters, false, dependency_duration, precision);
+            ARIADNE_TESTING_REQUIRE(native_dependency.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(native_dependency->size(), 1u);
+            ARIADNE_TESTING_PROVE(refines(B(Dyadic(1u), Dyadic(2.125_x), precision),
+                (*native_dependency)[0u]));
 
             // For x'=p^2/2 the complete Jacobian norm is p on p>0.
             // At h=1/2, p=1 is admissible and p=1+epsilon is not.
