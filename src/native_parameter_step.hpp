@@ -53,9 +53,10 @@ namespace Ariadne::IntegrationDetail {
 //! \brief Numerical settings for restarting an exhausted completion trial.
 //! \details Same-duration restart permits retuning even for a prescribed
 //! step. A shorter restart consumes the common temporal retry budget.
-struct NativeParameterRestartPlan {
+template<class Raw>
+struct TypedNativeParameterRestartPlan {
     StepSizeType duration;
-    std::optional<FloatDP> maximum_error;
+    std::optional<Raw> maximum_error;
     SizeType candidate_count;
     bool strict_maximum_error;
 };
@@ -69,16 +70,21 @@ struct NativeParameterRestartPlan {
 //! may propagate. The second argument reports whether the common temporal
 //! retry counter permits a shorter restart (the policy still checks the
 //! minimum duration). The driver validates every requested restart.
-struct NativeParameterRestartPolicy {
+template<class Raw>
+struct TypedNativeParameterRestartPolicy {
     SizeType maximum_restarts;
-    std::function<std::optional<NativeParameterRestartPlan>(const StepSizeType&, bool)> restart;
+    std::function<std::optional<TypedNativeParameterRestartPlan<Raw>>(const StepSizeType&, bool)> restart;
 };
+
+using NativeParameterRestartPlan = TypedNativeParameterRestartPlan<FloatDP>;
+using NativeParameterRestartPolicy = TypedNativeParameterRestartPolicy<FloatDP>;
 
 //! \brief One numerical request; the partition policy is independent of the method.
 //! \details The duration is the requested duration, not a shorter step returned
 //! by an adaptive backend. The minimum applies to retries only, so a caller
 //! may still request a shorter final step. A prescribed step is never shortened.
-struct NativeParameterStepTrial {
+template<class Raw>
+struct TypedNativeParameterStepTrial {
     StepSizeType requested_duration;
     StepSizeType minimum_duration;
     bool adaptive;
@@ -86,12 +92,14 @@ struct NativeParameterStepTrial {
     ParameterPartitionPolicy policy = DEFAULT_PARAMETER_PARTITION_POLICY;
     // Existing native accuracy limit, in the coordinates and norm of the
     // producer's local certificate. Not an additional splitting tolerance.
-    std::optional<FloatDP> maximum_error = std::nullopt;
+    std::optional<Raw> maximum_error = std::nullopt;
     std::optional<SizeType> maximum_temporal_retries = std::nullopt;
     SizeType candidate_count = 1u; //!< Finite ordered native proposal slots per duration.
     bool strict_maximum_error = false; //!< Preserve the native strict error inequality when required.
-    const NativeParameterRestartPolicy* restart_policy = nullptr; //!< Borrowed for this transaction only.
+    const TypedNativeParameterRestartPolicy<Raw>* restart_policy = nullptr; //!< Borrowed for this transaction only.
 };
+
+using NativeParameterStepTrial = TypedNativeParameterStepTrial<FloatDP>;
 
 //! \brief Optional assembly primitive for proofs expressed as additive errors.
 //! \details Radii refer to the SAME global map per slab and component;
@@ -132,11 +140,14 @@ enum class NativeParameterProofStatus { Certified, AboveTolerance, Inconclusive 
 //! covering has no status; an inconclusive root has a status but no errors.
 //! The envelope is diagnostic numerical data, never a reusable certificate.
 //! No geometry, partition budget or temporal retry policy is exposed.
-struct NativeProposalFeedback {
+template<class Raw>
+struct TypedNativeProposalFeedback {
     bool generated = false;
     std::optional<NativeParameterProofStatus> root_status;
-    std::optional<NativeParameterErrorEnvelope> root_errors;
+    std::optional<TypedNativeParameterErrorEnvelope<Raw>> root_errors;
 };
+
+using NativeProposalFeedback = TypedNativeProposalFeedback<FloatDP>;
 
 //! \brief Diagnostics for actual leaf proof calls, including rejected trials.
 struct NativeParameterProofCounts {
@@ -258,16 +269,16 @@ struct CertifiedNativeParameterStep {
 namespace NativeParameterStepDetail {
 
 //! \brief Whether a native callable can select subsequent proposal slots.
-template<class Prepare, class Request>
+template<class Prepare, class Request, class Raw = FloatDP>
 constexpr bool indexed_preparation =
-    std::is_invocable_v<Prepare&, const Request&, SizeType, const std::optional<NativeProposalFeedback>&> ||
+    std::is_invocable_v<Prepare&, const Request&, SizeType, const std::optional<TypedNativeProposalFeedback<Raw>>&> ||
     std::is_invocable_v<Prepare&, const Request&, SizeType>;
 
 //! \brief Invoke a proposal with optional feedback, retaining older contracts.
-template<class Prepare, class Request>
+template<class Prepare, class Request, class Raw = FloatDP>
 decltype(auto) prepare_candidate(Prepare& prepare, const Request& request, SizeType proposal_index,
-                                 const std::optional<NativeProposalFeedback>& previous = std::nullopt) {
-    if constexpr (std::is_invocable_v<Prepare&, const Request&, SizeType, const std::optional<NativeProposalFeedback>&>) {
+                                 const std::optional<TypedNativeProposalFeedback<Raw>>& previous = std::nullopt) {
+    if constexpr (std::is_invocable_v<Prepare&, const Request&, SizeType, const std::optional<TypedNativeProposalFeedback<Raw>>&>) {
         return std::invoke(prepare, request, proposal_index, previous);
     } else if constexpr (std::is_invocable_v<Prepare&, const Request&, SizeType>) {
         return std::invoke(prepare, request, proposal_index);
@@ -367,17 +378,25 @@ struct BoxLess {
  *  existing backend step() methods already implement the preparation/proof
  *  split. A caller must supply genuine pre-acceptance numerical evidence.
  */
-template<class Prepare, class Certify, class Complete = std::nullptr_t>
+template<class Raw, class Prepare, class Certify, class Complete = std::nullptr_t>
 auto certify_native_parameter_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
-    const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain,
+    const TypedNativeParameterStepTrial<Raw>& trial, Prepare&& prepare, Certify&& certify_domain,
     Complete&& complete = nullptr) {
+    using Feedback = TypedNativeProposalFeedback<Raw>;
     using Preparation = decltype(NativeParameterStepDetail::prepare_candidate(
-        prepare, std::declval<const StepSizeType&>(), SizeType(0u)));
+        prepare, std::declval<const StepSizeType&>(), SizeType(0u), std::declval<const std::optional<Feedback>&>()));
     static_assert(!std::is_reference_v<Preparation>);
     using Candidate = typename NativeParameterStepDetail::PreparedCandidate<Preparation>::Type;
     using Proof = std::invoke_result_t<Certify&, const Candidate&, const ExactBoxType&>;
     using Evidence = typename Proof::value_type;
+    if constexpr (requires { typename Evidence::NativeErrorRaw; }) {
+        static_assert(std::is_same_v<typename Evidence::NativeErrorRaw, Raw>,
+            "Numerical proof and trial must have the same native error type");
+    } else {
+        static_assert(std::is_same_v<Raw, FloatDP>,
+            "Non-DP trials require native typed numerical error evidence");
+    }
     using Result = CertifiedNativeParameterStep<Candidate, Evidence>;
     const StepSizeType zero_duration(0u);
     if (!(trial.requested_duration > zero_duration) || !(trial.minimum_duration > zero_duration)) {
@@ -385,7 +404,7 @@ auto certify_native_parameter_step(
     }
     if (trial.candidate_count == 0u)
         throw std::invalid_argument("Native numerical trial requires at least one proposal slot");
-    if constexpr (!NativeParameterStepDetail::indexed_preparation<Prepare, StepSizeType>) {
+    if constexpr (!NativeParameterStepDetail::indexed_preparation<Prepare, StepSizeType, Raw>) {
         if (trial.candidate_count != 1u)
             throw std::invalid_argument("Alternative proposals require indexed preparation");
     }
@@ -409,9 +428,9 @@ auto certify_native_parameter_step(
     auto maximum_error = trial.maximum_error;
     auto candidate_count = trial.candidate_count;
     auto strict_maximum_error = trial.strict_maximum_error;
-    const auto validate_budget = [](const std::optional<FloatDP>& limit) {
+    const auto validate_budget = [](const std::optional<Raw>& limit) {
         if (limit.has_value()) {
-            if (!is_finite(*limit) || *limit < FloatDP(0u, dp))
+            if (!is_finite(*limit) || *limit < Raw(0u, limit->precision()))
                 throw std::invalid_argument("Invalid native local error budget");
         }
     };
@@ -430,7 +449,7 @@ auto certify_native_parameter_step(
     for (;;) {
         bool prepared_any = false;
         bool completion_rejected = false;
-        std::optional<NativeProposalFeedback> previous;
+        std::optional<Feedback> previous;
         for (SizeType proposal_index = 0u; proposal_index != candidate_count; ++proposal_index) {
             std::optional<Candidate> prepared(NativeParameterStepDetail::prepare_candidate(
                 prepare, std::as_const(duration), proposal_index, previous));
@@ -545,7 +564,7 @@ auto certify_native_parameter_step(
                 if (!(plan->duration > zero_duration) || plan->duration > duration ||
                     plan->candidate_count == 0u)
                     throw std::invalid_argument("Invalid native completion restart plan");
-                if constexpr (!NativeParameterStepDetail::indexed_preparation<Prepare, StepSizeType>) {
+                if constexpr (!NativeParameterStepDetail::indexed_preparation<Prepare, StepSizeType, Raw>) {
                     if (plan->candidate_count != 1u)
                         throw std::invalid_argument("Alternative proposals require indexed preparation");
                 }
@@ -1213,10 +1232,10 @@ CompletedNativeParameterStep assemble_certified_native_step(
 //! neither invocation may publish accepted history. Exceptions remain
 //! errors, never splitting triggers. Only the existing driver owns
 //! alternatives, duration and geometry.
-template<class Prepare, class Certify, class Assemble, class Complete = std::nullptr_t>
+template<class Raw, class Prepare, class Certify, class Assemble, class Complete = std::nullptr_t>
 CompletedNativeParameterStep certify_and_assemble_native_step(
     const ExactBoxType& chart, const std::optional<ParameterPartition>& inherited,
-    const NativeParameterStepTrial& trial, Prepare&& prepare, Certify&& certify_domain,
+    const TypedNativeParameterStepTrial<Raw>& trial, Prepare&& prepare, Certify&& certify_domain,
     Assemble&& assemble, Complete&& complete = nullptr) {
     std::optional<CompletedNativeParameterStep> completed;
     const auto finish = [&](const auto& certified) {

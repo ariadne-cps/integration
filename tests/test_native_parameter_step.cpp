@@ -6926,6 +6926,75 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Exercise the same covering, proposal feedback and restart driver in MP.
+    void test_mp_native_trial_feedback_restart() {
+        using namespace Ariadne::IntegrationDetail;
+        using Feedback = TypedNativeProposalFeedback<FloatMP>;
+        using Proof = NativeParameterErrorProof<FloatMP, FloatMP>;
+        using Plan = TypedNativeParameterRestartPlan<FloatMP>;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType h(0.25_x), floor_duration(0.0625_x);
+        for (const MultiplePrecision precision : {MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const FloatMP base(0.125_x, precision), tiny(0x1p-70_x, precision);
+            const auto limit = add(up, base, tiny);
+            const auto above = add(up, limit, tiny);
+            SizeType epoch = 0u, generations = 0u, proofs = 0u, completions = 0u;
+            const auto prepare = [&](const StepSizeType& duration, SizeType slot,
+                                     const std::optional<Feedback>& feedback) {
+                ++generations;
+                ARIADNE_TESTING_EXPECT_EQUAL(duration, h);
+                ARIADNE_TESTING_EXPECT_EQUAL(feedback.has_value(), slot != 0u);
+                if (slot != 0u) {
+                    ARIADNE_TESTING_REQUIRE(feedback.has_value());
+                    ARIADNE_TESTING_PROVE(feedback->generated);
+                    ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_status.value(), NativeParameterProofStatus::AboveTolerance);
+                    ARIADNE_TESTING_REQUIRE(feedback->root_errors.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_errors->endpoint[0u], above);
+                    ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_errors->endpoint[0u].precision(), precision);
+                }
+                return make_candidate(duration, chart);
+            };
+            const auto prove = [&](const Candidate&, const ExactBoxType& leaf) -> std::optional<Proof> {
+                ++proofs;
+                ARIADNE_TESTING_EXPECT_EQUAL(leaf, chart);
+                const auto radius = (generations % 2u == 1u) ? above : limit;
+                return Proof{radius, {{{radius}}, {radius}}};
+            };
+            const auto complete = [&](const auto& certified) {
+                ++completions;
+                ARIADNE_TESTING_REQUIRE(certified.certificates.size() == 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(certified.certificates[0u].evidence.errors.endpoint[0u], limit);
+                return epoch == 1u;
+            };
+            const TypedNativeParameterRestartPolicy<FloatMP> restart{1u,
+                [&](const StepSizeType& duration, bool may_shorten) -> std::optional<Plan> {
+                    ARIADNE_TESTING_EXPECT_EQUAL(duration, h);
+                    ARIADNE_TESTING_PROVE(!may_shorten);
+                    ++epoch;
+                    // At equality this new strict limit still rejects the
+                    // first proposal, but accepts the second one.
+                    return Plan{h, above, 2u, true};
+                }};
+            TypedNativeParameterStepTrial<FloatMP> trial{h, floor_duration, false, 0u,
+                ParameterPartitionPolicy::STATIC, limit};
+            trial.candidate_count = 2u;
+            trial.restart_policy = &restart;
+            const auto accepted = certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove, complete);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.duration, h);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.temporal_retries, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.proof_counts.above_tolerance, 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(accepted.proof_counts.inconclusive, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(generations, 4u);
+            ARIADNE_TESTING_EXPECT_EQUAL(proofs, 4u);
+            ARIADNE_TESTING_EXPECT_EQUAL(completions, 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(epoch, 1u);
+            const auto radii = covering_parameter_errors(accepted.certificates,
+                [](const Proof& proof) { return proof.errors; });
+            ARIADNE_TESTING_EXPECT_EQUAL(radii.endpoint[0u], limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(radii.endpoint[0u].precision(), precision);
+        }
+    }
+
     //! \brief Reduce independent reach slabs and endpoint without narrowing MP evidence.
     void test_typed_mp_covering_errors() {
         using namespace Ariadne::IntegrationDetail;
@@ -7594,6 +7663,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
