@@ -31,6 +31,7 @@
 #include <any>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 #include "function/function_patch.hpp"
@@ -89,6 +90,9 @@ class ValidatedIntegrationStep {
     StepSizeType _initial_time;
     UpperBoxType _reach;
     UpperBoxType _evolve;
+    // The existing DP box API is a compatibility view for a native MP step.
+    // Keep its actual numerical enclosures independently of that projection.
+    std::optional<std::pair<FloatMPUpperBox, FloatMPUpperBox>> _native_mp_bounds;
     List<ValidatedVectorMultivariateFunctionPatch> _reach_models;
     std::optional<ValidatedVectorMultivariateFunctionPatch> _evolve_model;
     std::optional<SizeType> _reach_time_index;
@@ -144,8 +148,38 @@ class ValidatedIntegrationStep {
      *  inconsistent metadata is rejected when the step is constructed.
      */
     const ExactBoxType& constant_parameter_domain() const;
+    //! \brief Existing DP box view (outward compatibility view for native MP).
     const UpperBoxType& reach() const;
+    //! \brief Existing DP endpoint view (outward compatibility view for native MP).
     const UpperBoxType& evolve() const;
+
+    //! \brief Access the retained numerical tube at its original precision.
+    //! \details A mismatched scalar type is rejected, never converted.
+    //! This does not select or change the precision of the step.
+    template<class Raw>
+    const Box<Interval<UpperBound<Raw>>>& native_reach() const {
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            if (_native_mp_bounds) throw std::invalid_argument("Native reach enclosure uses MP");
+            return _reach;
+        } else {
+            static_assert(std::is_same_v<Raw, FloatMP>);
+            if (!_native_mp_bounds) throw std::invalid_argument("Native MP reach enclosure is not retained");
+            return _native_mp_bounds->first;
+        }
+    }
+
+    //! \brief Access the independently retained endpoint at its original precision.
+    template<class Raw>
+    const Box<Interval<UpperBound<Raw>>>& native_evolve() const {
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            if (_native_mp_bounds) throw std::invalid_argument("Native endpoint enclosure uses MP");
+            return _evolve;
+        } else {
+            static_assert(std::is_same_v<Raw, FloatMP>);
+            if (!_native_mp_bounds) throw std::invalid_argument("Native MP endpoint enclosure is not retained");
+            return _native_mp_bounds->second;
+        }
+    }
 
     /** @brief Structured reach-tube certificates, if the algorithm provides any.
      *  Multiple slabs are in chronological order by the lower bound of

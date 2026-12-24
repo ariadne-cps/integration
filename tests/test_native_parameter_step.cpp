@@ -7197,6 +7197,31 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(endpoint->model(0u).error().raw(), replay_endpoint->model(0u).error().raw());
                 ARIADNE_TESTING_EXPECT_EQUAL(endpoint->domain(), chart);
                 ARIADNE_TESTING_REQUIRE(maps.reaches.size() == 1u);
+                const auto* reach = dynamic_cast<const MPModel*>(maps.reaches[0u].raw_pointer());
+                ARIADNE_TESTING_REQUIRE(reach != nullptr);
+                const auto completed = assemble_certified_native_step<FloatMP>(accepted,
+                    [&](const auto&, const auto&) { return maps; });
+                const auto& step = completed.step;
+                ARIADNE_TESTING_REQUIRE(completed.fresh != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(completed.partition.domain(), chart);
+                const auto expected_tube = reach->range();
+                const auto expected_end = endpoint->range();
+                const auto check_bounds = [&](const auto& actual, const auto& expected, const UpperBoxType& view) {
+                    ARIADNE_TESTING_REQUIRE(actual.dimension() == expected.dimension());
+                    for (SizeType j = 0u; j != actual.dimension(); ++j) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(actual[j].lower_bound().raw(), expected[j].lower_bound().raw());
+                        ARIADNE_TESTING_EXPECT_EQUAL(actual[j].upper_bound().raw(), expected[j].upper_bound().raw());
+                        ARIADNE_TESTING_EXPECT_EQUAL(actual[j].lower_bound().raw().precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(actual[j].upper_bound().raw().precision(), precision);
+                        ARIADNE_TESTING_PROVE(Dyadic(view[j].lower_bound().raw()) <= Dyadic(actual[j].lower_bound().raw()));
+                        ARIADNE_TESTING_PROVE(Dyadic(view[j].upper_bound().raw()) >= Dyadic(actual[j].upper_bound().raw()));
+                    }
+                };
+                check_bounds(step.native_reach<FloatMP>(), expected_tube, step.reach());
+                check_bounds(step.native_evolve<FloatMP>(), expected_end, step.evolve());
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, step.native_reach<FloatDP>());
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, step.native_evolve<FloatDP>());
                 for (const auto& a : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
                     for (const auto& b : {parameters[0u].lower_bound(), parameters[0u].upper_bound()}) {
                         const B state(Dyadic(a), precision), parameter(Dyadic(b), precision);
@@ -7209,6 +7234,54 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
+    }
+
+    //! \brief Materialization keeps distinct native slabs and endpoint enclosures.
+    void test_mp_native_materialized_bounds() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const StepSizeType h(0.25_x);
+        const auto full = product(chart, ExactIntervalType(0u, h));
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto coordinates = MPModel::identity(full, sweeper);
+            const B shift(precision.bits() == 53u ? 0x1p-50_x : 0x1p-70_x, precision);
+            const MPModel flow({coordinates[0u] + coordinates[1u] + shift});
+            const auto halves = full.split(1u);
+            const auto left = restriction(flow, halves.first);
+            const auto right = restriction(flow, halves.second);
+            const auto endpoint = partial_evaluate(flow, 1u, h);
+            TypedNativeParameterStepMaps<FloatMP> maps{
+                {ValidatedVectorMultivariateFunctionPatch(left), ValidatedVectorMultivariateFunctionPatch(right)},
+                ValidatedVectorMultivariateFunctionPatch(endpoint), StepSizeType(0u), 1u, false,
+                ExactBoxType(0u), StepSizeType(0u)};
+            const auto lo = left.range()[0u].lower_bound().raw();
+            const auto hi = right.range()[0u].upper_bound().raw();
+            const auto expected_endpoint = endpoint.range();
+            auto mixed = maps;
+            const auto other = precision == MultiplePrecision(128_bits) ? MultiplePrecision(256_bits) : MultiplePrecision(128_bits);
+            const Sweeper<FloatMP> other_sweeper = TrivialSweeper<FloatMP>(other);
+            const auto other_coordinates = MPModel::identity(full, other_sweeper);
+            const MPModel other_flow({other_coordinates[0u] + other_coordinates[1u]});
+            mixed.reaches[1u] = ValidatedVectorMultivariateFunctionPatch(restriction(other_flow, halves.second));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, native_step_map_bounds(mixed));
+            const auto step = materialize_native_step_maps(h, maps);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.reach_models().size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.native_reach<FloatMP>()[0u].lower_bound().raw(), lo);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.native_reach<FloatMP>()[0u].upper_bound().raw(), hi);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.native_evolve<FloatMP>()[0u].lower_bound().raw(), expected_endpoint[0u].lower_bound().raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(step.native_evolve<FloatMP>()[0u].upper_bound().raw(), expected_endpoint[0u].upper_bound().raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(step.native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+            ARIADNE_TESTING_PROVE(step.native_reach<FloatMP>()[0u].lower_bound().raw() <
+                step.native_evolve<FloatMP>()[0u].lower_bound().raw());
+            ARIADNE_TESTING_PROVE(Dyadic(step.reach()[0u].upper_bound().raw()) >= Dyadic(hi));
+        }
+        const UpperBoxType box{{0.125_x, 0.25_x}};
+        const ValidatedIntegrationStep legacy(h, box, box);
+        ARIADNE_TESTING_EXPECT_EQUAL(legacy.native_reach<FloatDP>()[0u].lower_bound().raw(), box[0u].lower_bound().raw());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, legacy.native_evolve<FloatMP>());
     }
 
     //! \brief Reduce independent reach slabs and endpoint without narrowing MP evidence.
@@ -7883,6 +7956,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);

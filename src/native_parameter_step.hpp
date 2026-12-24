@@ -653,6 +653,13 @@ struct TypedNativeParameterStepMaps {
     std::shared_ptr<const SymbolicTaylorFlowStep> symbolic = nullptr;
     std::shared_ptr<const TypedNativeParameterFreshEvidence<Raw>> fresh = nullptr;
 
+    //! \brief Retain the authoritative MP enclosures after common materialization.
+    void retain_native_bounds(ValidatedIntegrationStep& step,
+        std::pair<FloatMPUpperBox, FloatMPUpperBox> bounds) const
+        requires std::is_same_v<Raw, FloatMP> {
+        step._native_mp_bounds.emplace(std::move(bounds));
+    }
+
     //! \brief Attach the symbolic source of these materialized maps, if present.
     //! \details Only the common assembly calls this after validating the
     //! ordinary bounds and structured maps. No second materialization.
@@ -1178,23 +1185,66 @@ struct TypedCompletedNativeParameterStep {
 
 using CompletedNativeParameterStep = TypedCompletedNativeParameterStep<FloatDP>;
 
+//! \brief Read a map range without narrowing its numerical precision.
+//! \details The legacy DP interface supports arbitrary validated patches;
+//! the native MP path currently requires its concrete Taylor representation.
+template<class Raw>
+auto native_step_map_range(const ValidatedVectorMultivariateFunctionPatch& map) {
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        return std::pair{UpperBoxType(map.range()), dp};
+    } else {
+        static_assert(std::is_same_v<Raw, FloatMP>);
+        using Model = typename TypedNativeParameterFreshEvidence<Raw>::Model;
+        const auto* native = dynamic_cast<const Model*>(map.raw_pointer());
+        if (native == nullptr)
+            throw std::invalid_argument("Native MP step requires its concrete map representation");
+        const auto precision = native->precision();
+        auto enclosure = native->range();
+        for (SizeType i = 0u; i != enclosure.dimension(); ++i) {
+            const auto lower = enclosure[i].lower_bound().raw();
+            const auto upper = enclosure[i].upper_bound().raw();
+            if (lower.precision() != precision || upper.precision() != precision || !(lower <= upper))
+                throw std::logic_error("Invalid native step range enclosure");
+        }
+        return std::pair{std::move(enclosure), precision};
+    }
+}
+
+//! \brief Aggregate the tube and endpoint independently in native arithmetic.
+//! \details Start with an already allocated native box and use scalar hulls:
+//! the generic box hull can otherwise introduce default MP characteristics.
+template<class Raw>
+auto native_step_map_bounds(const TypedNativeParameterStepMaps<Raw>& maps) {
+    if (maps.reaches.empty()) throw std::logic_error("Missing native reach maps");
+    auto [endpoint, precision] = native_step_map_range<Raw>(maps.endpoint);
+    auto [tube, first_precision] = native_step_map_range<Raw>(maps.reaches[0u]);
+    if (first_precision != precision || tube.dimension() != endpoint.dimension())
+        throw std::invalid_argument("Incompatible native reach and endpoint characteristics");
+    for (SizeType slab = 1u; slab != maps.reaches.size(); ++slab) {
+        const auto [box, slab_precision] = native_step_map_range<Raw>(maps.reaches[slab]);
+        if (slab_precision != precision || box.dimension() != tube.dimension())
+            throw std::invalid_argument("Incompatible native reach slab characteristics");
+        for (SizeType i = 0u; i != tube.dimension(); ++i)
+            tube[i] = hull(tube[i], box[i]);
+    }
+    return std::pair{std::move(tube), std::move(endpoint)};
+}
+
 //! \brief Build validated structured bounds from completed native maps.
-//! \details Use the same metadata and range checks for the original
-//! assembly and for a downstream replacement of a carried representation.
+//! \details Aggregate first at native precision. Construct the existing DP
+//! box API only as an explicit outward compatibility view, not a budget.
 template<class Raw>
 ValidatedIntegrationStep materialize_native_step_maps(
     const StepSizeType& duration, TypedNativeParameterStepMaps<Raw>& maps) {
-    if (maps.reaches.empty()) throw std::logic_error("Missing native reach maps");
-    std::optional<UpperBoxType> tube;
-    for (const auto& reach : maps.reaches) {
-        const UpperBoxType box(reach.range());
-        tube = tube ? hull(*tube, box) : box;
-    }
-    const UpperBoxType endpoint_box(maps.endpoint.range());
-    ValidatedIntegrationStep step(duration, *tube, endpoint_box,
+    auto bounds = native_step_map_bounds(maps);
+    const UpperBoxType tube_view(bounds.first), endpoint_view(bounds.second);
+    ValidatedIntegrationStep step(duration, tube_view, endpoint_view,
         std::move(maps.representation), std::move(maps.reaches), std::move(maps.endpoint),
         maps.initial_time, maps.time_index, maps.has_explicit_time,
         std::move(maps.constant_parameters), maps.time_offset);
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        maps.retain_native_bounds(step, std::move(bounds));
+    }
     maps.retain_symbolic(step);
     return step;
 }
