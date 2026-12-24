@@ -7120,7 +7120,6 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    //! \brief Run both actual Picard methods through the shared native producer.
     //! \brief The native MP tolerance, not the legacy DP configuration,
     //! selects the retained finite Picard update sequence.
     void test_mp_picard_native_order_tolerance() {
@@ -7146,12 +7145,42 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 FloatMP(0x1p-70_x, precision));
             ARIADNE_TESTING_REQUIRE(broad.global_bound.has_value());
             ARIADNE_TESTING_REQUIRE(strict.global_bound.has_value());
+            // x-x is identically zero as a mathematical function, but
+            // subtracting two Taylor enclosures need not cancel their
+            // independent uniform remainders. Observe the actual arithmetic
+            // separately from the producer's order-selection operation.
+            const auto wide_domain = product(initial,
+                ExactIntervalType(StepSizeType(0u) - h, h), ExactBoxType(0u));
+            const FlowStepModelType projection = factory.create_projection(wide_domain, range(0u, 1u));
+            const FlowStepModelType arguments = factory.create_projection(wide_domain, range(2u, 2u));
+            FlowStepModelType enclosure = factory.create_constants(wide_domain, cast_singleton(bound));
+            std::vector<FloatMP> previous_radii;
+            for (SizeType iteration = 0u; iteration != 4u; ++iteration) {
+                const auto* concrete = dynamic_cast<const MPModel*>(enclosure.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(concrete != nullptr);
+                previous_radii.push_back(concrete->model(0u).error().raw());
+                enclosure = antiderivative(compose(field, join(enclosure, arguments)), 1u) + projection;
+            }
+            const auto expected_updates = [&](const FloatMP& tolerance) {
+                for (SizeType i = 0u; i != previous_radii.size(); ++i)
+                    if (previous_radii[i] < tolerance) return i + 1u;
+                return SizeType(previous_radii.size());
+            };
+            const FloatMP broad_limit(2u, precision), strict_limit(0x1p-70_x, precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(broad.updates.size(), expected_updates(broad_limit));
+            ARIADNE_TESTING_EXPECT_EQUAL(strict.updates.size(), expected_updates(strict_limit));
             ARIADNE_TESTING_EXPECT_EQUAL(broad.updates.size(), 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(strict.updates.size(), 2u);
+            ARIADNE_TESTING_PROVE(strict.updates.size() > broad.updates.size());
+            // Equality at the previous radius must not terminate the loop.
+            const auto equality = prepare_mp_taylor_picard_candidate(solver, field, mapping, chart,
+                previous_radii.front());
+            ARIADNE_TESTING_EXPECT_EQUAL(equality.updates.size(), expected_updates(previous_radii.front()));
+            ARIADNE_TESTING_PROVE(equality.updates.size() > 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(strict.point.precision(), precision);
         }
     }
 
+    //! \brief Run both actual Picard methods through the shared native producer.
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
         using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -7189,9 +7218,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const FloatMP mismatched_limit(0.125_x, other_precision);
             for (auto* incompatible : {first.get(), second.get()}) {
                 const Sweeper<FloatMP> other_sweeper = TrivialSweeper<FloatMP>(other_precision);
-                const ValidatedVectorMultivariateFunctionPatch other_mapping(MPModel::identity(chart, other_sweeper));
+                // The chart has two arguments, but only its first
+                // coordinate is a physical state; the second is a fixed
+                // parameter. Preserve that distinction at the other precision.
+                const auto other_coordinates = MPModel::identity(chart, other_sweeper);
+                const MPModel other_native({other_coordinates[0u]});
+                const ValidatedVectorMultivariateFunctionPatch other_mapping(other_native);
                 const auto other_request = NumericalProducerTestAccess::fixed_request(
                     ValidatedIntegrationRequest(field, other_mapping, StepSizeType(0u), suggest(h), parameters));
+                ARIADNE_TESTING_EXPECT_EQUAL(other_request.initial().dimension(), 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(other_request.constant_parameter_domain(), parameters);
                 ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                     incompatible->generate(FixedNumericalRequest(other_request), 0u, std::nullopt));
             }
