@@ -2962,6 +2962,86 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(complete.partition.maximum_depth(), 1u);
     }
 
+    //! \brief Enforce exact temporal limits at the completion restart boundary.
+    void test_exact_completion_restart_floor() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType h(0.25_x), half(0.125_x);
+        const Dyadic delta(FloatMP(0x1p-80_x, MultiplePrecision(128_bits)));
+        const auto check = [&](const auto& mapping, const auto& radius) {
+            using Raw = std::decay_t<decltype(radius)>;
+            using Proof = NativeParameterErrorProof<Raw, Raw>;
+            using Plan = TypedNativeParameterRestartPlan<Raw>;
+            SizeType generations = 0u, restarts = 0u;
+            const auto prepare = [&](const StepSizeType& duration, SizeType) {
+                ++generations;
+                return BoundingCandidate{duration, ValidatedVectorMultivariateFunctionPatch(mapping)};
+            };
+            const auto prove = [&](const BoundingCandidate&, const ExactBoxType&) -> std::optional<Proof> {
+                return Proof{radius, {{{radius}}, {radius}}};
+            };
+            const auto complete = [&](const auto&) { return restarts != 0u; };
+            // At or below the floor, same-duration retuning is still legal.
+            // Above it, even a sub-binary64 reduction may be allowed.
+            for (const StepSizeType& floor : {h-delta, h, h+delta, half+delta}) {
+                generations = 0u;
+                restarts = 0u;
+                const TypedNativeParameterRestartPolicy<Raw> restart{1u,
+                    [&](const StepSizeType& duration, bool may_shorten) -> std::optional<Plan> {
+                        ++restarts;
+                        ARIADNE_TESTING_EXPECT_EQUAL(may_shorten, floor < h);
+                        return Plan{may_shorten ? floor : duration, radius, 1u, false};
+                    }};
+                TypedNativeParameterStepTrial<Raw> trial{h, floor, true, 0u,
+                    ParameterPartitionPolicy::STATIC, radius};
+                trial.restart_policy = &restart;
+                trial.maximum_temporal_retries = 1u;
+                const auto result = certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove, complete);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.duration, floor < h ? floor : h);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.temporal_retries, floor < h ? 1u : 0u);
+                ARIADNE_TESTING_EXPECT_EQUAL(generations, 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(restarts, 1u);
+            }
+            // A callback cannot bypass the floor even when some shorter
+            // duration would be legal.
+            generations = 0u;
+            restarts = 0u;
+            const TypedNativeParameterRestartPolicy<Raw> illegal{1u,
+                [&](const StepSizeType&, bool may_shorten) -> std::optional<Plan> {
+                    ++restarts;
+                    ARIADNE_TESTING_PROVE(may_shorten);
+                    return Plan{half, radius, 1u, false};
+                }};
+            TypedNativeParameterStepTrial<Raw> trial{h, half+delta, true, 0u,
+                ParameterPartitionPolicy::STATIC, radius};
+            trial.restart_policy = &illegal;
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove, complete));
+            ARIADNE_TESTING_EXPECT_EQUAL(generations, 1u);
+
+            // A depleted temporal budget does not prevent retuning in place.
+            generations = 0u;
+            restarts = 0u;
+            const TypedNativeParameterRestartPolicy<Raw> retune{1u,
+                [&](const StepSizeType& duration, bool may_shorten) -> std::optional<Plan> {
+                    ++restarts;
+                    ARIADNE_TESTING_PROVE(!may_shorten);
+                    return Plan{duration, radius, 1u, false};
+                }};
+            trial.maximum_temporal_retries = 0u;
+            trial.restart_policy = &retune;
+            const auto result = certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove, complete);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.duration, h);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.temporal_retries, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(generations, 2u);
+        };
+        check(NativeParameterTestDPModel::identity(chart, TrivialSweeper<FloatDP>(dp)), FloatDP(0u, dp));
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            check(ValidatedVectorMultivariateTaylorFunctionModelMP::identity(chart, TrivialSweeper<FloatMP>(precision)),
+                FloatMP(0u, precision));
+        }
+    }
+
     //! \brief Retune or shorten an exhausted transaction without reusing its proofs.
     void test_common_completion_restart() {
         using namespace Ariadne::IntegrationDetail;
@@ -8607,6 +8687,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_completion_restart);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_exact_completion_restart_floor);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_coordinated_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);

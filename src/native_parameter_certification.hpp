@@ -60,9 +60,10 @@ struct TypedNativeParameterRestartPlan {
 //! tentative results are already destroyed. A caller may replace its
 //! private producer here and supply its new numerical settings. No plan
 //! preserves the existing native temporal retry. A typed terminal failure
-//! may propagate. The second argument reports whether the common temporal
-//! retry counter permits a shorter restart (the policy still checks the
-//! minimum duration). The driver validates every requested restart.
+//! may propagate. The second argument reports whether any strictly shorter
+//! restart is allowed by the common retry budget and exact minimum duration.
+//! The policy chooses its duration (not necessarily half); the driver
+//! validates every requested restart. Same-duration retuning remains legal.
 template<class Raw>
 struct TypedNativeParameterRestartPolicy {
     SizeType maximum_restarts;
@@ -442,11 +443,17 @@ auto certify_native_parameter_step(
     }
     if (trial.restart_policy != nullptr && !trial.restart_policy->restart)
         throw std::invalid_argument("Missing native completion restart operation");
+    const auto temporal_budget_available = [&] {
+        return !trial.maximum_temporal_retries || temporal_retries < *trial.maximum_temporal_retries;
+    };
+    const auto valid_shorter_duration = [&](const StepSizeType& smaller) {
+        return trial.adaptive && is_finite(smaller) && smaller > zero_duration &&
+            smaller < duration && smaller >= trial.minimum_duration;
+    };
     const auto advance_duration = [&](const StepSizeType& smaller) {
-        if (!trial.adaptive || !(smaller > zero_duration) ||
-            !(smaller < duration) || smaller < trial.minimum_duration)
+        if (!valid_shorter_duration(smaller))
             throw std::invalid_argument("Invalid native retry duration");
-        if (trial.maximum_temporal_retries && temporal_retries >= *trial.maximum_temporal_retries)
+        if (!temporal_budget_available())
             throw FlowTimeStepException("Native parameter trial exhausted its temporal retry limit");
         duration = smaller;
         ++temporal_retries;
@@ -584,12 +591,14 @@ auto certify_native_parameter_step(
         // producer nor a refinement of a previously proved leaf. All
         // proposal slots above have left scope; reconstruct from input.
         if (completion_rejected && trial.restart_policy != nullptr) {
+            // A policy may choose any shorter exact duration, so availability
+            // is not restricted to the default halving ladder.
             const bool temporal_retry_available = trial.adaptive &&
-                (!trial.maximum_temporal_retries || temporal_retries < *trial.maximum_temporal_retries);
+                duration > trial.minimum_duration && temporal_budget_available();
             if (const auto plan = trial.restart_policy->restart(duration, temporal_retry_available)) {
                 if (completion_restarts >= trial.restart_policy->maximum_restarts)
                     throw FlowTimeStepException("Native parameter trial exhausted its completion restart limit");
-                if (!(plan->duration > zero_duration) || plan->duration > duration ||
+                if (!is_finite(plan->duration) || !(plan->duration > zero_duration) || plan->duration > duration ||
                     plan->candidate_count == 0u)
                     throw std::invalid_argument("Invalid native completion restart plan");
                 if constexpr (!NativeParameterStepDetail::indexed_preparation<Prepare, StepSizeType, Raw>) {
@@ -614,11 +623,11 @@ auto certify_native_parameter_step(
                 throw FlowTimeStepException("Certified numerical covering failed prescribed step completion");
             throw FlowTimeStepException("Parameter partition cannot certify the prescribed numerical duration");
         }
-        if (trial.maximum_temporal_retries && temporal_retries >= *trial.maximum_temporal_retries) {
+        if (!temporal_budget_available()) {
             throw FlowTimeStepException("Native parameter trial exhausted its temporal retry limit");
         }
         const StepSizeType smaller(hlf(duration));
-        if (!(smaller > zero_duration) || !(smaller < duration) || smaller < trial.minimum_duration) {
+        if (!valid_shorter_duration(smaller)) {
             if (!prepared_any) {
                 throw FlowTimeStepException("Global candidate preparation exhausted the minimum numerical duration");
             }
