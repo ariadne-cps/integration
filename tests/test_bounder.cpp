@@ -303,6 +303,44 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Fixed and adaptive Euler use the same directed Lipschitz cap.
+    Void test_native_lipschitz_cap() {
+        EulerBounder bounder;
+        const StepSizeType start(0.25_x), h(0.25_x), too_long(0.5_x);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + p});
+        const ExactBoxType states{{1, 2}}, parameters{{1, 1}};
+        ARIADNE_TESTING_PROVE(bounder.try_compute_fixed(field, states, start, parameters, true, h).has_value());
+        ARIADNE_TESTING_PROVE(!bounder.try_compute_fixed(field, states, start, parameters, true, too_long).has_value());
+        const auto adaptive = bounder.compute(field, states, start, parameters, suggest(too_long));
+        ARIADNE_TESTING_EXPECT_EQUAL(adaptive.first, h);
+
+        // A zero Jacobian has no Lipschitz duration restriction.
+        const auto x0 = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction constant(EffectiveVectorMultivariateFunction{x0-x0+1});
+        ARIADNE_TESTING_PROVE(bounder.try_compute_fixed(constant, states, start, ExactBoxType(0u), false, too_long).has_value());
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            using B = FloatMPBounds;
+            const Vector<B> initial{B(Dyadic(1u), Dyadic(2u), precision)};
+            const Vector<B> values{B(1u, precision)};
+            const Vector<B> no_parameters(0u, precision);
+            ARIADNE_TESTING_PROVE(bounder.try_compute_fixed_mp(field, initial, start, values, true, h, precision).has_value());
+            ARIADNE_TESTING_PROVE(!bounder.try_compute_fixed_mp(field, initial, start, values, true, too_long, precision).has_value());
+            ARIADNE_TESTING_PROVE(bounder.try_compute_fixed_mp(constant, initial, start, no_parameters, false, too_long, precision).has_value());
+
+            // For x'=p^2/2 the complete Jacobian norm is p on p>0.
+            // At h=1/2, p=1 is admissible and p=1+epsilon is not.
+            // MP128/256 offsets deliberately disappear in binary64.
+            const ValidatedVectorMultivariateFunction quadratic(EffectiveVectorMultivariateFunction{sqr(p)/2});
+            const FloatMP epsilon(precision.bits() == 53u ? 0x1p-40_x :
+                                  precision.bits() == 128u ? 0x1p-80_x : 0x1p-160_x, precision);
+            const Vector<B> shifted{B(1u, precision) + B(epsilon)};
+            ARIADNE_TESTING_PROVE(bounder.try_compute_fixed_mp(quadratic, initial, start, values, true, too_long, precision).has_value());
+            ARIADNE_TESTING_PROVE(!bounder.try_compute_fixed_mp(quadratic, initial, start, shifted, true, too_long, precision).has_value());
+        }
+    }
+
     Void test_time_variant_dimension_errors() {
         EulerBounder bounder;
         StepSizeType step(0.125_x);
@@ -333,6 +371,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_time_variant_dimension_errors);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_fixed_native_mp);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_fixed_euler_unpadded_refinement);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_native_lipschitz_cap);
     auto bounder_v3 = Ariadne::Testing::fixture_variant<TestBounder>(ariadne_test_suite, "EulerBounder/verbosity=3", [](Ariadne::Testing::Context& ctx) { return TestBounder(ctx, EulerBounder(), 3u); });
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_print_name);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_D_mismatch);
@@ -348,5 +387,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_time_variant_dimension_errors);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_fixed_native_mp);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_fixed_euler_unpadded_refinement);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_native_lipschitz_cap);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

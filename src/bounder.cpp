@@ -145,14 +145,6 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::compute(const ValidatedVectorMult
     return this->_compute(f, D, t, A, hsug);
 }
 
-StepSizeType EulerBounder::_lipschitz_step(
-    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t,
-    const BoxDomainType& A, const StepSizeType& h) const {
-    const FloatDPUpperBound lipschitz =
-        norm(f.jacobian(Vector<FloatDPBounds>(cast_singleton(product(D, to_time_bounds(t, t + h), A))))).upper();
-    return static_cast<StepSizeType>(cast_exact(this->_lipschitz_tolerance.value() / lipschitz));
-}
-
 namespace {
 
 // The numerical chart remains exact DP geometry. Embed its represented
@@ -284,7 +276,46 @@ std::optional<Raw> euler_native_jacobian_norm(
     return maximum;
 }
 
+// One conservative duration cap for fixed and adaptive Euler proofs.
+// The configured tolerance is currently an exact binary64 attribute;
+// embed its exact value at the selected precision, without narrowing
+// the Jacobian or the resulting MP duration. The duration is a Dyadic.
+template<class Raw>
+StepSizeType euler_lipschitz_cap(
+    const ValidatedVectorMultivariateFunction& field,
+    const Vector<Bounds<Raw>>& states, const Vector<Bounds<Raw>>& parameters,
+    const StepSizeType& start, const StepSizeType& requested, bool timed,
+    const ExactDouble& configured_tolerance, typename Raw::PrecisionType precision) {
+    using B = Bounds<Raw>;
+    const Raw zero(0u, precision);
+    const B time(Dyadic(start), Dyadic(start + requested), precision);
+    const Raw tolerance = B(configured_tolerance, precision).lower_raw();
+    if (!is_finite(tolerance) || !(tolerance > zero))
+        throw std::invalid_argument("Invalid Euler Lipschitz tolerance");
+    if (!is_finite(start) || !is_finite(requested) || !(requested > StepSizeType(0u)))
+        return StepSizeType(0u);
+    const auto arguments = euler_arguments(states, time, parameters, timed);
+    if (!valid_euler_rectangle(arguments, precision)) return StepSizeType(0u);
+    const auto norm = euler_native_jacobian_norm(field, arguments, precision);
+    if (!norm) return StepSizeType(0u);
+    if (*norm == zero) return requested;
+    const Raw cap = div(Raw::ROUND_DOWNWARD, tolerance, *norm);
+    // Compare the exact dyadic representations, not double approximations.
+    // Directed division is a lower bound on tolerance / norm.
+    if (!(cap > zero)) return StepSizeType(0u);
+    return min(requested, StepSizeType(Dyadic(cap)));
+}
+
 } // namespace
+
+StepSizeType EulerBounder::_lipschitz_step(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t,
+    const BoxDomainType& A, const StepSizeType& h) const {
+    return euler_lipschitz_cap(f, embed_euler_chart<FloatDP>(D, dp),
+        embed_euler_chart<FloatDP>(A, dp), t, h,
+        f.argument_size() == D.dimension() + 1u + A.dimension(),
+        _lipschitz_tolerance.value(), dp);
+}
 
 std::optional<UpperBoxType> EulerBounder::_certify_duration(
     const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t,
@@ -310,12 +341,8 @@ std::optional<Vector<FloatMPBounds>> EulerBounder::try_compute_fixed_mp(
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
     record_affine_profile_event(AffineProfileEvent::EulerFixedCalls);
-    const FloatMPBounds time(Dyadic(initial_time), Dyadic(initial_time + duration), precision);
-    const auto norm = euler_native_jacobian_norm(f,
-        euler_arguments(state_domain, time, parameter_domain, has_explicit_time), precision);
-    const auto h = FloatMPBounds(duration, precision).upper_raw();
-    const auto tolerance = FloatMPBounds(_lipschitz_tolerance.value(), precision).lower_raw();
-    if (!norm || !is_finite(h) || !(mul(up, h, *norm) <= tolerance)) {
+    if (euler_lipschitz_cap(f, state_domain, parameter_domain, initial_time,
+            duration, has_explicit_time, _lipschitz_tolerance.value(), precision) < duration) {
         record_affine_profile_event(AffineProfileEvent::EulerFixedLipschitzRejected);
         return std::nullopt;
     }
@@ -337,8 +364,8 @@ std::optional<UpperBoxType> EulerBounder::try_compute_fixed(
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
     record_affine_profile_event(AffineProfileEvent::EulerFixedCalls);
-    // Preserve the existing numerical step limit. A failed limit is a
-    // failed proof of this requested duration, not a smaller duration.
+    // Use the common native duration cap. A failed fixed limit rejects
+    // this proof rather than adopting a shorter duration.
     if (!(duration <= _lipschitz_step(f, state_domain, initial_time, parameter_domain, duration))) {
         record_affine_profile_event(AffineProfileEvent::EulerFixedLipschitzRejected);
         return std::nullopt;
@@ -354,8 +381,10 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMul
     using IntegrationDetail::record_affine_profile_event;
     record_affine_profile_event(AffineProfileEvent::EulerAdaptiveCalls);
     StepSizeType h = hsug.suggestion();
-    h = min(_lipschitz_step(f, D, t, A, h), h);
+    h = _lipschitz_step(f, D, t, A, h);
     if (h < hsug.suggestion()) record_affine_profile_event(AffineProfileEvent::EulerAdaptiveLipschitzReduced);
+    if (!(h > StepSizeType(0u)))
+        throw BoundingNotFoundException("Euler Lipschitz cap has no positive certified duration");
     LOGGING_PRINTLN("min(hlip,h)=" << h);
     StepSizeType hprev = h * 1.5_dy;
     // Keep the historical adaptive proposal/retry sequence unchanged.

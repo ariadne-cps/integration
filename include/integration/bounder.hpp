@@ -189,7 +189,7 @@ class EulerBounder final : public BounderBase {
         bool has_explicit_time, const StepSizeType& duration, MultiplePrecision precision) const override;
 
   private:
-    //! \brief Original Lipschitz step cap, shared with the adaptive entry point.
+    //! \brief DP geometry adapter to the common native Lipschitz duration cap.
     StepSizeType _lipschitz_step(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
                                 const StepSizeType& t, const BoxDomainType& A, const StepSizeType& h) const;
     //! \brief One existing Euler expansion/refinement attempt, without changing h.
