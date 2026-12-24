@@ -35,3 +35,31 @@ endforeach()
 
 add_custom_target(tests)
 add_dependencies(tests ${UNIT_TESTS})
+
+# Compile each module header as the first and only include in a separate
+# translation unit. A second include also exercises its inclusion guard.
+# This is an opt-in compile-only audit: never add these objects to the library.
+file(GLOB_RECURSE _integration_audit_headers
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/.."
+    CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/*.hpp"
+)
+list(SORT _integration_audit_headers)
+set(_integration_audit_sources)
+foreach(_header IN LISTS _integration_audit_headers)
+    string(REPLACE "/" "_" _stem "${_header}")
+    set(_source "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${_stem}.cpp")
+    file(GENERATE OUTPUT "${_source}"
+        CONTENT "#include \"${_header}\"\n#include \"${_header}\"\n")
+    set_source_files_properties("${_source}" PROPERTIES GENERATED TRUE)
+    list(APPEND _integration_audit_sources "${_source}")
+endforeach()
+
+add_library(integration_header_checks OBJECT EXCLUDE_FROM_ALL ${_integration_audit_sources})
+target_include_directories(integration_header_checks PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(integration_header_checks PRIVATE ariadne-integration integration)
+set_target_properties(integration_header_checks PROPERTIES
+    UNITY_BUILD OFF
+    DISABLE_PRECOMPILE_HEADERS ON
+)

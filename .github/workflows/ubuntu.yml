@@ -82,6 +82,13 @@ jobs:
       working-directory: ${{ runner.workspace }}/build
       run: cmake --build . --parallel $NPROC --target tests bindings
 
+    # Audit headers once per workflow, rather than duplicating the compile-only
+    # workload across every architecture, compiler and build configuration.
+    - name: Check standalone Integration headers
+      if: matrix.build_type == 'Debug' && matrix.config.os == 'ubuntu-24.04' && matrix.config.cxx == 'clang++-16'
+      working-directory: ${{ runner.workspace }}/build
+      run: cmake --build . --parallel 2 --target integration_header_checks
+
     - name: Test C++
       id: cpp_tests
       if: matrix.build_type == 'Debug'
