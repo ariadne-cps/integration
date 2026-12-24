@@ -4765,3 +4765,8 @@ Common certified assembly validates every typed MP leaf envelope and checks the 
 ### P3 — D24 benchmark Clang range-loop build fix (2026-12-24)
 
 User supplied Clang 16 Release diagnostics for both D24 benchmark executables: `-Werror,-Wrange-loop-construct` rejects copying the nontrivial Dyadic `StepSizeType` loop variables `horizon` and `cap`. Bind both by const reference to their initializer-list elements. No change to workloads, lifetimes, numerical settings or benchmark execution. No workflow edits; build qualification pending.
+
+
+### P3 — Select MP transaction precision before generation (2026-12-24)
+
+The common trial now accepts an explicit selected precision independently of the optional local error budget. An MP trial must resolve its bit count before candidate generation, either from the selection or the initial budget; incompatible selection/budget is rejected before the first generator call. Every MP candidate's concrete splitting map must match the selected precision before geometry or proof work, even after an inconclusive proof. The member transaction resolves the current native tolerance and carried request map consistently. Untoleranced low-level trials explicitly select precision; the existing public MP API still requires a positive native tolerance, and prepared affine/symbolic MP policies remain outside this increment. Update synthetic MP restart fixtures to use actual MP splitting maps, keeping their prior feedback and restart assertions, and add negative/positive pre-generation regression tests. DP legacy representations unchanged. No benchmark or workflow changes. Prepared on the current published P3 fix; compile and test pending.

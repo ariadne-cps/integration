@@ -7007,9 +7007,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_errors->endpoint[0u], above);
                     ARIADNE_TESTING_EXPECT_EQUAL(feedback->root_errors->endpoint[0u].precision(), precision);
                 }
-                return make_candidate(duration, chart);
+                const auto mapping = ValidatedVectorMultivariateTaylorFunctionModelMP::identity(
+                    chart, TrivialSweeper<FloatMP>(precision));
+                return BoundingCandidate{duration, ValidatedVectorMultivariateFunctionPatch(mapping)};
             };
-            const auto prove = [&](const Candidate&, const ExactBoxType& leaf) -> std::optional<Proof> {
+            const auto prove = [&](const BoundingCandidate&, const ExactBoxType& leaf) -> std::optional<Proof> {
                 ++proofs;
                 ARIADNE_TESTING_EXPECT_EQUAL(leaf, chart);
                 const auto radius = (generations % 2u == 1u) ? above : limit;
@@ -7062,9 +7064,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         SizeType generations = 0u;
         const auto prepare = [&](const StepSizeType& duration, SizeType) {
             ++generations;
-            return make_candidate(duration, chart);
+            const auto mapping = ValidatedVectorMultivariateTaylorFunctionModelMP::identity(
+                chart, TrivialSweeper<FloatMP>(radius.precision()));
+            return BoundingCandidate{duration, ValidatedVectorMultivariateFunctionPatch(mapping)};
         };
-        const auto prove = [&](const Candidate&, const ExactBoxType&) -> std::optional<Proof> {
+        const auto prove = [&](const BoundingCandidate&, const ExactBoxType&) -> std::optional<Proof> {
             return Proof{radius, {{{radius}}, {radius}}};
         };
         const auto reject = [](const auto&) { return false; };
@@ -7080,8 +7084,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(generations, 1u);
 
         // A missing initial tolerance must not leave the restart unbound.
+        // Selection is explicit before generation, not inferred from proof.
         generations = 0u;
         trial.maximum_error.reset();
+        trial.selected_precision = radius.precision();
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
             certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove, reject));
         ARIADNE_TESTING_EXPECT_EQUAL(generations, 1u);
@@ -7094,7 +7100,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         trial.restart_policy = &remove_limit;
         trial.maximum_error = radius;
         generations = 0u;
-        const auto change_proof = [&](const Candidate&, const ExactBoxType&) -> std::optional<Proof> {
+        const auto change_proof = [&](const BoundingCandidate&, const ExactBoxType&) -> std::optional<Proof> {
             const auto& error = generations == 1u ? radius : other;
             return Proof{error, {{{error}}, {error}}};
         };
@@ -7115,13 +7121,65 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // Carried arithmetic evidence is not charged to the local budget,
         // but must use the same arithmetic as the local certificate.
         trial.candidate_count = 1u;
-        const auto mixed = [&](const Candidate&, const ExactBoxType&) -> std::optional<Proof> {
+        const auto mixed = [&](const BoundingCandidate&, const ExactBoxType&) -> std::optional<Proof> {
             Proof proof{radius, {{{radius}}, {radius}}};
             proof.carried_errors = TypedNativeParameterErrorEnvelope<FloatMP>{{{other}}, {other}};
             return proof;
         };
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
             certify_native_parameter_step(chart, std::nullopt, trial, prepare, mixed));
+    }
+
+    //! \brief Select native precision even if the first proposal has no proof.
+    void test_mp_precision_before_generation() {
+        using namespace Ariadne::IntegrationDetail;
+        using Proof = NativeParameterErrorProof<FloatMP, FloatMP>;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType h(0.25_x), floor_duration(0.0625_x);
+        const MultiplePrecision selected(128_bits), other_precision(256_bits);
+        const FloatMP radius(0.125_x, selected);
+        const auto mapping = MPModel::identity(chart, TrivialSweeper<FloatMP>(selected));
+        const auto other_mapping = MPModel::identity(chart, TrivialSweeper<FloatMP>(other_precision));
+        SizeType generations = 0u, proofs = 0u;
+        const auto prepare = [&](const StepSizeType& duration, SizeType slot) {
+            ++generations;
+            return BoundingCandidate{duration, ValidatedVectorMultivariateFunctionPatch(
+                slot == 0u ? mapping : other_mapping)};
+        };
+        const auto prove = [&](const BoundingCandidate&, const ExactBoxType&) -> std::optional<Proof> {
+            ++proofs;
+            return std::nullopt;
+        };
+        TypedNativeParameterStepTrial<FloatMP> trial{h, floor_duration, false, 0u,
+            ParameterPartitionPolicy::STATIC};
+        trial.candidate_count = 2u;
+        // An unconfigured MP transaction is invalid even before a generator
+        // or a proof (possibly inconclusive) has run.
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove));
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 0u);
+        trial.selected_precision = selected;
+        trial.maximum_error = FloatMP(0.125_x, other_precision);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove));
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 0u);
+        trial.maximum_error.reset();
+        // An inconclusive proof cannot authorize changing the candidate's
+        // arithmetic; reject the second candidate before scoring its chart.
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            certify_native_parameter_step(chart, std::nullopt, trial, prepare, prove));
+        ARIADNE_TESTING_EXPECT_EQUAL(generations, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proofs, 1u);
+
+        // A selected but untoleranced trial can still certify a native step.
+        trial.candidate_count = 1u;
+        const auto certify = [&](const BoundingCandidate&, const ExactBoxType&) -> std::optional<Proof> {
+            return Proof{radius, {{{radius}}, {radius}}};
+        };
+        const auto accepted = certify_native_parameter_step(chart, std::nullopt, trial, prepare, certify);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.duration, h);
+        ARIADNE_TESTING_EXPECT_EQUAL(accepted.certificates[0u].evidence.errors.endpoint[0u].precision(), selected);
     }
 
     //! \brief Erase the method evidence but not the native error arithmetic.
@@ -8362,6 +8420,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_transaction_precision);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_precision_before_generation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);

@@ -89,6 +89,7 @@ struct TypedNativeParameterStepTrial {
     SizeType candidate_count = 1u; //!< Finite ordered native proposal slots per duration.
     bool strict_maximum_error = false; //!< Preserve the native strict error inequality when required.
     const TypedNativeParameterRestartPolicy<Raw>* restart_policy = nullptr; //!< Borrowed for this transaction only.
+    std::optional<typename Raw::PrecisionType> selected_precision = std::nullopt; //!< Independent of the optional accuracy budget.
 };
 
 using NativeParameterStepTrial = TypedNativeParameterStepTrial<FloatDP>;
@@ -420,20 +421,24 @@ auto certify_native_parameter_step(
     auto maximum_error = trial.maximum_error;
     auto candidate_count = trial.candidate_count;
     auto strict_maximum_error = trial.strict_maximum_error;
-    // A transaction must not change arithmetic when the tolerance is
-    // removed, a proposal is rejected, or a completion restarts. An
-    // untoleranced trial binds its precision on the first typed proof.
-    std::optional<typename Raw::PrecisionType> transaction_precision;
+    // Select the actual arithmetic before any candidate is generated.
+    // The local budget may be absent, changed or removed; the selected
+    // precision is not a retuning parameter.
+    auto transaction_precision = trial.selected_precision;
     const auto validate_budget = [&](const std::optional<Raw>& limit) {
         if (limit.has_value()) {
             if (!is_finite(*limit) || *limit < Raw(0u, limit->precision()))
                 throw std::invalid_argument("Invalid native local error budget");
             if (transaction_precision && *transaction_precision != limit->precision())
-                throw std::invalid_argument("Completion restart changed native budget precision");
+                throw std::invalid_argument("Native budget disagrees with transaction precision");
             transaction_precision = limit->precision();
         }
     };
     validate_budget(maximum_error);
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        if (!transaction_precision)
+            throw std::invalid_argument("Native MP trial requires selected precision before generation");
+    }
     if (trial.restart_policy != nullptr && !trial.restart_policy->restart)
         throw std::invalid_argument("Missing native completion restart operation");
     const auto advance_duration = [&](const StepSizeType& smaller) {
@@ -459,6 +464,14 @@ auto certify_native_parameter_step(
             auto& candidate = *prepared;
             if (candidate.time_step() != duration) {
                 throw std::logic_error("Native candidate changed its requested duration before partition certification");
+            }
+            if constexpr (std::is_same_v<Raw, FloatMP>) {
+                // Splitting scores and carried-state observations also use
+                // the selected precision, before any leaf proof or feedback.
+                using Native = ValidatedVectorMultivariateTaylorFunctionModelMP;
+                const auto* mapping = dynamic_cast<const Native*>(candidate.splitting_map().raw_pointer());
+                if (mapping == nullptr || mapping->precision() != *transaction_precision)
+                    throw std::logic_error("Native candidate changed transaction precision");
             }
             // Keep only successful proof data, without cloning/restricting the
             // global candidate. Lookup of final leaves is logarithmic in the

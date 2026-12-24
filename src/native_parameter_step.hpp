@@ -323,10 +323,25 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
             }
         }
     }
+    // The current public MP API selects precision through its native
+    // tolerance; an untoleranced carried request can select it from the
+    // actual carried map instead. Never infer precision from a later proof.
+    std::optional<typename Raw::PrecisionType> selected_precision;
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        if (maximum_error) selected_precision = maximum_error->precision();
+        if (request.has_initial_mapping()) {
+            using Model = typename IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>::Model;
+            const auto* mapping = dynamic_cast<const Model*>(request.initial_mapping().raw_pointer());
+            if (mapping == nullptr ||
+                (selected_precision && *selected_precision != mapping->precision()))
+                throw std::invalid_argument("Incompatible native MP carried request precision");
+            selected_precision = mapping->precision();
+        }
+    }
     const IntegrationDetail::TypedNativeParameterStepTrial<Raw> trial{
         request.time_step(), minimum_duration, request.step_size_is_maximum(),
         _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
-        candidate_count, strict_maximum_error, restart_policy};
+        candidate_count, strict_maximum_error, restart_policy, selected_precision};
     const auto& output = result_request != nullptr ? *result_request : request;
     const auto finish = [&](IntegrationDetail::TypedCompletedNativeParameterStep<Raw>& tentative) {
         IntegrationDetail::validate_local_step_metadata(
