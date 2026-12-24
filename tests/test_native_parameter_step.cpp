@@ -6736,6 +6736,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             for (const auto& radius : combined.endpoint)
                 ARIADNE_TESTING_EXPECT_EQUAL(radius.precision(), precision);
             ARIADNE_TESTING_PROVE(Dyadic(b_high) > Dyadic(b));
+            ARIADNE_TESTING_PROVE(typed_native_parameter_errors_fit(combined, std::nullopt));
+            const std::optional<FloatMP> no_limit;
+            ARIADNE_TESTING_PROVE(typed_native_parameter_errors_fit(combined, no_limit, true));
             ARIADNE_TESTING_PROVE(!typed_native_parameter_errors_fit(combined, b));
             ARIADNE_TESTING_PROVE(typed_native_parameter_errors_fit(combined, b_high));
             ARIADNE_TESTING_PROVE(!typed_native_parameter_errors_fit(combined, b_high, true));
@@ -7207,6 +7210,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(native_parameter_proof_status(endpoint_above, std::nullopt) == NativeParameterProofStatus::Certified);
         const std::optional<Proof> malformed(Proof{0, {{{limit}}, {FloatDP(-0.125_x, dp)}}});
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, native_parameter_proof_status(malformed, limit));
+        ARIADNE_TESTING_PROVE(native_parameter_errors_fit(endpoint_above->errors, std::nullopt, true));
+        const std::optional<FloatDP> no_limit;
+        ARIADNE_TESTING_PROVE(native_parameter_errors_fit(endpoint_above->errors, no_limit));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, native_parameter_errors_fit(malformed->errors, std::nullopt));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, native_parameter_errors_fit(malformed->errors, no_limit));
     }
 
     void test_failure_contract() {
