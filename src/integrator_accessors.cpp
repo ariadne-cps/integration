@@ -45,34 +45,6 @@ MaximumTemporalOrder::MaximumTemporalOrder(DegreeType v) : Attribute<DegreeType>
 FlowStepModelType::FlowStepModelType(const ValidatedVectorMultivariateFunctionPatch& fsmt) : ValidatedVectorMultivariateFunctionPatch(fsmt) {}
 
 
-DegreeType TaylorSeriesIntegrator::order() const { return this->_order; }
-
-Void TaylorSeriesIntegrator::set_order(DegreeType n) { this->_order = n; }
-
-Bool TaylorSeriesIntegrator::has_step_maximum_error() const { return this->_has_step_maximum_error; }
-
-ExactDouble TaylorSeriesIntegrator::step_maximum_error() const {
-    /** @brief Construct the integration object. */
-    ARIADNE_PRECONDITION(this->has_step_maximum_error());
-    return this->_step_maximum_error;
-}
-
-Void TaylorSeriesIntegrator::set_step_maximum_error(ApproximateDouble e) {
-    this->_step_maximum_error = cast_exact(e);
-    this->_has_step_maximum_error = true;
-}
-
-const Sweeper<FloatDP>& TaylorSeriesIntegrator::sweeper() const { return this->_sweeper; }
-
-Void TaylorSeriesIntegrator::set_sweeper(const Sweeper<FloatDP>& sweeper) {
-    _sweeper = sweeper;
-    this->_set_native_taylor_factory(_sweeper);
-}
-
-TaylorSeriesIntegrator* TaylorSeriesIntegrator::clone() const { return new TaylorSeriesIntegrator(*this); }
-
-TaylorSeriesBounderIntegrator* TaylorSeriesBounderIntegrator::clone() const { return new TaylorSeriesBounderIntegrator(*this); }
-
 DegreeType GradedTaylorSeriesIntegrator::minimum_spacial_order() const { return this->_minimum_spacial_order; }
 
 Void GradedTaylorSeriesIntegrator::set_minimum_spacial_order(DegreeType n) { this->_minimum_spacial_order = n; }
@@ -102,22 +74,6 @@ Void GradedTaylorSeriesIntegrator::set_step_maximum_error(ApproximateDouble e) {
 
 GradedTaylorSeriesIntegrator* GradedTaylorSeriesIntegrator::clone() const { return new GradedTaylorSeriesIntegrator(*this); }
 
-
-std::optional<LocalAccuracySettings> TaylorSeriesIntegrator::_local_accuracy_settings() const {
-    return LocalAccuracySettings{_has_step_maximum_error ? std::optional<ExactDouble>(_step_maximum_error) : std::nullopt, _sweeper};
-}
-
-Void TaylorSeriesIntegrator::_apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
-                                                   const std::optional<Sweeper<FloatDP>>& sweeper) {
-    if (tolerance) {
-        _step_maximum_error = *tolerance;
-        _has_step_maximum_error = true;
-    }
-    if (sweeper) {
-        _sweeper = *sweeper;
-        this->_set_native_taylor_factory(_sweeper);
-    }
-}
 
 std::optional<LocalAccuracySettings> GradedTaylorSeriesIntegrator::_local_accuracy_settings() const {
     return LocalAccuracySettings{_step_maximum_error, _sweeper};

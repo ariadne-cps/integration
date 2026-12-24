@@ -44,6 +44,8 @@
 
 namespace Ariadne::IntegrationDetail {
 
+inline const TwoExp SERIES_SWEEP_THRESHOLD_RATIO = TwoExp(-10);
+
 using SeriesDerivatives = Vector<Differential<FloatDPBounds>>;
 using GradedSeriesDerivatives = Vector<Graded<Differential<FloatDPBounds>>>;
 
@@ -274,6 +276,13 @@ GradedSeriesStepCandidate prepare_graded_series_candidate(
 std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(
     const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters = nullptr);
+
+//! \brief Native self-bounding proposal domain.
+ExactBoxType self_bounding_series_proposal_domain(const SeriesFlowChart& chart);
+
+//! \brief Global centre-series proposal, not a certified flow.
+ValidatedVectorMultivariateTaylorFunctionModelDP self_bounding_series_proposal(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre, const Sweeper<FloatDP>& sweeper);
 
 } // namespace Ariadne::IntegrationDetail
 
