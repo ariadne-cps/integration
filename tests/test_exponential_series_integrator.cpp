@@ -28,7 +28,7 @@
 
 #include "../src/directional_flow.hpp"
 #include "../src/exponential_polynomial.hpp"
-#include "../src/output_compression.hpp"
+#include "../src/native_parameter_step.hpp"
 #include "../src/numerical_producer.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/exponential_series_integrator.hpp"

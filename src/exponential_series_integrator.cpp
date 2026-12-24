@@ -35,7 +35,7 @@
 
 #include "algebra/matrix_semigroup.hpp"
 #include "exponential_polynomial.hpp"
-#include "output_compression.hpp"
+#include "native_parameter_step.hpp"
 #include "function/taylor_function.hpp"
 #include "series_flow_evidence.hpp"
 #include "numerical_producer.hpp"

@@ -40,7 +40,7 @@
 #include "integration/integrator_base.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
-#include "local_step_metadata.hpp"
+#include "native_parameter_step.hpp"
 #include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
 

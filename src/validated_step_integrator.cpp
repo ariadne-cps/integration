@@ -24,7 +24,7 @@
 #include "integration/integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
-#include "local_step_metadata.hpp"
+#include "native_parameter_step.hpp"
 #include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
 

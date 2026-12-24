@@ -27,7 +27,7 @@
 
 #include <stdexcept>
 
-#include "../src/local_step_metadata.hpp"
+#include "../src/native_parameter_step.hpp"
 #include "function/symbolic_function.hpp"
 #include "integration/integration_step_adapters.hpp"
 #include "integration/validated_integration_request.hpp"

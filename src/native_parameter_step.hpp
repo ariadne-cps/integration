@@ -45,10 +45,64 @@
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_step.hpp"
 #include "integration/validated_integration_request.hpp"
-#include "local_step_metadata.hpp"
-#include "output_compression.hpp"
 
 namespace Ariadne::IntegrationDetail {
+
+//! \brief Whether the backend must certify the exact duration or may shorten it.
+enum class LocalDurationContract { Exact,
+                                   AtMost };
+
+//! \brief Match a numerical result to the chart and duration sent to its backend.
+//! \details ValidatedIntegrationStep already guarantees positive duration and
+//! consistency of its own structured patches and time partition. This check
+//! compares metadata to the caller's numerical chart, not the physical request
+//! after external clock/parameter composition. No restriction is imposed on the
+//! reach time index or offset, nor on the number of reach or fresh input axes.
+//! AtMost permits a shorter positive step. A caller that handles insufficient
+//! prescribed duration as FlowTimeStepException must retain that separate check.
+//! Metadata mismatch is not a retryable numerical accuracy failure.
+inline void validate_local_step_metadata(
+    const ValidatedIntegrationStep& local, const StepSizeType& initial_time,
+    const StepSizeType& duration, LocalDurationContract contract, bool explicit_time,
+    const ExactBoxType& parameters, const char* message) {
+    if (local.initial_time() != initial_time ||
+        local.has_explicit_time() != explicit_time ||
+        !(local.constant_parameter_domain() == parameters) ||
+        local.time_step() > duration ||
+        (contract == LocalDurationContract::Exact && local.time_step() != duration)) {
+        throw std::invalid_argument(message);
+    }
+}
+
+//! \brief Try a validated coefficient sweep while reserving a separate correction.
+//! \details The point's remainder receives only the removed coefficient mass.
+//! A covering-scoped correction must not be added to the globally defined
+//! point. Test the outward sum against the local budget, but leave the
+//! correction separate for subsequent composition and attachment.
+//! The default zero correction also serves ordinary rectangular outputs.
+inline bool compress_output_model(ValidatedTaylorModelDP& model,
+                                  const FloatDP& threshold,
+                                  const FloatDP& limit,
+                                  const FloatDP& correction = FloatDP(0u, dp)) {
+    const FloatDP zero(0u, dp);
+    if (!is_finite(correction) || correction < zero)
+        throw std::invalid_argument("Invalid scoped output compression correction");
+    if (!(threshold > zero)) {
+        return false;
+    }
+    auto trial = model;
+    const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, threshold);
+    trial.sweep(sweeper);
+    if (trial.number_of_terms() >= model.number_of_terms() || !is_finite(trial.error().raw())) {
+        return false;
+    }
+    const auto augmented = trial.error() + FloatDPError(correction);
+    if (!is_finite(augmented.raw()) || augmented.raw() > limit) {
+        return false;
+    }
+    model = std::move(trial);
+    return true;
+}
 
 //! \brief Numerical settings for restarting an exhausted completion trial.
 //! \details Same-duration restart permits retuning even for a prescribed

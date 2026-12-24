@@ -4613,3 +4613,7 @@ Merge directional chart and certificate implementations into directional_flow.hp
 ## 2026-12-24 — R4c: consolidate chart, argument and graded evidence headers
 
 Move symbolic argument padding into flow_argument_coordinates.hpp, first-order inclusion evidence into native_flow_chart.hpp and the shared graded residual declaration into series_flow_evidence.hpp. Preserve namespaces and implementation bodies, update consumers and remove superseded headers. No test logic changes. Part of the unpublished R4 batch.
+
+## 2026-12-24 — R4d: consolidate local metadata and output compression
+
+Move the unchanged local step metadata contract and scalar output compression helper into native_parameter_step.hpp. Update production and test includes and remove superseded headers. Their final placement in the composition infrastructure will be considered in R6. No numerical or test logic changes. R4a–R4d constitute one batch; qualification at the batch tip, without a local build.
