@@ -4641,3 +4641,7 @@ Extract the existing typed trial, proof/feedback contracts, covering certificati
 ## 2026-12-24 — R6b: Separate native composition and output compression from completion
 
 Move the existing native step maps, symbolic composition declarations, additive branches and scoped corrections, fresh evidence, additive map assembly and output compression into native_parameter_composition.hpp. Keep metadata validation, bounds materialization, final assembly, and IntegratorBase::_certify_native_function in native_parameter_step.hpp. The latter includes the composition header, which includes the certification header; all implementation bodies remain identical. No new arithmetic, duplicated helpers, test changes or public API changes. No local build.
+
+## 2026-12-24 — R6c: Separate prepared numerical requests from producer type erasure
+
+Move the existing affine numerical context, checked factory projection, fixed and prepared numerical requests and native initial map/domain helpers into numerical_request.hpp. Numerical producer retains candidate, certificate, type erasure, paired proposals and the test-access boundary; include the request header for compatibility. No request-validation, method, test or public API changes. R6a–R6c are a single unpublished batch until R5 qualifies, then qualify the final R6 tip. P2 and early DP53/MP53 checkpoint unchanged. No local build.
