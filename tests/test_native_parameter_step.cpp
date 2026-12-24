@@ -7865,6 +7865,27 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const auto wrong_precision = precision == MultiplePrecision(128_bits)
                     ? MultiplePrecision(256_bits) : MultiplePrecision(128_bits);
                 const Sweeper<FloatMP> wrong_sweeper = TrivialSweeper<FloatMP>(wrong_precision);
+                // Direct assembly must reject malformed evidence before
+                // invoking any producer arithmetic on its operands.
+                auto invalid_certificates = accepted.certificates;
+                invalid_certificates.front().evidence.carried_errors =
+                    TypedNativeParameterErrorEnvelope<FloatMP>{{{FloatMP(0u, wrong_precision)}},
+                                                               {FloatMP(0u, wrong_precision)}};
+                // Borrow the immutable candidate's splitting map without
+                // copying its unique ownership.
+                using AssemblyEvidence = std::decay_t<decltype(accepted.certificates.front().evidence)>;
+                const CertifiedNativeParameterStep<BoundingCandidate, AssemblyEvidence> invalid_covering{
+                    accepted.duration, BoundingCandidate{accepted.duration, accepted.candidate.splitting_map()},
+                    accepted.partition, std::move(invalid_certificates),
+                    accepted.temporal_retries, accepted.proof_counts};
+                SizeType invalid_assembly_calls = 0u;
+                ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                    assemble_certified_native_step<FloatMP>(invalid_covering,
+                        [&](const auto&, const auto&) {
+                            ++invalid_assembly_calls;
+                            return maps;
+                        }));
+                ARIADNE_TESTING_EXPECT_EQUAL(invalid_assembly_calls, 0u);
                 auto wrong_maps = maps;
                 const auto wrong_coordinates = MPModel::identity(chart, wrong_sweeper);
                 const MPModel wrong_endpoint({wrong_coordinates[0u]});

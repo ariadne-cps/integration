@@ -233,21 +233,35 @@ TypedCompletedNativeParameterStep<Raw> assemble_certified_native_step(
             throw std::logic_error("Native certificate does not match final leaf");
         }
     }
-    auto maps = std::invoke(assemble, certified.candidate, certified.certificates);
-    if constexpr (std::is_same_v<Raw, FloatMP>) {
-        // MP transactions require typed evidence. Check each envelope before
-        // relying on its first radius, including direct assembly callers.
-        const auto& first = certified.certificates.front().evidence.errors;
-        (void)typed_native_parameter_errors_fit(first, std::nullopt);
-        const auto precision = first.endpoint.front().precision();
-        for (const auto& leaf : certified.certificates) {
-            const auto& errors = leaf.evidence.errors;
-            (void)typed_native_parameter_errors_fit(errors, std::nullopt);
-            if (errors.endpoint.front().precision() != precision)
-                throw std::logic_error("Incompatible native assembly certificate precision");
+    // Validate certificate operands before invoking producer assembly, not
+    // only before range materialization. Direct callers must obey the same
+    // native precision contract as the common certification transaction.
+    const auto maps_from_certificates = [&]() {
+        if constexpr (std::is_same_v<Raw, FloatMP>) {
+            const auto& first = certified.certificates.front().evidence.errors;
+            (void)typed_native_parameter_errors_fit(first, std::nullopt);
+            const auto precision = first.endpoint.front().precision();
+            validate_native_mp_step_patch_precision(certified.candidate.splitting_map(), precision);
+            for (const auto& leaf : certified.certificates) {
+                const auto& errors = leaf.evidence.errors;
+                (void)typed_native_parameter_errors_fit(errors, std::nullopt);
+                if (errors.endpoint.front().precision() != precision)
+                    throw std::logic_error("Incompatible native assembly certificate precision");
+                if (leaf.evidence.carried_errors) {
+                    const auto& carried = *leaf.evidence.carried_errors;
+                    (void)typed_native_parameter_errors_fit(carried, std::nullopt);
+                    if (carried.endpoint.front().precision() != precision)
+                        throw std::logic_error("Incompatible native assembly carried error precision");
+                }
+            }
+            auto assembled = std::invoke(assemble, certified.candidate, certified.certificates);
+            validate_native_step_precision(assembled, precision);
+            return assembled;
+        } else {
+            return std::invoke(assemble, certified.candidate, certified.certificates);
         }
-        validate_native_step_precision(maps, precision);
-    }
+    };
+    auto maps = maps_from_certificates();
     auto step = materialize_native_step_maps(certified.duration, maps);
     const auto& chart = certified.partition.domain();
     (void)step.endpoint_added_parameter_domain(chart);
