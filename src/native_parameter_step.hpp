@@ -30,7 +30,8 @@
 
 #include <any>
 #include <functional>
-#include <map>
+#include <cstddef>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>

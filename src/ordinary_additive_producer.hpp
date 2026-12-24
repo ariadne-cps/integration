@@ -29,6 +29,11 @@
 #ifndef ARIADNE_ORDINARY_ADDITIVE_PRODUCER_HPP
 #define ARIADNE_ORDINARY_ADDITIVE_PRODUCER_HPP
 
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include "native_flow_chart.hpp"
 #include "numerical_producer.hpp"
 

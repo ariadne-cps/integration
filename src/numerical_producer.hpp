@@ -28,6 +28,14 @@
 #ifndef ARIADNE_NUMERICAL_PRODUCER_HPP
 #define ARIADNE_NUMERICAL_PRODUCER_HPP
 
+#include <any>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+#include <vector>
 #include <limits>
 
 #include "native_parameter_step.hpp"

@@ -15,8 +15,9 @@
 #include <stdexcept>
 
 #include "function/symbolic_function.hpp"
-#include "integration/integrator.hpp"
-#include "integration/validated_integration_request.hpp"
+#include "integration/multifunction_integrator.hpp"
+#include "integration/preconditioning.hpp"
+#include "integration/validated_integration_step.hpp"
 
 namespace Ariadne::IntegrationDetail::StepOrchestration {
 

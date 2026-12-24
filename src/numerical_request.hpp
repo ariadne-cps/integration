@@ -36,6 +36,7 @@
 #include "flow_argument_coordinates.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/symbolic_flow_step.hpp"
+#include "integration/parameter_partition.hpp"
 #include "integration/validated_integration_request.hpp"
 
 namespace Ariadne::IntegrationDetail {

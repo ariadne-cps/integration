@@ -30,7 +30,7 @@
 
 #include <any>
 #include <functional>
-#include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -39,9 +39,7 @@
 
 #include "flow_argument_coordinates.hpp"
 #include "function/taylor_function.hpp"
-#include "integration/bounder.hpp"
 #include "integration/integrator_base.hpp"
-#include "integration/parameter_partition.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_step.hpp"
 #include "integration/validated_integration_request.hpp"

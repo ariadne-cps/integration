@@ -4649,3 +4649,7 @@ Move the existing affine numerical context, checked factory projection, fixed an
 ## 2026-12-24 — R7a: audit orchestration translation-unit includes
 
 Remove copied unused profiling, timed-step and standard-library includes from the three R5 orchestration units; explicitly include the standard-library facilities used by each. Preserve all non-include source text, public interfaces, numerical and test logic. No local build. Prepare on the R6 tip without moving main; publish only in the R7 batch after R6 qualification.
+
+## 2026-12-24 — R7b: make new private header dependencies explicit
+
+Declare standard dependencies in the new native transaction, request and producer headers; remove unused map/any imports where appropriate and redundant direct bounder/partition imports in composition. Give the clocked inclusion/orchestration boundary direct multifunction, preconditioning and validated-step imports rather than the ordinary integrator umbrella. Keep compatibility entry points and numerical bodies unchanged. Source comparison excludes only include directives and blank lines; no local compilation. Prepare in the R7 batch.
