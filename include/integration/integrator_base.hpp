@@ -100,6 +100,11 @@ class IntegratorBase : public IntegratorInterface {
     IntegratorBase* clone() const override = 0;
     //! \brief Dispatch the configured continuation around the native numerical step.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const final;
+    //! \brief Explicit native MP step using the configured MP patch factory.
+    //! \details The tolerance supplies the actual bit precision. During migration,
+    //! only ordinary interval equation steps are supported; unsupported policies
+    //! or producers throw rather than silently falling back to DP.
+    ValidatedIntegrationStep step_native(const ValidatedIntegrationRequest& request, const FloatMP& native_limit) const;
 
     //! \brief Prepare a common carried chart and certify a step without an accuracy controller.
     //! \details A blocked plan returns no step. Ready transforms the physical state,
@@ -197,6 +202,8 @@ class IntegratorBase : public IntegratorInterface {
     //! \details An absent producer denotes a legacy implementation, not a
     //! certified numerical failure. The common dispatch owns all acceptance.
     virtual std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const;
+    virtual std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+        _mp_numerical_producer(const FloatMP& native_limit) const;
 
     //! \brief Native numerical step without the common affine orchestration.
     virtual ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const = 0;
@@ -280,7 +287,8 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Common numerical dispatch, with optional fresh-error accuracy evidence.
     ValidatedIntegrationStep _dispatch_step(
         const ValidatedIntegrationRequest& request,
-        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const;
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+        const FloatMP* native_limit = nullptr) const;
     //! \brief Native local surrogate certificates before carried composition.
     struct HighOrderInclusionLocalStep {
         ValidatedVectorMultivariateTaylorFunctionModelDP reach;
@@ -360,6 +368,9 @@ class IntegratorBase : public IntegratorInterface {
         const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh = {},
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
         const std::function<std::optional<IntegrationDetail::PreparedFlowBounds>(const StepSizeType&)>& prepare_bound = {}) const;
+
+    ValidatedIntegrationStep _accept_mp_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
+        const FloatMP& native_limit) const;
 
     //! \brief Common typed producer transaction, with attempt-local assembly observations.
     //! \details The producer holder is borrowed so a completion restart may replace

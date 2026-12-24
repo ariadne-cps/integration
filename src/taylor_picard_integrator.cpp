@@ -401,6 +401,11 @@ IntegrationDetail::make_mp_picard_producer(const TaylorPicardIntegrator& solver,
         limit, prepare, evaluate, 1u, false, true, &solver.function_factory());
 }
 
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+TaylorPicardIntegrator::_mp_numerical_producer(const FloatMP& native_limit) const {
+    return IntegrationDetail::make_mp_picard_producer(*this, native_limit);
+}
+
 std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
     // A positive iteration budget is required by the retained induction.

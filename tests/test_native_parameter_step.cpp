@@ -7212,6 +7212,42 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const FloatMP limit(0.125_x, precision);
             auto first = make_mp_picard_producer(ordinary, limit);
             auto second = make_mp_picard_producer(graded, limit);
+            // Public native dispatch: fresh projection and adaptive continuation.
+            // These calls do not use the internal qualification switch.
+            for (const IntegratorBase* solver : {static_cast<const IntegratorBase*>(&ordinary),
+                                                static_cast<const IntegratorBase*>(&graded)}) {
+                const ValidatedIntegrationRequest fresh_request(field, initial, StepSizeType(0u), suggest(h), parameters);
+                const auto fresh = solver->step_native(fresh_request, limit);
+                const auto* fresh_endpoint = dynamic_cast<const MPModel*>(fresh.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(fresh_endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(fresh_endpoint->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(fresh_endpoint->domain(), chart);
+                ARIADNE_TESTING_PROVE(fresh.time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(fresh.time_step() <= h);
+                const ValidatedIntegrationRequest continuation(field, fresh, suggest(h));
+                const auto next = solver->step_native(continuation, limit);
+                const auto* endpoint = dynamic_cast<const MPModel*>(next.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), fresh.final_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(next.constant_parameter_domain(), parameters);
+                ARIADNE_TESTING_PROVE(next.time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(next.time_step() <= h);
+                for (const auto& a : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
+                    for (const auto& b : {parameters[0u].lower_bound(), parameters[0u].upper_bound()}) {
+                        const B state(Dyadic(a), precision), parameter(Dyadic(b), precision);
+                        const B elapsed(Dyadic(next.final_time()), precision);
+                        ARIADNE_TESTING_PROVE(refines(state * exp(parameter * elapsed),
+                            (*endpoint)(Vector<B>{state, parameter})[0u]));
+                    }
+                }
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    solver->step_native(fresh_request, FloatMP(0u, precision)));
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    solver->step_native(continuation, FloatMP(0.125_x,
+                        MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits))));
+            }
             // Reject mixed bit counts rather than silently rounding either
             // the carried model or the configured native tolerance.
             const MultiplePrecision other_precision(precision.bits() == 53u ? 128_bits : 53_bits);

@@ -44,6 +44,8 @@ class TaylorPicardIntegrator
 
   protected:
     std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
+    std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+        _mp_numerical_producer(const FloatMP& native_limit) const override;
     std::optional<LocalAccuracySettings> _local_accuracy_settings() const override;
     Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
                                const std::optional<Sweeper<FloatDP>>& sweeper) override;

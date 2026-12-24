@@ -33,6 +33,26 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical
     return nullptr;
 }
 
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+IntegratorBase::_mp_numerical_producer(const FloatMP&) const {
+    return nullptr;
+}
+
+ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
+    const IntegrationDetail::PreparedNumericalStep& prepared, const FloatMP& native_limit) const {
+    using namespace IntegrationDetail;
+    auto producer = _mp_numerical_producer(native_limit);
+    if (!producer)
+        throw std::invalid_argument("Native MP numerical producer is not available for this integrator");
+    const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType slot,
+                              const std::optional<TypedNativeProposalFeedback<FloatMP>>& previous) {
+        ScopedBoundingSearch::FixedProposal bounding_proposal;
+        return generate_prepared_numerical_candidate(*producer, prepared, fixed, slot, previous);
+    };
+    return this->_accept_prepared_producer<FloatMP>(prepared, producer, producer->minimum_duration(),
+        producer->maximum_error(), generate, [] {}, [](const auto&, const auto&) {});
+}
+
 ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
     const std::function<bool(ValidatedIntegrationStep&)>& complete,
     const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
