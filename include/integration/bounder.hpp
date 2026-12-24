@@ -125,6 +125,16 @@ class BounderInterface {
         const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
         bool has_explicit_time, const StepSizeType& duration) const;
 
+    //! \brief Adaptive MP flow bounding on native state and parameter rectangles.
+    //! \details Standalone bounder operation; integration producers must use
+    //! fixed-duration proofs so that the common transaction owns retries.
+    //! Legacy bounders reject this capability rather than falling back to DP.
+    virtual Pair<StepSizeType, Vector<FloatMPBounds>> compute_mp(
+        const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+        const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+        bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step,
+        MultiplePrecision precision) const;
+
     //! \brief Fixed-duration MP proof on native state and parameter rectangles.
     //! \details The explicit bit count applies to every numerical argument,
     //! evaluation and result. Legacy bounders reject this capability rather
@@ -186,6 +196,12 @@ class EulerBounder final : public BounderBase {
         const ValidatedVectorMultivariateFunction& f, const BoxDomainType& state_domain,
         const StepSizeType& initial_time, const BoxDomainType& parameter_domain,
         bool has_explicit_time, const StepSizeType& duration) const override;
+    //! \brief Native MP adaptive Euler bounding with the shared exact retry ladder.
+    Pair<StepSizeType, Vector<FloatMPBounds>> compute_mp(
+        const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+        const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+        bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step,
+        MultiplePrecision precision) const override;
     std::optional<Vector<FloatMPBounds>> try_compute_fixed_mp(
         const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
         const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
@@ -217,6 +233,13 @@ class BounderHandle {
     BounderHandle& operator=(const BounderHandle& other);
 
     operator const BounderInterface&() const;
+
+    //! \brief Forward standalone native MP adaptive bounding.
+    Pair<StepSizeType, Vector<FloatMPBounds>> compute_mp(
+        const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+        const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+        bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step,
+        MultiplePrecision precision) const;
 
     //! \brief Forward the fixed-duration proof without adaptive fallback.
     std::optional<UpperBoxType> try_compute_fixed(

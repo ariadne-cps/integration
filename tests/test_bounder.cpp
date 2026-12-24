@@ -411,6 +411,39 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Native adaptive Euler preserves its MP cap and rectangle.
+    Void test_adaptive_native_mp() {
+        const EulerBounder bounder;
+        const BounderHandle handle(bounder);
+        const StepSizeType start(0u), cap(0.5_x);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(p)/2});
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            using B = FloatMPBounds;
+            const B state(Dyadic(1u), Dyadic(2u), precision);
+            const B parameter = B(1u, precision) + B(precision.bits() == 53u ? 0x1p-40_x : 0x1p-80_x, precision);
+            const Vector<B> states{state}, parameters{parameter};
+            const FloatMP limit(0.5_x, precision);
+            const auto expected = StepSizeType(Dyadic(div(FloatMP::ROUND_DOWNWARD, limit, parameter.upper_raw())));
+            ARIADNE_TESTING_PROVE(expected < cap);
+            ARIADNE_TESTING_PROVE(!bounder.try_compute_fixed_mp(field, states, start, parameters, false, cap, precision).has_value());
+            const auto fixed = bounder.try_compute_fixed_mp(field, states, start, parameters, false, expected, precision);
+            ARIADNE_TESTING_REQUIRE(fixed.has_value());
+            const auto adaptive = handle.compute_mp(field, states, start, parameters, false, suggest(cap), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(adaptive.first, expected);
+            ARIADNE_TESTING_REQUIRE(adaptive.second.size() == 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(adaptive.second[0u].lower_raw().precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(adaptive.second[0u].upper_raw().precision(), precision);
+            ARIADNE_TESTING_PROVE(refines((*fixed)[0u], adaptive.second[0u]));
+            ARIADNE_TESTING_PROVE(refines(adaptive.second[0u], (*fixed)[0u]));
+            const B elapsed(Dyadic(0u), Dyadic(expected), precision);
+            ARIADNE_TESTING_PROVE(refines(state + elapsed * sqr(parameter)/2, adaptive.second[0u]));
+            const MultiplePrecision other(precision.bits() == 128u ? 256_bits : 128_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                handle.compute_mp(field, states, start, parameters, false, suggest(cap), other));
+        }
+    }
+
     //! \brief Exact configuration offsets must survive MP bounder cloning.
     Void test_exact_lipschitz_configuration() {
         const StepSizeType start(0u), h(0.5_x);
@@ -469,6 +502,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_native_lipschitz_cap);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_lipschitz_configuration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_adaptive_euler_duration);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_adaptive_native_mp);
     auto bounder_v3 = Ariadne::Testing::fixture_variant<TestBounder>(ariadne_test_suite, "EulerBounder/verbosity=3", [](Ariadne::Testing::Context& ctx) { return TestBounder(ctx, EulerBounder(), 3u); });
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_print_name);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_D_mismatch);
@@ -487,5 +521,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_native_lipschitz_cap);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_lipschitz_configuration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_adaptive_euler_duration);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_adaptive_native_mp);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

@@ -87,6 +87,22 @@ std::optional<UpperBoxType> BounderInterface::try_compute_fixed(
         return std::nullopt;
     }
 }
+Pair<StepSizeType, Vector<FloatMPBounds>> BounderInterface::compute_mp(
+    const ValidatedVectorMultivariateFunction&, const Vector<FloatMPBounds>&,
+    const StepSizeType&, const Vector<FloatMPBounds>&, bool, const Suggestion<StepSizeType>&,
+    MultiplePrecision) const {
+    throw std::invalid_argument("Bounder does not support native MP adaptive proofs");
+}
+
+Pair<StepSizeType, Vector<FloatMPBounds>> BounderHandle::compute_mp(
+    const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+    const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+    bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step,
+    MultiplePrecision precision) const {
+    return _impl->compute_mp(f, state_domain, initial_time, parameter_domain,
+        has_explicit_time, suggested_time_step, precision);
+}
+
 std::optional<Vector<FloatMPBounds>> BounderInterface::try_compute_fixed_mp(
     const ValidatedVectorMultivariateFunction&, const Vector<FloatMPBounds>&,
     const StepSizeType&, const Vector<FloatMPBounds>&, bool, const StepSizeType&,
@@ -388,13 +404,22 @@ std::optional<UpperBoxType> EulerBounder::try_compute_fixed(
     return bound;
 }
 
-Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D, const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
+namespace {
+
+// Standalone DP and MP adaptive bounding share the original retry policy.
+// The numerical producer transaction uses only the fixed proof above.
+template<class Raw>
+Pair<StepSizeType, Vector<Bounds<Raw>>> compute_adaptive_euler(
+    const ValidatedVectorMultivariateFunction& field,
+    const Vector<Bounds<Raw>>& states, const Vector<Bounds<Raw>>& parameters,
+    const StepSizeType& start, const Suggestion<StepSizeType>& hsug, bool timed,
+    const Dyadic& tolerance, const Dyadic& minimum_duration, typename Raw::PrecisionType precision) {
     LOGGING_SCOPE_CREATE;
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
     record_affine_profile_event(AffineProfileEvent::EulerAdaptiveCalls);
-    StepSizeType h = hsug.suggestion();
-    h = _lipschitz_step(f, D, t, A, h);
+    StepSizeType h = euler_lipschitz_cap(field, states, parameters, start,
+        hsug.suggestion(), timed, tolerance, precision);
     if (h < hsug.suggestion()) record_affine_profile_event(AffineProfileEvent::EulerAdaptiveLipschitzReduced);
     if (!(h > StepSizeType(0u)))
         throw BoundingNotFoundException("Euler Lipschitz cap has no positive certified duration");
@@ -402,10 +427,10 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMul
     StepSizeType hprev = h * 1.5_dy;
     // Keep the historical adaptive proposal/retry sequence unchanged.
     for (;;) {
-        if (auto bound = _certify_duration(f, D, t, A, h)) {
+        if (auto bound = certify_euler_rectangle(field, states, parameters, start, h, timed, precision)) {
             LOGGING_PRINTLN("Found B=" << *bound << " using h=" << h);
             if (h == hsug.suggestion()) record_affine_profile_event(AffineProfileEvent::EulerAdaptiveRootAccepted);
-            return std::make_pair(h, *bound);
+            return std::make_pair(h, std::move(*bound));
         }
         record_affine_profile_event(AffineProfileEvent::EulerAdaptiveContractionRejected);
         const StepSizeType hnew = hlf(hprev);
@@ -415,9 +440,37 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMul
         LOGGING_PRINTLN_AT(1, "Reduced h to " << hnew);
         hprev = h;
         h = hnew;
-        if (h < Dyadic(this->_minimum_step_size.value()))
-            ARIADNE_THROW(BoundingNotFoundException, "EulerBounder::_compute", "The step size is lower than the minimum (" << this->_minimum_step_size.value() << ") allowed, bounding could not be found.");
+        if (h < minimum_duration)
+            ARIADNE_THROW(BoundingNotFoundException, "EulerBounder::_compute", "The step size is lower than the minimum (" << minimum_duration << ") allowed, bounding could not be found.");
     }
+}
+
+} // namespace
+
+Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& D,
+    const StepSizeType& t, const BoxDomainType& A, const Suggestion<StepSizeType>& hsug) const {
+    auto result = compute_adaptive_euler(f, embed_euler_chart<FloatDP>(D, dp),
+        embed_euler_chart<FloatDP>(A, dp), t, hsug, f.argument_size() == D.dimension() + 1u + A.dimension(),
+        _exact_lipschitz_tolerance, Dyadic(_minimum_step_size.value()), dp);
+    return {result.first, UpperBoxType(result.second.size(), [&](SizeType i) {
+        return UpperIntervalType(result.second[i].lower(), result.second[i].upper());
+    })};
+}
+
+Pair<StepSizeType, Vector<FloatMPBounds>> EulerBounder::compute_mp(
+    const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& state_domain,
+    const StepSizeType& initial_time, const Vector<FloatMPBounds>& parameter_domain,
+    bool has_explicit_time, const Suggestion<StepSizeType>& suggested_time_step,
+    MultiplePrecision precision) const {
+    if (f.result_size() != state_domain.size() ||
+        f.argument_size() != state_domain.size() + parameter_domain.size() + (has_explicit_time ? 1u : 0u) ||
+        !is_finite(initial_time) || !is_finite(suggested_time_step.suggestion()) ||
+        !(suggested_time_step.suggestion() > StepSizeType(0u)) ||
+        !valid_euler_rectangle(state_domain, precision) || !valid_euler_rectangle(parameter_domain, precision))
+        throw std::invalid_argument("Invalid native MP adaptive Euler domain, precision or duration");
+    return compute_adaptive_euler(f, state_domain, parameter_domain, initial_time, suggested_time_step,
+        has_explicit_time, _exact_lipschitz_tolerance, Dyadic(_minimum_step_size.value()), precision);
 }
 
 } // namespace Ariadne
