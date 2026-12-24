@@ -4637,3 +4637,7 @@ Move the existing affine flow entry points, affine solver dispatch, native and e
 ## 2026-12-24 — R6a: Separate native numerical proof and covering transaction
 
 Extract the existing typed trial, proof/feedback contracts, covering certification, retry/restart orchestration and covering reduction into native_parameter_certification.hpp. Preserve bodies and all default arguments. Keep native_parameter_step.hpp as the existing consumer entry point. No numerical, test or public API changes. R5 CI pending at preparation; no local build.
+
+## 2026-12-24 — R6b: Separate native composition and output compression from completion
+
+Move the existing native step maps, symbolic composition declarations, additive branches and scoped corrections, fresh evidence, additive map assembly and output compression into native_parameter_composition.hpp. Keep metadata validation, bounds materialization, final assembly, and IntegratorBase::_certify_native_function in native_parameter_step.hpp. The latter includes the composition header, which includes the certification header; all implementation bodies remain identical. No new arithmetic, duplicated helpers, test changes or public API changes. No local build.
