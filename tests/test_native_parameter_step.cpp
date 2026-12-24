@@ -6851,6 +6851,51 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Native supplied hard tubes retain sub-binary64 endpoints.
+    void test_mp_supplied_flow_tube() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType initial{{0, 0}};
+        const StepSizeType h(0.03125_x);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{64*time});
+        const EulerBounder euler;
+        for (const MultiplePrecision precision : {MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Dyadic delta(FloatMP(0x1p-80_x, precision));
+            const Dyadic edge(0.0625_x);
+            const Vector<B> states{B(0u, precision)};
+            const Vector<B> parameters(0u, precision);
+            SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u)};
+            // h*64 exceeds the Euler Lipschitz cap. The supplied tube
+            // independently proves strict inclusion of [0,1/16].
+            ARIADNE_TESTING_PROVE(!euler.try_compute_fixed_mp(field, states, StepSizeType(0u),
+                parameters, true, h, precision).has_value());
+            chart.supplied_mp_bound = Vector<B>{B(Dyadic(-1), edge + delta, precision)};
+            const auto proof = try_native_solution_bound(euler, field, chart, states, parameters, precision);
+            ARIADNE_TESTING_REQUIRE(proof.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL((*proof)[0u].upper_raw(), FloatMP(edge + delta, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL((*proof)[0u].upper_raw().precision(), precision);
+            const auto seed = picard_supplied_seed<MPModel>(chart, precision);
+            ARIADNE_TESTING_REQUIRE(seed.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL((*seed)[0u].upper_bound().raw(), (*proof)[0u].upper_raw());
+
+            chart.supplied_mp_bound = Vector<B>{B(Dyadic(-1), edge - delta, precision)};
+            ARIADNE_TESTING_PROVE(!try_native_solution_bound(euler, field, chart, states, parameters, precision).has_value());
+            // A DP proof must not silently ignore the native constraint.
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                try_native_solution_bound(euler, field, chart, initial));
+            chart.supplied_bound = UpperBoxType{{-1, 1}};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                try_native_solution_bound(euler, field, chart, states, parameters, precision));
+            chart.supplied_bound.reset();
+            const MultiplePrecision other(precision.bits() == 128u ? 256_bits : 128_bits);
+            chart.supplied_mp_bound = Vector<B>{B(Dyadic(-1), edge + delta, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                try_native_solution_bound(euler, field, chart, states, parameters, precision));
+        }
+    }
+
     //! \brief Native graded Picard proves its own invariant tube and refinement.
     void test_mp_graded_picard_induction() {
         using namespace Ariadne::IntegrationDetail;
@@ -6897,6 +6942,21 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             auto inadmissible = candidate;
             inadmissible.reference_chart.supplied_bound = UpperBoxType(initial);
             ARIADNE_TESTING_EXPECT_EQUAL(evaluate_mp_graded_picard_observation(inadmissible, initial).has_value(), false);
+            // Change only the hard tube, retaining the actual generated
+            // invariant tube and recurrence. Distinguish exact equality
+            // from a sub-binary64 tightening of the upper endpoint.
+            const auto root_proof = evaluate_mp_graded_picard_observation(candidate, initial);
+            ARIADNE_TESTING_REQUIRE(root_proof.has_value());
+            const auto lower = Dyadic(root_proof->solution_bound[0u].lower_bound().raw());
+            const auto upper = Dyadic(root_proof->solution_bound[0u].upper_bound().raw());
+            const Dyadic delta(FloatMP(0x1p-80_x, precision));
+            auto native_limited = candidate;
+            native_limited.reference_chart.supplied_mp_bound = Vector<FloatMPBounds>{
+                FloatMPBounds(lower, upper, precision)};
+            ARIADNE_TESTING_PROVE(evaluate_mp_graded_picard_observation(native_limited, initial).has_value());
+            native_limited.reference_chart.supplied_mp_bound = Vector<FloatMPBounds>{
+                FloatMPBounds(lower, upper - delta, precision)};
+            ARIADNE_TESTING_PROVE(!evaluate_mp_graded_picard_observation(native_limited, initial).has_value());
             auto insufficient = candidate;
             insufficient.trial_radii[0u] = FloatMP(0u, precision);
             ARIADNE_TESTING_EXPECT_EQUAL(evaluate_mp_graded_picard_observation(insufficient, initial).has_value(), false);
@@ -8494,6 +8554,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_supplied_flow_tube);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_propagation_precision);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);

@@ -272,7 +272,8 @@ IntegrationDetail::TypedTaylorPicardStepCandidate<Model> prepare_taylor_picard_c
     const auto precision = native_picard_model<Model>(phi0).precision();
     auto global_bound = picard_solution_bound<Model>(solver.bounder(), field, chart, chart.initial, precision);
     // An uncertified seed is proposal data only, not a solution enclosure.
-    const RangeBox seed = chart.supplied_bound ? RangeBox(*chart.supplied_bound, precision)
+    const auto supplied_seed = picard_supplied_seed<Model>(chart, precision);
+    const RangeBox seed = supplied_seed ? *supplied_seed
         : (global_bound ? *global_bound : RangeBox(UpperBoxType(chart.initial), precision));
     FlowStepModelType phi = factory.create_constants(wide_domain, Vector<ValidatedNumber>(cast_singleton(seed)));
     auto point = series_point_reference(native_picard_model<Model>(phi));

@@ -53,7 +53,21 @@ struct SeriesFlowChart {
     std::shared_ptr<const AffineNumericalContext> affine = nullptr;
     // Direct physical proof, scoped to the complete reference initial box and slab.
     std::optional<UpperBoxType> certified_physical_bound = std::nullopt;
+    // Native MP admissible tube; mutually exclusive with the legacy DP tube.
+    // This is numerical evidence, not a change to the DP function domain.
+    std::optional<Vector<FloatMPBounds>> supplied_mp_bound = std::nullopt;
 };
+
+//! \brief Read a supplied MP tube, or embed the legacy DP tube outward.
+//! \details Validate dimensions and actual bit count. The legacy DP
+//! constraint remains exact even if its outward embedding is wider.
+std::optional<Vector<FloatMPBounds>> native_mp_supplied_flow_tube(
+    const SeriesFlowChart& chart, MultiplePrecision precision);
+
+//! \brief Test a native rectangle against the exact supplied constraint.
+//! \pre The supplied tube and rectangle have already been validated.
+bool native_mp_supplied_flow_tube_contains(
+    const SeriesFlowChart& chart, const Vector<FloatMPBounds>& rectangle);
 
 //! \brief Certify a supplied or computed fixed-duration flow tube.
 std::optional<UpperBoxType> try_fixed_flow_tube(

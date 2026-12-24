@@ -357,8 +357,11 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     const FlowStepModelType phi0 = factory.create_projection(wide_domain, range(0u, n));
     const FlowStepModelType ta = factory.create_projection(wide_domain, picard_argument_suffix(field, chart));
     check_picard_precision<Model>(mapping, phi0, limit);
-    const UpperBoxType seed = chart.supplied_bound ? *chart.supplied_bound : UpperBoxType(chart.initial);
-    FlowStepModelType phi = factory.create_constants(wide_domain, cast_singleton(seed));
+    const auto precision = native_picard_model<Model>(phi0).precision();
+    using RangeBox = typename Model::RangeType;
+    const auto supplied_seed = picard_supplied_seed<Model>(chart, precision);
+    const RangeBox seed = supplied_seed ? *supplied_seed : RangeBox(UpperBoxType(chart.initial), precision);
+    FlowStepModelType phi = factory.create_constants(wide_domain, Vector<ValidatedNumber>(cast_singleton(seed)));
     const auto update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
         auto fphi = compose(field, join(phi, ta));
         if (field_phase != nullptr)
@@ -436,6 +439,12 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     using RangeInterval = typename RangeBox::IntervalType;
     const auto precision = candidate.point.precision();
     const auto& chart = candidate.reference_chart;
+    // Validate the supplied constraint before any native tube arithmetic.
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        (void)native_mp_supplied_flow_tube(chart, precision);
+    } else if (chart.supplied_mp_bound) {
+        throw std::invalid_argument("Native MP supplied tube requires MP proof");
+    }
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Graded Picard observation outside the reference chart");
     const auto tube = product(observation, chart.time,
@@ -465,15 +474,17 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
             !(lower <= native_initial[i].lower_bound().raw()) ||
             !(upper >= native_initial[i].upper_bound().raw()))
             return std::nullopt;
-        // The transitional supplied DP envelope is a hard boundary, not
-        // an outward-rounded proposal. Compare exact represented endpoints
-        // directly, without narrowing the native tube or widening the limit.
-        // P3 will migrate the supplied enclosure itself to native precision.
-        if (chart.supplied_bound) {
-            if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(lower) &&
-                  Dyadic(upper) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
-                return std::nullopt;
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            if (chart.supplied_bound) {
+                if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(lower) &&
+                      Dyadic(upper) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
+                    return std::nullopt;
+            }
         }
+    }
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(solution_box)))
+            return std::nullopt;
     }
     auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,
         solution_box, H, candidate.trial_radii, native_parameters);

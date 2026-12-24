@@ -35,6 +35,8 @@ namespace Ariadne {
 std::optional<UpperBoxType> IntegrationDetail::try_fixed_flow_tube(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation) {
+    if (chart.supplied_mp_bound)
+        throw std::invalid_argument("Native MP supplied tube requires MP proof");
     const SizeType n = chart.initial.dimension(), np = chart.parameters.dimension();
     const StepSizeType start(chart.time.lower_bound());
     const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
@@ -90,11 +92,57 @@ std::optional<UpperBoxType> IntegrationDetail::try_fixed_flow_tube(
 std::optional<UpperBoxType> IntegrationDetail::try_native_solution_bound(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const IntegrationDetail::SeriesFlowChart& chart, const ExactBoxType& observation) {
+    if (chart.supplied_mp_bound)
+        throw std::invalid_argument("Native MP supplied tube requires MP proof");
     if (chart.supplied_bound) return try_fixed_flow_tube(bounder, field, chart, observation);
     const StepSizeType start(chart.time.lower_bound());
     const StepSizeType duration = StepSizeType(chart.time.upper_bound()) - start;
     return bounder.try_compute_fixed(field, observation, start, chart.parameters,
         field.argument_size() == chart.initial.dimension() + 1u + chart.parameters.dimension(), duration);
+}
+
+std::optional<Vector<FloatMPBounds>> IntegrationDetail::native_mp_supplied_flow_tube(
+    const SeriesFlowChart& chart, MultiplePrecision precision) {
+    using B = FloatMPBounds;
+    const auto n = chart.initial.dimension();
+    if (chart.supplied_mp_bound) {
+        if (chart.supplied_bound || chart.supplied_mp_bound->size() != n)
+            throw std::invalid_argument("Ambiguous or incompatible supplied MP state tube");
+        for (SizeType i = 0u; i != n; ++i) {
+            const auto lower = (*chart.supplied_mp_bound)[i].lower_raw();
+            const auto upper = (*chart.supplied_mp_bound)[i].upper_raw();
+            if (lower.precision() != precision || upper.precision() != precision ||
+                !is_finite(lower) || !is_finite(upper) || !(lower <= upper))
+                throw std::invalid_argument("Invalid supplied MP state tube");
+        }
+        return chart.supplied_mp_bound;
+    }
+    if (!chart.supplied_bound) return std::nullopt;
+    const auto exact = cast_exact_box(*chart.supplied_bound);
+    if (exact.dimension() != n || exact.is_empty() || !exact.is_bounded())
+        throw std::invalid_argument("Invalid supplied state tube");
+    Vector<B> supplied(n, precision);
+    for (SizeType i = 0u; i != n; ++i) {
+        const auto& interval = (*chart.supplied_bound)[i];
+        supplied.set(i, B(Dyadic(interval.lower_bound().raw()),
+                          Dyadic(interval.upper_bound().raw()), precision));
+    }
+    return supplied;
+}
+
+bool IntegrationDetail::native_mp_supplied_flow_tube_contains(
+    const SeriesFlowChart& chart, const Vector<FloatMPBounds>& rectangle) {
+    for (SizeType i = 0u; i != rectangle.size(); ++i) {
+        if (chart.supplied_mp_bound) {
+            if (!refines(rectangle[i], (*chart.supplied_mp_bound)[i])) return false;
+        } else if (chart.supplied_bound) {
+            // The compatibility constraint is not the outward embedding.
+            if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(rectangle[i].lower_raw()) &&
+                  Dyadic(rectangle[i].upper_raw()) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
+                return false;
+        }
+    }
+    return true;
 }
 
 std::optional<Vector<FloatMPBounds>> IntegrationDetail::try_native_solution_bound(
@@ -118,23 +166,9 @@ std::optional<Vector<FloatMPBounds>> IntegrationDetail::try_native_solution_boun
     if (field.result_size() != n || (!timed && field.argument_size() != n + np) ||
         !valid(observation, n) || !valid(parameters, np) || !(duration > StepSizeType(0u)))
         throw std::invalid_argument("Invalid native MP solution observation");
-    const auto inside_supplied = [&](const Vector<B>& rectangle) {
-        if (!chart.supplied_bound) return true;
-        for (SizeType i = 0u; i != rectangle.size(); ++i) {
-            // The supplied DP enclosure is a hard limit during migration.
-            // Compare exact stored endpoints; do not widen this constraint.
-            if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(rectangle[i].lower_raw()) &&
-                  Dyadic(rectangle[i].upper_raw()) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
-                return false;
-        }
-        return true;
-    };
-    if (chart.supplied_bound) {
-        const auto supplied = cast_exact_box(*chart.supplied_bound);
-        if (supplied.dimension() != n || supplied.is_empty() || !supplied.is_bounded())
-            throw std::invalid_argument("Invalid supplied state tube");
-        if (!inside_supplied(observation)) return std::nullopt;
-    }
+    const auto supplied = native_mp_supplied_flow_tube(chart, precision);
+    if (supplied && !native_mp_supplied_flow_tube_contains(chart, observation))
+        return std::nullopt;
     auto certified = bounder.try_compute_fixed_mp(field, observation, start, parameters, timed, duration, precision);
     if (certified) {
         if (!valid(*certified, n))
@@ -142,27 +176,21 @@ std::optional<Vector<FloatMPBounds>> IntegrationDetail::try_native_solution_boun
         for (SizeType i = 0u; i != n; ++i)
             if (!refines(observation[i], (*certified)[i]))
                 throw std::logic_error("Native MP bounder omitted initial states");
-        if (inside_supplied(*certified)) return certified;
+        if (native_mp_supplied_flow_tube_contains(chart, *certified)) return certified;
     }
-    if (!chart.supplied_bound) return std::nullopt;
+    if (!supplied) return std::nullopt;
 
     // As in the existing DP adapter, an independently supplied tube can
     // prove the full duration even if the Euler proposal cap was rejected.
-    Vector<B> supplied(n, precision);
-    for (SizeType i = 0u; i != n; ++i) {
-        const auto& interval = (*chart.supplied_bound)[i];
-        supplied.set(i, B(Dyadic(interval.lower_bound().raw()),
-                          Dyadic(interval.upper_bound().raw()), precision));
-    }
-    if (!inside_supplied(supplied)) return std::nullopt;
+    if (!native_mp_supplied_flow_tube_contains(chart, *supplied)) return std::nullopt;
     const B time(Dyadic(start), Dyadic(start + duration), precision);
     Vector<B> arguments(n + (timed ? 1u : 0u) + np, precision);
-    for (SizeType i = 0u; i != n; ++i) arguments.set(i, supplied[i]);
+    for (SizeType i = 0u; i != n; ++i) arguments.set(i, (*supplied)[i]);
     if (timed) arguments.set(n, time);
     for (SizeType i = 0u; i != np; ++i) arguments.set(n + (timed ? 1u : 0u) + i, parameters[i]);
     const auto values = field(arguments);
     if (!valid(values, n)) return std::nullopt;
-    if (!first_order_inclusion_holds(observation, B(Dyadic(0u), Dyadic(duration), precision), supplied, values))
+    if (!first_order_inclusion_holds(observation, B(Dyadic(0u), Dyadic(duration), precision), *supplied, values))
         return std::nullopt;
     return supplied;
 }

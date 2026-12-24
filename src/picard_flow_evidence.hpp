@@ -50,6 +50,28 @@ std::vector<PicardRaw<Model>> picard_component_radii(const Model& model) {
     return radii;
 }
 
+//! \brief Supplied proposal seed at the model's actual precision.
+//! \details Both Picard variants consume the same native enclosure adapter.
+template<class Model>
+std::optional<typename Model::RangeType> picard_supplied_seed(
+    const SeriesFlowChart& chart, typename Model::PrecisionType precision) {
+    using RangeBox = typename Model::RangeType;
+    if constexpr (std::is_same_v<PicardRaw<Model>, FloatMP>) {
+        const auto supplied = native_mp_supplied_flow_tube(chart, precision);
+        if (!supplied) return std::nullopt;
+        using Interval = typename RangeBox::IntervalType;
+        RangeBox result(supplied->size(), Interval(0, 0, precision));
+        for (SizeType i = 0u; i != supplied->size(); ++i)
+            result[i] = Interval((*supplied)[i].lower(), (*supplied)[i].upper());
+        return result;
+    } else {
+        if (chart.supplied_mp_bound)
+            throw std::invalid_argument("Native MP supplied tube requires MP proposal");
+        if (!chart.supplied_bound) return std::nullopt;
+        return RangeBox(*chart.supplied_bound, precision);
+    }
+}
+
 //! \brief Strict early-order selection on the previous enclosure, not acceptance.
 //! \details The update must still be performed. A nonfinite radius cannot
 //! justify stopping; mismatched arithmetic is a programming error.
