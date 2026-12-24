@@ -74,6 +74,7 @@ class ValidatedIntegrationRequest {
     StepSizeType _time_step;
     StepSizeType _initial_time;
     std::optional<UpperBoxType> _bounding_box;
+    std::optional<Vector<FloatMPBounds>> _native_mp_bounding_box;
     bool _bounding_box_is_existence_evidence = false;
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
@@ -291,10 +292,20 @@ class ValidatedIntegrationRequest {
     const StepSizeType& time_step() const;
     const StepSizeType& initial_time() const;
     bool step_size_is_maximum() const;
+    //! \brief Whether the legacy DP bounding box is present.
     bool has_bounding_box() const;
+    //! \brief Copy this ordinary equation request with a native MP hard state tube.
+    //! \details The requested duration becomes prescribed, as with the legacy
+    //! bounded constructors. Preserve the carried chart and all other metadata.
+    //! Use step_native() with matching precision. Do not combine with a DP tube.
+    ValidatedIntegrationRequest with_native_mp_bounding_box(const Vector<FloatMPBounds>& bound) const;
+    //! \brief Whether the request carries a native MP hard state tube.
+    bool has_native_mp_bounding_box() const { return _native_mp_bounding_box.has_value(); }
+    //! \brief Borrow the native MP hard state tube, without a DP conversion.
+    const Vector<FloatMPBounds>& native_mp_bounding_box() const;
     //! \brief A caller-imposed state constraint, distinct from an internal certified tube.
     bool has_state_bound_constraint() const {
-        return has_bounding_box() && !_bounding_box_is_existence_evidence;
+        return has_native_mp_bounding_box() || (has_bounding_box() && !_bounding_box_is_existence_evidence);
     }
     /** @throws std::logic_error if the solver must choose its own bound. */
     const UpperBoxType& bounding_box() const;

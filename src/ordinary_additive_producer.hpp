@@ -91,12 +91,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                       const std::optional<Feedback>& previous) mutable -> std::optional<SeriesCandidate> {
         const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
         if (field == nullptr || (!extended_chart && (request.has_explicit_time() || request.has_bounding_box() ||
-            request.constant_parameter_domain().dimension() != 0u))) {
+            request.has_native_mp_bounding_box() || request.constant_parameter_domain().dimension() != 0u))) {
             throw std::invalid_argument("Unsupported additive numerical producer chart or supplied bound");
         }
         const auto& native_parameters = request.constant_parameter_domain();
         const auto parameters = request.carried_parameter_domain();
-        if constexpr (!std::is_same_v<Raw, FloatDP>) {
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            if (request.has_native_mp_bounding_box())
+                throw std::invalid_argument("Native MP state tube requires MP producer");
+        } else {
             // These completion policies still consume DP fresh evidence.
             // Do not silently run a DP policy on an MP producer.
             if (request.symbolic_state() || request.affine_context())
@@ -139,7 +142,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         const StepSizeType native_end = native_start + request.time_step();
         const SeriesFlowChart reference_chart{initial, ExactIntervalType(native_start, native_end), native_parameters,
             request.has_bounding_box() ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt,
-            request.affine_context(), request.certified_physical_bound(initial)};
+            request.affine_context(), request.certified_physical_bound(initial),
+            request.has_native_mp_bounding_box()
+                ? std::optional<Vector<FloatMPBounds>>(request.native_mp_bounding_box()) : std::nullopt};
         try {
             auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
             if (!native) return std::nullopt;

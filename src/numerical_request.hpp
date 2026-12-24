@@ -49,7 +49,7 @@ struct CertifiedFlowBoundAccess {
     static ValidatedIntegrationRequest fixed(ValidatedIntegrationRequest request,
                                             const UpperBoxType& tube) {
         const auto exact = cast_exact_box(tube);
-        if (request.has_bounding_box() ||
+        if (request.has_bounding_box() || request.has_native_mp_bounding_box() ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
             exact.dimension() != request.initial().dimension() ||
             exact.is_empty() || !exact.is_bounded() ||
@@ -216,6 +216,8 @@ class FixedNumericalRequest {
         return _independent_mapping != nullptr ? *_independent_mapping : _request.initial_mapping();
     }
     bool has_bounding_box() const { return _request.has_bounding_box(); }
+    bool has_native_mp_bounding_box() const { return _request.has_native_mp_bounding_box(); }
+    const Vector<FloatMPBounds>& native_mp_bounding_box() const { return _request.native_mp_bounding_box(); }
     bool has_state_bound_constraint() const { return _request.has_state_bound_constraint(); }
     const UpperBoxType& bounding_box() const { return _request.bounding_box(); }
 };

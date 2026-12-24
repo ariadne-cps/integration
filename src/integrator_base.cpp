@@ -237,6 +237,15 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     const ValidatedIntegrationRequest& source,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
     const FloatMP* native_limit) const {
+    if (source.has_native_mp_bounding_box()) {
+        if (native_limit == nullptr)
+            throw std::invalid_argument("Native MP state tube requires native MP integration");
+        const auto& bound = source.native_mp_bounding_box();
+        for (SizeType i = 0u; i != bound.size(); ++i)
+            if (bound[i].lower_raw().precision() != native_limit->precision() ||
+                bound[i].upper_raw().precision() != native_limit->precision())
+                throw std::invalid_argument("Native MP state tube and tolerance precision differ");
+    }
     if (native_limit != nullptr) {
         if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, native_limit->precision())))
             throw std::invalid_argument("Native MP step requires a finite positive tolerance");

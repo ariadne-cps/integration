@@ -7554,7 +7554,33 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(fresh_endpoint->domain(), chart);
                 ARIADNE_TESTING_PROVE(fresh.time_step() > StepSizeType(0u));
                 ARIADNE_TESTING_PROVE(fresh.time_step() <= h);
+                // The public native tube is per-request, not inherited
+                // numerical history. Keep its MP-only endpoint and the
+                // exact prescribed duration through fixed preparation.
+                const Dyadic delta(FloatMP(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision));
+                const Vector<B> supplied{B(Dyadic(-1), Dyadic(2u) + delta, precision)};
+                const auto bounded = fresh_request.with_native_mp_bounding_box(supplied);
+                ARIADNE_TESTING_PROVE(!bounded.step_size_is_maximum());
+                ARIADNE_TESTING_PROVE(!bounded.has_bounding_box());
+                ARIADNE_TESTING_PROVE(bounded.has_native_mp_bounding_box());
+                ARIADNE_TESTING_PROVE(bounded.has_state_bound_constraint());
+                const FixedNumericalRequest fixed_bounded(bounded);
+                ARIADNE_TESTING_EXPECT_EQUAL(fixed_bounded.native_mp_bounding_box()[0u].upper_raw(),
+                    supplied[0u].upper_raw());
+                const auto bounded_step = solver->step_native(bounded, limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(bounded_step.time_step(), h);
+                ARIADNE_TESTING_PROVE(refines(cast_singleton(bounded_step.native_reach<FloatMP>()[0u]), supplied[0u]));
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step(bounded));
+                const MultiplePrecision wrong_pr(precision.bits() == 53u ? 128_bits : 53_bits);
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    solver->step_native(bounded, FloatMP(0.125_x, wrong_pr)));
                 const ValidatedIntegrationRequest continuation(field, fresh, suggest(h));
+                const auto bounded_continuation = continuation.with_native_mp_bounding_box(supplied);
+                const auto bounded_next = solver->step_native(bounded_continuation, limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(bounded_next.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(bounded_next.initial_time(), fresh.final_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(bounded_next.evolve_model().domain(), chart);
+                ARIADNE_TESTING_PROVE(refines(cast_singleton(bounded_next.native_reach<FloatMP>()[0u]), supplied[0u]));
                 const auto next = solver->step_native(continuation, limit);
                 const auto* endpoint = dynamic_cast<const MPModel*>(next.evolve_model().raw_pointer());
                 ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
