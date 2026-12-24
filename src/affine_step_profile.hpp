@@ -73,6 +73,9 @@ enum class AffineProfileEvent : std::size_t {
     CoveringBacktrack,
     CoveringGeometryReused,
     CoveringGeometryReplayed,
+    EulerFieldEvaluations, // Direct field calls, excluding Jacobians.
+    EulerExpansionAttempts,
+    EulerRefinementAttempts,
     Count
 };
 
@@ -272,6 +275,12 @@ inline const char* affine_profile_event_name(AffineProfileEvent event) noexcept 
             return "covering-geometry-reused";
         case AffineProfileEvent::CoveringGeometryReplayed:
             return "covering-geometry-replayed";
+        case AffineProfileEvent::EulerFieldEvaluations:
+            return "euler-field-evaluations";
+        case AffineProfileEvent::EulerExpansionAttempts:
+            return "euler-expansion-attempts";
+        case AffineProfileEvent::EulerRefinementAttempts:
+            return "euler-refinement-attempts";
         case AffineProfileEvent::Count:
             break;
         default:

@@ -31,6 +31,7 @@
 #include <sstream>
 #include <string>
 
+#include "../src/affine_step_profile.hpp"
 #include "function/formula.hpp"
 #include "function/taylor_model.hpp"
 #include "integration/bounder.hpp"
@@ -444,6 +445,67 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief The common Euler kernel counts work without changing certificates.
+    Void test_euler_kernel_profile() {
+        using IntegrationDetail::AffineProfileEvent;
+        using IntegrationDetail::AffineStepProfile;
+        using IntegrationDetail::ScopedAffineStepProfile;
+        const EulerBounder bounder;
+        const StepSizeType start(0u), duration(0.125_x);
+        const auto velocity = EffectiveScalarMultivariateFunction::constant(1u, Real(1));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{velocity});
+        const ExactBoxType states{{1, 2}}, parameters(0u);
+        const auto count = [](const AffineStepProfile& profile, AffineProfileEvent kind) {
+            return profile.events[static_cast<std::size_t>(kind)];
+        };
+        // One initial formula, one inclusion check, four refinement attempts.
+        const auto check = [&](const AffineStepProfile& profile) {
+            ARIADNE_TESTING_EXPECT_EQUAL(count(profile, AffineProfileEvent::EulerFieldEvaluations), 6u);
+            ARIADNE_TESTING_EXPECT_EQUAL(count(profile, AffineProfileEvent::EulerExpansionAttempts), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(count(profile, AffineProfileEvent::EulerRefinementAttempts), 4u);
+        };
+        AffineStepProfile dp_profile;
+        const auto ordinary = bounder.try_compute_fixed(field, states, start, parameters, false, duration);
+        const auto measured = [&] {
+            const ScopedAffineStepProfile scope(&dp_profile);
+            return bounder.try_compute_fixed(field, states, start, parameters, false, duration);
+        }();
+        ARIADNE_TESTING_REQUIRE(ordinary.has_value() && measured.has_value());
+        ARIADNE_TESTING_PROVE(refines(*ordinary, *measured));
+        ARIADNE_TESTING_PROVE(refines(*measured, *ordinary));
+        check(dp_profile);
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            using B = FloatMPBounds;
+            const Vector<B> native_states{B(Dyadic(1u), Dyadic(2u), precision)};
+            const Vector<B> native_parameters(0u, precision);
+            AffineStepProfile mp_profile;
+            const auto native = [&] {
+                const ScopedAffineStepProfile scope(&mp_profile);
+                return bounder.compute_mp(field, native_states, start, native_parameters,
+                    false, suggest(duration), precision);
+            }();
+            ARIADNE_TESTING_EXPECT_EQUAL(native.first, duration);
+            check(mp_profile);
+            const auto fixed = bounder.try_compute_fixed_mp(field, native_states, start,
+                native_parameters, false, duration, precision);
+            ARIADNE_TESTING_REQUIRE(fixed.has_value());
+            ARIADNE_TESTING_PROVE(refines((*fixed)[0u], native.second[0u]));
+            ARIADNE_TESTING_PROVE(refines(native.second[0u], (*fixed)[0u]));
+        }
+        const auto coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction dependent(EffectiveVectorMultivariateFunction{coordinate-coordinate+1});
+        AffineStepProfile rejected_profile;
+        const auto rejected = [&] {
+            const ScopedAffineStepProfile scope(&rejected_profile);
+            return bounder.try_compute_fixed(dependent, states, start, parameters, false, StepSizeType(0.5_x));
+        }();
+        ARIADNE_TESTING_PROVE(!rejected.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(count(rejected_profile, AffineProfileEvent::EulerFixedContractionRejected), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(rejected_profile, AffineProfileEvent::EulerFieldEvaluations), 9u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(rejected_profile, AffineProfileEvent::EulerExpansionAttempts), 4u);
+        ARIADNE_TESTING_EXPECT_EQUAL(count(rejected_profile, AffineProfileEvent::EulerRefinementAttempts), 0u);
+    }
+
     //! \brief Retry floors distinguish exact durations even below a DP ulp.
     Void test_exact_euler_retry_floor() {
         const EulerBounder baseline;
@@ -552,6 +614,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_lipschitz_configuration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_adaptive_euler_duration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_adaptive_native_mp);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_euler_kernel_profile);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_euler_retry_floor);
     auto bounder_v3 = Ariadne::Testing::fixture_variant<TestBounder>(ariadne_test_suite, "EulerBounder/verbosity=3", [](Ariadne::Testing::Context& ctx) { return TestBounder(ctx, EulerBounder(), 3u); });
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_print_name);
@@ -572,6 +635,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_lipschitz_configuration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_adaptive_euler_duration);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_adaptive_native_mp);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_euler_kernel_profile);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_euler_retry_floor);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

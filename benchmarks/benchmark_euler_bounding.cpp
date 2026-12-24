@@ -145,12 +145,24 @@ std::size_t event(const AffineStepProfile& profile, AffineProfileEvent key) {
     return profile.events[static_cast<std::size_t>(key)];
 }
 
+// Historical builds may lack the kernel counters; distinguish missing data from zero.
+template<class Event>
+void report_euler_kernel_counts(const AffineStepProfile& profile) {
+    if constexpr (requires { Event::EulerFieldEvaluations; Event::EulerExpansionAttempts;
+                             Event::EulerRefinementAttempts; }) {
+        std::cout << ',' << event(profile, Event::EulerFieldEvaluations)
+                  << ',' << event(profile, Event::EulerExpansionAttempts)
+                  << ',' << event(profile, Event::EulerRefinementAttempts);
+    } else {
+        std::cout << ",NA,NA,NA";
+    }
+}
+
 template<class Raw, class Run>
 void measure(const Case& problem, const StepSizeType& cap, bool fixed,
              std::size_t bits, typename Raw::PrecisionType pr, const Run& run) {
-    // Collect diagnostics on a separate untimed invocation. Keep the
-    // historical and current instrumentation identical; no timing hooks
-    // or production policy changes are introduced by this harness.
+    // Collect diagnostics on a separate untimed invocation. The timing
+    // loop and workloads are identical in historical and current builds.
     AffineStepProfile profile;
     std::optional<Result<Raw>> reference;
     {
@@ -183,8 +195,9 @@ void measure(const Case& problem, const StepSizeType& cap, bool fixed,
               << event(profile, AffineProfileEvent::EulerAdaptiveLipschitzReduced) << ','
               << event(profile, AffineProfileEvent::EulerAdaptiveContractionRejected) << ','
               << event(profile, AffineProfileEvent::EulerFixedLipschitzRejected) << ','
-              << event(profile, AffineProfileEvent::EulerFixedContractionRejected)
-              << ",NA,NA,NA\n";
+              << event(profile, AffineProfileEvent::EulerFixedContractionRejected);
+    report_euler_kernel_counts<AffineProfileEvent>(profile);
+    std::cout << '\n';
 }
 
 void measure_dp(const Case& problem, const StepSizeType& cap, bool fixed, const EulerBounder& bounder) {
@@ -223,6 +236,19 @@ void measure_mp(const Case& problem, const StepSizeType& cap, const Bounder& bou
                 return Result<FloatMP>{cap, std::move(*proof)};
             };
             measure<FloatMP>(problem, cap, true, pr.bits(), pr, run);
+            if constexpr (requires { bounder.compute_mp(problem.field, states, cap,
+                                                       parameters, true, suggest(cap), pr); }) {
+                const auto adaptive_run = [&]() -> std::optional<Result<FloatMP>> {
+                    try {
+                        auto proof = bounder.compute_mp(problem.field, states, StepSizeType(0.25_x),
+                            parameters, true, suggest(cap), pr);
+                        return Result<FloatMP>{proof.first, std::move(proof.second)};
+                    } catch (const BoundingNotFoundException&) {
+                        return std::nullopt;
+                    }
+                };
+                measure<FloatMP>(problem, cap, false, pr.bits(), pr, adaptive_run);
+            }
         }
     }
 }

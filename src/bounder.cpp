@@ -237,6 +237,8 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
     typename Raw::PrecisionType precision) {
     using B = Bounds<Raw>;
     using Rectangle = Vector<B>;
+    using IntegrationDetail::AffineProfileEvent;
+    using IntegrationDetail::record_affine_profile_event;
     LOGGING_SCOPE_CREATE;
     const B time(Dyadic(start), Dyadic(start + duration), precision);
     const B elapsed(Dyadic(0u), Dyadic(duration), precision);
@@ -251,6 +253,7 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
     const auto formula = [&](const Rectangle& trial, const Raw& radius_padding,
                              const Raw& velocity_scale) -> std::optional<Rectangle> {
         if (!valid_euler_rectangle(trial, precision)) return std::nullopt;
+        record_affine_profile_event(AffineProfileEvent::EulerFieldEvaluations);
         const auto velocities = field(euler_arguments(trial, time, parameters, timed));
         if (velocities.size() != initial.size() || !valid_euler_rectangle(velocities, precision))
             return std::nullopt;
@@ -276,6 +279,7 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
             LOGGING_PRINTLN("Found contraction; refining B");
             auto certified = std::move(*image);
             for (CounterType k = 0; k < refinement_steps; ++k) {
+                record_affine_profile_event(AffineProfileEvent::EulerRefinementAttempts);
                 auto refined = formula(certified, zero, one);
                 // Keep the last certified enclosure if finite-precision
                 // rounding prevents a nested refinement.
@@ -284,6 +288,7 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
             }
             return certified;
         }
+        record_affine_profile_event(AffineProfileEvent::EulerExpansionAttempts);
         proposal = formula(*proposal, zero, retry_velocity_scale);
         if (!proposal) return std::nullopt;
     }
