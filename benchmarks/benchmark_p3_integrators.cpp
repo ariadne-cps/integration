@@ -242,6 +242,6 @@ int main() {
                  "euler_fixed_contraction_rejected,all_producer_retries\n";
     for (const auto& solver : solvers())
         for (const auto& problem : workloads())
-            for (const StepSizeType horizon : {StepSizeType(0.125_x), StepSizeType(0.5_x)})
+            for (const StepSizeType& horizon : {StepSizeType(0.125_x), StepSizeType(0.5_x)})
                 measure(solver, problem, horizon, StepSizeType(0.03125_x));
 }

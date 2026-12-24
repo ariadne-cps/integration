@@ -4760,3 +4760,8 @@ Adaptive Euler retains the historical alternating three-quarter/half retry ladde
 ### P3 — Bind assembled MP maps and fresh replay evidence to certified precision (2026-12-24)
 
 Common certified assembly validates every typed MP leaf envelope and checks the concrete assembled endpoint and reach maps against that precision before range materialization. Optional fresh point maps, correction, interval composition operands and compression policy must use the same actual MP bit count. The legacy DP patch representation contract is unchanged. Extend the existing real Picard producer/assembly regression in MP53/128/256 with uniformly wrong output maps, wrong fresh correction, wrong fresh point and wrong replay operand; keep the positive assembly and continuation checks. This is a shared boundary check, not a new method or proof. Prepared on the existing unpublished P3 chain; compile/test pending. Candidate generation prior to the first proof and full completion precision remain outstanding. No CI or benchmark changes.
+
+
+### P3 — D24 benchmark Clang range-loop build fix (2026-12-24)
+
+User supplied Clang 16 Release diagnostics for both D24 benchmark executables: `-Werror,-Wrange-loop-construct` rejects copying the nontrivial Dyadic `StepSizeType` loop variables `horizon` and `cap`. Bind both by const reference to their initializer-list elements. No change to workloads, lifetimes, numerical settings or benchmark execution. No workflow edits; build qualification pending.

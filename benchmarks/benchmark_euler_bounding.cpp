@@ -236,7 +236,7 @@ int main() {
                  "fixed_contraction_rejected,field_evaluations,expansions,refinements\n";
     const EulerBounder bounder;
     for (const auto& problem : cases())
-        for (const StepSizeType cap : {StepSizeType(0.015625_x), StepSizeType(0.0625_x),
+        for (const StepSizeType& cap : {StepSizeType(0.015625_x), StepSizeType(0.0625_x),
                  StepSizeType(0.25_x), StepSizeType(0.5_x)}) {
             measure_dp(problem, cap, true, bounder);
             measure_dp(problem, cap, false, bounder);
