@@ -124,8 +124,9 @@ ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
 //! domains. No local function patch is created or re-integrated. This is a
 //! numerical range operation, not a certificate of a solution. The caller
 //! must apply the method's own pre-uniform proof to the returned evidence.
-inline ExactBoxType carried_argument_observation(
-    const ValidatedVectorMultivariateFunctionPatch& arguments,
+template<class Arguments>
+auto carried_argument_range(
+    const Arguments& arguments,
     const ExactBoxType& carried_chart, const ExactBoxType& leaf,
     BoundingMethod method = BoundingMethod::Bernstein, SizeType subdivision_depth = 0u) {
     auto domain = arguments.domain();
@@ -140,7 +141,20 @@ inline ExactBoxType carried_argument_observation(
         }
         domain[i] = leaf[i];
     }
-    return cast_exact_box(UpperBoxType(arguments.range(domain, method, subdivision_depth)));
+    // A concrete Taylor model returns its native RangeType, including the
+    // selected MP bit count. The subdomain is always the exact DP chart.
+    return arguments.range(domain, method, subdivision_depth);
+}
+
+//! \brief Transitional DP chart adapter for the existing rectangular proofs.
+//! \details Native numerical observations must use carried_argument_range
+//! on their concrete model, rather than this type-erased DP chart boundary.
+inline ExactBoxType carried_argument_observation(
+    const ValidatedVectorMultivariateFunctionPatch& arguments,
+    const ExactBoxType& carried_chart, const ExactBoxType& leaf,
+    BoundingMethod method = BoundingMethod::Bernstein, SizeType subdivision_depth = 0u) {
+    return cast_exact_box(UpperBoxType(
+        carried_argument_range(arguments, carried_chart, leaf, method, subdivision_depth)));
 }
 
 //! \brief Observe explicit conditioning maps on an original carried leaf.

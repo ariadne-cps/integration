@@ -6515,6 +6515,54 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Native observations preserve sub-DP differences and independent axes.
+    void test_native_mp_carried_argument_range() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.125_x, 0.25_x}, {0.5_x, 0.75_x}};
+        const ExactIntervalType clock(0.5_x, 0.625_x);
+        const ExactBoxType fresh{{-0.25_x, 0.25_x}};
+        const auto domain = product(chart, clock, fresh);
+        const auto leaf = chart.split(0u).first;
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto coordinates = MPModel::identity(domain, sweeper);
+            // The MP128/256 shift is smaller than one DP ulp of either
+            // state endpoint, but exactly representable in native MP.
+            const B shift = precision.bits() == 53u ? B(0x1p-50_x, precision) : B(0x1p-70_x, precision);
+            const MPModel arguments({coordinates[0u] + shift, coordinates[1u], coordinates[2u], coordinates[3u]});
+            const auto check = [&](const ExactBoxType& observed_leaf) {
+                const auto result = carried_argument_range(arguments, chart, observed_leaf);
+                ARIADNE_TESTING_REQUIRE(result.dimension() == 4u);
+                const auto lower = B(Dyadic(observed_leaf[0u].lower_bound()), precision) + shift;
+                const auto upper = B(Dyadic(observed_leaf[0u].upper_bound()), precision) + shift;
+                ARIADNE_TESTING_EXPECT_EQUAL(result[0u].lower_bound().raw(), lower.lower_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(result[0u].upper_bound().raw(), upper.upper_raw());
+                ARIADNE_TESTING_PROVE(Dyadic(result[0u].lower_bound().raw()) > Dyadic(observed_leaf[0u].lower_bound()));
+                const auto expected = product(observed_leaf, clock, fresh);
+                for (SizeType i = 0u; i != result.dimension(); ++i) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(result[i].lower_bound().raw().precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result[i].upper_bound().raw().precision(), precision);
+                    if (i != 0u) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(Dyadic(result[i].lower_bound().raw()), Dyadic(expected[i].lower_bound()));
+                        ARIADNE_TESTING_EXPECT_EQUAL(Dyadic(result[i].upper_bound().raw()), Dyadic(expected[i].upper_bound()));
+                    }
+                }
+            };
+            check(chart);
+            check(leaf);
+            check(chart.split(0u).second);
+            ARIADNE_TESTING_EXPECT_EQUAL(arguments.domain(), domain);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_argument_range(arguments, chart, ExactBoxType{{0.0_x, 0.25_x}, {0.5_x, 0.75_x}}));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_argument_range(arguments, leaf, leaf));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_argument_range(arguments, chart, ExactBoxType{{0.125_x, 0.25_x}}));
+        }
+    }
+
     //! \brief Distinct slabs and endpoint keep their pre-existing errors.
     void test_common_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -7343,6 +7391,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_carried_argument_observation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_additive_coordinates);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_carried_argument_range);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
