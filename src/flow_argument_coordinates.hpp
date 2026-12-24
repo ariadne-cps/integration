@@ -257,20 +257,39 @@ inline ExactBoxType carried_conditioning_with_suffix_observation(
         dp, [](const auto& range) { return UpperBoxType(range); }));
 }
 
-//! \brief Observe the native [state, fixed parameters] chart on a carried leaf.
+//! \brief Observe the native [state, fixed parameters] enclosure on a carried leaf.
 //! \details Fixed parameters are exact original chart coordinates, not
-//! state-map outputs. Do not lose their correlations by reintroducing them
-//! as fresh coordinates. The state image may depend on all carried axes.
-inline ExactBoxType carried_state_parameter_observation(
-    const ValidatedVectorMultivariateFunctionPatch& mapping,
+//! state-map outputs. Preserve the original carried chart and use the same
+//! observation geometry for state and explicit conditioning maps.
+//! This is a rectangular enclosure, not a claim of independent state and
+//! parameter variation in the carried map.
+template<class Arguments, class Precision, class Convert>
+auto carried_state_parameter_range_impl(const Arguments& mapping,
     const ExactBoxType& parameters, const ExactBoxType& leaf,
-    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    const Arguments* conditioning, Precision precision, const Convert& convert) {
     const auto chart = mapping.domain();
     const SizeType n = mapping.result_size(), np = parameters.dimension();
-    const auto states = carried_argument_observation(mapping, chart, leaf);
-    if (conditioning != nullptr)
-        return product(states, carried_conditioning_observation(*conditioning, parameters, chart, leaf));
-    if (np == 0u) return states;
+    const auto states = convert(carried_argument_range(mapping, chart, leaf));
+    if (states.dimension() != n)
+        throw std::logic_error("Incompatible carried state enclosure");
+    using RangeBox = std::remove_cv_t<decltype(states)>;
+    using RangeInterval = typename RangeBox::IntervalType;
+    // Allocate before assigning any native interval, including empty
+    // state/parameter products: no default-precision box product.
+    RangeBox result(n + np, RangeInterval(0, 0, precision));
+    for (SizeType i = 0u; i != n; ++i) {
+        if (states[i].lower_bound().raw().precision() != precision ||
+            states[i].upper_bound().raw().precision() != precision)
+            throw std::logic_error("Incompatible carried state enclosure precision");
+        result[i] = states[i];
+    }
+    if (conditioning != nullptr) {
+        const auto observed = carried_conditioning_range_impl(
+            *conditioning, parameters, chart, leaf, precision, convert);
+        for (SizeType j = 0u; j != np; ++j) result[n + j] = observed[j];
+        return result;
+    }
+    if (np == 0u) return result;
     if (chart.dimension() < n + np)
         throw std::invalid_argument("Missing carried fixed parameter coordinates");
     ExactBoxType fixed(np);
@@ -279,7 +298,31 @@ inline ExactBoxType carried_state_parameter_observation(
             throw std::invalid_argument("Incompatible carried fixed parameter coordinates");
         fixed[j] = leaf[n + j];
     }
-    return product(states, fixed);
+    const RangeBox native_fixed(UpperBoxType(fixed), precision);
+    for (SizeType j = 0u; j != np; ++j) result[n + j] = native_fixed[j];
+    return result;
+}
+
+//! \brief Assemble native state and parameter observations at one precision.
+template<class Model>
+typename Model::RangeType carried_state_parameter_range(const Model& mapping,
+    const ExactBoxType& parameters, const ExactBoxType& leaf,
+    const std::type_identity_t<Model>* conditioning = nullptr) {
+    if (conditioning != nullptr) {
+        if (conditioning->precision() != mapping.precision())
+            throw std::invalid_argument("Incompatible carried conditioning precision");
+    }
+    return carried_state_parameter_range_impl(mapping, parameters, leaf, conditioning,
+        mapping.precision(), [](const auto& enclosure) { return enclosure; });
+}
+
+//! \brief Transitional DP chart adapter for existing rectangular proofs.
+inline ExactBoxType carried_state_parameter_observation(
+    const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const ExactBoxType& parameters, const ExactBoxType& leaf,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr) {
+    return cast_exact_box(carried_state_parameter_range_impl(mapping, parameters, leaf,
+        conditioning, dp, [](const auto& enclosure) { return UpperBoxType(enclosure); }));
 }
 
 } // namespace Ariadne::IntegrationDetail

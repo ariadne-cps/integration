@@ -6611,6 +6611,65 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief State and parameter observations share a leaf and native precision.
+    void test_native_mp_state_parameter_range() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.125_x, 0.25_x}, {0.5_x, 0.75_x}};
+        const ExactBoxType fixed{{0.5_x, 0.75_x}};
+        const ExactBoxType conditioned{{0.375_x, 0.875_x}};
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto coordinates = MPModel::identity(chart, sweeper);
+            const B shift = precision.bits() == 53u ? B(0x1p-50_x, precision) : B(0x1p-70_x, precision);
+            const MPModel mapping({coordinates[0u] + coordinates[1u] + shift});
+            const MPModel conditioning({coordinates[1u] - shift});
+            const auto state_halves = chart.split(0u);
+            const auto parameter_halves = chart.split(1u);
+            for (const auto& leaf : {chart, state_halves.first, state_halves.second,
+                                     parameter_halves.first, parameter_halves.second}) {
+                const auto independent = carried_state_parameter_range(mapping, fixed, leaf);
+                const auto correlated = carried_state_parameter_range(mapping, conditioned, leaf, &conditioning);
+                const auto state_only = carried_state_parameter_range(mapping, ExactBoxType(0u), leaf);
+                ARIADNE_TESTING_REQUIRE(independent.dimension() == 2u);
+                ARIADNE_TESTING_REQUIRE(correlated.dimension() == 2u);
+                ARIADNE_TESTING_REQUIRE(state_only.dimension() == 1u);
+                const B x_lower(Dyadic(leaf[0u].lower_bound()), precision);
+                const B x_upper(Dyadic(leaf[0u].upper_bound()), precision);
+                const B p_lower(Dyadic(leaf[1u].lower_bound()), precision);
+                const B p_upper(Dyadic(leaf[1u].upper_bound()), precision);
+                const B state_lower = x_lower + p_lower + shift;
+                const B state_upper = x_upper + p_upper + shift;
+                for (const auto* enclosure : {&independent, &correlated, &state_only}) {
+                    ARIADNE_TESTING_EXPECT_EQUAL((*enclosure)[0u].lower_bound().raw(), state_lower.lower_raw());
+                    ARIADNE_TESTING_EXPECT_EQUAL((*enclosure)[0u].upper_bound().raw(), state_upper.upper_raw());
+                    for (SizeType j = 0u; j != enclosure->dimension(); ++j) {
+                        ARIADNE_TESTING_EXPECT_EQUAL((*enclosure)[j].lower_bound().raw().precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL((*enclosure)[j].upper_bound().raw().precision(), precision);
+                    }
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(independent[1u].lower_bound().raw(), p_lower.lower_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(independent[1u].upper_bound().raw(), p_upper.upper_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(correlated[1u].lower_bound().raw(), (p_lower - shift).lower_raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(correlated[1u].upper_bound().raw(), (p_upper - shift).upper_raw());
+            }
+            const auto other = precision == MultiplePrecision(128_bits) ? MultiplePrecision(256_bits) : MultiplePrecision(128_bits);
+            const Sweeper<FloatMP> other_sweeper = TrivialSweeper<FloatMP>(other);
+            const MPModel mixed({MPModel::identity(chart, other_sweeper)[1u]});
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_state_parameter_range(mapping, conditioned, chart, &mixed));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_state_parameter_range(mapping, conditioned, chart));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_state_parameter_range(mapping, fixed, chart, &conditioning));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                carried_state_parameter_range(mapping, fixed, ExactBoxType{{0.0_x, 0.25_x}, {0.5_x, 0.75_x}}));
+            ARIADNE_TESTING_EXPECT_EQUAL(mapping.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(conditioning.domain(), chart);
+        }
+    }
+
     //! \brief Distinct slabs and endpoint keep their pre-existing errors.
     void test_common_additive_budget() {
         using namespace Ariadne::IntegrationDetail;
@@ -7441,6 +7500,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_additive_coordinates);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_carried_argument_range);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_conditioning_range);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_state_parameter_range);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
