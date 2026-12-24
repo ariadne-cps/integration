@@ -1,5 +1,7 @@
 add_library(INTEGRATION_SRC OBJECT
     integrator.cpp
+    taylor_picard_integrator.cpp
+    graded_taylor_picard_integrator.cpp
     integrator_accessors.cpp
     validated_integration_step.cpp
     integration_step_adapters.cpp

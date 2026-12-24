@@ -29,7 +29,11 @@
 #define ARIADNE_PICARD_FLOW_EVIDENCE_HPP
 
 #include <type_traits>
-#include "series_flow_evidence.hpp"
+#include <vector>
+#include "algebra/differential.hpp"
+#include "integration/taylor_picard_integrator.hpp"
+#include "integration/graded_taylor_picard_integrator.hpp"
+#include "native_flow_chart.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
@@ -136,6 +140,106 @@ make_mp_picard_producer(const TaylorPicardIntegrator& solver, const FloatMP& lim
 
 std::unique_ptr<NumericalProducerInterface<FloatMP>>
 make_mp_picard_producer(const GradedTaylorPicardIntegrator& solver, const FloatMP& limit);
+
+//! \brief Reject inconsistent arithmetic before generating a native proposal.
+//! \details The model's actual bit count, not the erased factory's identity,
+//! defines the arithmetic. The MP limit is shared by order selection and
+//! common acceptance; no legacy DP tolerance is substituted.
+template<class Model>
+void check_picard_precision(const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const ValidatedVectorMultivariateFunctionPatch& projection,
+    const std::optional<IntegrationDetail::PicardRaw<Model>>& limit = std::nullopt) {
+    const auto precision = native_picard_model<Model>(mapping).precision();
+    if (native_picard_model<Model>(projection).precision() != precision)
+        throw std::invalid_argument("Picard factory and carried model have different native precision");
+    if (limit && (limit->precision() != precision || !is_finite(*limit) ||
+                  !(*limit > IntegrationDetail::PicardRaw<Model>(0u, precision))))
+        throw std::invalid_argument("Picard tolerance must be positive, finite and match native precision");
+}
+
+// The native Picard integral has state arguments followed by the
+// optional physical clock and the complete fixed parameter domain.
+inline Range picard_argument_suffix(const ValidatedVectorMultivariateFunction& field,
+                             const IntegrationDetail::SeriesFlowChart& chart) {
+    const SizeType n = chart.initial.dimension(), np = chart.parameters.dimension();
+    return range(field.argument_size() == n + np ? n + 1u : n, n + 1u + np);
+}
+
+inline bool valid_picard_chart(const ValidatedVectorMultivariateFunction& field,
+                        const IntegrationDetail::SeriesFlowChart& chart) {
+    const SizeType n = chart.initial.dimension(), np = chart.parameters.dimension();
+    return field.result_size() == n &&
+        (field.argument_size() == n + np || field.argument_size() == n + 1u + np);
+}
+
+//! \brief One native Picard integral error propagation on a forward slab.
+//! \details The Jacobian covers both the input point and every admissible
+//! solution (or trial function) value. This bounds the integral difference,
+//! not a differential residual or a Gronwall correction.
+template<class Model>
+std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate(
+    const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::TypedPicardUpdateEvidence<Model>& update,
+    const ExactBoxType& tube, const typename Model::RangeType& solution_box,
+    const IntegrationDetail::PicardRaw<Model>& H,
+    const std::vector<IntegrationDetail::PicardRaw<Model>>& errors,
+    const typename Model::RangeType* native_parameters = nullptr) {
+    using Raw = IntegrationDetail::PicardRaw<Model>;
+    using RangeBox = typename Model::RangeType;
+    using Bounds = typename Model::ValidatedNumericType;
+    const auto precision = update.previous.precision();
+    const SizeType n = errors.size();
+    const RangeBox point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    ARIADNE_PRECONDITION(solution_box.dimension() == n && point_range.dimension() == n);
+    // Assemble the Jacobian arguments at the selected precision. The generic
+    // box hull currently allocates its result at the default precision before
+    // assigning the intervals, which can invalidate its UniformArray metadata.
+    // Reuse the scalar hull and avoid that intermediate box altogether.
+    Vector<Bounds> jacobian_state(n, precision);
+    // An upper interval can certify emptiness, but its one-sided predicate
+    // cannot certify non-emptiness. Check the represented outer rectangle
+    // using its exact stored endpoints; singleton coordinates are admissible.
+    for (SizeType i = 0u; i != n; ++i) {
+        const auto component = hull(solution_box[i], point_range[i]);
+        const auto lower = component.lower_bound().raw();
+        const auto upper = component.upper_bound().raw();
+        if (!is_finite(lower) || !is_finite(upper) || !(lower <= upper))
+            return std::nullopt;
+        ARIADNE_PRECONDITION(lower.precision() == precision && upper.precision() == precision);
+        jacobian_state.set(i, cast_singleton(component));
+    }
+    // Keep the entire Jacobian evaluation in the model's arithmetic.
+    // The exact time/parameter chart is embedded outward at that precision.
+    const SizeType suffix_begin = field.argument_size() == tube.dimension() ? n : n + 1u;
+    // The suffix is already an exact DP chart. Its DP upper-box view
+    // represents the same endpoints; the supported upper-box conversion
+    // then embeds those bounds outward at the actual model precision.
+    // In particular, never convert the native Jacobian state hull to DP.
+    auto suffix = cast_singleton(RangeBox(
+        UpperBoxType(ExactBoxType(tube[range(suffix_begin, tube.dimension())])), precision));
+    if (native_parameters != nullptr) {
+        const SizeType offset = suffix_begin == n ? 1u : 0u;
+        if (suffix.size() != offset + native_parameters->dimension())
+            throw std::logic_error("Incompatible native Picard parameter evidence");
+        for (SizeType j = 0u; j != native_parameters->dimension(); ++j)
+            suffix.set(offset + j, cast_singleton((*native_parameters)[j]));
+    }
+    const auto values = suffix.size() == 0u ? jacobian_state : join(jacobian_state, suffix);
+    const auto jacobian = field.differential(values, 1u);
+    const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
+    std::vector<Raw> next(n, Raw(0u, precision));
+    for (SizeType i = 0u; i != n; ++i) {
+        Raw composition_error(0u, precision);
+        for (SizeType j = 0u; j != n; ++j) {
+            const auto derivative_bound = mag(jacobian[i].gradient()[j]).raw();
+            if (!is_finite(derivative_bound)) return std::nullopt;
+            composition_error = add(up, composition_error, mul(up, derivative_bound, errors[j]));
+        }
+        next[i] = add(up, mag(defects[i]).raw(), mul(up, H, composition_error));
+        if (!is_finite(next[i])) return std::nullopt;
+    }
+    return next;
+}
 
 } // namespace Ariadne::IntegrationDetail
 

@@ -40,27 +40,12 @@
 #include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
 #include "integration/integrator.hpp"
+#include "native_flow_chart.hpp"
 
 namespace Ariadne::IntegrationDetail {
 
-struct AffineNumericalContext;
-
 using SeriesDerivatives = Vector<Differential<FloatDPBounds>>;
 using GradedSeriesDerivatives = Vector<Graded<Differential<FloatDPBounds>>>;
-
-//! \brief One fixed reference chart and absolute forward time interval.
-//! \details The native polynomial chart retains state/time/parameter order.
-//! It is NOT necessarily the original carried parameter chart.
-struct SeriesFlowChart {
-    ExactBoxType initial;
-    ExactIntervalType time;
-    ExactBoxType parameters;
-    // Optional admissible state tube; still obtain a native interpolation proof.
-    std::optional<UpperBoxType> supplied_bound = std::nullopt;
-    std::shared_ptr<const AffineNumericalContext> affine = nullptr;
-    // Direct physical proof, scoped to the complete reference initial box and slab.
-    std::optional<UpperBoxType> certified_physical_bound = std::nullopt;
-};
 
 //! \brief Certify the full forward interpolation region for a SERIES observation.
 //! \details The initial box encloses a carried leaf's state image in the fixed
