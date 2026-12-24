@@ -558,6 +558,12 @@ std::unique_ptr<NumericalProducerInterface<Raw>> make_numerical_producer(
 //! physical reconstruction. Transport only the covering-scoped correction
 //! by the absolute affine matrix. Do not construct a rectangular flow
 //! certificate or charge the carried mapping's error to this budget.
+//! \brief Complete controlled interval branches on the accepted carried chart.
+ValidatedIntegrationStep complete_prepared_interval_composition(
+    const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
+    CoordinatedAccuracyCandidate& coordinated, const PreconditionedState* frame = nullptr,
+    const Vector<Bool>* stationary = nullptr);
+
 std::optional<NativeParameterErrorEnvelope> prepared_affine_fresh_errors(
     const NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
     const ValidatedFunctionPatchFactory& factory, const Vector<Bool>* stationary = nullptr);

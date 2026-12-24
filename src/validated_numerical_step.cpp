@@ -1,0 +1,272 @@
+/***************************************************************************
+ *            src/validated_numerical_step.cpp
+ *
+ *  Copyright  2026  Luca Geretti
+ ****************************************************************************/
+
+/** @file src/validated_numerical_step.cpp
+ *  @brief Common numerical producer transaction and completion policy.
+ */
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <sstream>
+
+#include "affine_step_profile.hpp"
+#include "bounding_search_context.hpp"
+#include "coordinated_accuracy_controller.hpp"
+#include "flow_argument_coordinates.hpp"
+#include "function/symbolic_function.hpp"
+#include "function/taylor_function.hpp"
+#include "integration/exponential_integration_profile.hpp"
+#include "integration/flow_composition_profile.hpp"
+#include "integration/integrator.hpp"
+#include "integration/symbolic_flow_step.hpp"
+#include "integration/validated_integration_request.hpp"
+#include "native_parameter_step.hpp"
+#include "numerical_producer.hpp"
+#include "sweeping_step_profile.hpp"
+#include "timed_step.hpp"
+
+namespace Ariadne {
+std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical_producer() const {
+    return nullptr;
+}
+
+ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
+    const std::function<bool(ValidatedIntegrationStep&)>& complete,
+    const std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::NativeParameterFreshEvidence&)>& complete_fresh,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+    const std::function<std::optional<IntegrationDetail::PreparedFlowBounds>(const StepSizeType&)>& prepare_bound) const {
+    using namespace IntegrationDetail;
+    const auto& request = prepared.numerical();
+    // Native factories created by the solver already satisfy the
+    // representation contract. An explicitly configured external factory
+    // is checked on the actual numerical chart, once per transaction.
+    // Keep an implicit exact projection separate from inherited geometry.
+    std::optional<ValidatedVectorMultivariateFunctionPatch> factory_projection;
+    if (!_native_taylor_factory && request.field_as<ValidatedVectorMultivariateFunction>() != nullptr) {
+        factory_projection = checked_native_factory_projection(function_factory(),
+            product(request.initial(), request.constant_parameter_domain()), request.initial().dimension());
+    }
+    const bool controlled_composition = coordinated != nullptr &&
+        coordinated->supports_prepared_composition() && !_affine_configuration &&
+        ((std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
+          (request.has_initial_mapping() || prepared.conditioning() != nullptr)) ||
+         (std::holds_alternative<SymbolicRemainderPolicy>(_remainder_policy) && prepared.symbolic_state() != nullptr));
+    // The affine completion owns the physical reconstruction, so the
+    // common driver must not apply the ordinary native-chart composition.
+    const bool controlled_affine_completion = coordinated != nullptr &&
+        coordinated->supports_prepared_composition() && _affine_configuration &&
+        complete_fresh;
+    if (coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
+        !controlled_composition && !controlled_affine_completion)
+        throw std::invalid_argument("Unsupported prepared controller composition configuration");
+    if (complete && complete_fresh)
+        throw std::invalid_argument("Numerical transaction requires one completion operation");
+    // Retune only the numerical producer, never the carried state or frame.
+    // The existing controller owns the proposal and the native transaction
+    // owns the covering, alternatives and duration. No outer trial loop.
+    CoordinatedNativeTrials trials(*this, coordinated, request.step_size_is_maximum(),
+                                   StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
+    trials.record_proposal();
+    auto tuned = trials.retuned_clone(*this);
+    auto producer = tuned ? tuned->_numerical_producer() : _numerical_producer();
+    if (!producer) throw std::logic_error("Native numerical producer has not been migrated");
+    // Prepare an optional prescribed numerical tube once per duration's
+    // proposal sequence. It is an input to the native theorem, not an
+    // acceptance certificate or an independent adaptive search.
+    std::optional<PreparedFlowBounds> prepared_bound;
+    const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
+                              const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
+        if (prepare_bound && proposal_index == 0u)
+            prepared_bound = prepare_bound(fixed.time_step());
+        // Only native global proposal bounding may publish the rectangular
+        // geometry hint. A physical preparation bound lives in another frame.
+        ScopedBoundingSearch::FixedProposal bounding_proposal;
+        if (prepare_bound && !prepared_bound) return std::nullopt;
+        std::optional<ValidatedIntegrationRequest> bounded;
+        if (prepared_bound) {
+            bounded.emplace(fixed);
+            bounded->_bounding_box = prepared_bound->local;
+            bounded->validate();
+        }
+        return generate_prepared_numerical_candidate(*producer, prepared, bounded ? *bounded : fixed,
+            proposal_index, previous, prepared_bound ? prepared_bound->physical : std::nullopt,
+            factory_projection ? &*factory_projection : nullptr);
+    };
+    const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
+        return producer->certify(*candidate.value, domain);
+    };
+    std::optional<NativeParameterErrorEnvelope> local_errors;
+    std::optional<CompositionAccuracyExceeded> completion_failure;
+    std::shared_ptr<const NativeParameterFreshEvidence> compression_source;
+    const auto assemble = [&](const NumericalCandidateHandle& candidate, const NumericalCovering& covering) {
+        if (coordinated != nullptr) {
+            // Every covering, including recombination rollback, is a new
+            // completion. Do not mix its records or samples with the previous one.
+            coordinated->clear_completion_evidence();
+            trials.record_proposal();
+            completion_failure.reset();
+            local_errors.reset();
+        }
+        auto maps = producer->assemble(*candidate.value, covering);
+        compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
+        if (coordinated != nullptr) {
+            local_errors = covering_parameter_errors(covering,
+                [](const NumericalCertificate& certificate) { return certificate.errors; });
+        }
+        return maps;
+    };
+    // Translate only the controller's typed accuracy rejection at the
+    // completion boundary. The native driver can first restore the children
+    // or exhaust its remaining proposal slots. Other exceptions propagate.
+    const auto complete_trial = [&](ValidatedIntegrationStep& tentative, const auto& operation) {
+        try {
+            if (!local_errors) throw std::logic_error("Missing coordinated covering evidence");
+            coordinated->inspect_local_errors(tentative.time_step(), local_errors->reach, local_errors->endpoint);
+            return operation();
+        } catch (const CompositionAccuracyExceeded& failure) {
+            completion_failure = failure;
+            return false;
+        }
+    };
+    auto finish = complete;
+    auto finish_fresh = complete_fresh;
+    if (coordinated != nullptr) {
+        if (controlled_composition) {
+            finish = {};
+            finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+                return complete_trial(tentative, [&] {
+                    tentative = prepared.symbolic_state() != nullptr
+                        ? PreparedSymbolicComposition::complete_controlled(tentative, fresh, *prepared.symbolic_state(),
+                            request.constant_parameter_domain(), prepared.conditioning(), *coordinated)
+                        : complete_prepared_interval_composition(tentative, fresh, *coordinated);
+                    return complete_fresh ? complete_fresh(tentative, fresh) : (!complete || complete(tentative));
+                });
+            };
+        } else if (complete_fresh) {
+            finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+                return complete_trial(tentative, [&] { return complete_fresh(tentative, fresh); });
+            };
+        } else {
+            finish = [&](ValidatedIntegrationStep& tentative) {
+                return complete_trial(tentative, [&] { return !complete || complete(tentative); });
+            };
+        }
+    }
+    // Optional output compression is a representation trial INSIDE the
+    // same covering completion. Run the existing completion on the exact
+    // compressed operands; a refusal restores the original evidence before
+    // the original completion runs. No new leaf, proposal or retry is used.
+    const auto finish_optional = [&](ValidatedIntegrationStep& tentative,
+                                     const NativeParameterFreshEvidence* fresh,
+                                     const auto& operation) {
+        if (compression_source) {
+            const auto original_errors = local_errors;
+            bool attempted = false;
+            try {
+                // Preserve the existing opt-in profiler's compression stage
+                // for this shared arithmetic operation. It owns no policy.
+                auto maps = [&] {
+                    ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
+                    return compressed_native_output_maps(tentative, *compression_source, request,
+                        prepared.symbolic_state(), prepared.conditioning());
+                }();
+                if (maps) {
+                    const auto compressed_fresh = maps->fresh;
+                    auto compressed = materialize_native_step_maps(tentative.time_step(), *maps);
+                    compressed._parameter_partition = tentative._parameter_partition;
+                    attempted = true;
+                    if (coordinated != nullptr) {
+                        ++coordinated->attempt.output_compression_trials;
+                        local_errors = native_additive_error_envelope(compressed_fresh->points,
+                            compressed_fresh->correction);
+                        if (!local_errors) throw FlowTimeStepException("Nonfinite compressed local evidence");
+                    }
+                    if (operation(compressed, compressed_fresh.get()) &&
+                        cast_exact_box(compressed.reach()).is_bounded() &&
+                        cast_exact_box(compressed.evolve()).is_bounded() &&
+                        (!request.has_bounding_box() || _affine_configuration ||
+                         (definitely(subset(cast_exact_box(compressed.reach()), cast_exact_box(request.bounding_box()))) &&
+                          definitely(subset(cast_exact_box(compressed.evolve()), cast_exact_box(request.bounding_box())))))) {
+                        tentative = std::move(compressed);
+                        return true;
+                    }
+                }
+            } catch (const FlowTimeStepException&) {
+                // Optional numerical representation failure, not a solver retry.
+            } catch (const DomainException&) {
+                // Optional composition domain failure, keep the original maps.
+            }
+            local_errors = original_errors;
+            completion_failure.reset();
+            if (attempted && coordinated != nullptr) {
+                ++coordinated->attempt.output_compression_fallbacks;
+                coordinated->clear_completion_evidence();
+                trials.record_proposal();
+            }
+        }
+        return operation(tentative, fresh);
+    };
+    if (finish_fresh) {
+        const auto original_finish = finish_fresh;
+        finish_fresh = [&, original_finish](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+            return finish_optional(tentative, &fresh, [&](auto& value, const NativeParameterFreshEvidence* evidence) {
+                return original_finish(value, *evidence);
+            });
+        };
+    } else {
+        const auto original_finish = finish;
+        finish = [&, original_finish](ValidatedIntegrationStep& tentative) {
+            return finish_optional(tentative, nullptr, [&](auto& value, const NativeParameterFreshEvidence*) {
+                return !original_finish || original_finish(value);
+            });
+        };
+    }
+    // Affine completion is part of the same retry transaction. Its minimum
+    // duration cannot be bypassed by the native producer's smaller minimum.
+    const auto producer_minimum = producer->minimum_duration();
+    const auto temporal_limit = producer->maximum_temporal_retries();
+    const auto minimum = _affine_configuration
+        ? std::max(producer_minimum, StepSizeType(_affine_configuration->minimum_step.value()))
+        : producer_minimum;
+    const auto native_limit = [&]() -> std::optional<FloatDP> {
+        if (const auto limit = producer->maximum_error()) return limit;
+        if (const auto settings = (tuned ? *tuned : *this).local_accuracy_settings()) {
+            if (settings->step_maximum_error) return FloatDP(*settings->step_maximum_error, dp);
+        }
+        return std::nullopt;
+    };
+    const NativeParameterRestartPolicy restart{
+        coordinated != nullptr ? SizeType(coordinated->configuration.local->retry_limit +
+                                           coordinated->configuration.retry_limit) : SizeType(0u),
+        [&](const StepSizeType& duration, bool temporal_retry_available) -> std::optional<NativeParameterRestartPlan> {
+            if (!completion_failure) return std::nullopt;
+            auto cap = duration;
+            if (!trials.retry_at_boundary(*completion_failure, cap, minimum, temporal_retry_available))
+                throw *completion_failure;
+            // All old candidates and proofs have already left scope. Rebuild
+            // even for a shorter-duration retry so the producer's proposal
+            // cursor cannot retain data from the rejected transaction.
+            auto replacement = trials.retuned_clone(*this);
+            auto next = replacement ? replacement->_numerical_producer() : _numerical_producer();
+            if (!next || next->minimum_duration() != producer_minimum ||
+                next->maximum_temporal_retries() != temporal_limit)
+                throw std::logic_error("Retuning changed the native temporal contract");
+            producer = std::move(next); // destroy old producer before its clone
+            tuned = std::move(replacement);
+            completion_failure.reset();
+            local_errors.reset();
+            trials.record_proposal();
+            return NativeParameterRestartPlan{cap, native_limit(), producer->candidate_count(),
+                                              producer->strict_maximum_error()};
+        }};
+    return _certify_native_function(request, prepared.chart(), minimum,
+        generate, certify, assemble, native_limit(), temporal_limit,
+        producer->candidate_count(), producer->strict_maximum_error(), finish, &prepared.inherited(),
+        prepared.result_request(), finish_fresh, coordinated != nullptr ? &restart : nullptr);
+}
+
+} // namespace Ariadne

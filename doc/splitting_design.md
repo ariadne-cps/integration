@@ -4625,3 +4625,7 @@ Move request constructors, accessors and validation to validated_integration_req
 ## 2026-12-24 — R5b: relocate dispatch, configuration and legacy adapters
 
 Place common dispatch and affine configuration in integrator_base.cpp; method-specific legacy adapters and writers in their owning translation units. Preserve the existing timed retry templates in one internal timed_step.hpp shared by ordinary and affine paths. No change to numerical semantics or tests; unpublished R5 increment.
+
+## 2026-12-24 — R5c: isolate the common numerical transaction
+
+Move IntegratorBase::_numerical_producer and _accept_numerical_producer to validated_numerical_step.cpp. Retain the single shared prepared interval composition implementation in the existing orchestration unit, with an internal declaration in numerical_producer.hpp. Preserve generation, certification, compression, retry, completion and all defaults. R4 phase tip passed all five workflows. No local build; publish only with the full R5 batch.
