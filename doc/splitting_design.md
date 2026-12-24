@@ -4810,3 +4810,8 @@ User supplied macOS Debug test_bounder diagnostics at published batch tip 31ddd2
 ### P3 — Fix GCC shadow warning in native completion regression (2026-12-24)
 
 User supplied GCC 13 ARM Debug diagnostic at test_native_parameter_step.cpp: the mutable malformed fresh-evidence fixture shadows the later completion lambda parameter under -Werror=shadow. Rename the fixture to mutated_evidence and update its references, preserving the fresh member accesses and successful completion callback. No changes to test scenarios, assertions, production code, compiler flags or workflows. Build/test qualification pending.
+
+
+### P3 — Fix MSVC precision metadata narrowing in Euler benchmark (2026-12-24)
+
+User supplied Windows Release C4267/C2220 at benchmark_euler_bounding.cpp:225: MultiplePrecision::bits() returns size_t but the shared measurement function accepts unsigned. Use std::size_t for the reporting parameter, preserving its full width and the existing CSV output, precision configuration and workloads. No explicit narrowing cast, numerical changes, warning suppression, workflow edits or benchmark execution. Build/test qualification pending.

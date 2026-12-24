@@ -147,7 +147,7 @@ std::size_t event(const AffineStepProfile& profile, AffineProfileEvent key) {
 
 template<class Raw, class Run>
 void measure(const Case& problem, const StepSizeType& cap, bool fixed,
-             unsigned bits, typename Raw::PrecisionType pr, const Run& run) {
+             std::size_t bits, typename Raw::PrecisionType pr, const Run& run) {
     // Collect diagnostics on a separate untimed invocation. Keep the
     // historical and current instrumentation identical; no timing hooks
     // or production policy changes are introduced by this harness.
