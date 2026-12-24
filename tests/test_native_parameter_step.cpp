@@ -6981,6 +6981,52 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Reject mixed precision before the shared Picard Jacobian arithmetic.
+    void test_mp_picard_propagation_precision() {
+        using namespace Ariadne::IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using RangeBox = MPModel::RangeType;
+        const ExactBoxType initial{{0.125_x, 0.25_x}}, parameters{{0.5_x, 0.75_x}};
+        const StepSizeType h(0.03125_x);
+        const auto tube = product(initial, ExactIntervalType(0u, h), parameters);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x*p});
+        for (const MultiplePrecision precision : {MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const MultiplePrecision other(precision.bits() == 128u ? 256_bits : 128_bits);
+            const auto coordinates = MPModel::identity(tube, TrivialSweeper<FloatMP>(precision));
+            const MPModel point({coordinates[0u]});
+            const MPModel defect({coordinates[0u] - coordinates[0u]});
+            const TypedPicardUpdateEvidence<MPModel> update{point, defect};
+            const RangeBox states(UpperBoxType(initial), precision);
+            const RangeBox params(UpperBoxType(parameters), precision);
+            const RangeBox wrong_states(UpperBoxType(initial), other);
+            const RangeBox wrong_params(UpperBoxType(parameters), other);
+            const FloatMP duration(Dyadic(h), precision), radius(0.125_x, precision);
+            const std::vector<FloatMP> errors{radius};
+            const auto next = picard_propagate(field, update, tube, states, duration, errors, &params);
+            ARIADNE_TESTING_REQUIRE(next.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(next->size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL((*next)[0u].precision(), precision);
+            // The defect is zero and the state derivative is p in [1/2,3/4].
+            ARIADNE_TESTING_PROVE((*next)[0u] >= FloatMP(0.0029296875_x, precision));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                picard_propagate(field, update, tube, wrong_states, duration, errors, &params));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                picard_propagate(field, update, tube, states, duration, errors, &wrong_params));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                picard_propagate(field, update, tube, states, FloatMP(Dyadic(h), other), errors, &params));
+            const std::vector<FloatMP> wrong_errors{FloatMP(0.125_x, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                picard_propagate(field, update, tube, states, duration, wrong_errors, &params));
+            const auto wrong_coordinates = MPModel::identity(tube, TrivialSweeper<FloatMP>(other));
+            const TypedPicardUpdateEvidence<MPModel> wrong_update{point,
+                MPModel({wrong_coordinates[0u] - wrong_coordinates[0u]})};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                picard_propagate(field, wrong_update, tube, states, duration, errors, &params));
+        }
+    }
+
     //! \brief Exercise the same covering, proposal feedback and restart driver in MP.
     void test_mp_native_trial_feedback_restart() {
         using namespace Ariadne::IntegrationDetail;
@@ -8449,6 +8495,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_propagation_precision);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_transaction_precision);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_precision_before_generation);

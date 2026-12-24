@@ -244,8 +244,32 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     using Bounds = typename Model::ValidatedNumericType;
     const auto precision = update.previous.precision();
     const SizeType n = errors.size();
+    const Raw zero(0u, precision);
+    // Verify native operands before any hull, product or Jacobian
+    // evaluation can silently round a mismatched MP operand.
+    if (update.defect.precision() != precision || H.precision() != precision)
+        throw std::invalid_argument("Incompatible native Picard propagation precision");
+    if (solution_box.dimension() != n || update.previous.result_size() != n ||
+        update.defect.result_size() != n || field.result_size() != n ||
+        tube.dimension() <= n ||
+        (field.argument_size() != tube.dimension() && field.argument_size() != tube.dimension() - 1u))
+        throw std::invalid_argument("Incompatible native Picard propagation dimensions");
+    if (!is_finite(H) || !(H > zero)) return std::nullopt;
+    for (const auto& error : errors) {
+        if (error.precision() != precision)
+            throw std::invalid_argument("Incompatible native Picard input radius precision");
+        if (!is_finite(error) || error < zero) return std::nullopt;
+    }
+    const auto valid_interval = [&](const auto& interval) -> bool {
+        const auto lower = interval.lower_bound().raw(), upper = interval.upper_bound().raw();
+        if (lower.precision() != precision || upper.precision() != precision)
+            throw std::invalid_argument("Incompatible native Picard observation precision");
+        return is_finite(lower) && is_finite(upper) && lower <= upper;
+    };
+    for (SizeType i = 0u; i != n; ++i)
+        if (!valid_interval(solution_box[i])) return std::nullopt;
     const RangeBox point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
-    ARIADNE_PRECONDITION(solution_box.dimension() == n && point_range.dimension() == n);
+    ARIADNE_PRECONDITION(point_range.dimension() == n);
     // Assemble the Jacobian arguments at the selected precision. The generic
     // box hull currently allocates its result at the default precision before
     // assigning the intervals, which can invalidate its UniformArray metadata.
@@ -255,6 +279,7 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     // cannot certify non-emptiness. Check the represented outer rectangle
     // using its exact stored endpoints; singleton coordinates are admissible.
     for (SizeType i = 0u; i != n; ++i) {
+        if (!valid_interval(point_range[i])) return std::nullopt;
         const auto component = hull(solution_box[i], point_range[i]);
         const auto lower = component.lower_bound().raw();
         const auto upper = component.upper_bound().raw();
@@ -276,8 +301,10 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
         const SizeType offset = suffix_begin == n ? 1u : 0u;
         if (suffix.size() != offset + native_parameters->dimension())
             throw std::logic_error("Incompatible native Picard parameter evidence");
-        for (SizeType j = 0u; j != native_parameters->dimension(); ++j)
+        for (SizeType j = 0u; j != native_parameters->dimension(); ++j) {
+            if (!valid_interval((*native_parameters)[j])) return std::nullopt;
             suffix.set(offset + j, cast_singleton((*native_parameters)[j]));
+        }
     }
     const auto values = suffix.size() == 0u ? jacobian_state : join(jacobian_state, suffix);
     const auto jacobian = field.differential(values, 1u);
@@ -287,10 +314,16 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
         Raw composition_error(0u, precision);
         for (SizeType j = 0u; j != n; ++j) {
             const auto derivative_bound = mag(jacobian[i].gradient()[j]).raw();
+            if (derivative_bound.precision() != precision)
+                throw std::logic_error("Native Picard Jacobian changed precision");
             if (!is_finite(derivative_bound)) return std::nullopt;
             composition_error = add(up, composition_error, mul(up, derivative_bound, errors[j]));
         }
-        next[i] = add(up, mag(defects[i]).raw(), mul(up, H, composition_error));
+        if (!valid_interval(defects[i])) return std::nullopt;
+        const auto defect_bound = mag(defects[i]).raw();
+        if (defect_bound.precision() != precision)
+            throw std::logic_error("Native Picard defect changed precision");
+        next[i] = add(up, defect_bound, mul(up, H, composition_error));
         if (!is_finite(next[i])) return std::nullopt;
     }
     return next;
