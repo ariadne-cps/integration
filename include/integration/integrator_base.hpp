@@ -216,6 +216,13 @@ class IntegratorBase : public IntegratorInterface {
         _numerical_partition_policy = policy;
     }
 
+    //! \brief Configure an additional exact retry floor for the common transaction.
+    //! \details Internal until the public precision and duration API is settled.
+    //! Never lower the method's own minimum; initial and prescribed proposals
+    //! remain legal below the floor. An absent value retains the method policy.
+    void _set_numerical_retry_floor(std::optional<StepSizeType> floor);
+    StepSizeType _effective_numerical_retry_floor(const StepSizeType& method_floor) const;
+
     //! \brief Certify one global function candidate through the common numerical transaction.
     //! \details Called at the native proof boundary, with the actual carried
     //! chart and the existing candidate construction, domain certificate and
@@ -385,6 +392,7 @@ class IntegratorBase : public IntegratorInterface {
         const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh = {},
         const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy = nullptr) const;
 
+    std::optional<StepSizeType> _numerical_retry_floor;
     SizeType _numerical_partition_depth = 0u;
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;
     bool _directional_continuation_enabled = false;

@@ -2543,6 +2543,81 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief The common member transaction uses exact method-independent retry floors.
+    void test_exact_common_retry_floor() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const StepSizeType cap(0.25_x), accepted(0.125_x), method_floor(0.0625_x);
+        const Dyadic delta(FloatMP(0x1p-80_x, MultiplePrecision(128_bits)));
+        const auto x0 = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x0-x0});
+        const auto check = [&](const auto& endpoint, const auto& limit) {
+            using Raw = std::decay_t<decltype(limit)>;
+            using NativeFloorModel = std::decay_t<decltype(endpoint)>;
+            using Proof = NativeParameterErrorProof<Raw, Raw>;
+            using Points = TypedNativeParameterAdditiveMaps<NativeFloorModel>;
+            const Raw zero(0u, limit.precision());
+            GradedTaylorPicardIntegrator solver(StepMaximumError(1e-6), Order(2u));
+            std::vector<StepSizeType> attempts;
+            const auto prepare = [&](const ValidatedIntegrationRequest& fixed) {
+                attempts.push_back(fixed.time_step());
+                return BoundingCandidate{fixed.time_step(), ValidatedVectorMultivariateFunctionPatch(endpoint)};
+            };
+            const auto prove = [&](const BoundingCandidate& candidate, const ExactBoxType&) -> std::optional<Proof> {
+                if (candidate.duration > accepted) return std::nullopt;
+                return Proof{zero, {{{zero}}, {zero}}};
+            };
+            const auto assemble = [&](const BoundingCandidate& candidate, const auto& covering) {
+                const Points points{{embed(endpoint, ExactIntervalType(0u, candidate.duration))}, endpoint};
+                const auto errors = covering_parameter_errors(covering, [](const Proof& proof) { return proof.errors; });
+                return assemble_typed_native_additive_maps(points, errors,
+                    StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+            };
+            const auto run = [&](const IntegratorBase& configured, const ValidatedIntegrationRequest& request) {
+                return NumericalProducerTestAccess::certify_native<Raw>(configured, request, chart,
+                    method_floor, prepare, prove, assemble, std::optional<Raw>(limit));
+            };
+            const ValidatedIntegrationRequest request(field, chart, suggest(cap));
+            for (const StepSizeType& floor : {accepted-delta, accepted}) {
+                NumericalProducerTestAccess::set_retry_floor(solver, floor);
+                attempts.clear();
+                const auto result = run(solver, request);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), accepted);
+                ARIADNE_TESTING_REQUIRE(attempts.size() == 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(attempts[0u], cap);
+                ARIADNE_TESTING_EXPECT_EQUAL(attempts[1u], accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.template native_evolve<Raw>()[0u].lower_bound().raw().precision(),
+                    limit.precision());
+            }
+            NumericalProducerTestAccess::set_retry_floor(solver, accepted+delta);
+            std::unique_ptr<IntegratorBase> cloned(solver.clone());
+            attempts.clear();
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, run(*cloned, request));
+            ARIADNE_TESTING_REQUIRE(attempts.size() == 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(attempts[0u], cap);
+
+            // A successful initial proposal below the floor is still legal,
+            // including an explicitly prescribed final step.
+            const ValidatedIntegrationRequest short_request(field, chart, suggest(accepted));
+            attempts.clear();
+            ARIADNE_TESTING_EXPECT_EQUAL(run(*cloned, short_request).time_step(), accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(attempts.size(), 1u);
+            const auto fixed_request = NumericalProducerTestAccess::fixed_request(short_request);
+            attempts.clear();
+            ARIADNE_TESTING_EXPECT_EQUAL(run(*cloned, fixed_request).time_step(), accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(attempts.size(), 1u);
+            NumericalProducerTestAccess::set_retry_floor(solver, std::nullopt);
+            ARIADNE_TESTING_EXPECT_EQUAL(run(solver, request).time_step(), accepted);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                NumericalProducerTestAccess::set_retry_floor(solver, StepSizeType(0u)));
+        };
+        check(NativeParameterTestDPModel::identity(chart, TrivialSweeper<FloatDP>(dp)), FloatDP(1u, dp));
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            check(ValidatedVectorMultivariateTaylorFunctionModelMP::identity(chart, TrivialSweeper<FloatMP>(precision)),
+                FloatMP(1u, precision));
+        }
+    }
+
     void test_same_duration_alternatives() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -8509,6 +8584,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_duration_ladder);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_exact_common_retry_floor);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_completion_restart);

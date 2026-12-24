@@ -331,6 +331,9 @@ struct NumericalProducerTestAccess {
     static ValidatedIntegrationStep accept_native_prepared(const IntegratorBase& integrator, Args&&... args) {
         return integrator.template _accept_prepared_producer<Raw>(std::forward<Args>(args)...);
     }
+    static void set_retry_floor(IntegratorBase& integrator, std::optional<StepSizeType> floor) {
+        integrator._set_numerical_retry_floor(std::move(floor));
+    }
     static void enable(IntegratorBase& integrator, SizeType depth, ParameterPartitionPolicy policy) {
         integrator._qualify_numerical_producer = true;
         integrator._set_numerical_partition_policy(depth, policy);

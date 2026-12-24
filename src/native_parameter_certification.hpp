@@ -392,8 +392,9 @@ auto certify_native_parameter_step(
     }
     using Result = CertifiedNativeParameterStep<Candidate, Evidence>;
     const StepSizeType zero_duration(0u);
-    if (!(trial.requested_duration > zero_duration) || !(trial.minimum_duration > zero_duration)) {
-        throw std::invalid_argument("Native parameter trial requires positive durations");
+    if (!is_finite(trial.requested_duration) || !is_finite(trial.minimum_duration) ||
+        !(trial.requested_duration > zero_duration) || !(trial.minimum_duration > zero_duration)) {
+        throw std::invalid_argument("Native parameter trial requires finite positive durations");
     }
     if (trial.candidate_count == 0u)
         throw std::invalid_argument("Native numerical trial requires at least one proposal slot");

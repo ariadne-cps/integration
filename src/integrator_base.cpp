@@ -135,6 +135,19 @@ const ValidatedFunctionPatchFactory&
     return this->_function_factory;
 }
 
+void IntegratorBase::_set_numerical_retry_floor(std::optional<StepSizeType> floor) {
+    if (floor && (!is_finite(*floor) || !(*floor > StepSizeType(0u))))
+        throw std::invalid_argument("Invalid exact numerical retry floor");
+    _numerical_retry_floor = std::move(floor);
+}
+
+StepSizeType IntegratorBase::_effective_numerical_retry_floor(const StepSizeType& method_floor) const {
+    if (!is_finite(method_floor) || !(method_floor > StepSizeType(0u)))
+        throw std::invalid_argument("Invalid numerical producer retry floor");
+    return _numerical_retry_floor && *_numerical_retry_floor > method_floor
+        ? *_numerical_retry_floor : method_floor;
+}
+
 Void IntegratorBase::set_affine_preconditioning(
     AffinePreconditioningStrategy strategy, const ExactDouble& physical_maximum_error,
     const MinimumStepSize& minimum_step) {

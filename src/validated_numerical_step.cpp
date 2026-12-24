@@ -248,9 +248,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     // duration cannot be bypassed by the native producer's smaller minimum.
     const auto producer_minimum = producer->minimum_duration();
     const auto temporal_limit = producer->maximum_temporal_retries();
-    const auto minimum = _affine_configuration
+    const auto minimum = _effective_numerical_retry_floor(_affine_configuration
         ? std::max(producer_minimum, StepSizeType(_affine_configuration->minimum_step.value()))
-        : producer_minimum;
+        : producer_minimum);
     const auto native_limit = [&]() -> std::optional<FloatDP> {
         if (const auto limit = producer->maximum_error()) return limit;
         if (const auto settings = (tuned ? *tuned : *this).local_accuracy_settings()) {

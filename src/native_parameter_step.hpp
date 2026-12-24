@@ -378,7 +378,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
         }
     }
     const IntegrationDetail::TypedNativeParameterStepTrial<Raw> trial{
-        request.time_step(), minimum_duration, request.step_size_is_maximum(),
+        request.time_step(), _effective_numerical_retry_floor(minimum_duration), request.step_size_is_maximum(),
         _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
         candidate_count, strict_maximum_error, restart_policy, selected_precision};
     const auto& output = result_request != nullptr ? *result_request : request;
