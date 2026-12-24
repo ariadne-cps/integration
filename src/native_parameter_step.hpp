@@ -1194,8 +1194,8 @@ auto native_step_map_range(const ValidatedVectorMultivariateFunctionPatch& map) 
         return std::pair{UpperBoxType(map.range()), dp};
     } else {
         static_assert(std::is_same_v<Raw, FloatMP>);
-        using Model = typename TypedNativeParameterFreshEvidence<Raw>::Model;
-        const auto* native = dynamic_cast<const Model*>(map.raw_pointer());
+        using NativeStepRangeModel = typename TypedNativeParameterFreshEvidence<Raw>::Model;
+        const auto* native = dynamic_cast<const NativeStepRangeModel*>(map.raw_pointer());
         if (native == nullptr)
             throw std::invalid_argument("Native MP step requires its concrete map representation");
         const auto precision = native->precision();

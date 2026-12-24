@@ -4553,3 +4553,7 @@ Exact-SHA 4de5f0f and 2a1c779 passed all five workflows. Parent 8f71b48 passed U
 ## 2026-12-24 — Fix dependent native result accessor syntax
 
 Parent 2c96918: Clang 16 reports four missing template disambiguators on native_evolve<Raw>() and native_reach<Raw>() through dependent TypedCompletedNativeParameterStep<Raw>. Add the required template keyword at all four sites; no changes to numerical semantics, policies, dependencies or tests. Ubuntu, macOS, Coverage and Sanitizers failed on parent, Windows running at inspection. Windows Debug failure from 8f71b48 remains independently unresolved. No local full build; CI must establish recovery. Functional master revision 77 remains baseline.
+
+## 2026-12-24 — Fix MSVC Debug native range alias shadowing
+
+User supplied MSVC 14.52 x86 Debug C4459/C2220 at native_parameter_step.hpp:1197: the local alias Model in native_step_map_range<FloatMP> shadows the anonymous-namespace DP Model alias at test_native_parameter_step.cpp:55. Rename the local alias to NativeStepRangeModel and update its dynamic_cast, preserving the exact type and numerical behavior. This identifies the reported Windows Debug compilation failure introduced by 8f71b48. No warning suppression, test changes, dependency changes or numerical policy changes. No local full build; exact-SHA CI must confirm recovery. Functional master revision 77 remains baseline; include this fix in the next functional revision.
