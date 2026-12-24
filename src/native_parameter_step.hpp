@@ -348,7 +348,8 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const std::optional<ParameterPartition>* inherited_geometry,
     const ValidatedIntegrationRequest* result_request,
     const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh,
-    const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy) const {
+    const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy,
+    bool dp_relative_time_axis) const {
     if (complete && complete_fresh)
         throw std::invalid_argument("Numerical transaction requires one completion operation");
     // All ordinary numerical configuration remains in the producer's
@@ -394,7 +395,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     const IntegrationDetail::TypedNativeParameterStepTrial<Raw> trial{
         request.time_step(), _effective_numerical_retry_floor(minimum_duration), request.step_size_is_maximum(),
         _numerical_partition_depth, _numerical_partition_policy, maximum_error, maximum_temporal_retries,
-        candidate_count, strict_maximum_error, restart_policy, selected_precision};
+        candidate_count, strict_maximum_error, restart_policy, selected_precision, dp_relative_time_axis};
     const auto& output = result_request != nullptr ? *result_request : request;
     const auto finish = [&](IntegrationDetail::TypedCompletedNativeParameterStep<Raw>& tentative) {
         IntegrationDetail::validate_local_step_metadata(

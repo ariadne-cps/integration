@@ -244,7 +244,8 @@ class IntegratorBase : public IntegratorInterface {
         const std::optional<ParameterPartition>* inherited_geometry = nullptr,
         const ValidatedIntegrationRequest* result_request = nullptr,
         const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh = {},
-        const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy = nullptr) const;
+        const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy = nullptr,
+        bool dp_relative_time_axis = false) const;
     virtual const BounderInterface& _default_affine_bounder() const;
 
     //! \brief Reject unsupported combinations before starting an affine request.

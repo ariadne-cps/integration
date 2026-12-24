@@ -367,7 +367,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_prepared_producer(
         std::forward<Generate>(generate), certify, assemble, limit, producer->maximum_temporal_retries(),
         producer->candidate_count(), producer->strict_maximum_error(), complete,
         inherited_geometry != nullptr ? inherited_geometry : &prepared.inherited(),
-        prepared.result_request(), complete_fresh, restart_policy);
+        prepared.result_request(), complete_fresh, restart_policy,
+        !prepared.numerical().has_explicit_time());
 }
 
 } // namespace Ariadne

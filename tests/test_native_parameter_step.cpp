@@ -1153,6 +1153,56 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief An exact adaptive cap need not itself be a binary64 domain endpoint.
+    void test_adaptive_nonrepresentable_relative_time() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType initial{{0.125_x, 0.25_x}};
+        const StepSizeType h(0.03125_x);
+        const Dyadic delta(FloatMP(0x1p-80_x, MultiplePrecision(128_bits)));
+        const auto cap = h+delta;
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const auto check = [&](const auto& run, const auto& check_endpoint) {
+            // The first step reaches a physical time which is not an exact
+            // binary64 value. The local elapsed-time axis remains binary64.
+            const ValidatedIntegrationRequest request(field, initial, suggest(cap), delta);
+            const auto first = run(request);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.final_time(), h+delta);
+            const ValidatedIntegrationRequest continuation(field, first, suggest(cap));
+            const auto second = run(continuation);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), h+delta);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.final_time(), h+h+delta);
+            const auto fixed = NumericalProducerTestAccess::fixed_request(request);
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, run(fixed));
+            check_endpoint(second);
+        };
+        TaylorPicardIntegrator ordinary(StepMaximumError(1e-6));
+        NumericalProducerTestAccess::enable(ordinary, 0u, ParameterPartitionPolicy::STATIC);
+        check([&](const auto& request) { return ordinary.step(request); }, [&](const auto& second) {
+            const NativeParameterTestDPBounds sample(0.125_x, dp), elapsed(h+h, dp);
+            ARIADNE_TESTING_PROVE(refines(sample + elapsed,
+                second.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
+        });
+        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            TaylorPicardIntegrator native_solver(StepMaximumError(1e-6));
+            native_solver.set_function_factory(factory);
+            const FloatMP limit(0.125_x, precision);
+            check([&](const auto& request) { return native_solver.step_native(request, limit); },
+                [&](const auto& second) {
+                    const auto* endpoint = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelMP*>(
+                        second.evolve_model().raw_pointer());
+                    ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                    const FloatMPBounds sample(0.125_x, precision), elapsed(h+h, precision);
+                    ARIADNE_TESTING_PROVE(refines(sample + elapsed, (*endpoint)(Vector<FloatMPBounds>{sample})[0u]));
+                });
+        }
+    }
+
     //! \brief Adaptive Picard selects the same global point as the legacy loop.
     void test_taylor_picard_adaptive_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -8690,6 +8740,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_extended_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_adaptive_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_adaptive_nonrepresentable_relative_time);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_picard_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_affine_series_polynomial_error);

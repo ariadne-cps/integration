@@ -91,9 +91,18 @@ struct TypedNativeParameterStepTrial {
     bool strict_maximum_error = false; //!< Preserve the native strict error inequality when required.
     const TypedNativeParameterRestartPolicy<Raw>* restart_policy = nullptr; //!< Borrowed for this transaction only.
     std::optional<typename Raw::PrecisionType> selected_precision = std::nullopt; //!< Independent of the optional accuracy budget.
+    bool dp_relative_time_axis = false; //!< Numerical maps use an exact binary64 elapsed-time chart.
 };
 
 using NativeParameterStepTrial = TypedNativeParameterStepTrial<FloatDP>;
+
+//! \brief Greatest binary64-representable elapsed duration not exceeding an exact cap.
+//! \details The function domain is DP even for an MP numerical model.
+//! This is an explicit choice of proposal duration before generation,
+//! never a rounding of a certified step, physical clock or MP evidence.
+inline StepSizeType dp_relative_duration_cap(const StepSizeType& cap) {
+    return StepSizeType(FloatDP(cap, FloatDP::ROUND_DOWNWARD, dp));
+}
 
 //! \brief Optional assembly primitive for proofs expressed as additive errors.
 //! \details Radii refer to the SAME global map per slab and component;
@@ -416,7 +425,12 @@ auto certify_native_parameter_step(
             throw std::invalid_argument("Unknown native parameter partition policy");
     }
 
-    auto duration = trial.requested_duration;
+    const auto chart_duration = [&](const StepSizeType& cap) -> StepSizeType {
+        return trial.dp_relative_time_axis ? dp_relative_duration_cap(cap) : cap;
+    };
+    auto duration = chart_duration(trial.requested_duration);
+    if (!(duration > zero_duration) || (!trial.adaptive && duration != trial.requested_duration))
+        throw FlowTimeStepException("Requested duration has no exact DP relative-time chart");
     SizeType temporal_retries = 0u;
     SizeType completion_restarts = 0u;
     NativeParameterProofCounts proof_counts;
@@ -449,6 +463,14 @@ auto certify_native_parameter_step(
     const auto valid_shorter_duration = [&](const StepSizeType& smaller) {
         return trial.adaptive && is_finite(smaller) && smaller > zero_duration &&
             smaller < duration && smaller >= trial.minimum_duration;
+    };
+    const auto chart_retry_available = [&] {
+        if (!trial.adaptive || !temporal_budget_available() || !(duration > trial.minimum_duration))
+            return false;
+        if (!trial.dp_relative_time_axis) return true;
+        const FloatDP first(FloatDP(trial.minimum_duration, FloatDP::ROUND_UPWARD, dp));
+        if (!is_finite(first)) return false;
+        return static_cast<bool>(StepSizeType(first) < duration);
     };
     const auto advance_duration = [&](const StepSizeType& smaller) {
         if (!valid_shorter_duration(smaller))
@@ -593,8 +615,7 @@ auto certify_native_parameter_step(
         if (completion_rejected && trial.restart_policy != nullptr) {
             // A policy may choose any shorter exact duration, so availability
             // is not restricted to the default halving ladder.
-            const bool temporal_retry_available = trial.adaptive &&
-                duration > trial.minimum_duration && temporal_budget_available();
+            const bool temporal_retry_available = chart_retry_available();
             if (const auto plan = trial.restart_policy->restart(duration, temporal_retry_available)) {
                 if (completion_restarts >= trial.restart_policy->maximum_restarts)
                     throw FlowTimeStepException("Native parameter trial exhausted its completion restart limit");
@@ -606,8 +627,14 @@ auto certify_native_parameter_step(
                         throw std::invalid_argument("Alternative proposals require indexed preparation");
                 }
                 validate_budget(plan->maximum_error);
-                if (plan->duration != duration)
-                    advance_duration(plan->duration);
+                if (plan->duration != duration) {
+                    if (!valid_shorter_duration(plan->duration))
+                        throw std::invalid_argument("Invalid native retry duration");
+                    const auto represented = chart_duration(plan->duration);
+                    if (!valid_shorter_duration(represented))
+                        throw FlowTimeStepException("Completion restart has no admissible DP relative-time duration");
+                    advance_duration(represented);
+                }
                 maximum_error = plan->maximum_error;
                 candidate_count = plan->candidate_count;
                 strict_maximum_error = plan->strict_maximum_error;
@@ -626,7 +653,7 @@ auto certify_native_parameter_step(
         if (!temporal_budget_available()) {
             throw FlowTimeStepException("Native parameter trial exhausted its temporal retry limit");
         }
-        const StepSizeType smaller(hlf(duration));
+        const StepSizeType smaller = chart_duration(hlf(duration));
         if (!valid_shorter_duration(smaller)) {
             if (!prepared_any) {
                 throw FlowTimeStepException("Global candidate preparation exhausted the minimum numerical duration");
