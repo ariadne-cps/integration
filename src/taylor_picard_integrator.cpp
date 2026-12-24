@@ -347,10 +347,11 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const RangeBox initial = native_states ? *native_states : RangeBox(UpperBoxType(observation), precision);
     if (bound->dimension() != initial.dimension()) return std::nullopt;
     for (SizeType i = 0u; i != initial.dimension(); ++i) {
+        if (!picard_observation_interval_valid((*bound)[i], precision) ||
+            !picard_observation_interval_valid(initial[i], precision))
+            return std::nullopt;
         const auto lower = (*bound)[i].lower_bound().raw(), upper = (*bound)[i].upper_bound().raw();
-        if (lower.precision() != precision || upper.precision() != precision ||
-            !is_finite(lower) || !is_finite(upper) || !(lower <= upper) ||
-            !(lower <= initial[i].lower_bound().raw()) || !(initial[i].upper_bound().raw() <= upper))
+        if (!(lower <= initial[i].lower_bound().raw()) || !(initial[i].upper_bound().raw() <= upper))
             return std::nullopt;
     }
     const auto tube = product(observation, chart.time,
@@ -360,9 +361,14 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const Raw zero(0u, precision);
     if (!(H > zero) || !is_finite(H)) return std::nullopt;
     const RangeBox& native_bound = *bound;
+    if (candidate.updates.front().previous.precision() != precision)
+        throw std::invalid_argument("Incompatible native Picard initial point precision");
     const RangeBox initial_point(candidate.updates.front().previous.range(tube, BoundingMethod::Bernstein, 0u));
+    if (initial_point.dimension() != n)
+        throw std::invalid_argument("Incompatible native Picard initial point dimension");
     std::vector<Raw> errors(n, zero);
     for (SizeType i = 0u; i != n; ++i) {
+        if (!picard_observation_interval_valid(initial_point[i], precision)) return std::nullopt;
         errors[i] = mag(native_bound[i] - initial_point[i]).raw();
         if (!is_finite(errors[i])) return std::nullopt;
     }
@@ -372,8 +378,14 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
         errors = std::move(*next);
     }
     if (candidate.global_errors) {
-        for (SizeType i = 0u; i != n; ++i)
-            errors[i] = min(errors[i], (*candidate.global_errors)[i]);
+        if (candidate.global_errors->size() != n)
+            throw std::invalid_argument("Incompatible native Picard global error dimension");
+        for (SizeType i = 0u; i != n; ++i) {
+            const auto& radius = (*candidate.global_errors)[i];
+            if (radius.precision() != precision || !is_finite(radius) || radius < zero)
+                throw std::invalid_argument("Invalid native Picard global error radius");
+            errors[i] = min(errors[i], radius);
+        }
     }
     return TypedTaylorPicardLeafEvidence<Model>{native_bound, std::move(errors)};
 }

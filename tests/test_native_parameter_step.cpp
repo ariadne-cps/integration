@@ -7070,6 +7070,25 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             graded.set_maximum_error_refinement_iterations(2u);
             const auto a = prepare_mp_taylor_picard_candidate(ordinary, field, erased, chart);
             const auto b = prepare_mp_graded_picard_candidate(graded, field, erased, chart);
+            // A malformed global error must never tighten the native proof,
+            // even if the arithmetic of all generated maps is correct.
+            ARIADNE_TESTING_REQUIRE(a.global_errors.has_value());
+            const MultiplePrecision other(precision.bits() == 128u ? 256_bits : 128_bits);
+            auto malformed = a;
+            malformed.global_errors = std::vector<FloatMP>{FloatMP(0u, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                evaluate_mp_taylor_picard_observation(ordinary.bounder(), malformed, initial));
+            malformed.global_errors = std::vector<FloatMP>{FloatMP(-1, precision)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                evaluate_mp_taylor_picard_observation(ordinary.bounder(), malformed, initial));
+            malformed.global_errors = std::vector<FloatMP>{};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                evaluate_mp_taylor_picard_observation(ordinary.bounder(), malformed, initial));
+
+            auto malformed_graded = b;
+            malformed_graded.trial_radii = std::vector<FloatMP>{FloatMP(0u, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                evaluate_mp_graded_picard_observation(malformed_graded, initial));
             const auto halves = domain.split(0u);
             for (const auto& leaf : {domain, halves.first, halves.second}) {
                 const auto states = carried_argument_range(mapping, domain, leaf);

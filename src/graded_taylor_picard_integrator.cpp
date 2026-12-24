@@ -452,16 +452,23 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const Raw H = Bounds(candidate.duration, precision).upper_raw();
     const Raw zero(0u, precision);
     if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
+    if (candidate.inclusion.previous.precision() != precision)
+        throw std::invalid_argument("Incompatible native graded Picard initial point precision");
     RangeBox solution_box(candidate.inclusion.previous.range(tube, BoundingMethod::Bernstein, 0u));
     const RangeBox native_initial = native_states != nullptr
         ? *native_states : RangeBox(UpperBoxType(observation), precision);
     if (solution_box.dimension() != observation.dimension() ||
+        solution_box.dimension() != native_initial.dimension() ||
         solution_box.dimension() != candidate.trial_radii.size() ||
         (chart.supplied_bound && chart.supplied_bound->dimension() != solution_box.dimension()))
         return std::nullopt;
     for (SizeType i = 0u; i != solution_box.dimension(); ++i) {
         const auto radius = candidate.trial_radii[i];
-        if (radius.precision() != precision || !is_finite(radius) || radius < zero)
+        if (radius.precision() != precision)
+            throw std::invalid_argument("Incompatible native graded Picard trial radius precision");
+        if (!is_finite(radius) || radius < zero ||
+            !picard_observation_interval_valid(solution_box[i], precision) ||
+            !picard_observation_interval_valid(native_initial[i], precision))
             return std::nullopt;
         solution_box[i] = solution_box[i] + RangeInterval(-radius, radius);
         // Compare represented outer rectangles, not one-sided predicates

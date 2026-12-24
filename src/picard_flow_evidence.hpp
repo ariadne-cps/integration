@@ -72,6 +72,17 @@ std::optional<typename Model::RangeType> picard_supplied_seed(
     }
 }
 
+//! \brief Validate a represented outer interval before native proof arithmetic.
+//! \details Precision mismatches are contract errors; invalid numerical
+//! enclosures are inconclusive. The same check is used by both Picard methods.
+template<class Interval, class Precision>
+bool picard_observation_interval_valid(const Interval& interval, Precision precision) {
+    const auto lower = interval.lower_bound().raw(), upper = interval.upper_bound().raw();
+    if (lower.precision() != precision || upper.precision() != precision)
+        throw std::invalid_argument("Incompatible native Picard observation precision");
+    return is_finite(lower) && is_finite(upper) && lower <= upper;
+}
+
 //! \brief Strict early-order selection on the previous enclosure, not acceptance.
 //! \details The update must still be performed. A nonfinite radius cannot
 //! justify stopping; mismatched arithmetic is a programming error.
@@ -282,11 +293,8 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
             throw std::invalid_argument("Incompatible native Picard input radius precision");
         if (!is_finite(error) || error < zero) return std::nullopt;
     }
-    const auto valid_interval = [&](const auto& interval) -> bool {
-        const auto lower = interval.lower_bound().raw(), upper = interval.upper_bound().raw();
-        if (lower.precision() != precision || upper.precision() != precision)
-            throw std::invalid_argument("Incompatible native Picard observation precision");
-        return is_finite(lower) && is_finite(upper) && lower <= upper;
+    const auto valid_interval = [&](const auto& interval) {
+        return picard_observation_interval_valid(interval, precision);
     };
     for (SizeType i = 0u; i != n; ++i)
         if (!valid_interval(solution_box[i])) return std::nullopt;
