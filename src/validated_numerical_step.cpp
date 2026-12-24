@@ -66,8 +66,13 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     // Keep an implicit exact projection separate from inherited geometry.
     std::optional<ValidatedVectorMultivariateFunctionPatch> factory_projection;
     if (!_native_taylor_factory && request.field_as<ValidatedVectorMultivariateFunction>() != nullptr) {
-        factory_projection = checked_native_factory_projection(function_factory(),
-            product(request.initial(), request.constant_parameter_domain()), request.initial().dimension());
+        // A carried/prepared map replaces the implicit projection. Still
+        // check the external factory's representation, but do not require
+        // its unused local projection to have zero rounding remainder.
+        const bool implicit = !prepared.has_initial_mapping();
+        auto checked = checked_native_factory_projection(function_factory(),
+            product(request.initial(), request.constant_parameter_domain()), request.initial().dimension(), implicit);
+        if (implicit) factory_projection = std::move(checked);
     }
     const bool controlled_composition = coordinated != nullptr &&
         coordinated->supports_prepared_composition() && !_affine_configuration &&

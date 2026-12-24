@@ -59,7 +59,8 @@ struct AffineNumericalContext {
 //! other representations need an explicit evidence adapter, not a cast or
 //! silent substitution of a default factory.
 inline ValidatedVectorMultivariateFunctionPatch checked_native_factory_projection(
-    const ValidatedFunctionPatchFactory& factory, const ExactBoxType& chart, SizeType states) {
+    const ValidatedFunctionPatchFactory& factory, const ExactBoxType& chart, SizeType states,
+    bool require_exact = true) {
     auto mapping = factory.create_projection(chart, range(0u, states));
     using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
     const auto* native = dynamic_cast<const Native*>(mapping.raw_pointer());
@@ -67,8 +68,8 @@ inline ValidatedVectorMultivariateFunctionPatch checked_native_factory_projectio
         throw std::invalid_argument("Common numerical producer requires a native DP Taylor patch factory; other representations need an explicit adapter");
     if (native->result_size() != states || !definitely(native->domain() == chart))
         throw std::logic_error("Configured factory changed the initial projection chart");
-    for (SizeType i = 0u; i != states; ++i) {
-        if (native->model(i).error().raw().get_d() != 0.0)
+    for (SizeType i = 0u; require_exact && i != states; ++i) {
+        if (native->model(i).error().raw() != FloatDP(0u, dp))
             throw std::invalid_argument("Common numerical producer requires an exact initial projection");
     }
     return mapping;
@@ -274,6 +275,7 @@ class PreparedNumericalStep {
     }
 
     const ValidatedIntegrationRequest& numerical() const { return _numerical; }
+    bool has_initial_mapping() const { return _mapping != nullptr || _numerical.has_initial_mapping(); }
     const SymbolicTaylorState* symbolic_state() const { return _symbolic.get(); }
     const ExactBoxType& chart() const { return _chart; }
     const std::optional<ParameterPartition>& inherited() const { return _inherited; }
