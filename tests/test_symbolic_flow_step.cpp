@@ -32,7 +32,6 @@
 #include "../src/directional_flow.hpp"
 #include "../src/flow_argument_coordinates.hpp"
 #include "../src/sweeping_step_profile.hpp"
-#include "../src/symbolic_flow_arguments.hpp"
 #include "integration/affine_exponential_step.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/posterior_taylor_integrator.hpp"

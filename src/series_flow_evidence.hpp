@@ -286,4 +286,25 @@ ValidatedVectorMultivariateTaylorFunctionModelDP self_bounding_series_proposal(
 
 } // namespace Ariadne::IntegrationDetail
 
+namespace Ariadne {
+
+//! \brief Construct spatial Taylor patches for the divided-power residual jet.
+//! \details Reuse the classical graded flow recurrence at the state and
+//! parameter midpoint, with the clock at the initial absolute time.
+//! For temporal degree k, return h^k*k!*[s^k](f(y(s),t0+s,a)-L*y(s)).
+//! These are candidate coefficients only, not a validated residual on
+//! the full time interval. With L=0 the same coefficients construct the
+//! classical Taylor flow candidate. No bounding-box recurrence is performed.
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residual_coefficients(
+    const ValidatedVectorMultivariateFunction& field,
+    const Matrix<FloatDPBounds>& linear,
+    const ExactBoxType& initial,
+    const ExactBoxType& parameters,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    DegreeType spatial_degree,
+    DegreeType residual_degree);
+
+} // namespace Ariadne
+
 #endif

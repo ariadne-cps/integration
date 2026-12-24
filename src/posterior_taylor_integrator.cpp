@@ -33,7 +33,7 @@
 #include <vector>
 
 #include "function/taylor_function.hpp"
-#include "graded_flow_candidate.hpp"
+#include "series_flow_evidence.hpp"
 #include "integration/posterior_correction.hpp"
 #include "posterior_flow_evidence.hpp"
 #include "numerical_producer.hpp"

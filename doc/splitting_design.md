@@ -4609,3 +4609,7 @@ Combine the existing validated coefficient matrix action and normalized temporal
 ## 2026-12-24 — R4b: consolidate directional and coordinated composition headers
 
 Merge directional chart and certificate implementations into directional_flow.hpp, and symbolic composition declarations and threshold prediction into coordinated_composition.hpp. Preserve bodies and dependency order; update production, test and benchmark include paths. R3 passed all five workflows. No individual main update or local build.
+
+## 2026-12-24 — R4c: consolidate chart, argument and graded evidence headers
+
+Move symbolic argument padding into flow_argument_coordinates.hpp, first-order inclusion evidence into native_flow_chart.hpp and the shared graded residual declaration into series_flow_evidence.hpp. Preserve namespaces and implementation bodies, update consumers and remove superseded headers. No test logic changes. Part of the unpublished R4 batch.

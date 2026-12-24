@@ -17,6 +17,8 @@
 #include "function/function_patch.hpp"
 #include "function/taylor_function.hpp"
 
+#include "integration/symbolic_flow_step.hpp"
+
 namespace Ariadne::IntegrationDetail {
 
 //! \brief Lift an independent exact coordinate, normalizing its chart if necessary.
@@ -355,6 +357,48 @@ ExactBoxType enclosing_function_chart(const RangeBox& enclosure,
     if (!definitely(subset(result, reference)))
         throw std::invalid_argument("Native observation outside the reference chart");
     return result;
+}
+
+} // namespace Ariadne::IntegrationDetail
+
+namespace Ariadne::IntegrationDetail {
+
+//! \brief Lift a carried remainder by appending output coordinates.
+//! \details Copy the existing centre, ordered generator columns and residual
+//! radii verbatim. Unlike a generic linear image, this requires neither
+//! interval matrix arithmetic nor generator reduction. Scalar errors of the
+//! appended polynomial arguments become independent residual radii; no
+//! pre-existing scalar error is discarded.
+inline SymbolicTaylorState pad_symbolic_flow_arguments(
+    ValidatedVectorMultivariateTaylorFunctionModelDP polynomial,
+    const SymbolicTaylorState& previous) {
+    using Raw = FloatDP;
+    using Remainder = SymbolicTaylorState::Remainder;
+    const auto& carried = previous.symbolic_remainder();
+    const SizeType n = previous.result_size();
+    const SizeType count = polynomial.result_size();
+    ARIADNE_PRECONDITION(count >= n);
+    const Raw zero(0u, previous.precision());
+    Vector<Raw> centre(count, zero);
+    Vector<Raw> residual(count, zero);
+    Matrix<Raw> generators(count, carried.number_of_generators(), zero);
+    for (SizeType i = 0u; i != n; ++i) {
+        centre[i] = carried.centre()[i];
+        residual[i] = carried.error()[i];
+        for (SizeType j = 0u; j != carried.number_of_generators(); ++j) {
+            generators[i][j] = carried.generators()[i][j];
+        }
+    }
+    for (SizeType i = 0u; i != count; ++i) {
+        const auto error = polynomial.model(i).error();
+        if (error.raw() != zero) {
+            residual[i] = (Error<Raw>(residual[i]) + error).raw();
+            polynomial.model(i).set_error(0u);
+        }
+    }
+    return SymbolicTaylorState(std::move(polynomial),
+                               Remainder(centre, generators, residual),
+                               previous.remainder_policy());
 }
 
 } // namespace Ariadne::IntegrationDetail
