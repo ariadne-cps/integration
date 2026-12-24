@@ -408,11 +408,14 @@ Pair<StepSizeType, UpperBoxType> EulerBounder::_compute(const ValidatedVectorMul
             return std::make_pair(h, *bound);
         }
         record_affine_profile_event(AffineProfileEvent::EulerAdaptiveContractionRejected);
-        StepSizeType hnew = hlf(hprev);
-        LOGGING_PRINTLN_AT(1, "Reduced h to " << h);
+        const StepSizeType hnew = hlf(hprev);
+        // The retry ladder is exact dyadic bookkeeping. Rounding through
+        // double can move a retry across the configured minimum or change
+        // the duration for which the next enclosure is certified.
+        LOGGING_PRINTLN_AT(1, "Reduced h to " << hnew);
         hprev = h;
-        h = StepSizeType(hnew.get_d());
-        if (h < this->_minimum_step_size.value())
+        h = hnew;
+        if (h < Dyadic(this->_minimum_step_size.value()))
             ARIADNE_THROW(BoundingNotFoundException, "EulerBounder::_compute", "The step size is lower than the minimum (" << this->_minimum_step_size.value() << ") allowed, bounding could not be found.");
     }
 }

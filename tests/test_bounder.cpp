@@ -371,6 +371,46 @@ class TestBounder : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Adaptive retries preserve dyadic offsets below a binary64 ulp.
+    Void test_exact_adaptive_euler_duration() {
+        EulerBounder bounder;
+        const StepSizeType start(0u);
+        const auto x0 = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        // Analytically constant, but interval evaluation of this dependent
+        // expression requires contraction retries at the initial duration.
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x0-x0+1});
+        const ExactBoxType states{{1, 2}}, parameters(0u);
+        const Dyadic delta(FloatMP(0x1p-80_x, MultiplePrecision(128_bits)));
+        for (const StepSizeType& cap : {StepSizeType(0.5_x) - delta, StepSizeType(0.5_x) + delta}) {
+            ARIADNE_TESTING_PROVE(!bounder.try_compute_fixed(field, states, start, parameters, false, cap).has_value());
+            // Determine the first certifiable duration with independent
+            // fixed-duration calls on the historical exact retry ladder:
+            // 3h/4, h/2, 3h/8, h/4, ...
+            auto expected = cap;
+            StepSizeType previous = cap * 1.5_dy;
+            std::optional<UpperBoxType> fixed;
+            for (SizeType retry = 0u; retry != 8u; ++retry) {
+                const StepSizeType next = hlf(previous);
+                previous = expected;
+                expected = next;
+                fixed = bounder.try_compute_fixed(field, states, start, parameters, false, expected);
+                if (fixed) break;
+            }
+            ARIADNE_TESTING_REQUIRE(fixed.has_value());
+            // The chosen duration is not exactly representable in binary64.
+            ARIADNE_TESTING_PROVE(expected != StepSizeType(expected.get_d()));
+            const auto adaptive = bounder.compute(field, states, start, parameters, suggest(cap));
+            ARIADNE_TESTING_EXPECT_EQUAL(adaptive.first, expected);
+            ARIADNE_TESTING_PROVE(refines(*fixed, adaptive.second));
+            ARIADNE_TESTING_PROVE(refines(adaptive.second, *fixed));
+            // The analytic solution is x(t)=x(0)+t; verify containment of
+            // the entire tube with directed endpoint embedding.
+            const FloatDPBounds initial(Dyadic(1u), Dyadic(2u) + expected, dp);
+            ARIADNE_TESTING_PROVE(refines(UpperBoxType{UpperIntervalType(initial.lower(), initial.upper())},
+                adaptive.second));
+        }
+    }
+
     //! \brief Exact configuration offsets must survive MP bounder cloning.
     Void test_exact_lipschitz_configuration() {
         const StepSizeType start(0u), h(0.5_x);
@@ -428,6 +468,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_fixed_euler_unpadded_refinement);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_native_lipschitz_cap);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_lipschitz_configuration);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v0, test_exact_adaptive_euler_duration);
     auto bounder_v3 = Ariadne::Testing::fixture_variant<TestBounder>(ariadne_test_suite, "EulerBounder/verbosity=3", [](Ariadne::Testing::Context& ctx) { return TestBounder(ctx, EulerBounder(), 3u); });
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_print_name);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_D_mismatch);
@@ -445,5 +486,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_fixed_euler_unpadded_refinement);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_native_lipschitz_cap);
     ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_lipschitz_configuration);
+    ARIADNE_TESTING_ADD_VARIANT_TEST(bounder_v3, test_exact_adaptive_euler_duration);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
