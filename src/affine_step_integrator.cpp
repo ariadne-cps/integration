@@ -1079,7 +1079,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         // transition and numerical certification still use patch_factory.
         if (const auto* native_mapping = dynamic_cast<const NativeMapping*>(mapping.raw_pointer())) {
             const ValidatedFunctionPatchFactory carried_factory(
-                make_taylor_function_patch_factory(native_mapping->properties()));
+                new ScaledFunctionPatchFactory<ValidatedTaylorModel<Raw>>(native_mapping->properties()));
             return retain_native_interval_frame(factor_native_interval_state<Raw>(
                 mapping, carried_factory, configuration.strategy));
         }

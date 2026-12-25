@@ -378,7 +378,7 @@ IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::carry_nativ
     if (carried == nullptr || carried->precision() != centre.zero_element().precision())
         throw std::invalid_argument("Affine continuation requires a matching native carried frame");
     const ValidatedFunctionPatchFactory carried_factory(
-        make_taylor_function_patch_factory(carried->properties()));
+        new ScaledFunctionPatchFactory<ValidatedTaylorModel<Raw>>(carried->properties()));
     return native_interval_endpoint_in_frame<Raw>(endpoint, centre, linear_map, carried_factory);
 }
 
