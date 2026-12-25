@@ -1180,9 +1180,14 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
                     -> std::optional<NativeBox> {
                     std::optional<NativeBox> result;
                     if constexpr (mp) {
-                        const auto parameters_box = embed_chart(parameter_chart);
+                        // Autonomous equations have no parameter coordinates. Allocate
+                        // with explicit native precision even for a zero-dimensional chart.
+                        Vector<B> parameters_box(parameter_chart.dimension(), precision);
+                        for (SizeType i = 0u; i != parameter_chart.dimension(); ++i)
+                            parameters_box.set(i, B(Dyadic(parameter_chart[i].lower_bound()),
+                                Dyadic(parameter_chart[i].upper_bound()), precision));
                         const auto proof = affine_bounder().try_compute_fixed_mp(equation,
-                            cast_singleton(initial), start, cast_singleton(parameters_box),
+                            cast_singleton(initial), start, parameters_box,
                             timed_equation, duration, precision);
                         if (!proof) return std::nullopt;
                         if (proof->size() != initial.dimension())
