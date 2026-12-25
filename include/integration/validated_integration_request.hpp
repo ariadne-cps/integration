@@ -127,8 +127,7 @@ class ValidatedIntegrationRequest {
                                 const StepSizeType& initial_time = StepSizeType(0u));
 
     //! \brief Adaptive equation request with an authoritative native MP symbolic state.
-    //! \details Construction preserves the state, but native symbolic solver
-    //! dispatch is not enabled until its composition transaction is available.
+    //! \details Requires a native MP symbolic solver policy at matching precision.
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const SymbolicRemainderPolicy::Function<FloatMP>& initial,
                                 const Suggestion<StepSizeType>& maximum_step,

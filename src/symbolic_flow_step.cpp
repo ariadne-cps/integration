@@ -1083,20 +1083,8 @@ SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedInteg
         throw std::invalid_argument("Symbolic continuation requires a single-valued equation");
     }
 
-    if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
-        throw std::invalid_argument("Native MP symbolic request dispatch is not implemented");
-    if (const auto* symbolic = request.native_symbolic_initial_mapping<FloatDP>()) {
-        auto carried = *symbolic;
-        if (carried.remainder_policy().max_generators != policy.max_generators) {
-            carried.reduce_remainder(policy.max_generators);
-        }
-        return carried;
-    }
-    const auto initial = request.has_initial_mapping() ? request.initial_mapping()
-                                                       : this->function_factory().create_projection(
-                                                             product(request.initial(), request.constant_parameter_domain()),
-                                                             range(0u, request.initial().dimension()));
-    return make_taylor_function_with_remainder(taylor_patch(initial), policy);
+    return IntegrationDetail::prepare_native_symbolic_initial_state<FloatDP>(
+        request, this->function_factory(), policy, dp);
 }
 
 namespace {

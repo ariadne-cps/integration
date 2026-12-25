@@ -736,8 +736,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(fresh.native_symbolic_initial_mapping<FloatMP>()->precision(), precision);
             ARIADNE_TESTING_EXPECT_EQUAL(fresh.initial_time(), start);
             ARIADNE_TESTING_EXPECT_EQUAL(fresh.initial(), IntegrationDetail::native_symbolic_flow_domain(endpoint));
-            // No numerical path may consume only the compatibility box
-            // before the native symbolic composition transaction is wired.
+            // A mismatched policy or arithmetic must not consume only
+            // the materialized compatibility box.
             TaylorPicardIntegrator solver(StepMaximumError(1e-6));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(request));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
@@ -745,7 +745,8 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             solver.set_remainder_policy(policy);
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(fresh));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                solver.step_native(fresh, FloatMP(0x1p-20_x, precision)));
+                solver.step_native(fresh, FloatMP(0x1p-20_x,
+                    MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits))));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                 Flow::from_certified_branches({}, endpoint, start, duration, start, false, ExactBoxType(0u)));
             const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);

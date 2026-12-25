@@ -250,8 +250,9 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     const ValidatedIntegrationRequest& source,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
     const FloatMP* native_limit) const {
-    if (source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
-        throw std::invalid_argument("Native MP symbolic request dispatch is not implemented");
+    const auto* native_symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+    if (native_limit == nullptr && source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
+        throw std::invalid_argument("Native MP symbolic state requires native MP dispatch");
     if (source.has_native_mp_bounding_box()) {
         if (native_limit == nullptr)
             throw std::invalid_argument("Native MP state tube requires native MP integration");
@@ -265,13 +266,16 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, native_limit->precision())))
             throw std::invalid_argument("Native MP step requires a finite positive tolerance");
         if (coordinated != nullptr ||
-            !std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) ||
+            (native_symbolic_policy != nullptr &&
+             (_affine_configuration || source._affine_continuation || source.has_native_mp_bounding_box())) ||
+            (native_symbolic_policy == nullptr && source.has_symbolic_initial_mapping()) ||
+            source.native_symbolic_initial_mapping<FloatDP>() != nullptr ||
             this->directional_continuation_enabled() ||
             (source._affine_continuation && !source._affine_continuation->state.uses_native_mp()) ||
-            source.has_symbolic_initial_mapping() || source._directional_continuations ||
+            source._directional_continuations ||
             (source.has_external_conditioning() && !_affine_configuration) || source.has_affine_local_bound() ||
             source.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
-            throw std::invalid_argument("Native MP step requires supported interval equation policies");
+            throw std::invalid_argument("Native MP step requires supported equation policies");
         }
     }
     // A box-only controlled first step needs an actual carried chart for
@@ -303,6 +307,26 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     // publish a bounding hint. No mutable integrator/clone history.
     auto dispatch = [&]() -> ValidatedIntegrationStep {
         if (native_limit != nullptr) {
+            if (native_symbolic_policy != nullptr) {
+                using namespace IntegrationDetail;
+                const auto previous = prepare_native_symbolic_initial_state<FloatMP>(
+                    request, this->function_factory(), *native_symbolic_policy, native_limit->precision());
+                auto numerical = request;
+                numerical._initial = native_symbolic_flow_domain(previous);
+                if (request.has_bounding_box() &&
+                    !definitely(subset(numerical._initial, cast_exact_box(request.bounding_box()))))
+                    throw std::invalid_argument("Symbolic initial segment is outside the supplied state bound");
+                numerical._inherited_parameter_partition.reset();
+                numerical._initial_mapping.reset();
+                numerical._affine_continuation.reset();
+                numerical._directional_continuations.reset();
+                numerical._clear_symbolic_initial_mapping();
+                numerical.validate();
+                const ValidatedVectorMultivariateFunctionPatch observation(previous.materialize());
+                const PreparedNumericalStep prepared(numerical, previous.domain(),
+                    request.inherited_parameter_partition(), observation, nullptr, nullptr, &previous);
+                return this->_accept_mp_producer(prepared, *native_limit);
+            }
             if (_affine_configuration)
                 return this->_affine_step(request, nullptr, nullptr, native_limit);
             return this->_accept_mp_producer(IntegrationDetail::PreparedNumericalStep(request), *native_limit);

@@ -178,6 +178,38 @@ class PreparedSymbolicState {
     }
 };
 
+//! \brief Construct or recover a symbolic state in the selected native arithmetic.
+//! \details Copy a carried state before adjusting its generator budget.
+//! A new state uses the configured factory or supplied concrete map.
+template<class Raw>
+auto prepare_native_symbolic_initial_state(
+    const ValidatedIntegrationRequest& request, const ValidatedFunctionPatchFactory& factory,
+    SymbolicRemainderPolicy policy, typename Raw::PrecisionType precision) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    if (const auto* symbolic = request.template native_symbolic_initial_mapping<Raw>()) {
+        if (symbolic->precision() != precision)
+            throw std::invalid_argument("Symbolic initial state and selected precision differ");
+        auto carried = *symbolic;
+        if (carried.remainder_policy().max_generators != policy.max_generators)
+            carried.reduce_remainder(policy.max_generators);
+        return carried;
+    }
+    if (request.has_symbolic_initial_mapping())
+        throw std::invalid_argument("Symbolic initial state and selected arithmetic differ");
+    const auto mapping = request.has_initial_mapping() ? request.initial_mapping()
+        : factory.create_projection(product(request.initial(), request.constant_parameter_domain()),
+            range(0u, request.initial().dimension()));
+    const auto* concrete = dynamic_cast<const Model*>(mapping.raw_pointer());
+    if (concrete == nullptr || concrete->precision() != precision)
+        throw std::invalid_argument("Symbolic continuation requires a native Taylor patch at the selected precision");
+    if (concrete->result_size() != request.initial().dimension())
+        throw std::invalid_argument("Invalid native symbolic initial state dimension");
+    if (!request.has_initial_mapping() &&
+        !definitely(concrete->domain() == product(request.initial(), request.constant_parameter_domain())))
+        throw std::invalid_argument("Invalid native symbolic projection chart");
+    return make_taylor_function_with_remainder(*concrete, policy);
+}
+
 //! \brief Read-only numerical view at one exact duration.
 //! \details No access to inherited geometry, refinement policy or retry budget.
 class FixedNumericalRequest {
