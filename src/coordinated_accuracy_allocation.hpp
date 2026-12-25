@@ -30,21 +30,28 @@ using ::Ariadne::CompositionAccuracyFailure;
 //! \details total_targets bound the sum of the independent outer scalar radius
 //! and the Horner arithmetic/truncation radius, not the global trajectory error.
 //! A reach patch and an endpoint patch each need their own allocation.
-struct CompositionAccuracyAllocation {
-    std::vector<FloatDP> total_targets;
-    std::vector<FloatDP> local_errors;
-    std::vector<FloatDP> horner_targets;
+template<class Raw>
+struct TypedCompositionAccuracyAllocation {
+    std::vector<Raw> total_targets;
+    std::vector<Raw> local_errors;
+    std::vector<Raw> horner_targets;
 };
 
+using CompositionAccuracyAllocation = TypedCompositionAccuracyAllocation<FloatDP>;
+
 //! \brief Validate a complete target vector before any numerical work.
-inline void validate_composition_accuracy_targets(
-    std::size_t outputs, const std::vector<FloatDP>& total_targets) {
+//! \details A nonempty allocation has one actual arithmetic precision.
+template<class Raw>
+void validate_composition_accuracy_targets(
+    std::size_t outputs, const std::vector<Raw>& total_targets) {
     if (total_targets.size() != outputs) {
         throw std::invalid_argument("Invalid number of scalar accuracy budgets");
     }
-    const FloatDP zero(0u, dp);
+    if (total_targets.empty()) return;
+    const auto precision = total_targets.front().precision();
+    const Raw zero(0u, precision);
     for (const auto& budget: total_targets) {
-        if (!is_finite(budget) || budget < zero) {
+        if (budget.precision() != precision || !is_finite(budget) || budget < zero) {
             throw std::invalid_argument("Invalid scalar accuracy budget");
         }
     }
@@ -54,23 +61,24 @@ inline void validate_composition_accuracy_targets(
 //! \details The point is valid on its numerical rectangle; the correction
 //! is not a rectangular-flow certificate. This operation only accounts for
 //! its radius, without modifying or advertising the point as a flow.
-template<class Patch>
-std::vector<FloatDP> composition_local_errors(
-    const Patch& point, const std::vector<FloatDP>* correction = nullptr) {
+template<class Patch, class Raw = Float<typename Patch::PrecisionType>>
+std::vector<Raw> composition_local_errors(
+    const Patch& point, const std::vector<Raw>* correction = nullptr) {
     if (correction != nullptr && correction->size() != point.result_size())
         throw std::invalid_argument("Invalid scoped composition correction dimensions");
-    const FloatDP zero(0u, dp);
-    std::vector<FloatDP> radii;
+    const auto precision = point.precision();
+    const Raw zero(0u, precision);
+    std::vector<Raw> radii;
     radii.reserve(point.result_size());
     for (SizeType i = 0u; i != point.result_size(); ++i) {
         auto radius = point.model(i).error().raw();
-        if (!is_finite(radius) || radius < zero)
+        if (radius.precision() != precision || !is_finite(radius) || radius < zero)
             throw std::invalid_argument("Invalid local scalar error certificate");
         if (correction != nullptr) {
             const auto extra = (*correction)[i];
-            if (!is_finite(extra) || extra < zero)
+            if (extra.precision() != precision || !is_finite(extra) || extra < zero)
                 throw std::invalid_argument("Invalid scoped composition correction");
-            radius = (FloatDPBounds(radius) + FloatDPBounds(extra)).upper_raw();
+            radius = (Bounds<Raw>(radius) + Bounds<Raw>(extra)).upper_raw();
             if (!is_finite(radius))
                 throw std::invalid_argument("Nonfinite scoped local scalar error");
         }
@@ -82,30 +90,33 @@ std::vector<FloatDP> composition_local_errors(
 //! \brief Reserve certified local radii before assigning Horner allowances.
 //! \details Round the residual downward. An exact zero residual is admissible:
 //! the composition must then independently certify zero new Horner error.
-inline CompositionAccuracyAllocation allocate_composition_accuracy_from_radii(
-    const std::vector<FloatDP>& local_errors, const std::vector<FloatDP>& total_targets) {
+template<class Raw>
+TypedCompositionAccuracyAllocation<Raw> allocate_composition_accuracy_from_radii(
+    const std::vector<Raw>& local_errors, const std::vector<Raw>& total_targets) {
     validate_composition_accuracy_targets(local_errors.size(), total_targets);
-    const FloatDP zero(0u, dp);
-    CompositionAccuracyAllocation allocation;
+    TypedCompositionAccuracyAllocation<Raw> allocation;
     allocation.total_targets = total_targets;
     allocation.local_errors = local_errors;
     allocation.horner_targets.reserve(total_targets.size());
+    if (total_targets.empty()) return allocation;
+    const auto precision = total_targets.front().precision();
+    const Raw zero(0u, precision);
     for (std::size_t i = 0u; i != total_targets.size(); ++i) {
         const auto radius = local_errors[i];
-        if (!is_finite(radius) || radius < zero)
+        if (radius.precision() != precision || !is_finite(radius) || radius < zero)
             throw std::invalid_argument("Invalid local scalar error certificate");
         if (radius > total_targets[i])
             throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, i);
         allocation.horner_targets.push_back(
-            (FloatDPBounds(total_targets[i]) - FloatDPBounds(radius)).lower_raw());
+            (Bounds<Raw>(total_targets[i]) - Bounds<Raw>(radius)).lower_raw());
     }
     return allocation;
 }
 
 //! \brief Allocate an ordinary rectangular outer certificate.
-template<class Patch>
-CompositionAccuracyAllocation allocate_composition_accuracy(
-    const Patch& outer, const std::vector<FloatDP>& total_targets) {
+template<class Patch, class Raw>
+TypedCompositionAccuracyAllocation<Raw> allocate_composition_accuracy(
+    const Patch& outer, const std::vector<Raw>& total_targets) {
     return allocate_composition_accuracy_from_radii(composition_local_errors(outer), total_targets);
 }
 

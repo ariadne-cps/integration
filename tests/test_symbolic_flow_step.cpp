@@ -378,6 +378,44 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(budgeted.evolve_model().symbolic_remainder().support(difference).raw() == FloatDP(0u, dp));
     }
 
+    //! \brief Allocate native MP budgets without rounding through binary64.
+    void test_native_mp_composition_allocation() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision);
+            Dyadic exact_tiny(1u);
+            for (unsigned i = 0u; i != 1100u; ++i) exact_tiny = hlf(exact_tiny);
+            const FloatMP tiny(exact_tiny, precision);
+            auto patch = M::identity(chart, TrivialSweeper<FloatMP>(precision));
+            patch.model(0u).set_error(M::ErrorType(tiny));
+            ARIADNE_TESTING_PROVE(tiny > zero);
+            const std::vector<FloatMP> targets{tiny};
+            const auto exact = allocate_composition_accuracy(patch, targets);
+            ARIADNE_TESTING_EXPECT_EQUAL(exact.local_errors[0u], tiny);
+            ARIADNE_TESTING_EXPECT_EQUAL(exact.horner_targets[0u], zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(exact.horner_targets[0u].precision(), precision);
+            const auto rounded = allocate_composition_accuracy(patch, std::vector<FloatMP>{one});
+            ARIADNE_TESTING_PROVE(rounded.horner_targets[0u] < one);
+            ARIADNE_TESTING_PROVE((B(rounded.horner_targets[0u]) + B(tiny)).upper_raw() <= one);
+            const auto local = composition_local_errors(patch, &targets);
+            ARIADNE_TESTING_EXPECT_EQUAL(local[0u], add(up, tiny, tiny));
+            ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+                allocate_composition_accuracy_from_radii(local, targets));
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const std::vector<FloatMP> mixed{FloatMP(1u, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                allocate_composition_accuracy(patch, mixed));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                composition_local_errors(patch, &mixed));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                validate_composition_accuracy_targets(2u, std::vector<FloatMP>{one, mixed[0u]}));
+        }
+    }
+
     //! \brief Allocate each independent local radius before bounded Horner composition.
     void test_coordinated_accuracy_allocation() {
         check_coordinated_accuracy_allocation(false);
@@ -3789,6 +3827,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_step_entry_contracts);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_composition_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);
