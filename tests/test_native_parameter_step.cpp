@@ -8099,6 +8099,78 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Run both actual Picard methods through the shared native producer.
+    //! \brief Run both actual Picard producers on a prepared native symbolic chart.
+    void test_mp_picard_prepared_symbolic_producer() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType start(0.5_x), duration(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x[0u]-x[0u]+1, x[1u]-x[1u]+1});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), radius(0.03125_x, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const State initial(M::identity(chart, sweeper),
+                State::Remainder(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 1u, radius),
+                    Vector<FloatMP>(2u, zero)), SymbolicRemainderPolicy(16u));
+            const ValidatedVectorMultivariateFunctionPatch observation(initial.materialize());
+            const auto domain = native_symbolic_flow_domain(initial);
+            const auto fixed = NumericalProducerTestAccess::fixed_request(
+                ValidatedIntegrationRequest(field, domain, suggest(duration), start));
+            const PreparedNumericalStep prepared(fixed, chart, std::nullopt, observation,
+                nullptr, nullptr, &initial);
+            ARIADNE_TESTING_REQUIRE(prepared.native_symbolic_state<FloatMP>() != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(prepared.native_symbolic_state<FloatMP>()->precision(), precision);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, prepared.symbolic_state());
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            ordinary.set_function_factory(factory);
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(2u));
+            graded.set_function_factory(factory);
+            graded.set_maximum_error_refinement_iterations(2u);
+            const FloatMP limit(0x1p-10_x, precision);
+            for (const IntegratorBase* solver : {static_cast<const IntegratorBase*>(&ordinary),
+                                                static_cast<const IntegratorBase*>(&graded)}) {
+                SizeType completions = 0u;
+                const auto result = NumericalProducerTestAccess::accept_mp_prepared(*solver, prepared, limit,
+                    [&](ValidatedIntegrationStep& tentative, const TypedNativeParameterFreshEvidence<FloatMP>& evidence) {
+                        ++completions;
+                        ARIADNE_TESTING_PROVE(tentative.has_symbolic_continuation());
+                        ARIADNE_TESTING_EXPECT_EQUAL(evidence.points.endpoint.precision(), precision);
+                        ARIADNE_TESTING_PROVE(evidence.symbolic_native_time_index.has_value());
+                        ARIADNE_TESTING_PROVE(!evidence.interval_composition);
+                        return true;
+                    });
+                ARIADNE_TESTING_EXPECT_EQUAL(completions, 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.initial_time(), start);
+                ARIADNE_TESTING_REQUIRE(result.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->domain(), chart);
+                const auto* flow = result.native_symbolic_continuation<FloatMP>();
+                ARIADNE_TESTING_REQUIRE(flow != nullptr);
+                const auto check = [&](const State& branch, const StepSizeType& elapsed) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(branch.precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(branch.domain(), chart);
+                    const Vector<B> sample(2u, B(zero));
+                    const B exact(elapsed, precision);
+                    const auto value = branch(sample);
+                    for (SizeType i = 0u; i != 2u; ++i) {
+                        ARIADNE_TESTING_PROVE(refines(exact - B(radius), value[i]));
+                        ARIADNE_TESTING_PROVE(refines(exact + B(radius), value[i]));
+                    }
+                    const Vector<FloatMP> difference{one, -one};
+                    ARIADNE_TESTING_PROVE(branch.symbolic_remainder().support(difference).raw() < radius);
+                };
+                check(flow->reach_section(start + hlf(duration)), hlf(duration));
+                check(flow->evolve_model(), duration);
+            }
+        }
+    }
+
+    //! \brief Exercise the ordinary native Picard producer transaction.
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
         using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -9675,6 +9747,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_physical_sections);

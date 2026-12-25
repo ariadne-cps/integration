@@ -82,7 +82,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         ExactBoxType native_parameters;
         ExactBoxType carried_parameters;
         std::optional<ValidatedVectorMultivariateFunctionPatch> conditioning;
-        std::shared_ptr<const SymbolicTaylorState> symbolic;
+        std::shared_ptr<const SymbolicRemainderPolicy::Function<Raw>> symbolic;
         bool native_explicit_time;
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
@@ -96,14 +96,16 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         }
         const auto& native_parameters = request.constant_parameter_domain();
         const auto parameters = request.carried_parameter_domain();
+        const auto symbolic = request.template native_symbolic_state<Raw>();
+        if (request.has_symbolic_state() && !symbolic)
+            throw std::invalid_argument("Symbolic source and producer arithmetic differ");
         if constexpr (std::is_same_v<Raw, FloatDP>) {
             if (request.has_native_mp_bounding_box())
                 throw std::invalid_argument("Native MP state tube requires MP producer");
         } else {
-            // These completion policies still consume DP fresh evidence.
-            // Do not silently run a DP policy on an MP producer.
-            if (request.symbolic_state() || request.affine_context())
-                throw std::invalid_argument("Native MP additive producer requires ordinary interval continuation");
+            // The old physical affine provenance remains DP-only.
+            if (request.affine_context())
+                throw std::invalid_argument("Native MP producer cannot use legacy DP affine provenance");
         }
         const auto mapping = [&]() {
             if (!request.has_initial_mapping() && request.factory_projection() == nullptr) {
@@ -133,9 +135,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                             throw std::invalid_argument("Inexact native factory projection");
                     return request.initial();
                 }
-                return hull(outward_function_chart(concrete.range(), concrete.precision()),
+                const auto observed = hull(outward_function_chart(concrete.range(), concrete.precision()),
                     outward_function_chart(carried_argument_range(concrete, concrete.domain(), concrete.domain()),
                         concrete.precision()));
+                return symbolic ? hull(request.initial(), observed) : observed;
             }
         }();
         const StepSizeType native_start = request.has_explicit_time() ? request.initial_time() : StepSizeType(0u);
@@ -158,7 +161,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             auto forward_point = restriction(point, forward_domain);
             Maps local{{forward_point},
                 partial_evaluate(forward_point, time_index, native_end)};
-            const auto composition = request.has_initial_mapping() && !request.symbolic_state()
+            const auto composition = request.has_initial_mapping() && !symbolic
                 ? std::make_shared<const Composition>(Composition{
                     {native_additive_branch(point, mapping, parameters, time_index, reference_chart.time, request.conditioning())},
                     native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning())})
@@ -170,7 +173,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 carried_time, request.result_has_explicit_time(), request.result_parameter_domain(), offset,
                 native_parameters, parameters, request.conditioning() != nullptr
                     ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
-                request.symbolic_state(), request.has_explicit_time()};
+                symbolic, request.has_explicit_time()};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -223,9 +226,14 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 const auto& radii = ordinary_native_radii(proof.native);
                 return Envelope{{radii}, radii};
             });
-        if constexpr (std::is_same_v<Raw, FloatDP>) {
-            if (candidate.symbolic)
+        if (candidate.symbolic) {
+            if constexpr (std::is_same_v<Raw, FloatDP>)
                 return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
+                    candidate.conditioning ? &*candidate.conditioning : nullptr,
+                    candidate.initial_time, candidate.time_step(), candidate.local.endpoint.result_size(),
+                    candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset);
+            else
+                return PreparedSymbolicComposition::assemble_native<Raw>(candidate.local, correction, *candidate.symbolic,
                     candidate.conditioning ? &*candidate.conditioning : nullptr,
                     candidate.initial_time, candidate.time_step(), candidate.local.endpoint.result_size(),
                     candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset);
