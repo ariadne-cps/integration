@@ -478,6 +478,75 @@ inline std::optional<NativeParameterErrorEnvelope> native_additive_error_envelop
     return typed_native_additive_error_envelope(maps, errors);
 }
 
+//! \brief Reconstruct native fresh points and transport covering radii.
+//! \details The point transformation owns arithmetic remainder; the separate
+//! covering correction uses |A|r with outward sums. A caller may replace a
+//! certified stationary row through its existing point reconstruction and
+//! radius mask. No change of chart, covering or numerical proof is made.
+template<class Raw, class Transform>
+std::optional<std::pair<
+    TypedNativeParameterAdditiveMaps<typename TypedNativeParameterFreshEvidence<Raw>::Model>,
+    TypedNativeParameterErrorEnvelope<Raw>>> reconstruct_native_affine_fresh(
+    const TypedNativeParameterFreshEvidence<Raw>& fresh, const Matrix<Raw>& matrix,
+    const Transform& transform, const Vector<Bool>* stationary = nullptr) {
+    if (!typed_native_additive_error_envelope(fresh.points, fresh.correction))
+        return std::nullopt;
+    const auto precision = fresh.points.endpoint.precision();
+    const SizeType n = matrix.row_size();
+    if (matrix.column_size() != fresh.correction.endpoint.size() ||
+        matrix.zero_element().precision() != precision ||
+        (stationary != nullptr && stationary->size() != n))
+        throw std::invalid_argument("Incompatible fresh affine error coordinates");
+    using B = Bounds<Raw>;
+    using Model = typename TypedNativeParameterFreshEvidence<Raw>::Model;
+    const Raw zero(0u, precision);
+    for (SizeType i = 0u; i != n; ++i)
+        for (SizeType j = 0u; j != matrix.column_size(); ++j)
+            if (matrix[i][j].precision() != precision || !is_finite(matrix[i][j]))
+                throw std::invalid_argument("Invalid fresh affine matrix coefficient");
+    const auto checked_transform = [&](const Model& point) {
+        Model mapped = transform(point);
+        if (mapped.precision() != precision || mapped.result_size() != n ||
+            !definitely(mapped.domain() == point.domain()))
+            throw std::logic_error("Fresh affine reconstruction changed native chart or precision");
+        return mapped;
+    };
+    const auto transport = [&](const std::vector<Raw>& radii) {
+        if (radii.size() != matrix.column_size())
+            throw std::invalid_argument("Incompatible fresh affine radius dimension");
+        std::vector<Raw> mapped(n, zero);
+        for (SizeType i = 0u; i != n; ++i) {
+            if (stationary != nullptr && (*stationary)[i]) continue;
+            B sum(0u, precision);
+            for (SizeType j = 0u; j != matrix.column_size(); ++j) {
+                if (matrix[i][j].precision() != precision ||
+                    radii[j].precision() != precision)
+                    throw std::invalid_argument("Incompatible fresh affine radius precision");
+                sum += abs(B(matrix[i][j])) * B(radii[j]);
+            }
+            mapped[i] = sum.upper_raw();
+        }
+        return mapped;
+    };
+    TypedNativeParameterAdditiveMaps<Model> points{{}, checked_transform(fresh.points.endpoint)};
+    TypedNativeParameterErrorEnvelope<Raw> correction{{}, transport(fresh.correction.endpoint)};
+    for (SizeType slab = 0u; slab != fresh.points.reaches.size(); ++slab) {
+        points.reaches.push_back(checked_transform(fresh.points.reaches[slab]));
+        correction.reach.push_back(transport(fresh.correction.reach[slab]));
+    }
+    const auto finite = [&](const std::vector<Raw>& radii) {
+        for (const auto& radius : radii)
+            if (!is_finite(radius) || radius < zero) return false;
+        return true;
+    };
+    if (!finite(correction.endpoint)) return std::nullopt;
+    for (const auto& radii : correction.reach)
+        if (!finite(radii)) return std::nullopt;
+    if (!typed_native_additive_error_envelope(points, correction))
+        return std::nullopt;
+    return std::make_pair(std::move(points), std::move(correction));
+}
+
 //! \brief Check finite augmented errors against a caller-supplied budget.
 //! \details The caller chooses whether this budget applies in these
 //! coordinates; it is not a new universal tolerance or a replacement for

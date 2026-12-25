@@ -77,6 +77,21 @@ ValidatedVectorMultivariateFunction precondition_native_vector_field(
     const Vector<Raw>& centre, const Matrix<Raw>& linear_map,
     bool insert_unused_time = false);
 
+//! \brief Reconstruct physical outputs c+A*y without changing the argument chart.
+//! \details Preserve the legacy DP patch factory contract. Native MP requires
+//! matching concrete Taylor patches and factory precision before arithmetic.
+template<class Raw>
+ValidatedVectorMultivariateFunctionPatch reconstruct_native_affine_patch(
+    const ValidatedVectorMultivariateFunctionPatch& local, const Vector<Raw>& centre,
+    const Matrix<Raw>& linear_map, const ValidatedFunctionPatchFactory& factory);
+
+//! \brief Physical image of the full local DP chart as a native enclosure.
+//! \details This is not a bound of only the carried initial mapping.
+template<class Raw>
+Box<Interval<UpperBound<Raw>>> native_affine_physical_box(
+    const ExactBoxType& local, const Vector<Raw>& centre,
+    const Matrix<Raw>& linear_map, const ValidatedFunctionPatchFactory& factory);
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif

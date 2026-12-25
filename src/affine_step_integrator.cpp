@@ -26,6 +26,7 @@
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "native_parameter_step.hpp"
+#include "native_interval_affine_frame.hpp"
 #include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
 #include "timed_step.hpp"
@@ -48,20 +49,8 @@ ValidatedVectorMultivariateFunctionPatch IntegrationDetail::StepOrchestration::p
     const ValidatedVectorMultivariateFunctionPatch& local,
     const PreconditionedState& previous,
     const ValidatedFunctionPatchFactory& factory) {
-    const SizeType n = previous.centre().size();
-    if (local.result_size() != n) {
-        throw std::invalid_argument("Preconditioned flow has incompatible output dimension");
-    }
-    auto physical = factory.create_zeros(n, local.domain());
-    for (SizeType i = 0u; i != n; ++i) {
-        physical[i] = factory.create_constant(local.domain(), previous.centre()[i]);
-        for (SizeType j = 0u; j != n; ++j) {
-            if (previous.linear_map()[i][j].get_d() != 0.0) {
-                physical[i] = physical[i] + local[j] * FloatDPBounds(previous.linear_map()[i][j]);
-            }
-        }
-    }
-    return physical;
+    return IntegrationDetail::reconstruct_native_affine_patch<FloatDP>(
+        local, previous.centre(), previous.linear_map(), factory);
 }
 
 
@@ -1098,13 +1087,10 @@ std::optional<PreparedPhysicalFreshMaps> prepared_physical_fresh_maps(
     const std::optional<StepSizeType>& section_time = std::nullopt) {
     using namespace IntegrationDetail;
     using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    if (!native_additive_error_envelope(fresh.points, fresh.correction))
-        return std::nullopt;
     const auto& A = frame.linear_map();
     const SizeType n = A.row_size();
-    if (A.column_size() != fresh.correction.endpoint.size() || n != frame.centre().size() ||
-        (stationary != nullptr && stationary->size() != n))
-        throw std::invalid_argument("Incompatible fresh affine error coordinates");
+    if (n != frame.centre().size())
+        throw std::invalid_argument("Incompatible fresh affine frame dimension");
     const auto transform = [&](const Native& point) {
         auto mapped = physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(point), frame, factory);
         if (stationary != nullptr)
@@ -1114,26 +1100,9 @@ std::optional<PreparedPhysicalFreshMaps> prepared_physical_fresh_maps(
             throw std::invalid_argument("Fresh affine reconstruction requires native DP Taylor patches");
         return *native;
     };
-    const auto transport = [&](const std::vector<FloatDP>& radii) {
-        std::vector<FloatDP> mapped(n, FloatDP(0u, dp));
-        for (SizeType i = 0u; i != n; ++i) {
-            // A stationary row is proved on the complete carried physical
-            // tube. Its exact initial affine expression replaces the ODE
-            // correction on those fibres, not on the native rectangle.
-            if (stationary != nullptr && (*stationary)[i]) continue;
-            FloatDPBounds sum(0u, dp);
-            for (SizeType j = 0u; j != A.column_size(); ++j)
-                sum += abs(FloatDPBounds(A[i][j])) * FloatDPBounds(radii[j]);
-            mapped[i] = sum.upper_raw();
-        }
-        return mapped;
-    };
-    NativeParameterAdditiveMaps points{{}, transform(fresh.points.endpoint)};
-    NativeParameterErrorEnvelope correction{{}, transport(fresh.correction.endpoint)};
-    for (SizeType slab = 0u; slab != fresh.points.reaches.size(); ++slab) {
-        points.reaches.push_back(transform(fresh.points.reaches[slab]));
-        correction.reach.push_back(transport(fresh.correction.reach[slab]));
-    }
+    auto reconstructed = reconstruct_native_affine_fresh<FloatDP>(fresh, A, transform, stationary);
+    if (!reconstructed) return std::nullopt;
+    auto& [points, correction] = *reconstructed;
     if (section_time) {
         if (points.reaches.size() != 1u || points.reaches.front().argument_size() != n + 1u ||
             points.endpoint.argument_size() != n)
@@ -1147,14 +1116,7 @@ std::optional<PreparedPhysicalFreshMaps> prepared_physical_fresh_maps(
         points.endpoint = *native;
         correction.endpoint = correction.reach.front();
     }
-    const auto finite = [](const std::vector<FloatDP>& radii) {
-        for (const auto& radius : radii)
-            if (!is_finite(radius) || radius < FloatDP(0u, dp)) return false;
-        return true;
-    };
-    if (!finite(correction.endpoint)) return std::nullopt;
-    for (const auto& radii : correction.reach)
-        if (!finite(radii)) return std::nullopt;
+    if (!native_additive_error_envelope(points, correction)) return std::nullopt;
     return PreparedPhysicalFreshMaps{std::move(points), std::move(correction)};
 }
 

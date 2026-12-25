@@ -303,21 +303,84 @@ PreconditionedState precondition_state(
         state);
 }
 
+template<class Raw>
+ValidatedVectorMultivariateFunctionPatch IntegrationDetail::reconstruct_native_affine_patch(
+    const ValidatedVectorMultivariateFunctionPatch& local, const Vector<Raw>& centre,
+    const Matrix<Raw>& linear_map, const ValidatedFunctionPatchFactory& factory) {
+    using Native = typename NativeIntervalAffineFrame<Raw>::Model;
+    using B = Bounds<Raw>;
+    const SizeType n = centre.size();
+    if (local.result_size() != n || linear_map.row_size() != n || linear_map.column_size() != n)
+        throw std::invalid_argument("Preconditioned flow has incompatible output dimension");
+    const auto precision = centre.zero_element().precision();
+    if (linear_map.zero_element().precision() != precision)
+        throw std::invalid_argument("Incompatible native reconstruction precision");
+    const Raw zero(0u, precision);
+    for (SizeType i = 0u; i != n; ++i) {
+        if (centre[i].precision() != precision || !is_finite(centre[i]))
+            throw std::invalid_argument("Invalid native reconstruction centre");
+        for (SizeType j = 0u; j != n; ++j)
+            if (linear_map[i][j].precision() != precision || !is_finite(linear_map[i][j]))
+                throw std::invalid_argument("Invalid native reconstruction matrix");
+    }
+    auto physical = factory.create_zeros(n, local.domain());
+    const auto check_precision = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+        const auto* model = dynamic_cast<const Native*>(patch.raw_pointer());
+        if (model != nullptr && model->precision() != precision)
+            throw std::invalid_argument("Incompatible native reconstruction map precision");
+        if constexpr (std::is_same_v<Raw, FloatMP>) {
+            if (model == nullptr)
+                throw std::invalid_argument("MP reconstruction requires native Taylor maps");
+        } else {
+            if (dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelMP*>(patch.raw_pointer()) != nullptr)
+                throw std::invalid_argument("MP map cannot be reconstructed in DP");
+        }
+    };
+    check_precision(local);
+    check_precision(physical);
+    for (SizeType i = 0u; i != n; ++i) {
+        physical[i] = factory.create_constant(local.domain(), ValidatedNumber(B(centre[i])));
+        for (SizeType j = 0u; j != n; ++j) {
+            if (linear_map[i][j] != zero)
+                physical[i] = physical[i] + local[j] * ValidatedNumber(B(linear_map[i][j]));
+        }
+    }
+    check_precision(physical);
+    return physical;
+}
+
+template<class Raw>
+Box<Interval<UpperBound<Raw>>> IntegrationDetail::native_affine_physical_box(
+    const ExactBoxType& local, const Vector<Raw>& centre,
+    const Matrix<Raw>& linear_map, const ValidatedFunctionPatchFactory& factory) {
+    if (local.dimension() != centre.size())
+        throw std::invalid_argument("Incompatible local affine chart dimension");
+    const auto physical = reconstruct_native_affine_patch<Raw>(
+        factory.create_identity(local), centre, linear_map, factory);
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        return UpperBoxType(physical.range());
+    } else {
+        using Native = typename NativeIntervalAffineFrame<Raw>::Model;
+        return dynamic_cast<const Native&>(physical.reference()).range();
+    }
+}
+
+template ValidatedVectorMultivariateFunctionPatch IntegrationDetail::reconstruct_native_affine_patch<FloatDP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const Vector<FloatDP>&,
+    const Matrix<FloatDP>&, const ValidatedFunctionPatchFactory&);
+template ValidatedVectorMultivariateFunctionPatch IntegrationDetail::reconstruct_native_affine_patch<FloatMP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const Vector<FloatMP>&,
+    const Matrix<FloatMP>&, const ValidatedFunctionPatchFactory&);
+template Box<Interval<UpperBound<FloatDP>>> IntegrationDetail::native_affine_physical_box<FloatDP>(
+    const ExactBoxType&, const Vector<FloatDP>&, const Matrix<FloatDP>&, const ValidatedFunctionPatchFactory&);
+template Box<Interval<UpperBound<FloatMP>>> IntegrationDetail::native_affine_physical_box<FloatMP>(
+    const ExactBoxType&, const Vector<FloatMP>&, const Matrix<FloatMP>&, const ValidatedFunctionPatchFactory&);
+
 ExactBoxType affine_physical_state_box(
     const ExactBoxType& local, const Vector<FloatDP>& centre,
     const Matrix<FloatDP>& linear_map, const ValidatedFunctionPatchFactory& factory) {
-    const SizeType n = centre.size();
-    ARIADNE_PRECONDITION(local.dimension() == n);
-    ARIADNE_PRECONDITION(linear_map.row_size() == n && linear_map.column_size() == n);
-    const auto identity = factory.create_identity(local);
-    auto physical = factory.create_zeros(n, local);
-    for (SizeType i = 0u; i != n; ++i) {
-        physical[i] = factory.create_constant(local, centre[i]);
-        for (SizeType j = 0u; j != n; ++j) {
-            physical[i] = physical[i] + identity[j] * FloatDPBounds(linear_map[i][j]);
-        }
-    }
-    return cast_exact_box(widen(physical.range()));
+    return cast_exact_box(widen(IntegrationDetail::native_affine_physical_box<FloatDP>(
+        local, centre, linear_map, factory)));
 }
 
 template<class Raw>

@@ -33,6 +33,7 @@
 
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/native_parameter_step.hpp"
+#include "../src/native_interval_affine_frame.hpp"
 #include "../src/numerical_producer.hpp"
 #include "../src/affine_step_profile.hpp"
 #include "../src/bounding_search_context.hpp"
@@ -8484,6 +8485,81 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Preserve the native physical point and its separate certified radii.
+    void test_mp_affine_fresh_reconstruction() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}, {-1, 1}};
+        const StepSizeType h(0.125_x);
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const FloatMP zero(0u, precision), one(1u, precision), two(2u, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const auto shift = add(up, one, delta);
+            const Vector<FloatMP> centre{shift, two};
+            auto matrix = Matrix<FloatMP>::identity(2u, precision);
+            matrix[0u][0u] = FloatMP(-2, precision);
+            matrix[0u][1u] = shift;
+            matrix[1u][1u] = FloatMP(4u, precision);
+            auto endpoint = M::identity(chart, exact);
+            const FloatMP arithmetic(0.03125_x, precision);
+            endpoint.model(0u).set_error(FloatMPError(arithmetic));
+            const auto reach = embed(endpoint, ExactIntervalType(0u, h));
+            const FloatMP r(0.125_x, precision), e(0.0625_x, precision);
+            const TypedNativeParameterFreshEvidence<FloatMP> fresh{
+                {{reach}, endpoint}, {{{r, r}}, {e, e}}};
+            const auto transform = [&](const M& point) {
+                const auto patch = reconstruct_native_affine_patch<FloatMP>(
+                    ValidatedVectorMultivariateFunctionPatch(point), centre, matrix, factory);
+                return dynamic_cast<const M&>(patch.reference());
+            };
+            const auto mapped = reconstruct_native_affine_fresh<FloatMP>(fresh, matrix, transform);
+            ARIADNE_TESTING_REQUIRE(mapped.has_value());
+            const auto& [points, correction] = *mapped;
+            const auto sum = B(two) + B(shift);
+            const auto expected_reach = (sum * B(r)).upper_raw();
+            const auto expected_endpoint = (sum * B(e)).upper_raw();
+            ARIADNE_TESTING_EXPECT_EQUAL(correction.reach[0u][0u], expected_reach);
+            ARIADNE_TESTING_EXPECT_EQUAL(correction.endpoint[0u], expected_endpoint);
+            ARIADNE_TESTING_EXPECT_EQUAL(correction.reach[0u][1u], FloatMP(0.5_x, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(correction.endpoint[1u], FloatMP(0.25_x, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(points.reaches[0u].domain(), reach.domain());
+            ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).error().raw(), FloatMP(0.0625_x, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points.endpoint.model(0u).error().raw(), arithmetic);
+            const auto assembled = assemble_typed_native_additive_maps(points, correction,
+                StepSizeType(0u), 2u, false, ExactBoxType(0u), StepSizeType(0u));
+            const auto* native = dynamic_cast<const M*>(assembled.endpoint.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->model(0u).error().raw(),
+                add(up, FloatMP(0.0625_x, precision), expected_endpoint));
+            const auto value = points.endpoint(Vector<B>{B(zero), B(zero)});
+            ARIADNE_TESTING_PROVE(refines(B(shift), value[0u]));
+            ARIADNE_TESTING_EXPECT_EQUAL(value[1u].lower_raw(), two);
+            ARIADNE_TESTING_EXPECT_EQUAL(value[1u].upper_raw(), two);
+            // The physical box is the image of the whole local chart, not
+            // merely the nominal centre or the narrower carried mapping.
+            const auto box = native_affine_physical_box<FloatMP>(chart, centre, matrix, factory);
+            ARIADNE_TESTING_EXPECT_EQUAL(box[1u].lower_bound().raw(), FloatMP(-2, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(box[1u].upper_bound().raw(), FloatMP(6u, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(box[0u].lower_bound().raw().precision(), precision);
+            ARIADNE_TESTING_PROVE(Dyadic(box[0u].lower_bound().raw()) <= Dyadic(-2));
+            const auto upper = (B(shift) + B(two) + B(shift)).upper_raw();
+            ARIADNE_TESTING_PROVE(Dyadic(upper) <= Dyadic(box[0u].upper_bound().raw()));
+            // Detect loss of the native-only correction contribution even
+            // if a rounded DP value would remain an outward enclosure.
+            ARIADNE_TESTING_PROVE(correction.endpoint[0u] > FloatMP(0.1875_x, precision));
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const auto wrong = Matrix<FloatMP>::identity(2u, other);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                reconstruct_native_affine_fresh<FloatMP>(fresh, wrong, transform));
+        }
+    }
+
     //! \brief Native MP compression must distinguish budgets below binary64 resolution.
     void test_mp_scoped_output_compression() {
         using namespace IntegrationDetail;
@@ -9093,6 +9169,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_scoped_output_compression);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_affine_fresh_reconstruction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_compressed_interval_maps);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_optional_compression_transaction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
