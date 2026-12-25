@@ -92,6 +92,47 @@ Box<Interval<UpperBound<Raw>>> native_affine_physical_box(
     const ExactBoxType& local, const Vector<Raw>& centre,
     const Matrix<Raw>& linear_map, const ValidatedFunctionPatchFactory& factory);
 
+//! \brief Certify exact zero derivative on the entire native physical tube.
+//! \details The trailing chart contains the exact time and parameter axes,
+//! if any. Only these DP chart endpoints are embedded in native arithmetic.
+template<class Raw>
+Vector<Bool> native_stationary_physical_components(
+    const ValidatedVectorMultivariateFunction& field,
+    const Box<Interval<UpperBound<Raw>>>& tube, const ExactBoxType& trailing,
+    typename Raw::PrecisionType precision);
+
+//! \brief Restore proved stationary rows to their initial affine expressions.
+template<class Raw>
+void restore_native_local_stationary_components(
+    ValidatedVectorMultivariateFunctionPatch& physical, const Vector<Bool>& stationary,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map,
+    const ValidatedFunctionPatchFactory& factory);
+
+//! \brief Restore the original carried scalar maps, including their remainder.
+//! \details Append the reach suffix without replacing a correlated map by a box.
+template<class Raw>
+void restore_native_carried_stationary_components(
+    ValidatedVectorMultivariateFunctionPatch& patch, const Vector<Bool>& stationary,
+    const ValidatedVectorMultivariateFunctionPatch& original);
+
+//! \brief Specialize only exactly constant certified stationary carried rows.
+template<class Raw>
+void specialize_native_carried_constants(
+    ValidatedVectorMultivariateFunctionPatch& endpoint, const Vector<Bool>& stationary,
+    const ValidatedVectorMultivariateFunctionPatch& original,
+    const ValidatedFunctionPatchFactory& factory);
+
+//! \brief Test a constant polynomial and an exactly zero arithmetic remainder.
+template<class Raw>
+Bool exact_constant_taylor_model_component(
+    const TaylorModel<ValidatedTag, Raw>& model, const Raw& value) {
+    const Raw zero(0u, model.precision());
+    if (model.error().raw() != zero || model.value().raw() != value) return false;
+    for (auto it = model.expansion().begin(); it != model.expansion().end(); ++it)
+        if (it->index().degree() != 0u && it->coefficient() != zero) return false;
+    return true;
+}
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif

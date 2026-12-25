@@ -361,6 +361,91 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Stationary restoration must use the native physical certificate.
+    Void test_native_mp_stationary_restoration() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}, {-1, 1}};
+        const ExactBoxType trailing{{0, 0.125_x}, {1, 2}};
+        const auto reach_chart = product(chart, ExactBoxType{{0, 0.125_x}});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const FloatMP zero(0u, precision), one(1u, precision), two(2u, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const auto shift = add(up, one, delta);
+            const auto x = ValidatedScalarMultivariateFunction::coordinates(4u);
+            List<ValidatedScalarMultivariateFunction> components;
+            components.append(x[0u] - ValidatedNumber(B(shift)));
+            components.append(x[2u] + x[3u]);
+            const ValidatedVectorMultivariateFunction field(components);
+            const Box<Interval<UpperBound<FloatMP>>> tube{
+                make_interval(B(shift)), make_interval(B(-1, 1, precision))};
+            const auto stationary = native_stationary_physical_components<FloatMP>(
+                field, tube, trailing, precision);
+            ARIADNE_TESTING_PROVE(stationary[0u]);
+            ARIADNE_TESTING_PROVE(!stationary[1u]);
+            const Box<Interval<UpperBound<FloatMP>>> wider{
+                make_interval(B(one, shift)), make_interval(B(-1, 1, precision))};
+            const auto not_stationary = native_stationary_physical_components<FloatMP>(
+                field, wider, trailing, precision);
+            ARIADNE_TESTING_PROVE(!not_stationary[0u]);
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                native_stationary_physical_components<FloatMP>(field, tube, trailing, other));
+
+            const Vector<FloatMP> centre{shift, two};
+            auto matrix = Matrix<FloatMP>::identity(2u, precision);
+            matrix[0u][0u] = FloatMP(-2, precision);
+            matrix[0u][1u] = one;
+            const auto rid = M::identity(reach_chart, exact);
+            auto physical = ValidatedVectorMultivariateFunctionPatch(M({rid.get(2u), rid.get(1u) + rid.get(2u)}));
+            const auto sample = Vector<B>{B(one), B(zero), B(0.125_x, precision)};
+            const auto old_dynamic = physical(sample)[1u];
+            restore_native_local_stationary_components<FloatMP>(physical, stationary, centre, matrix, factory);
+            const auto restored = physical(sample);
+            const auto expected = (B(shift) - B(two));
+            ARIADNE_TESTING_EXPECT_EQUAL(restored[0u].lower_raw(), expected.lower_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(restored[0u].upper_raw(), expected.upper_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(restored[1u].lower_raw(), old_dynamic.lower_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(restored[1u].upper_raw(), old_dynamic.upper_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(physical.domain(), reach_chart);
+
+            const auto id = M::identity(chart, exact);
+            M carried({id.get(0u) - id.get(1u) + B(shift), id.get(1u)});
+            carried.model(0u).set_error(FloatMPError(delta));
+            const ValidatedVectorMultivariateFunctionPatch original(carried);
+            restore_native_carried_stationary_components<FloatMP>(physical, stationary, original);
+            const auto* restored_model = dynamic_cast<const M*>(physical.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(restored_model != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored_model->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored_model->model(0u).error().raw(), delta);
+            const auto carried_value = carried(Vector<B>{B(one), B(zero)});
+            const auto restored_value = physical(sample);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored_value[0u].lower_raw(), carried_value[0u].lower_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(restored_value[0u].upper_raw(), carried_value[0u].upper_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(restored_value[1u].lower_raw(), old_dynamic.lower_raw());
+
+            // Constant polynomial with nonzero remainder is not a singleton.
+            // Specialize only the first of these two certified stationary rows.
+            const auto constant = id.get(0u).create_constant(B(shift));
+            M constants({constant, constant});
+            constants.model(1u).set_error(FloatMPError(delta));
+            auto seed = ValidatedVectorMultivariateFunctionPatch(id);
+            specialize_native_carried_constants<FloatMP>(seed, Vector<Bool>(2u, true),
+                ValidatedVectorMultivariateFunctionPatch(constants), factory);
+            const auto seeded = seed(Vector<B>{B(zero), B(one)});
+            ARIADNE_TESTING_EXPECT_EQUAL(seeded[0u].lower_raw(), shift);
+            ARIADNE_TESTING_EXPECT_EQUAL(seeded[0u].upper_raw(), shift);
+            ARIADNE_TESTING_EXPECT_EQUAL(seeded[1u].lower_raw(), one);
+            ARIADNE_TESTING_EXPECT_EQUAL(seeded[1u].upper_raw(), one);
+            ARIADNE_TESTING_PROVE(!exact_constant_taylor_model_component<FloatMP>(
+                constants.model(1u), shift));
+        }
+    }
+
     Void test_solver_independent_preconditioning() {
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
         const ExactBoxType domain{
@@ -1986,6 +2071,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_frame);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_field);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_stationary_restoration);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);

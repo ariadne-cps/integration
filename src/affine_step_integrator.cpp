@@ -121,17 +121,11 @@ Vector<Bool> stationary_physical_components(
     // A conditioned result exposes elapsed time only, but the clocked
     // equation still consumes elapsed time and the fixed clock/parameter
     // box. Prove stationarity on that entire physical argument enclosure.
-    const auto domain = step.has_explicit_time() || conditioning_domain != nullptr
-                          ? product(product(cast_exact_box(tube),
-                                            ExactIntervalType(step.initial_time(), step.final_time())),
-                                    conditioning_domain != nullptr ? *conditioning_domain : step.constant_parameter_domain())
-                          : cast_exact_box(tube);
-    const auto ranges = apply(field, domain);
-    Vector<Bool> stationary(tube.dimension(), false);
-    for (SizeType i = 0u; i != tube.dimension(); ++i) {
-        stationary[i] = definitely(subset(ranges[i], ExactIntervalType(0, 0)));
-    }
-    return stationary;
+    const auto trailing = step.has_explicit_time() || conditioning_domain != nullptr
+        ? product(ExactBoxType(1u, ExactIntervalType(step.initial_time(), step.final_time())),
+            conditioning_domain != nullptr ? *conditioning_domain : step.constant_parameter_domain())
+        : ExactBoxType(0u);
+    return IntegrationDetail::native_stationary_physical_components<FloatDP>(field, tube, trailing, dp);
 }
 
 // On the complete local initial box a stationary physical coordinate
@@ -141,21 +135,8 @@ void restore_local_stationary_components(
     const Vector<Bool>& stationary,
     const PreconditionedState& previous,
     const ValidatedFunctionPatchFactory& factory) {
-    const auto domain = physical.domain();
-    const SizeType n = previous.centre().size();
-    for (SizeType i = 0u; i != n; ++i) {
-        if (!stationary[i]) {
-            continue;
-        }
-        auto initial = factory.create_constant(domain, previous.centre()[i]);
-        for (SizeType j = 0u; j != n; ++j) {
-            if (previous.linear_map()[i][j].get_d() != 0.0) {
-                initial = initial + factory.create_coordinate(domain, j) *
-                                        FloatDPBounds(previous.linear_map()[i][j]);
-            }
-        }
-        physical[i] = initial;
-    }
+    IntegrationDetail::restore_native_local_stationary_components<FloatDP>(
+        physical, stationary, previous.centre(), previous.linear_map(), factory);
 }
 
 // A singleton in the original physical map may be narrower than the
@@ -166,33 +147,9 @@ void specialize_carried_constants(
     const Vector<Bool>& stationary,
     const PreconditionedState& previous,
     const ValidatedFunctionPatchFactory& factory) {
-    if (!previous.has_physical_mapping()) {
-        return;
-    }
-    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    const auto* original = dynamic_cast<const Native*>(previous.physical_mapping().raw_pointer());
-    if (original == nullptr) {
-        return;
-    }
-    for (SizeType i = 0u; i != original->result_size(); ++i) {
-        if (!stationary[i]) {
-            continue;
-        }
-        const auto& model = original->model(i);
-        if (model.error().raw().get_d() != 0.0) {
-            continue;
-        }
-        bool constant = true;
-        for (auto it = model.expansion().begin(); it != model.expansion().end(); ++it) {
-            if (it->index().degree() != 0u && it->coefficient().get_d() != 0.0) {
-                constant = false;
-                break;
-            }
-        }
-        if (constant) {
-            endpoint[i] = factory.create_constant(endpoint.domain(), model.value().raw());
-        }
-    }
+    if (previous.has_physical_mapping())
+        IntegrationDetail::specialize_native_carried_constants<FloatDP>(
+            endpoint, stationary, previous.physical_mapping(), factory);
 }
 
 } // namespace
@@ -203,21 +160,9 @@ void IntegrationDetail::StepOrchestration::restore_carried_stationary_components
     ValidatedVectorMultivariateFunctionPatch& patch,
     const Vector<Bool>& stationary,
     const PreconditionedState& previous) {
-    if (!previous.has_physical_mapping()) {
-        return;
-    }
-    const auto& original = previous.physical_mapping();
-    const auto domain = patch.domain();
-    const SizeType m = original.argument_size();
-    if (domain.dimension() < m || !(domain[range(0u, m)] == original.domain())) {
-        throw std::invalid_argument("Original physical map has incompatible continuation domain");
-    }
-    const ExactBoxType suffix = domain[range(m, domain.dimension())];
-    for (SizeType i = 0u; i != original.result_size(); ++i) {
-        if (stationary[i]) {
-            patch[i] = suffix.dimension() ? embed(original[i], suffix) : original[i];
-        }
-    }
+    if (previous.has_physical_mapping())
+        IntegrationDetail::restore_native_carried_stationary_components<FloatDP>(
+            patch, stationary, previous.physical_mapping());
 }
 
 namespace {

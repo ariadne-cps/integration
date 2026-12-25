@@ -108,29 +108,6 @@ PreconditionedState::PreconditionedState(
                                                                  _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(
                                                                      std::move(physical_mapping))) {}
 
-namespace {
-
-// An exact constant must have no uncertain remainder and no nonconstant
-// coefficients.  Checking only the value() or range() would not certify this.
-template<class Raw>
-Bool exact_constant_taylor_model_component(
-    const TaylorModel<ValidatedTag, Raw>& model, const Raw& value) {
-    const Raw zero(0u, model.precision());
-    if (model.error().raw() != zero || model.value().raw() != value) {
-        return false;
-    }
-    for (auto it = model.expansion().begin();
-         it != model.expansion().end(); ++it) {
-        if (it->index().degree() != 0u &&
-            it->coefficient() != zero) {
-            return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
-
 template<class Raw>
 Matrix<Bounds<Raw>> IntegrationDetail::native_affine_inverse(const Matrix<Raw>& linear_map) {
     const auto n = linear_map.row_size();
@@ -528,5 +505,177 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
     const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map, bool insert_unused_time) {
     return IntegrationDetail::precondition_native_vector_field<FloatDP>(field, centre, linear_map, insert_unused_time);
 }
+
+
+// Native stationarity operates on the numerical tube, not a DP chart.
+template<class Raw>
+Vector<Bool> IntegrationDetail::native_stationary_physical_components(
+    const ValidatedVectorMultivariateFunction& field,
+    const Box<Interval<UpperBound<Raw>>>& tube, const ExactBoxType& trailing,
+    typename Raw::PrecisionType precision) {
+    using B = Bounds<Raw>;
+    const SizeType n = tube.dimension(), extra = trailing.dimension();
+    if (field.result_size() != n || field.argument_size() != n + extra)
+        throw std::invalid_argument("Incompatible stationary physical field arity");
+    Vector<Bool> stationary(n, false);
+    Vector<B> arguments(n + extra, precision);
+    for (SizeType i = 0u; i != n; ++i) {
+        const auto lo = tube[i].lower_bound().raw(), hi = tube[i].upper_bound().raw();
+        if (lo.precision() != precision || hi.precision() != precision)
+            throw std::invalid_argument("Incompatible stationary physical tube precision");
+        if (!is_finite(lo) || !is_finite(hi) || !(lo <= hi)) return stationary;
+        arguments.set(i, B(lo, hi));
+    }
+    for (SizeType i = 0u; i != extra; ++i)
+        arguments.set(n + i, B(Dyadic(trailing[i].lower_bound()),
+            Dyadic(trailing[i].upper_bound()), precision));
+    const auto values = field(arguments);
+    const Raw zero(0u, precision);
+    for (SizeType i = 0u; i != n; ++i) {
+        if (values[i].precision() != precision)
+            throw std::logic_error("Stationary physical evaluation changed precision");
+        stationary[i] = values[i].lower_raw() == zero && values[i].upper_raw() == zero;
+    }
+    return stationary;
+}
+
+namespace {
+
+// Keep the old non-Taylor DP compatibility path, but never project MP.
+template<class Raw>
+void check_stationary_patch_precision(const ValidatedVectorMultivariateFunctionPatch& patch,
+    typename Raw::PrecisionType precision) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const auto* native = dynamic_cast<const Model*>(patch.raw_pointer());
+    if (native != nullptr && native->precision() != precision)
+        throw std::invalid_argument("Incompatible stationary map precision");
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        if (native == nullptr)
+            throw std::invalid_argument("MP stationarity requires native Taylor maps");
+    } else {
+        if (dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelMP*>(patch.raw_pointer()) != nullptr)
+            throw std::invalid_argument("MP stationary map cannot be restored in DP");
+    }
+}
+
+} // namespace
+
+template<class Raw>
+void IntegrationDetail::restore_native_local_stationary_components(
+    ValidatedVectorMultivariateFunctionPatch& physical, const Vector<Bool>& stationary,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map,
+    const ValidatedFunctionPatchFactory& factory) {
+    using B = Bounds<Raw>;
+    using Scalar = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
+    const SizeType n = centre.size();
+    if (physical.result_size() != n || physical.argument_size() < n ||
+        stationary.size() != n || linear_map.row_size() != n || linear_map.column_size() != n)
+        throw std::invalid_argument("Incompatible local stationary coordinates");
+    const auto precision = centre.zero_element().precision();
+    if (linear_map.zero_element().precision() != precision)
+        throw std::invalid_argument("Incompatible local stationary matrix precision");
+    check_stationary_patch_precision<Raw>(physical, precision);
+    const Raw zero(0u, precision);
+    const auto domain = physical.domain();
+    for (SizeType i = 0u; i != n; ++i) {
+        if (!stationary[i]) continue;
+        auto initial = factory.create_constant(domain, ValidatedNumber(B(centre[i])));
+        if constexpr (std::is_same_v<Raw, FloatMP>) {
+            const auto* native = dynamic_cast<const Scalar*>(initial.raw_pointer());
+            if (native == nullptr || native->precision() != precision)
+                throw std::invalid_argument("Incompatible stationary factory precision");
+        }
+        for (SizeType j = 0u; j != n; ++j) {
+            if (linear_map[i][j] != zero)
+                initial = initial + factory.create_coordinate(domain, j) *
+                    ValidatedNumber(B(linear_map[i][j]));
+        }
+        physical[i] = initial;
+    }
+}
+
+template<class Raw>
+void IntegrationDetail::restore_native_carried_stationary_components(
+    ValidatedVectorMultivariateFunctionPatch& patch, const Vector<Bool>& stationary,
+    const ValidatedVectorMultivariateFunctionPatch& original) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const auto* native = dynamic_cast<const Model*>(original.raw_pointer());
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        if (native == nullptr)
+            throw std::invalid_argument("MP stationarity requires native carried maps");
+    }
+    if (native != nullptr) {
+        check_stationary_patch_precision<Raw>(original, native->precision());
+        check_stationary_patch_precision<Raw>(patch, native->precision());
+    } else if constexpr (std::is_same_v<Raw, FloatDP>) {
+        check_stationary_patch_precision<FloatDP>(original, dp);
+        check_stationary_patch_precision<FloatDP>(patch, dp);
+    }
+    const auto domain = patch.domain();
+    const SizeType m = original.argument_size();
+    if (patch.result_size() != original.result_size() || stationary.size() != original.result_size() ||
+        domain.dimension() < m || !definitely(domain[range(0u, m)] == original.domain()))
+        throw std::invalid_argument("Original physical map has incompatible continuation domain");
+    const ExactBoxType suffix = domain[range(m, domain.dimension())];
+    for (SizeType i = 0u; i != original.result_size(); ++i)
+        if (stationary[i])
+            patch[i] = suffix.dimension() ? embed(original[i], suffix) : original[i];
+}
+
+template<class Raw>
+void IntegrationDetail::specialize_native_carried_constants(
+    ValidatedVectorMultivariateFunctionPatch& endpoint, const Vector<Bool>& stationary,
+    const ValidatedVectorMultivariateFunctionPatch& original,
+    const ValidatedFunctionPatchFactory& factory) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using Scalar = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
+    const auto* native = dynamic_cast<const Model*>(original.raw_pointer());
+    if (native == nullptr) {
+        if constexpr (std::is_same_v<Raw, FloatMP>)
+            throw std::invalid_argument("MP stationarity requires native carried maps");
+        return;
+    }
+    const auto precision = native->precision();
+    check_stationary_patch_precision<Raw>(endpoint, precision);
+    if (stationary.size() != native->result_size() || endpoint.result_size() != native->result_size())
+        throw std::invalid_argument("Incompatible stationary carried constant dimension");
+    for (SizeType i = 0u; i != native->result_size(); ++i) {
+        if (!stationary[i]) continue;
+        const auto& model = native->model(i);
+        const Raw value = model.value().raw();
+        if (!exact_constant_taylor_model_component<Raw>(model, value)) continue;
+        auto constant = factory.create_constant(endpoint.domain(), ValidatedNumber(Bounds<Raw>(value)));
+        if constexpr (std::is_same_v<Raw, FloatMP>) {
+            const auto* scalar = dynamic_cast<const Scalar*>(constant.raw_pointer());
+            if (scalar == nullptr || scalar->precision() != precision)
+                throw std::invalid_argument("Incompatible stationary constant factory precision");
+        }
+        endpoint[i] = constant;
+    }
+}
+
+template Vector<Bool> IntegrationDetail::native_stationary_physical_components<FloatDP>(
+    const ValidatedVectorMultivariateFunction&, const Box<Interval<UpperBound<FloatDP>>>&,
+    const ExactBoxType&, DoublePrecision);
+template void IntegrationDetail::restore_native_local_stationary_components<FloatDP>(
+    ValidatedVectorMultivariateFunctionPatch&, const Vector<Bool>&, const Vector<FloatDP>&,
+    const Matrix<FloatDP>&, const ValidatedFunctionPatchFactory&);
+template void IntegrationDetail::restore_native_carried_stationary_components<FloatDP>(
+    ValidatedVectorMultivariateFunctionPatch&, const Vector<Bool>&, const ValidatedVectorMultivariateFunctionPatch&);
+template void IntegrationDetail::specialize_native_carried_constants<FloatDP>(
+    ValidatedVectorMultivariateFunctionPatch&, const Vector<Bool>&, const ValidatedVectorMultivariateFunctionPatch&,
+    const ValidatedFunctionPatchFactory&);
+
+template Vector<Bool> IntegrationDetail::native_stationary_physical_components<FloatMP>(
+    const ValidatedVectorMultivariateFunction&, const Box<Interval<UpperBound<FloatMP>>>&,
+    const ExactBoxType&, MultiplePrecision);
+template void IntegrationDetail::restore_native_local_stationary_components<FloatMP>(
+    ValidatedVectorMultivariateFunctionPatch&, const Vector<Bool>&, const Vector<FloatMP>&,
+    const Matrix<FloatMP>&, const ValidatedFunctionPatchFactory&);
+template void IntegrationDetail::restore_native_carried_stationary_components<FloatMP>(
+    ValidatedVectorMultivariateFunctionPatch&, const Vector<Bool>&, const ValidatedVectorMultivariateFunctionPatch&);
+template void IntegrationDetail::specialize_native_carried_constants<FloatMP>(
+    ValidatedVectorMultivariateFunctionPatch&, const Vector<Bool>&, const ValidatedVectorMultivariateFunctionPatch&,
+    const ValidatedFunctionPatchFactory&);
 
 } // namespace Ariadne
