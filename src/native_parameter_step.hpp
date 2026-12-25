@@ -209,6 +209,50 @@ ValidatedIntegrationStep materialize_native_step_maps(
     return step;
 }
 
+//! \brief Try an optional output representation inside the same completion.
+//! \details Both precisions share the trial, range gate and fallback. The
+//! caller supplies only attempt-local bookkeeping (including the partition)
+//! and the existing completion operation. The original step is not mutated
+//! until the trial is accepted; no new numerical generation or proof occurs.
+template<class Raw, class Build, class Prepare, class Rollback, class Complete>
+bool complete_with_optional_native_compression(ValidatedIntegrationStep& tentative,
+    const TypedNativeParameterFreshEvidence<Raw>* original_fresh,
+    const TypedNativeParameterFreshEvidence<Raw>* compression_source,
+    const ValidatedIntegrationRequest& numerical, bool check_constraint,
+    const Build& build, const Prepare& prepare, const Rollback& rollback,
+    const Complete& complete) {
+    if (compression_source != nullptr) {
+        bool attempted = false;
+        try {
+            auto maps = build(tentative, *compression_source);
+            if (maps) {
+                const auto compressed_fresh = maps->fresh;
+                if (!compressed_fresh)
+                    throw std::logic_error("Compressed native output lost its fresh evidence");
+                const auto precision = compression_source->points.endpoint.precision();
+                validate_native_step_precision(*maps, precision);
+                auto compressed = materialize_native_step_maps(tentative.time_step(), *maps);
+                attempted = true;
+                prepare(compressed, *compressed_fresh);
+                if (complete(compressed, compressed_fresh.get()) &&
+                    native_compression_box_fits<Raw>(compressed.template native_reach<Raw>(),
+                        precision, numerical, check_constraint) &&
+                    native_compression_box_fits<Raw>(compressed.template native_evolve<Raw>(),
+                        precision, numerical, check_constraint)) {
+                    tentative = std::move(compressed);
+                    return true;
+                }
+            }
+        } catch (const FlowTimeStepException&) {
+            // Optional numerical representation failure, not a solver retry.
+        } catch (const DomainException&) {
+            // Optional composition domain failure, keep the original maps.
+        }
+        rollback(attempted);
+    }
+    return complete(tentative, original_fresh);
+}
+
 //! \brief Assemble the covering proof through one method-independent boundary.
 //! \param assemble Construct global reach/endpoint maps from the immutable
 //! candidate and its final certificates, without choosing another duration

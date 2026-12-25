@@ -562,16 +562,76 @@ inline NativeParameterStepMaps assemble_native_additive_maps(
         has_explicit_time, constant_parameters, time_offset);
 }
 
+//! \brief Check an optional representation against its actual native state bound.
+//! \details DP compatibility constraints are compared as exact dyadic endpoints;
+//! never round an MP range through the legacy DP box API. The caller decides
+//! whether the supplied constraint is in the coordinates being checked.
+template<class Raw>
+bool native_compression_box_fits(const Box<Interval<UpperBound<Raw>>>& box,
+    typename Raw::PrecisionType precision, const ValidatedIntegrationRequest& numerical,
+    bool check_constraint = true) {
+    if (check_constraint && numerical.has_native_mp_bounding_box()) {
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            throw std::invalid_argument("Native MP bound requires MP compression");
+        } else {
+            if (numerical.native_mp_bounding_box().size() != box.dimension())
+                throw std::invalid_argument("Incompatible native compression bound dimension");
+        }
+    }
+    if (check_constraint && numerical.has_bounding_box() &&
+        numerical.bounding_box().dimension() != box.dimension())
+        throw std::invalid_argument("Incompatible compression bound dimension");
+    for (SizeType i = 0u; i != box.dimension(); ++i) {
+        const auto lower = box[i].lower_bound().raw();
+        const auto upper = box[i].upper_bound().raw();
+        if (lower.precision() != precision || upper.precision() != precision)
+            throw std::logic_error("Incompatible native compression range precision");
+        if (!is_finite(lower) || !is_finite(upper) || !(lower <= upper)) return false;
+        if (!check_constraint) continue;
+        if constexpr (std::is_same_v<Raw, FloatMP>) {
+            if (numerical.has_native_mp_bounding_box()) {
+                const auto& bound = numerical.native_mp_bounding_box()[i];
+                if (bound.lower_raw().precision() != precision || bound.upper_raw().precision() != precision)
+                    throw std::invalid_argument("Incompatible native compression bound precision");
+                if (!(bound.lower_raw() <= lower && upper <= bound.upper_raw())) return false;
+            }
+        }
+        if (numerical.has_bounding_box()) {
+            const auto& bound = numerical.bounding_box()[i];
+            const auto lo = bound.lower_bound().raw(), hi = bound.upper_bound().raw();
+            if constexpr (std::is_same_v<Raw, FloatDP>) {
+                if (!(lo <= lower && upper <= hi)) return false;
+            } else {
+                // Infinities are valid unbounded constraints; only finite
+                // endpoints have exact dyadic representations.
+                if (is_finite(lo) && !(Dyadic(lo) <= Dyadic(lower))) return false;
+                if (is_finite(hi) && !(Dyadic(upper) <= Dyadic(hi))) return false;
+                if (!is_finite(lo) && !(lo < FloatDP(0u, dp))) return false;
+                if (!is_finite(hi) && !(hi > FloatDP(0u, dp))) return false;
+            }
+        }
+    }
+    return true;
+}
+
 //! \brief Build an optional representation from the exact accepted point proof.
 //! \details Sweep the same native points for either remainder policy. Interval
 //! operands retain their argument maps; symbolic operands are recomposed
 //! with the original symbolic state, never with a materialized interval hull.
 //! The covering correction remains separate and scoped to the certified fibres.
-inline std::optional<NativeParameterStepMaps> compressed_native_output_maps(
-    const ValidatedIntegrationStep& original, const NativeParameterFreshEvidence& fresh,
+template<class Raw>
+std::optional<TypedNativeParameterStepMaps<Raw>> compressed_native_output_maps(
+    const ValidatedIntegrationStep& original, const TypedNativeParameterFreshEvidence<Raw>& fresh,
     const ValidatedIntegrationRequest& numerical, const SymbolicTaylorState* symbolic,
     const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     if (!fresh.output_compression) return std::nullopt;
+    using Native = typename TypedNativeParameterFreshEvidence<Raw>::Model;
+    using Branch = TypedNativeParameterAdditiveBranch<Native>;
+    using Composition = TypedNativeParameterAdditiveComposition<Native>;
+    if constexpr (std::is_same_v<Raw, FloatMP>) {
+        if (symbolic != nullptr)
+            throw std::invalid_argument("Native MP symbolic compression is not implemented");
+    }
     if ((original.symbolic_continuation() != nullptr) != (symbolic != nullptr) ||
         fresh.symbolic_native_time_index.has_value() != (symbolic != nullptr) ||
         (symbolic != nullptr && fresh.interval_composition))
@@ -579,49 +639,54 @@ inline std::optional<NativeParameterStepMaps> compressed_native_output_maps(
     const auto& policy = *fresh.output_compression;
     auto points = compress_native_additive_points(fresh.points, fresh.correction, policy.threshold, policy.limit);
     if (!points) return std::nullopt;
-    const auto finite_and_bounded = [&](const auto& patch) {
-        const auto box = cast_exact_box(UpperBoxType(patch.range()));
-        return box.is_bounded() && (!numerical.has_bounding_box() ||
-            definitely(subset(box, cast_exact_box(numerical.bounding_box()))));
+    const auto precision = fresh.points.endpoint.precision();
+    const auto finite_and_bounded = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+        const auto* model = dynamic_cast<const Native*>(patch.raw_pointer());
+        if (model == nullptr || model->precision() != precision)
+            throw std::logic_error("Incompatible compressed native map representation");
+        return native_compression_box_fits<Raw>(model->range(), precision, numerical);
     };
     // These are only conservative range checks on arithmetic maps with
     // attached radii, not a certificate beyond the accepted carried fibres.
-    auto local = assemble_native_additive_maps(*points, fresh.correction,
+    auto local = assemble_typed_native_additive_maps(*points, fresh.correction,
         original.initial_time(), original.reach_time_index().value(), original.has_explicit_time(),
         original.constant_parameter_domain(), original.reach_time_offset());
     for (const auto& reach : local.reaches)
         if (!finite_and_bounded(reach)) return std::nullopt;
     if (!finite_and_bounded(local.endpoint)) return std::nullopt;
-    if (symbolic != nullptr) {
-        auto maps = PreparedSymbolicComposition::assemble(*points, fresh.correction, *symbolic,
-            conditioning, original.initial_time(), original.time_step(), *fresh.symbolic_native_time_index,
-            numerical.has_explicit_time(), numerical.constant_parameter_domain(), original.reach_time_offset());
-        for (const auto& reach : maps.reaches)
-            if (!finite_and_bounded(reach)) return std::nullopt;
-        if (!finite_and_bounded(maps.endpoint)) return std::nullopt;
-        return maps;
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        if (symbolic != nullptr) {
+            auto maps = PreparedSymbolicComposition::assemble(*points, fresh.correction, *symbolic,
+                conditioning, original.initial_time(), original.time_step(), *fresh.symbolic_native_time_index,
+                numerical.has_explicit_time(), numerical.constant_parameter_domain(), original.reach_time_offset());
+            for (const auto& reach : maps.reaches)
+                if (!finite_and_bounded(reach)) return std::nullopt;
+            if (!finite_and_bounded(maps.endpoint)) return std::nullopt;
+            return maps;
+        }
     }
-    std::shared_ptr<const NativeParameterAdditiveComposition> operands;
+    std::shared_ptr<const Composition> operands;
     if (fresh.interval_composition) {
-        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-        const auto rebind = [](const NativeParameterAdditiveBranch& branch, const Native& point) {
+        const auto rebind = [](const Branch& branch, const Native& point) {
             if (branch.point.argument_size() != point.argument_size() ||
                 branch.point.result_size() != point.result_size())
                 throw std::logic_error("Incompatible compressed native operand");
-            return NativeParameterAdditiveBranch{Native(branch.point.domain(), point.models()), branch.arguments};
+            if (branch.point.precision() != point.precision() || branch.arguments.precision() != point.precision())
+                throw std::logic_error("Incompatible compressed native operand precision");
+            return Branch{Native(branch.point.domain(), point.models()), branch.arguments};
         };
         const auto& source = *fresh.interval_composition;
         if (source.reaches.size() != points->reaches.size())
             throw std::logic_error("Inconsistent compressed native reach operands");
-        std::vector<NativeParameterAdditiveBranch> reaches;
+        std::vector<Branch> reaches;
         reaches.reserve(source.reaches.size());
         for (SizeType i = 0u; i != source.reaches.size(); ++i)
             reaches.push_back(rebind(source.reaches[i], points->reaches[i]));
-        operands = std::make_shared<const NativeParameterAdditiveComposition>(
-            NativeParameterAdditiveComposition{std::move(reaches), rebind(source.endpoint, points->endpoint)});
+        operands = std::make_shared<const Composition>(
+            Composition{std::move(reaches), rebind(source.endpoint, points->endpoint)});
     }
     auto maps = operands
-        ? assemble_native_additive_maps(prepare_native_additive_maps(*operands), fresh.correction,
+        ? assemble_typed_native_additive_maps(prepare_native_additive_maps(*operands), fresh.correction,
             original.initial_time(), original.reach_time_index().value(), original.has_explicit_time(),
             original.constant_parameter_domain(), original.reach_time_offset())
         : std::move(local);

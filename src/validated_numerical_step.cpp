@@ -49,8 +49,25 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
         ScopedBoundingSearch::FixedProposal bounding_proposal;
         return generate_prepared_numerical_candidate(*producer, prepared, fixed, slot, previous);
     };
+    std::shared_ptr<const TypedNativeParameterFreshEvidence<FloatMP>> compression_source;
+    const auto after_assembly = [&](const auto& maps, const auto&) {
+        compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
+    };
+    const auto finish = [&](ValidatedIntegrationStep& tentative) {
+        return complete_with_optional_native_compression<FloatMP>(tentative, nullptr,
+            compression_source.get(), prepared.numerical(), prepared.numerical().has_state_bound_constraint(),
+            [&](const auto& original, const auto& fresh) {
+                ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
+                return compressed_native_output_maps(original, fresh, prepared.numerical(), nullptr, nullptr);
+            },
+            [&](auto& compressed, const auto&) {
+                compressed._parameter_partition = tentative._parameter_partition;
+            },
+            [](bool) {},
+            [](auto&, const auto*) { return true; });
+    };
     return this->_accept_prepared_producer<FloatMP>(prepared, producer, producer->minimum_duration(),
-        producer->maximum_error(), generate, [] {}, [](const auto&, const auto&) {});
+        producer->maximum_error(), generate, [] {}, after_assembly, finish);
 }
 
 ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
@@ -182,52 +199,32 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     const auto finish_optional = [&](ValidatedIntegrationStep& tentative,
                                      const NativeParameterFreshEvidence* fresh,
                                      const auto& operation) {
-        if (compression_source) {
-            const auto original_errors = local_errors;
-            bool attempted = false;
-            try {
-                // Preserve the existing opt-in profiler's compression stage
-                // for this shared arithmetic operation. It owns no policy.
-                auto maps = [&] {
-                    ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
-                    return compressed_native_output_maps(tentative, *compression_source, request,
-                        prepared.symbolic_state(), prepared.conditioning());
-                }();
-                if (maps) {
-                    const auto compressed_fresh = maps->fresh;
-                    auto compressed = materialize_native_step_maps(tentative.time_step(), *maps);
-                    compressed._parameter_partition = tentative._parameter_partition;
-                    attempted = true;
-                    if (coordinated != nullptr) {
-                        ++coordinated->attempt.output_compression_trials;
-                        local_errors = native_additive_error_envelope(compressed_fresh->points,
-                            compressed_fresh->correction);
-                        if (!local_errors) throw FlowTimeStepException("Nonfinite compressed local evidence");
-                    }
-                    if (operation(compressed, compressed_fresh.get()) &&
-                        cast_exact_box(compressed.reach()).is_bounded() &&
-                        cast_exact_box(compressed.evolve()).is_bounded() &&
-                        (!request.has_state_bound_constraint() || _affine_configuration ||
-                         (definitely(subset(cast_exact_box(compressed.reach()), cast_exact_box(request.bounding_box()))) &&
-                          definitely(subset(cast_exact_box(compressed.evolve()), cast_exact_box(request.bounding_box())))))) {
-                        tentative = std::move(compressed);
-                        return true;
-                    }
+        const auto original_errors = local_errors;
+        return complete_with_optional_native_compression<FloatDP>(tentative, fresh,
+            compression_source.get(), request, request.has_state_bound_constraint() && !_affine_configuration,
+            [&](const auto& original, const auto& source) {
+                ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
+                return compressed_native_output_maps(original, source, request,
+                    prepared.symbolic_state(), prepared.conditioning());
+            },
+            [&](auto& compressed, const auto& compressed_fresh) {
+                compressed._parameter_partition = tentative._parameter_partition;
+                if (coordinated != nullptr) {
+                    ++coordinated->attempt.output_compression_trials;
+                    local_errors = native_additive_error_envelope(compressed_fresh.points,
+                        compressed_fresh.correction);
+                    if (!local_errors) throw FlowTimeStepException("Nonfinite compressed local evidence");
                 }
-            } catch (const FlowTimeStepException&) {
-                // Optional numerical representation failure, not a solver retry.
-            } catch (const DomainException&) {
-                // Optional composition domain failure, keep the original maps.
-            }
-            local_errors = original_errors;
-            completion_failure.reset();
-            if (attempted && coordinated != nullptr) {
-                ++coordinated->attempt.output_compression_fallbacks;
-                coordinated->clear_completion_evidence();
-                trials.record_proposal();
-            }
-        }
-        return operation(tentative, fresh);
+            },
+            [&](bool attempted) {
+                local_errors = original_errors;
+                completion_failure.reset();
+                if (attempted && coordinated != nullptr) {
+                    ++coordinated->attempt.output_compression_fallbacks;
+                    coordinated->clear_completion_evidence();
+                    trials.record_proposal();
+                }
+            }, operation);
     };
     if (finish_fresh) {
         const auto original_finish = finish_fresh;
