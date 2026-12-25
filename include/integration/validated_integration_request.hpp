@@ -342,6 +342,8 @@ class ValidatedIntegrationRequest {
                                 const StepSizeType& duration, const ExactBoxType& constant_parameters,
                                 std::optional<UpperBoxType> bound);
     void _set_symbolic_initial_mapping(const SymbolicTaylorState& initial);
+    //! \brief Inherit the authoritative symbolic state without a lossy interval fallback.
+    void _inherit_symbolic_initial_mapping(const ValidatedIntegrationStep& previous);
 
     ValidatedIntegrationRequest(Field field, const ValidatedVectorMultivariateFunctionPatch& initial,
                                 const ValidatedScalarMultivariateFunctionPatch& clock,

@@ -60,6 +60,19 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     this->_set_symbolic_initial_mapping(initial);
 }
 
+void ValidatedIntegrationRequest::_inherit_symbolic_initial_mapping(const ValidatedIntegrationStep& previous) {
+    // Until the request/producer dispatch is generalized, refuse an MP
+    // symbolic continuation rather than quietly integrate its boxed view.
+    if (previous.native_symbolic_continuation<FloatMP>() != nullptr)
+        throw std::invalid_argument("Native MP symbolic request dispatch is not implemented");
+    const auto* retained = std::get_if<std::shared_ptr<const SymbolicTaylorFlowStep>>(
+        &previous._symbolic_continuation);
+    if (retained != nullptr && *retained) {
+        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
+            *retained, &(*retained)->evolve_model());
+    }
+}
+
 void ValidatedIntegrationRequest::_set_symbolic_initial_mapping(const SymbolicTaylorState& initial) {
     const SizeType n = initial.result_size();
     const SizeType p = _constant_parameter_domain.dimension();
@@ -171,10 +184,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                              _inherited_bounding_partition_history(previous._bounding_partition_history),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
-    if (previous._symbolic_continuation) {
-        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
-            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
-    }
+    _inherit_symbolic_initial_mapping(previous);
     if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
         _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
@@ -195,10 +205,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _inherited_bounding_partition_history(previous._bounding_partition_history),
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
-    if (previous._symbolic_continuation) {
-        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
-            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
-    }
+    _inherit_symbolic_initial_mapping(previous);
     if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
         _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
@@ -219,10 +226,7 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _inherited_bounding_partition_history(previous._bounding_partition_history),
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
-    if (previous._symbolic_continuation) {
-        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
-            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
-    }
+    _inherit_symbolic_initial_mapping(previous);
     if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
         _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
@@ -280,10 +284,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     request._directional_continuations = previous._directional_continuations;
     request._inherited_parameter_partition = previous._parameter_partition;
     request._inherited_bounding_partition_history = previous._bounding_partition_history;
-    if (previous._symbolic_continuation) {
-        request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
-            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
-    }
+    request._inherit_symbolic_initial_mapping(previous);
     return request;
 }
 
@@ -308,10 +309,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_conditioning(
     request._directional_continuations = previous._directional_continuations;
     request._inherited_parameter_partition = previous._parameter_partition;
     request._inherited_bounding_partition_history = previous._bounding_partition_history;
-    if (previous._symbolic_continuation) {
-        request._symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
-            previous._symbolic_continuation, &previous._symbolic_continuation->evolve_model());
-    }
+    request._inherit_symbolic_initial_mapping(previous);
     return request;
 }
 

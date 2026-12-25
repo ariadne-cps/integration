@@ -695,6 +695,29 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             const Vector<FloatMP> difference{one, -one};
             ARIADNE_TESTING_EXPECT_EQUAL(flow.evolve_model().symbolic_remainder().support(difference).raw(), zero);
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, ordinary.native_evolve<FloatDP>());
+
+            // Retain the authoritative object rather than reconstructing
+            // symbolic correlations from the boxed compatibility maps.
+            auto owner = std::make_shared<const Flow>(flow);
+            const auto* identity = owner.get();
+            const auto retained = retain_native_symbolic_continuation<FloatMP>(owner);
+            owner.reset();
+            ARIADNE_TESTING_PROVE(retained.has_symbolic_continuation());
+            const auto* source = retained.native_symbolic_continuation<FloatMP>();
+            ARIADNE_TESTING_REQUIRE(source != nullptr);
+            ARIADNE_TESTING_PROVE(source == identity);
+            ARIADNE_TESTING_EXPECT_EQUAL(source->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(source->evolve_model().symbolic_remainder().support(difference).raw(), zero);
+            ARIADNE_TESTING_PROVE(retained.native_symbolic_continuation<FloatDP>() == nullptr);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, retained.symbolic_continuation());
+            ARIADNE_TESTING_PROVE(!ordinary.has_symbolic_continuation());
+            const auto copied = retained;
+            ARIADNE_TESTING_PROVE(copied.native_symbolic_continuation<FloatMP>() == identity);
+            // The common request cannot silently discard the symbolic state.
+            const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
+            const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x[0u], x[1u]});
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                ValidatedIntegrationRequest(field, retained, suggest(StepSizeType(0.125_x))));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                 Flow::from_certified_branches({}, endpoint, start, duration, start, false, ExactBoxType(0u)));
             const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);

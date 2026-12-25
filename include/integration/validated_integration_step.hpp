@@ -33,6 +33,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "function/function_patch.hpp"
 #include "geometry/box.hpp"
@@ -103,7 +104,9 @@ class ValidatedIntegrationStep {
     std::any _representation;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
-    std::shared_ptr<const SymbolicTaylorFlowStep> _symbolic_continuation;
+    std::variant<std::monostate,
+        std::shared_ptr<const TypedSymbolicTaylorFlowStep<FloatDP>>,
+        std::shared_ptr<const TypedSymbolicTaylorFlowStep<FloatMP>>> _symbolic_continuation;
     std::optional<ParameterPartition> _parameter_partition;
     std::optional<BoundingPartitionHistory> _bounding_partition_history;
     //! \brief Checked access to an existing structured reach slab.
@@ -112,8 +115,8 @@ class ValidatedIntegrationStep {
     friend class IntegratorBase;
     template<class Raw> friend struct IntegrationDetail::TypedNativeParameterStepMaps;
     friend class ValidatedIntegrationRequest;
-    friend ValidatedIntegrationStep retain_symbolic_continuation(
-        std::shared_ptr<const SymbolicTaylorFlowStep>);
+    template<class Raw> friend ValidatedIntegrationStep retain_native_symbolic_continuation(
+        std::shared_ptr<const TypedSymbolicTaylorFlowStep<Raw>>);
 
   public:
     //! \brief Construct a validated step from its physical bounds and maps.
@@ -482,8 +485,27 @@ class ValidatedIntegrationStep {
         return _directional_continuations ? *_directional_continuations : empty;
     }
 
-    //! \brief The native symbolic tube and endpoint, or nullptr for ordinary results.
-    const SymbolicTaylorFlowStep* symbolic_continuation() const { return _symbolic_continuation.get(); }
+    //! \brief Whether the authoritative continuation retains symbolic uncertainty.
+    bool has_symbolic_continuation() const {
+        return !std::holds_alternative<std::monostate>(_symbolic_continuation);
+    }
+
+    //! \brief Access the symbolic tube and endpoint at the selected arithmetic.
+    //! \details No representation is converted; absence or another arithmetic returns nullptr.
+    template<class Raw>
+    const TypedSymbolicTaylorFlowStep<Raw>* native_symbolic_continuation() const {
+        static_assert(std::is_same_v<Raw, FloatDP> || std::is_same_v<Raw, FloatMP>);
+        const auto* retained = std::get_if<std::shared_ptr<const TypedSymbolicTaylorFlowStep<Raw>>>(
+            &_symbolic_continuation);
+        return retained == nullptr ? nullptr : retained->get();
+    }
+
+    //! \brief Historical DP symbolic accessor. Do not silently drop native MP uncertainty.
+    const SymbolicTaylorFlowStep* symbolic_continuation() const {
+        if (native_symbolic_continuation<FloatMP>() != nullptr)
+            throw std::invalid_argument("Symbolic continuation uses native MP arithmetic");
+        return native_symbolic_continuation<FloatDP>();
+    }
 
     bool has_representation() const;
 

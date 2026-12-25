@@ -142,6 +142,12 @@ class TypedSymbolicTaylorFlowStep {
 //! \brief Materialize the physical patches while retaining the native symbolic continuation.
 ValidatedIntegrationStep retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep> symbolic);
 
+//! \brief Materialize the certified compatibility maps and retain the original native symbolic branches.
+//! \details The symbolic source remains authoritative and owned by the resulting common step.
+template<class Raw>
+ValidatedIntegrationStep retain_native_symbolic_continuation(
+    std::shared_ptr<const TypedSymbolicTaylorFlowStep<Raw>> symbolic);
+
 //! \brief Construct a sufficient physical domain for symbolic composition.
 //! \details Includes p(D) and p(D)+R, not merely the range after
 //! materialization. The convex hull certifies the segments required by

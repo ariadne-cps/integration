@@ -105,7 +105,7 @@ struct TypedNativeParameterStepMaps {
     ExactBoxType constant_parameters;
     StepSizeType time_offset;
     std::any representation = {};
-    std::shared_ptr<const SymbolicTaylorFlowStep> symbolic = nullptr;
+    std::shared_ptr<const TypedSymbolicTaylorFlowStep<Raw>> symbolic = nullptr;
     std::shared_ptr<const TypedNativeParameterFreshEvidence<Raw>> fresh = nullptr;
 
     //! \brief Retain the authoritative MP enclosures after common materialization.
@@ -123,12 +123,21 @@ struct TypedNativeParameterStepMaps {
             if (symbolic->time_step() != step.time_step() ||
                 symbolic->initial_time() != step.initial_time() ||
                 symbolic->reach_time_offset() != step.reach_time_offset() ||
+                symbolic->reach_time_index() != step.reach_time_index().value() ||
                 symbolic->has_explicit_time() != step.has_explicit_time() ||
                 !definitely(symbolic->constant_parameter_domain() == step.constant_parameter_domain()) ||
                 !definitely(symbolic->evolve_model().domain() == step.evolve_model().domain()) ||
                 symbolic->reach_models().size() != step.reach_models().size()) {
                 throw std::logic_error("Inconsistent assembled symbolic continuation");
             }
+            for (SizeType i = 0u; i != symbolic->reach_models().size(); ++i) {
+                if (!definitely(symbolic->reach_models()[i].domain() == step.reach_models()[i].domain()))
+                    throw std::logic_error("Inconsistent assembled symbolic reach domain");
+            }
+            using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+            const auto* native = dynamic_cast<const Model*>(step.evolve_model().raw_pointer());
+            if (native == nullptr || native->precision() != symbolic->precision())
+                throw std::logic_error("Inconsistent assembled symbolic precision");
             step._symbolic_continuation = symbolic;
         }
     }
@@ -749,7 +758,7 @@ std::optional<TypedNativeParameterStepMaps<Raw>> compressed_native_output_maps(
         if (symbolic != nullptr)
             throw std::invalid_argument("Native MP symbolic compression is not implemented");
     }
-    if ((original.symbolic_continuation() != nullptr) != (symbolic != nullptr) ||
+    if (original.has_symbolic_continuation() != (symbolic != nullptr) ||
         fresh.symbolic_native_time_index.has_value() != (symbolic != nullptr) ||
         (symbolic != nullptr && fresh.interval_composition))
         throw std::logic_error("Inconsistent native compression representation");

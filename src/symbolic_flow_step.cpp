@@ -255,11 +255,23 @@ ValidatedIntegrationStep TypedSymbolicTaylorFlowStep<Raw>::materialize() const {
 template class TypedSymbolicTaylorFlowStep<FloatDP>;
 template class TypedSymbolicTaylorFlowStep<FloatMP>;
 
-ValidatedIntegrationStep retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep> symbolic) {
-    ARIADNE_PRECONDITION(symbolic != nullptr);
+template<class Raw>
+ValidatedIntegrationStep retain_native_symbolic_continuation(
+    std::shared_ptr<const TypedSymbolicTaylorFlowStep<Raw>> symbolic) {
+    if (symbolic == nullptr)
+        throw std::invalid_argument("Missing native symbolic continuation");
     auto step = symbolic->materialize();
     step._symbolic_continuation = std::move(symbolic);
     return step;
+}
+
+template ValidatedIntegrationStep retain_native_symbolic_continuation<FloatDP>(
+    std::shared_ptr<const TypedSymbolicTaylorFlowStep<FloatDP>>);
+template ValidatedIntegrationStep retain_native_symbolic_continuation<FloatMP>(
+    std::shared_ptr<const TypedSymbolicTaylorFlowStep<FloatMP>>);
+
+ValidatedIntegrationStep retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep> symbolic) {
+    return retain_native_symbolic_continuation(std::move(symbolic));
 }
 
 ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state) {
