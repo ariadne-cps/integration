@@ -132,6 +132,7 @@ void observe(Outcome& outcome, const ValidatedIntegrationStep& step) {
 // a rectangular range. The cap, horizon and configured local tolerance
 // are identical across solvers and checkouts; internal orders are recorded
 // by the fixed solver factory above, not tuned to a result.
+template<bool ReportProgress>
 Outcome trajectory(const Solver& solver, const Workload& problem,
                    const StepSizeType& horizon, const StepSizeType& cap) {
     Outcome outcome;
@@ -140,6 +141,11 @@ Outcome trajectory(const Solver& solver, const Workload& problem,
     try {
         while (outcome.reached < horizon && outcome.steps < step_budget) {
             const StepSizeType requested = min(cap, horizon-outcome.reached);
+            if constexpr (ReportProgress) {
+                std::cerr << "  profile: step " << outcome.steps+1u << "/" << step_budget
+                          << ", reached=" << outcome.reached.get_d() << "/" << horizon.get_d()
+                          << ", requested=" << requested.get_d() << '\n';
+            }
             const auto request = outcome.last
                 ? ValidatedIntegrationRequest(problem.field, *outcome.last, suggest(requested))
                 : ValidatedIntegrationRequest(problem.field, problem.initial, suggest(requested));
@@ -201,16 +207,23 @@ void widths(const Outcome& outcome) {
 
 void measure(const Solver& solver, const Workload& problem,
              const StepSizeType& horizon, const StepSizeType& cap) {
+    std::cerr << "[P3] " << solver.name << " / " << problem.name
+              << " / horizon=" << horizon.get_d() << " / profile\n";
     AffineStepProfile profile;
     const auto baseline = [&] {
         ScopedAffineStepProfile scope(&profile);
-        return trajectory(solver, problem, horizon, cap);
+        return trajectory<true>(solver, problem, horizon, cap);
     }();
     verify(problem, baseline);
+    std::cerr << "  profile: " << baseline.status << ", steps=" << baseline.steps
+              << ", reached=" << baseline.reached.get_d() << '/' << horizon.get_d() << '\n';
     std::vector<double> timings;
     for (unsigned i = 0u; i != samples; ++i) {
+        std::cerr << "[P3] " << solver.name << " / " << problem.name
+                  << " / horizon=" << horizon.get_d() << " / repetition "
+                  << i+1u << '/' << samples << '\n';
         const auto start = Clock::now();
-        const auto result = trajectory(solver, problem, horizon, cap);
+        const auto result = trajectory<false>(solver, problem, horizon, cap);
         timings.push_back(std::chrono::duration<double, std::micro>(Clock::now()-start).count());
         if (result.status != baseline.status || result.reached != baseline.reached ||
             result.steps != baseline.steps || result.shortened != baseline.shortened)
@@ -230,18 +243,83 @@ void measure(const Solver& solver, const Workload& problem,
               << count(profile, AffineProfileEvent::EulerAdaptiveContractionRejected) << ','
               << count(profile, AffineProfileEvent::EulerFixedLipschitzRejected) << ','
               << count(profile, AffineProfileEvent::EulerFixedContractionRejected)
-              << ",NA\n";
+              << ",NA\n" << std::flush;
+    std::cerr << "  recorded: " << baseline.status << ", median_us=" << timings[samples/2u] << '\n';
+}
+struct Selection {
+    std::optional<std::string> method;
+    std::optional<std::string> problem;
+    std::optional<std::string> horizon;
+    bool list = false;
+};
+
+void usage() {
+    std::cerr << "Usage: benchmark_p3_integrators [--list] [--method NAME]"
+                 " [--case NAME] [--horizon 0.125|0.5]\n";
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    Selection selection;
+    for (int i = 1; i < argc; ++i) {
+        const std::string option(argv[i]);
+        if (option == "--help") {
+            usage();
+            return 0;
+        }
+        if (option == "--list") {
+            selection.list = true;
+            continue;
+        }
+        if (option != "--method" && option != "--case" && option != "--horizon") {
+            usage();
+            return 2;
+        }
+        if (i+1 == argc) {
+            usage();
+            return 2;
+        }
+        const std::string value(argv[++i]);
+        if (option == "--method") selection.method = value;
+        else if (option == "--case") selection.problem = value;
+        else selection.horizon = value;
+    }
+    if (selection.horizon && *selection.horizon != "0.125" && *selection.horizon != "0.5") {
+        usage();
+        return 2;
+    }
+
     std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
-    std::cout << "method,case,horizon,cap,configured_local_tolerance,status,reached,steps,shortened_steps,"
-                 "max_carried_reach_error,carried_endpoint_error,tube_widths,endpoint_widths,median_us,"
-                 "euler_adaptive_lipschitz_reduced,euler_adaptive_contraction_rejected,euler_fixed_lipschitz_rejected,"
-                 "euler_fixed_contraction_rejected,all_producer_retries\n";
-    for (const auto& solver : solvers())
-        for (const auto& problem : workloads())
-            for (const StepSizeType& horizon : {StepSizeType(0.125_x), StepSizeType(0.5_x)})
-                measure(solver, problem, horizon, StepSizeType(0.03125_x));
+    std::cerr << std::setprecision(std::numeric_limits<double>::max_digits10);
+    if (selection.list)
+        std::cout << "method,case,horizon,cap,configured_local_tolerance\n";
+    else
+        std::cout << "method,case,horizon,cap,configured_local_tolerance,status,reached,steps,shortened_steps,"
+                     "max_carried_reach_error,carried_endpoint_error,tube_widths,endpoint_widths,median_us,"
+                     "euler_adaptive_lipschitz_reduced,euler_adaptive_contraction_rejected,euler_fixed_lipschitz_rejected,"
+                     "euler_fixed_contraction_rejected,all_producer_retries\n";
+    std::cout << std::flush;
+    std::size_t selected = 0u;
+    for (const auto& solver : solvers()) {
+        if (selection.method && *selection.method != solver.name) continue;
+        for (const auto& problem : workloads()) {
+            if (selection.problem && *selection.problem != problem.name) continue;
+            for (const StepSizeType& horizon : {StepSizeType(0.125_x), StepSizeType(0.5_x)}) {
+                const std::string horizon_name = horizon == StepSizeType(0.125_x) ? "0.125" : "0.5";
+                if (selection.horizon && *selection.horizon != horizon_name) continue;
+                ++selected;
+                const StepSizeType cap(0.03125_x);
+                if (selection.list)
+                    std::cout << solver.name << ',' << problem.name << ',' << horizon_name
+                              << ',' << cap.get_d() << ',' << tolerance << '\n';
+                else
+                    measure(solver, problem, horizon, cap);
+            }
+        }
+    }
+    if (selected == 0u) {
+        std::cerr << "No matching P3 benchmark configurations\n";
+        return 2;
+    }
+    return 0;
 }
