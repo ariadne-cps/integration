@@ -7974,7 +7974,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                     };
                                     check(result->evolve_model(), result->final_time());
                                     check(frame.physical_mapping(), result->final_time());
-                                    for (const auto instant : {result->initial_time() + hlf(result->time_step()), result->final_time()}) {
+                                    for (const auto& instant : {result->initial_time() + hlf(result->time_step()), result->final_time()}) {
                                         const auto sections = result->reach_sections(instant);
                                         ARIADNE_TESTING_REQUIRE(!sections.empty());
                                         for (const auto& section : sections) check(section, instant);
