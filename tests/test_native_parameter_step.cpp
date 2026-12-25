@@ -8484,6 +8484,49 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         Vector<B>{sample, B(h, precision)})[0u]));
                 }
             }
+
+            // The real MP dispatcher must pass the fresh representation
+            // being tried, not the original proof with compressed maps.
+            for (const bool reject_compressed : {false, true}) {
+                Fixture fixture;
+                const FloatMP limit(0.03125_x, precision);
+                SizeType completions = 0u;
+                const auto accepted = NumericalProducerTestAccess::accept_mp_prepared(
+                    fixture, PreparedNumericalStep(request), limit,
+                    [&](ValidatedIntegrationStep& tentative, const TypedNativeParameterFreshEvidence<FloatMP>& evidence) {
+                        ++completions;
+                        const auto* endpoint = dynamic_cast<const Model*>(tentative.evolve_model().raw_pointer());
+                        ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                        const auto terms = evidence.points.endpoint.model(0u).number_of_terms();
+                        ARIADNE_TESTING_EXPECT_EQUAL(endpoint->model(0u).number_of_terms(), terms);
+                        ARIADNE_TESTING_EXPECT_EQUAL(evidence.points.endpoint.precision(), precision);
+                        ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(tentative.parameter_partition()->domain(), chart);
+                        ARIADNE_TESTING_EXPECT_EQUAL(terms, completions == 1u ? 1u : 2u);
+                        return !reject_compressed || terms == 2u;
+                    });
+                ARIADNE_TESTING_EXPECT_EQUAL(completions, reject_compressed ? 2u : 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(fixture.generations, 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(fixture.proofs, 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(fixture.assemblies, 1u);
+                const auto* endpoint = dynamic_cast<const Model*>(accepted.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->model(0u).number_of_terms(), reject_compressed ? 2u : 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(accepted.time_step(), h);
+            }
+            Fixture rejected;
+            SizeType refusals = 0u;
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                NumericalProducerTestAccess::accept_mp_prepared(rejected,
+                    PreparedNumericalStep(request), FloatMP(0.03125_x, precision),
+                    [&](ValidatedIntegrationStep&, const TypedNativeParameterFreshEvidence<FloatMP>&) {
+                        ++refusals;
+                        return false;
+                    }));
+            ARIADNE_TESTING_EXPECT_EQUAL(refusals, 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.generations, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.proofs, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.assemblies, 1u);
         }
     }
 

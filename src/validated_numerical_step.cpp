@@ -38,8 +38,16 @@ IntegratorBase::_mp_numerical_producer(const FloatMP&) const {
     return nullptr;
 }
 
+StepSizeType IntegratorBase::_affine_numerical_retry_floor(const StepSizeType& method_floor) const {
+    return _effective_numerical_retry_floor(_affine_configuration
+        ? std::max(method_floor, StepSizeType(_affine_configuration->minimum_step.value()))
+        : method_floor);
+}
+
 ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
-    const IntegrationDetail::PreparedNumericalStep& prepared, const FloatMP& native_limit) const {
+    const IntegrationDetail::PreparedNumericalStep& prepared, const FloatMP& native_limit,
+    const std::function<bool(ValidatedIntegrationStep&,
+        const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh) const {
     using namespace IntegrationDetail;
     auto producer = _mp_numerical_producer(native_limit);
     if (!producer)
@@ -53,20 +61,40 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
     const auto after_assembly = [&](const auto& maps, const auto&) {
         compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
     };
-    const auto finish = [&](ValidatedIntegrationStep& tentative) {
-        return complete_with_optional_native_compression<FloatMP>(tentative, nullptr,
-            compression_source.get(), prepared.numerical(), prepared.numerical().has_state_bound_constraint(),
+    using Fresh = TypedNativeParameterFreshEvidence<FloatMP>;
+    const auto finish_optional = [&](ValidatedIntegrationStep& tentative, const Fresh* original_fresh) {
+        return complete_with_optional_native_compression<FloatMP>(tentative, original_fresh,
+            compression_source.get(), prepared.numerical(),
+            prepared.numerical().has_state_bound_constraint() && !_affine_configuration,
             [&](const auto& original, const auto& fresh) {
                 ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
-                return compressed_native_output_maps(original, fresh, prepared.numerical(), nullptr, nullptr);
+                return compressed_native_output_maps(original, fresh, prepared.numerical(),
+                    nullptr, prepared.conditioning());
             },
             [&](auto& compressed, const auto&) {
                 compressed._parameter_partition = tentative._parameter_partition;
             },
             [](bool) {},
-            [](auto&, const auto*) { return true; });
+            [&](auto& value, const Fresh* evidence) {
+                if (!complete_fresh) return true;
+                if (evidence == nullptr)
+                    throw std::logic_error("Native MP completion lost its fresh evidence");
+                return complete_fresh(value, *evidence);
+            });
     };
-    return this->_accept_prepared_producer<FloatMP>(prepared, producer, producer->minimum_duration(),
+    const auto minimum = _affine_numerical_retry_floor(producer->minimum_duration());
+    if (complete_fresh) {
+        const std::function<bool(ValidatedIntegrationStep&, const Fresh&)> finish =
+            [&](ValidatedIntegrationStep& tentative, const Fresh& fresh) {
+                return finish_optional(tentative, &fresh);
+            };
+        return this->_accept_prepared_producer<FloatMP>(prepared, producer, minimum,
+            producer->maximum_error(), generate, [] {}, after_assembly, {}, nullptr, finish);
+    }
+    const auto finish = [&](ValidatedIntegrationStep& tentative) {
+        return finish_optional(tentative, nullptr);
+    };
+    return this->_accept_prepared_producer<FloatMP>(prepared, producer, minimum,
         producer->maximum_error(), generate, [] {}, after_assembly, finish);
 }
 
@@ -245,9 +273,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     // duration cannot be bypassed by the native producer's smaller minimum.
     const auto producer_minimum = producer->minimum_duration();
     const auto temporal_limit = producer->maximum_temporal_retries();
-    const auto minimum = _effective_numerical_retry_floor(_affine_configuration
-        ? std::max(producer_minimum, StepSizeType(_affine_configuration->minimum_step.value()))
-        : producer_minimum);
+    const auto minimum = _affine_numerical_retry_floor(producer_minimum);
     const auto native_limit = [&]() -> std::optional<FloatDP> {
         if (const auto limit = producer->maximum_error()) return limit;
         if (const auto settings = (tuned ? *tuned : *this).local_accuracy_settings()) {

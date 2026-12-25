@@ -377,8 +377,14 @@ class IntegratorBase : public IntegratorInterface {
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
         const std::function<std::optional<IntegrationDetail::PreparedFlowBounds>(const StepSizeType&)>& prepare_bound = {}) const;
 
+    //! \brief Native MP acceptance with the same scoped completion contract as DP.
     ValidatedIntegrationStep _accept_mp_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
-        const FloatMP& native_limit) const;
+        const FloatMP& native_limit,
+        const std::function<bool(ValidatedIntegrationStep&,
+            const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh = {}) const;
+
+    //! \brief Shared method, affine configuration and caller retry floor.
+    StepSizeType _affine_numerical_retry_floor(const StepSizeType& method_floor) const;
 
     //! \brief Common typed producer transaction, with attempt-local assembly observations.
     //! \details The producer holder is borrowed so a completion restart may replace

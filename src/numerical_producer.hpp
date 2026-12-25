@@ -321,6 +321,13 @@ struct NumericalProducerTestAccess {
         CoordinatedAccuracyCandidate* coordinated = nullptr) {
         return integrator._accept_numerical_producer(prepared, complete, complete_fresh, coordinated);
     }
+    //! \brief Exercise the actual MP dispatch including its scoped completion.
+    static ValidatedIntegrationStep accept_mp_prepared(const IntegratorBase& integrator,
+        const PreparedNumericalStep& prepared, const FloatMP& limit,
+        const std::function<bool(ValidatedIntegrationStep&,
+            const TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh) {
+        return integrator._accept_mp_producer(prepared, limit, complete_fresh);
+    }
     //! \brief Exercise the actual common member transaction with a typed producer.
     template<class Raw, class... Args>
     static ValidatedIntegrationStep certify_native(const IntegratorBase& integrator, Args&&... args) {
