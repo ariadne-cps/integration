@@ -491,6 +491,60 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Retain DP and MP geometry in the same continuation object.
+    Void test_native_affine_continuation_storage() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}, {-1, 1}};
+        const ValidatedFunctionPatchFactory dp_factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
+        const auto dp_state = precondition_state(dp_factory.create_identity(chart), dp_factory,
+            AffinePreconditioningStrategy::TRANSLATE);
+        ARIADNE_TESTING_PROVE(!dp_state.uses_native_mp());
+        ARIADNE_TESTING_EXPECT_EQUAL(dp_state.centre()[0u], dp_state.native_centre<FloatDP>()[0u]);
+        ARIADNE_TESTING_EXPECT_EQUAL(dp_state.linear_map()[0u][0u], dp_state.native_linear_map<FloatDP>()[0u][0u]);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, dp_state.native_centre<FloatMP>());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, dp_state.native_linear_map<FloatMP>());
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const auto shift = add(up, FloatMP(1u, precision), delta);
+            const auto id = M::identity(chart, exact);
+            const M carried({id.get(0u) + id.get(1u) + B(shift), id.get(0u) * B(2, precision) - id.get(1u)});
+            const ValidatedVectorMultivariateFunctionPatch original(carried);
+            for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                const auto frame = factor_native_interval_state<FloatMP>(original, factory, strategy);
+                const AffineContinuation continuation{strategy, retain_native_interval_frame(frame)};
+                const auto& state = continuation.state;
+                ARIADNE_TESTING_PROVE(state.uses_native_mp());
+                ARIADNE_TESTING_PROVE(state.has_physical_mapping());
+                ARIADNE_TESTING_EXPECT_EQUAL(state.native_centre<FloatMP>()[0u], shift);
+                ARIADNE_TESTING_EXPECT_EQUAL(state.native_centre<FloatMP>()[0u].precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(state.native_linear_map<FloatMP>()[0u][1u], frame.linear_map[0u][1u]);
+                ARIADNE_TESTING_EXPECT_EQUAL(state.native_linear_map<FloatMP>()[0u][1u].precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(state.parameter_domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(state.local_domain(), frame.local_domain);
+                const auto* physical = dynamic_cast<const M*>(state.physical_mapping().raw_pointer());
+                const auto* normalized = dynamic_cast<const M*>(state.normalised_mapping().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(physical != nullptr);
+                ARIADNE_TESTING_REQUIRE(normalized != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(physical->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(normalized->precision(), precision);
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, state.centre());
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, state.linear_map());
+                const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    PreconditionedState(frame.centre, Matrix<FloatMP>::identity(2u, other),
+                        frame.local_domain, state.normalised_mapping(), original));
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    PreconditionedState(frame.centre, frame.linear_map, ExactBoxType({{0, 0}, {0, 0}}),
+                        state.normalised_mapping(), original));
+            }
+        }
+    }
+
     Void test_solver_independent_preconditioning() {
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
         const ExactBoxType domain{
@@ -2118,6 +2172,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_field);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_stationary_restoration);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_continuation_frame);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_affine_continuation_storage);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);

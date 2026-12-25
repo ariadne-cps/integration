@@ -48,6 +48,14 @@ struct NativeIntervalAffineFrame {
     Model physical_mapping;
 };
 
+//! \brief Retain either native frame in the same continuation representation.
+template<class Raw>
+PreconditionedState retain_native_interval_frame(NativeIntervalAffineFrame<Raw> frame) {
+    return PreconditionedState(std::move(frame.centre), std::move(frame.linear_map),
+        std::move(frame.local_domain), ValidatedVectorMultivariateFunctionPatch(frame.normalised_mapping),
+        ValidatedVectorMultivariateFunctionPatch(frame.physical_mapping));
+}
+
 //! \brief Select and apply the shared TRANSLATE or QR affine factorisation.
 //! \details The factory must supply Taylor patches at the carried map's
 //! precision; it supplies the arithmetic policy, not the orientation.

@@ -180,17 +180,10 @@ ValidatedIntegrationStep preserve_stationary_components(
         stationary, physical, previous.physical_mapping());
 }
 
-// The DP adapter preserves the public continuation representation.
-PreconditionedState dp_interval_frame(IntegrationDetail::NativeIntervalAffineFrame<FloatDP> frame) {
-    return PreconditionedState(std::move(frame.centre), std::move(frame.linear_map),
-        std::move(frame.local_domain), ValidatedVectorMultivariateFunctionPatch(frame.normalised_mapping),
-        ValidatedVectorMultivariateFunctionPatch(frame.physical_mapping));
-}
-
 PreconditionedState carry_interval_endpoint_in_frame(
     const ValidatedVectorMultivariateFunctionPatch& endpoint,
     const PreconditionedState& previous, const PreconditionedState& transition) {
-    return dp_interval_frame(IntegrationDetail::carry_native_interval_endpoint_in_frame<FloatDP>(
+    return IntegrationDetail::retain_native_interval_frame(IntegrationDetail::carry_native_interval_endpoint_in_frame<FloatDP>(
         endpoint, previous.normalised_mapping(), transition.centre(), transition.linear_map()));
 }
 
@@ -198,7 +191,7 @@ PreconditionedState factor_conditioned_endpoint(
     const ValidatedVectorMultivariateFunctionPatch& endpoint,
     const ValidatedFunctionPatchFactory& factory,
     AffinePreconditioningStrategy strategy) {
-    return dp_interval_frame(IntegrationDetail::factor_native_conditioned_endpoint<FloatDP>(
+    return IntegrationDetail::retain_native_interval_frame(IntegrationDetail::factor_native_conditioned_endpoint<FloatDP>(
         endpoint, factory, strategy));
 }
 

@@ -30,6 +30,9 @@
 #define ARIADNE_PRECONDITIONING_HPP
 
 #include <memory>
+#include <stdexcept>
+#include <type_traits>
+#include <variant>
 
 #include "algebra/matrix.hpp"
 #include "function/function_patch.hpp"
@@ -77,8 +80,12 @@ enum class AffineEndpointEvaluation { NATIVE_ENDPOINT,
 //! Keeping it separate from the local flow avoids mutable integrator state.
 class PreconditionedState {
   private:
-    Vector<FloatDP> _centre;
-    Matrix<FloatDP> _linear_map;
+    template<class Raw>
+    struct Geometry {
+        Vector<Raw> centre;
+        Matrix<Raw> linear_map;
+    };
+    std::variant<Geometry<FloatDP>, Geometry<FloatMP>> _geometry;
     std::shared_ptr<const SymbolicPreconditionedMapping> _symbolic_mapping;
     ExactBoxType _local_domain;
     ValidatedVectorMultivariateFunctionPatch _normalised_mapping;
@@ -101,6 +108,14 @@ class PreconditionedState {
         ValidatedVectorMultivariateFunctionPatch normalised_mapping,
         ValidatedVectorMultivariateFunctionPatch physical_mapping);
 
+    //! \brief Retain an interval affine frame at its actual MP precision.
+    //! \details The function domains are still DP. The original physical
+    //! map, normalized map and geometry share the selected MP precision.
+    PreconditionedState(Vector<FloatMP> centre, Matrix<FloatMP> linear_map,
+        ExactBoxType local_domain,
+        ValidatedVectorMultivariateFunctionPatch normalised_mapping,
+        ValidatedVectorMultivariateFunctionPatch physical_mapping);
+
     //! \brief Transform a native symbolic state into this affine frame.
     PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP> linear_map,
                         const SymbolicTaylorState& physical_mapping);
@@ -110,6 +125,28 @@ class PreconditionedState {
 
     Bool has_physical_mapping() const;
     const ValidatedVectorMultivariateFunctionPatch& physical_mapping() const;
+    //! \brief Whether the frame has native multiprecision geometry.
+    bool uses_native_mp() const { return std::holds_alternative<Geometry<FloatMP>>(_geometry); }
+
+    //! \brief Checked access without changing the stored arithmetic.
+    template<class Raw>
+    const Vector<Raw>& native_centre() const {
+        static_assert(std::is_same_v<Raw, FloatDP> || std::is_same_v<Raw, FloatMP>);
+        const auto* geometry = std::get_if<Geometry<Raw>>(&_geometry);
+        if (geometry == nullptr)
+            throw std::invalid_argument("Affine centre uses a different native precision");
+        return geometry->centre;
+    }
+    template<class Raw>
+    const Matrix<Raw>& native_linear_map() const {
+        static_assert(std::is_same_v<Raw, FloatDP> || std::is_same_v<Raw, FloatMP>);
+        const auto* geometry = std::get_if<Geometry<Raw>>(&_geometry);
+        if (geometry == nullptr)
+            throw std::invalid_argument("Affine matrix uses a different native precision");
+        return geometry->linear_map;
+    }
+
+    //! \brief Legacy DP accessors; reject rather than narrow MP geometry.
     const Vector<FloatDP>& centre() const;
     const Matrix<FloatDP>& linear_map() const;
     const ExactBoxType& local_domain() const;

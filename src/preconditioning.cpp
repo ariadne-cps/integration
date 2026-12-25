@@ -77,9 +77,9 @@ Bool PreconditionedState::has_physical_mapping() const { return static_cast<Bool
 
 const ValidatedVectorMultivariateFunctionPatch& PreconditionedState::physical_mapping() const { return *_physical_mapping; }
 
-const Vector<FloatDP>& PreconditionedState::centre() const { return _centre; }
+const Vector<FloatDP>& PreconditionedState::centre() const { return native_centre<FloatDP>(); }
 
-const Matrix<FloatDP>& PreconditionedState::linear_map() const { return _linear_map; }
+const Matrix<FloatDP>& PreconditionedState::linear_map() const { return native_linear_map<FloatDP>(); }
 
 const ExactBoxType& PreconditionedState::local_domain() const { return _local_domain; }
 
@@ -91,8 +91,7 @@ PreconditionedState::PreconditionedState(
     Vector<FloatDP> centre,
     Matrix<FloatDP> linear_map,
     ExactBoxType local_domain,
-    ValidatedVectorMultivariateFunctionPatch normalised_mapping) : _centre(std::move(centre)),
-                                                                   _linear_map(std::move(linear_map)),
+    ValidatedVectorMultivariateFunctionPatch normalised_mapping) : _geometry(Geometry<FloatDP>{std::move(centre), std::move(linear_map)}),
                                                                    _local_domain(std::move(local_domain)),
                                                                    _normalised_mapping(std::move(normalised_mapping)) {}
 
@@ -101,12 +100,46 @@ PreconditionedState::PreconditionedState(
     Matrix<FloatDP> linear_map,
     ExactBoxType local_domain,
     ValidatedVectorMultivariateFunctionPatch normalised_mapping,
-    ValidatedVectorMultivariateFunctionPatch physical_mapping) : _centre(std::move(centre)),
-                                                                 _linear_map(std::move(linear_map)),
+    ValidatedVectorMultivariateFunctionPatch physical_mapping) : _geometry(Geometry<FloatDP>{std::move(centre), std::move(linear_map)}),
                                                                  _local_domain(std::move(local_domain)),
                                                                  _normalised_mapping(std::move(normalised_mapping)),
                                                                  _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(
                                                                      std::move(physical_mapping))) {}
+
+PreconditionedState::PreconditionedState(
+    Vector<FloatMP> centre, Matrix<FloatMP> linear_map, ExactBoxType local_domain,
+    ValidatedVectorMultivariateFunctionPatch normalised_mapping,
+    ValidatedVectorMultivariateFunctionPatch physical_mapping)
+    : _geometry(Geometry<FloatMP>{std::move(centre), std::move(linear_map)}),
+      _local_domain(std::move(local_domain)), _normalised_mapping(std::move(normalised_mapping)),
+      _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(std::move(physical_mapping))) {
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelMP;
+    const auto& c = native_centre<FloatMP>();
+    const auto& a = native_linear_map<FloatMP>();
+    const auto precision = c.zero_element().precision();
+    const auto n = c.size();
+    const auto* normalized = dynamic_cast<const Native*>(_normalised_mapping.raw_pointer());
+    const auto* physical = dynamic_cast<const Native*>(_physical_mapping->raw_pointer());
+    if (normalized == nullptr || physical == nullptr ||
+        normalized->precision() != precision || physical->precision() != precision ||
+        a.zero_element().precision() != precision || a.row_size() != n || a.column_size() != n ||
+        normalized->result_size() != n || physical->result_size() != n ||
+        _local_domain.dimension() != n || !definitely(normalized->domain() == physical->domain()))
+        throw std::invalid_argument("Incompatible native MP affine continuation geometry");
+    const auto box = normalized->range();
+    for (SizeType i = 0u; i != n; ++i) {
+        if (c[i].precision() != precision || !is_finite(c[i]))
+            throw std::invalid_argument("Invalid native MP affine continuation centre");
+        if (!is_finite(box[i].lower_bound().raw()) || !is_finite(box[i].upper_bound().raw()) ||
+            !(_local_domain[i].lower_bound() <= _local_domain[i].upper_bound()) ||
+            Dyadic(box[i].lower_bound().raw()) < Dyadic(_local_domain[i].lower_bound()) ||
+            Dyadic(box[i].upper_bound().raw()) > Dyadic(_local_domain[i].upper_bound()))
+            throw std::invalid_argument("Native MP affine continuation exceeds local chart");
+        for (SizeType j = 0u; j != n; ++j)
+            if (a[i][j].precision() != precision || !is_finite(a[i][j]))
+                throw std::invalid_argument("Invalid native MP affine continuation matrix");
+    }
+}
 
 template<class Raw>
 Matrix<Bounds<Raw>> IntegrationDetail::native_affine_inverse(const Matrix<Raw>& linear_map) {

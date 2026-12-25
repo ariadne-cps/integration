@@ -178,9 +178,9 @@ ValidatedIntegrationStep ordinary_local_step(const IntegratorInterface& integrat
 
 PreconditionedState::PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP> linear_map,
                                          const SymbolicTaylorState& physical_mapping)
-    : _centre(std::move(centre)), _linear_map(std::move(linear_map)),
+    : _geometry(Geometry<FloatDP>{std::move(centre), std::move(linear_map)}),
       _symbolic_mapping(std::make_shared<const SymbolicPreconditionedMapping>(
-          local_symbolic_mapping(physical_mapping, _centre, _linear_map))),
+          local_symbolic_mapping(physical_mapping, native_centre<FloatDP>(), native_linear_map<FloatDP>()))),
       _local_domain(0u), _normalised_mapping(_symbolic_mapping->local.materialize()),
       _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(
           physical_mapping.materialize())) {
