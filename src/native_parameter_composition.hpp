@@ -53,29 +53,39 @@ namespace Ariadne::IntegrationDetail {
 //! A covering-scoped correction must not be added to the globally defined
 //! point. Test the outward sum against the local budget, but leave the
 //! correction separate for subsequent composition and attachment.
-//! The default zero correction also serves ordinary rectangular outputs.
-inline bool compress_output_model(ValidatedTaylorModelDP& model,
-                                  const FloatDP& threshold,
-                                  const FloatDP& limit,
-                                  const FloatDP& correction = FloatDP(0u, dp)) {
-    const FloatDP zero(0u, dp);
+//! The overload without a correction serves ordinary rectangular outputs.
+template<class Model, class Raw>
+bool compress_output_model(Model& model, const Raw& threshold,
+                           const Raw& limit, const Raw& correction) {
+    const auto precision = model.error().precision();
+    const Raw zero(0u, precision);
+    if (threshold.precision() != precision || limit.precision() != precision ||
+        correction.precision() != precision)
+        throw std::invalid_argument("Incompatible output compression precision");
     if (!is_finite(correction) || correction < zero)
         throw std::invalid_argument("Invalid scoped output compression correction");
     if (!(threshold > zero)) {
         return false;
     }
     auto trial = model;
-    const Sweeper<FloatDP> sweeper = ThresholdSweeper<FloatDP>(dp, threshold);
+    const Sweeper<Raw> sweeper = ThresholdSweeper<Raw>(precision, threshold);
     trial.sweep(sweeper);
     if (trial.number_of_terms() >= model.number_of_terms() || !is_finite(trial.error().raw())) {
         return false;
     }
-    const auto augmented = trial.error() + FloatDPError(correction);
+    using Error = std::remove_cvref_t<decltype(trial.error())>;
+    const auto augmented = trial.error() + Error(correction);
     if (!is_finite(augmented.raw()) || augmented.raw() > limit) {
         return false;
     }
     model = std::move(trial);
     return true;
+}
+
+//! \brief Sweep an ordinary rectangular output without a separate correction.
+template<class Model, class Raw>
+bool compress_output_model(Model& model, const Raw& threshold, const Raw& limit) {
+    return compress_output_model(model, threshold, limit, Raw(0u, model.error().precision()));
 }
 
 //! \brief Global certified maps supplied by the method's assembly primitive.
@@ -474,15 +484,19 @@ inline std::optional<NativeParameterErrorEnvelope> native_additive_error_envelop
 //! the native numerical theorem. Call before accepting each leaf. Because
 //! the same global maps and monotone componentwise addition are used,
 //! maxima of accepted radii also satisfy the same budget.
-inline bool native_additive_errors_fit(const NativeParameterAdditiveMaps& maps,
-                                       const NativeParameterErrorEnvelope& errors,
-                                       const FloatDP& limit) {
-    if (!is_finite(limit) || limit < FloatDP(0u, dp)) {
+template<class Model, class Raw>
+bool native_additive_errors_fit(const TypedNativeParameterAdditiveMaps<Model>& maps,
+                                const TypedNativeParameterErrorEnvelope<Raw>& errors,
+                                const Raw& limit) {
+    if (limit.precision() != maps.endpoint.precision() ||
+        !is_finite(limit) || limit < Raw(0u, limit.precision())) {
         throw std::invalid_argument("Invalid native additive error budget");
     }
     bool accepted = true;
     NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
-        [&](std::optional<SizeType>, SizeType, const FloatDPError& error) {
+        [&](std::optional<SizeType>, SizeType, const auto& error) {
+            if (error.precision() != limit.precision())
+                throw std::logic_error("Incompatible native additive branch precision");
             if (!is_finite(error.raw()) || error.raw() > limit) accepted = false;
         });
     return accepted;
@@ -496,15 +510,19 @@ inline bool native_additive_errors_fit(const NativeParameterAdditiveMaps& maps,
 //! The caller must compose and attach from these exact new points, check
 //! the final bounds and controlled budgets, and retain the original result
 //! if optional compression cannot be accepted.
-inline std::optional<NativeParameterAdditiveMaps> compress_native_additive_points(
-    const NativeParameterAdditiveMaps& points, const NativeParameterErrorEnvelope& correction,
-    const FloatDP& threshold, const FloatDP& limit) {
+template<class Model, class Raw>
+std::optional<TypedNativeParameterAdditiveMaps<Model>> compress_native_additive_points(
+    const TypedNativeParameterAdditiveMaps<Model>& points,
+    const TypedNativeParameterErrorEnvelope<Raw>& correction,
+    const Raw& threshold, const Raw& limit) {
+    if (threshold.precision() != points.endpoint.precision())
+        throw std::invalid_argument("Incompatible native compression threshold precision");
     if (!native_additive_errors_fit(points, correction, limit))
         return std::nullopt;
     auto compressed = points;
     bool changed = false;
     NativeParameterStepDetail::visit_native_additive_errors(points, correction,
-        [&](std::optional<SizeType> slab, SizeType j, const FloatDPError&) {
+        [&](std::optional<SizeType> slab, SizeType j, const auto&) {
             auto& point = slab ? compressed.reaches[*slab] : compressed.endpoint;
             const auto radius = slab ? correction.reach[*slab][j] : correction.endpoint[j];
             changed = compress_output_model(point.model(j), threshold, limit, radius) || changed;

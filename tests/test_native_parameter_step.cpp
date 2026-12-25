@@ -8292,6 +8292,64 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, typed_native_additive_error_envelope(points, mixed));
     }
 
+    //! \brief Native MP compression must distinguish budgets below binary64 resolution.
+    void test_mp_scoped_output_compression() {
+        using namespace IntegrationDetail;
+        using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const ExactBoxType chart{{-1, 1}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const FloatMP small(0.0078125_x, precision), original_error(0.00390625_x, precision);
+            const FloatMP threshold(0.015625_x, precision), limit(0.02734375_x, precision);
+            const FloatMP correction(0.015625_x, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-60_x : 0x1p-80_x, precision);
+            const FloatMP expected(0.01171875_x, precision);
+            const auto coordinates = MPModel::identity(chart, exact);
+            auto endpoint = MPModel({coordinates[0u] + sqr(coordinates[0u]) * FloatMPBounds(small)});
+            endpoint.model(0u).set_error(FloatMPError(original_error));
+            const auto reach = embed(endpoint, ExactIntervalType(0u, 1u));
+            const TypedNativeParameterAdditiveMaps<MPModel> points{{reach}, endpoint};
+            const TypedNativeParameterErrorEnvelope<FloatMP> radii{{{correction}}, {correction}};
+            const auto below = sub(down, limit, delta);
+            ARIADNE_TESTING_PROVE(below < limit);
+            ARIADNE_TESTING_PROVE(!compress_native_additive_points(points, radii, threshold, below).has_value());
+            const auto compressed = compress_native_additive_points(points, radii, threshold, limit);
+            ARIADNE_TESTING_REQUIRE(compressed.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed->endpoint.model(0u).number_of_terms(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed->endpoint.model(0u).error().raw(), expected);
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed->reaches[0u].model(0u).error().raw(), expected);
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed->endpoint.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).error().raw(), original_error);
+            ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).number_of_terms(), 2u);
+            ARIADNE_TESTING_PROVE(native_additive_errors_fit(*compressed, radii, limit));
+            ARIADNE_TESTING_PROVE(!native_additive_errors_fit(*compressed, radii, below));
+            if (precision.bits() > 53u)
+                ARIADNE_TESTING_EXPECT_EQUAL(FloatDP(below, up, dp), FloatDP(limit, up, dp));
+            const auto assembled = assemble_typed_native_additive_maps(*compressed, radii,
+                StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+            const auto* native = dynamic_cast<const MPModel*>(assembled.endpoint.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->model(0u).error().raw(), limit);
+            for (const auto& sample : {FloatMPBounds(-1, precision), FloatMPBounds(0u, precision),
+                                       FloatMPBounds(1u, precision)}) {
+                const auto actual = sample + sqr(sample) * FloatMPBounds(small);
+                const auto enclosure = assembled.endpoint(Vector<FloatMPBounds>{sample})[0u];
+                ARIADNE_TESTING_PROVE(refines(actual - FloatMPBounds(correction), enclosure));
+                ARIADNE_TESTING_PROVE(refines(actual + FloatMPBounds(correction), enclosure));
+            }
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                compress_native_additive_points(points, radii, FloatMP(1u, other), limit));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                compress_native_additive_points(points, radii, threshold, FloatMP(1u, other)));
+            auto malformed = radii;
+            malformed.endpoint[0u] = FloatMP(0u, other);
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                compress_native_additive_points(points, malformed, threshold, limit));
+        }
+    }
+
     //! \brief Optional point compression reserves, but does not absorb, fibre correction.
     void test_scoped_output_compression() {
         using namespace IntegrationDetail;
@@ -8842,6 +8900,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_composition_recovery);
