@@ -27,6 +27,7 @@
 #include <string_view>
 
 #include "../src/coordinated_accuracy_allocation.hpp"
+#include "../src/native_symbolic_flow.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/coordinated_composition.hpp"
 #include "../src/directional_flow.hpp"
@@ -576,6 +577,71 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(joint.symbolic_remainder().support(direction).raw() < inherited);
             ARIADNE_TESTING_EXPECT_EQUAL(point.model(0u).error().raw(), radius);
             ARIADNE_TESTING_EXPECT_EQUAL(state.symbolic_remainder().generators()[0u][0u], inherited);
+        }
+    }
+
+    //! \brief Symbolic segment bounds and reach sections retain native MP data.
+    void test_native_mp_symbolic_flow_geometry() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using S = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const ExactBoxType reach_chart{{-0.125_x, 0.125_x}, {0, 1}};
+        const ExactBoxType early_chart{{-0.125_x, 0.125_x}, {0, 0.5_x}};
+        const ExactBoxType late_chart{{-0.125_x, 0.125_x}, {0.5_x, 1}};
+        const StepSizeType start(0.5_x), duration(1u), middle(0.5_x);
+        const SymbolicRemainderPolicy policy(8u);
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto polynomial = M::constant(chart, Vector<B>(1u, B(one)), sweeper);
+            // A positive remainder centre requires the whole segment from
+            // the polynomial to its perturbed image, not just the image.
+            const S shifted(polynomial, S::Remainder(Vector<FloatMP>(1u, delta),
+                Matrix<FloatMP>(1u, 0u, zero), Vector<FloatMP>(1u, zero)), policy);
+            const auto native = native_symbolic_segment_bounds(shifted);
+            ARIADNE_TESTING_EXPECT_EQUAL(native[0u].precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(native[0u].lower_raw(), one);
+            ARIADNE_TESTING_EXPECT_EQUAL(native[0u].upper_raw(), add(up, one, delta));
+            const auto domain = native_symbolic_flow_domain(shifted);
+            ARIADNE_TESTING_EXPECT_EQUAL(Dyadic(domain[0u].lower_bound()), Dyadic(one));
+            ARIADNE_TESTING_PROVE(Dyadic(domain[0u].upper_bound()) >= Dyadic(native[0u].upper_raw()));
+            ARIADNE_TESTING_PROVE(Dyadic(domain[0u].upper_bound()) > Dyadic(one));
+
+            const auto coordinates = M::identity(reach_chart, sweeper);
+            const M reach({coordinates.get(1u), coordinates.get(1u)});
+            const FloatMP radius(0.03125_x, precision);
+            const S full(reach, S::Remainder(Vector<FloatMP>(2u, zero),
+                Matrix<FloatMP>(2u, 1u, radius), Vector<FloatMP>(2u, zero)), policy);
+            const std::vector<S> slabs{full.restriction(early_chart), full.restriction(late_chart)};
+            const auto boundary = native_symbolic_reach_sections(slabs, 1u, start, duration, start, start + middle);
+            ARIADNE_TESTING_EXPECT_EQUAL(boundary.size(), 2u);
+            const auto first = native_symbolic_reach_sections(slabs, 1u, start, duration, start, start + middle, true);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.size(), 1u);
+            const StepSizeType instant = middle + Dyadic(delta);
+            const auto sections = native_symbolic_reach_sections(slabs, 1u, start, duration, start, start + instant);
+            ARIADNE_TESTING_EXPECT_EQUAL(sections.size(), 1u);
+            const auto& section = sections.front();
+            ARIADNE_TESTING_EXPECT_EQUAL(section.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(section.precision(), precision);
+            const Vector<B> sample(1u, B(zero));
+            const B exact(instant, precision);
+            const auto centre = section.polynomial_part()(sample);
+            ARIADNE_TESTING_PROVE(refines(exact, centre[0u]));
+            ARIADNE_TESTING_PROVE(centre[0u].lower_raw() > FloatMP(0.5_x, precision));
+            const auto values = section(sample);
+            ARIADNE_TESTING_PROVE(refines(exact - B(radius), values[0u]));
+            ARIADNE_TESTING_PROVE(refines(exact + B(radius), values[1u]));
+            const Vector<FloatMP> difference{one, -one};
+            ARIADNE_TESTING_EXPECT_EQUAL(section.symbolic_remainder().support(difference).raw(), zero);
+            ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range,
+                native_symbolic_reach_sections(slabs, 1u, start, duration, start, start - middle));
+            ARIADNE_TESTING_EXPECT_THROWS(std::out_of_range,
+                native_symbolic_reach_sections(std::vector<S>{slabs.front()}, 1u,
+                    start, duration, start, start + instant));
         }
     }
 
@@ -3993,6 +4059,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_composition_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_affine_composition_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_allocated_composition);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_flow_geometry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);

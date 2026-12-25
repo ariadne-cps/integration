@@ -41,6 +41,7 @@
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
 #include "native_parameter_step.hpp"
+#include "native_symbolic_flow.hpp"
 #include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
 
@@ -213,35 +214,14 @@ const SymbolicTaylorState& SymbolicTaylorFlowStep::reach_model() const {
 
 std::vector<SymbolicTaylorState> SymbolicTaylorFlowStep::reach_sections(
     const StepSizeType& absolute_time) const {
-    if (absolute_time < initial_time() || absolute_time > final_time()) {
-        throw std::out_of_range("Symbolic reach section time lies outside the certified step");
-    }
-    const StepSizeType model_time = absolute_time - _reach_time_offset;
-    const IntervalDomainType point(model_time, model_time);
-    std::vector<SymbolicTaylorState> sections;
-    for (const auto& model: _reach_models) {
-        if (definitely(subset(point, model.domain()[reach_time_index()]))) {
-            sections.push_back(partial_evaluate(model, reach_time_index(), X(model_time, dp)));
-        }
-    }
-    if (sections.empty()) {
-        throw std::out_of_range("No certified symbolic reach patch contains the requested time");
-    }
-    return sections;
+    return IntegrationDetail::native_symbolic_reach_sections(_reach_models, reach_time_index(),
+        initial_time(), time_step(), reach_time_offset(), absolute_time);
 }
 
 SymbolicTaylorState SymbolicTaylorFlowStep::reach_section(const StepSizeType& absolute_time) const {
-    if (absolute_time < initial_time() || absolute_time > final_time()) {
-        throw std::out_of_range("Symbolic reach section time lies outside the certified step");
-    }
-    const StepSizeType model_time = absolute_time - _reach_time_offset;
-    const IntervalDomainType point(model_time, model_time);
-    for (const auto& model: _reach_models) {
-        if (definitely(subset(point, model.domain()[reach_time_index()]))) {
-            return partial_evaluate(model, reach_time_index(), X(model_time, dp));
-        }
-    }
-    throw std::out_of_range("No certified symbolic reach patch contains the requested time");
+    auto sections = IntegrationDetail::native_symbolic_reach_sections(_reach_models, reach_time_index(),
+        initial_time(), time_step(), reach_time_offset(), absolute_time, true);
+    return std::move(sections.front());
 }
 
 ValidatedIntegrationStep SymbolicTaylorFlowStep::materialize() const {
@@ -269,20 +249,7 @@ ValidatedIntegrationStep retain_symbolic_continuation(std::shared_ptr<const Symb
 }
 
 ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state) {
-    const auto polynomial_range = state.polynomial_part().range();
-    const auto remainder = state.symbolic_remainder().bounding_box();
-    ExactBoxType result(state.result_size());
-    for (SizeType i = 0u; i != state.result_size(); ++i) {
-        const X p = cast_singleton(polynomial_range[i]);
-        const X perturbed = p + cast_singleton(remainder[i]);
-        const Raw lower = p.lower_raw() < perturbed.lower_raw() ? p.lower_raw() : perturbed.lower_raw();
-        const Raw upper = p.upper_raw() > perturbed.upper_raw() ? p.upper_raw() : perturbed.upper_raw();
-        if (!is_finite(lower) || !is_finite(upper)) {
-            throw FlowBoundsException("Nonfinite symbolic flow domain");
-        }
-        result[i] = IntervalDomainType(lower, upper);
-    }
-    return result;
+    return IntegrationDetail::native_symbolic_flow_domain(state);
 }
 
 namespace {
