@@ -416,6 +416,79 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Reserve native physical row allowances before attaching a fibre correction.
+    void test_native_mp_affine_composition_allocation() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}, {-1, 1}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), two(2u, precision);
+            Dyadic exact_tiny(1u);
+            for (unsigned i = 0u; i != 1100u; ++i) exact_tiny = hlf(exact_tiny);
+            const FloatMP tiny(exact_tiny, precision);
+            auto patch = M::identity(chart, TrivialSweeper<FloatMP>(precision));
+            patch.model(0u).set_error(M::ErrorType(tiny));
+            Matrix<B> output(2u, 2u, B(zero));
+            output[0u][0u] = B(two);
+            output[0u][1u] = B(-one);
+            output[1u][1u] = B(one);
+            const std::vector<FloatMP> correction{tiny, tiny};
+            const auto twice = add(up, tiny, tiny);
+            const auto three = add(up, twice, tiny);
+            const auto five = add(up, three, twice);
+            const std::vector<FloatMP> targets{five, twice};
+            TypedAffineCompositionAccuracyRecord<FloatMP> record;
+            const auto mapped = allocate_affine_composition_accuracy(output, patch, targets, record, &correction);
+            ARIADNE_TESTING_REQUIRE(mapped.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(mapped->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.native_local_errors[0u], twice);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_scoped_correction[0u], three);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_scoped_correction[1u], tiny);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_local_errors[0u], five);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.native_horner_targets[0u], zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.native_horner_targets[1u], zero);
+            ARIADNE_TESTING_PROVE(!record.accepted);
+
+            const auto candidate = [&](const auto& allowances, auto& report) {
+                ARIADNE_TESTING_EXPECT_EQUAL(allowances[0u], zero);
+                report.physical_local_error = {twice, zero};
+                report.physical_mapped_scalar_error = {twice, zero};
+                report.physical_total_error = {twice, zero};
+                report.physical_certified = true;
+                return 7;
+            };
+            const auto attach = [&](int result, const auto& remainder, const auto& radii) {
+                ARIADNE_TESTING_REQUIRE(remainder.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(radii[0u], three);
+                ARIADNE_TESTING_EXPECT_EQUAL(radii[0u].precision(), precision);
+                return result;
+            };
+            ARIADNE_TESTING_EXPECT_EQUAL(certify_affine_composition(output, patch, targets, record,
+                candidate, &correction, attach), 7);
+            ARIADNE_TESTING_PROVE(record.accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.composition.physical_total_error[0u], five);
+            ARIADNE_TESTING_EXPECT_EQUAL(record.composition.physical_total_error[1u], tiny);
+            ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+                allocate_affine_composition_accuracy(output, patch,
+                    std::vector<FloatMP>{twice, twice}, record, &correction));
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const std::vector<FloatMP> wrong{FloatMP(1u, other), FloatMP(1u, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                allocate_affine_composition_accuracy(output, patch, wrong, record));
+            const Matrix<B> wrong_output(2u, 2u, B(1u, other));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                allocate_affine_composition_accuracy(wrong_output, patch, targets, record));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                allocate_affine_composition_accuracy(output, patch, targets, record, &wrong));
+            record.composition.physical_certified = true;
+            record.composition.physical_total_error = wrong;
+            ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+                check_allocated_affine_certificate(targets, record));
+        }
+    }
+
     //! \brief Allocate each independent local radius before bounded Horner composition.
     void test_coordinated_accuracy_allocation() {
         check_coordinated_accuracy_allocation(false);
@@ -3828,6 +3901,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_composition_allocation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_affine_composition_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);
