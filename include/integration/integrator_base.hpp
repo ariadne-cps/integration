@@ -362,7 +362,15 @@ class IntegratorBase : public IntegratorInterface {
     //! \brief Common affine orchestration with optional coordinated native accuracy.
     ValidatedIntegrationStep _affine_step(
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
-        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr) const;
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
+        const FloatMP* native_limit = nullptr) const;
+
+    //! \brief Common affine preparation and completion, parameterized by arithmetic.
+    template<class Raw>
+    ValidatedIntegrationStep _affine_step_native(
+        const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+        const Raw* native_limit) const;
 
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,

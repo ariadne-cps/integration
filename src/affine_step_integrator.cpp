@@ -84,13 +84,14 @@ PhysicalReachSlabs physical_reach_slabs(
     return {std::move(maps), std::move(*tube)};
 }
 
+template<class Raw = FloatDP>
 void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& field,
                                     const PreconditionedState& previous,
                                     const ExactBoxType& parameters,
                                     bool timed,
                                     const ExactDouble& tolerance,
                                     bool external_conditioning = false) {
-    const SizeType n = previous.centre().size();
+    const SizeType n = previous.native_centre<Raw>().size();
     const SizeType np = parameters.dimension();
     const auto& mapping = previous.normalised_mapping();
     if (n == 0u || field.result_size() != n ||
@@ -98,12 +99,21 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
         mapping.result_size() != n ||
         (!external_conditioning && np != 0u && mapping.argument_size() < n + np) ||
         previous.local_domain().dimension() != n ||
-        previous.linear_map().row_size() != n || previous.linear_map().column_size() != n ||
+        previous.native_linear_map<Raw>().row_size() != n || previous.native_linear_map<Raw>().column_size() != n ||
         !(tolerance > 0.0_x)) {
         throw std::invalid_argument("Incompatible preconditioned equation arguments or tolerance");
     }
-    if (!definitely(subset(cast_exact_box(UpperBoxType(mapping.range())), previous.local_domain()))) {
-        throw std::invalid_argument("Carried preconditioned map exceeds its local initial domain");
+    const auto [native_range, precision] = IntegrationDetail::native_step_map_range<Raw>(mapping);
+    (void)precision;
+    // The local domain is an exact DP chart. Compare its exact endpoints
+    // with the native enclosure without rounding the latter to DP.
+    for (SizeType i = 0u; i != n; ++i) {
+        const auto lo = native_range[i].lower_bound().raw();
+        const auto hi = native_range[i].upper_bound().raw();
+        if (!is_finite(lo) || !is_finite(hi) || !(lo <= hi) ||
+            Dyadic(lo) < Dyadic(previous.local_domain()[i].lower_bound()) ||
+            Dyadic(hi) > Dyadic(previous.local_domain()[i].upper_bound()))
+            throw std::invalid_argument("Carried preconditioned map exceeds its local initial domain");
     }
     const auto domain = mapping.domain();
     for (SizeType j = 0u; !external_conditioning && j != np; ++j) {
@@ -114,9 +124,10 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
 }
 
 // Certify exact zero physical derivatives over a whole physical tube.
+template<class Raw = FloatDP>
 Vector<Bool> stationary_physical_components(
     const ValidatedVectorMultivariateFunction& field,
-    const UpperBoxType& tube,
+    const Box<Interval<UpperBound<Raw>>>& tube,
     const ValidatedIntegrationStep& step,
     const ExactBoxType* conditioning_domain = nullptr) {
     // A conditioned result exposes elapsed time only, but the clocked
@@ -126,7 +137,11 @@ Vector<Bool> stationary_physical_components(
         ? product(ExactBoxType(1u, ExactIntervalType(step.initial_time(), step.final_time())),
             conditioning_domain != nullptr ? *conditioning_domain : step.constant_parameter_domain())
         : ExactBoxType(0u);
-    return IntegrationDetail::native_stationary_physical_components<FloatDP>(field, tube, trailing, dp);
+    const auto precision = [&]() {
+        if constexpr (std::is_same_v<Raw, FloatDP>) return dp;
+        else return tube[0u].lower_bound().raw().precision();
+    }();
+    return IntegrationDetail::native_stationary_physical_components<Raw>(field, tube, trailing, precision);
 }
 
 // On the complete local initial box a stationary physical coordinate
@@ -958,11 +973,25 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail
     return physical ? native_additive_error_envelope(physical->points, physical->correction) : std::nullopt;
 }
 
-ValidatedIntegrationStep IntegratorBase::_affine_step(
+template<class Raw>
+ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* symbolic_policy,
-    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated) const {
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated, const Raw* native_limit) const {
+    using namespace IntegrationDetail;
+    using NativeMapping = typename TypedNativeParameterFreshEvidence<Raw>::Model;
+    constexpr bool mp = std::is_same_v<Raw, FloatMP>;
+    const auto precision = [&]() {
+        if constexpr (mp) {
+            if (native_limit == nullptr || coordinated != nullptr || symbolic_policy != nullptr ||
+                affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE || _affine_bounder_override)
+                throw std::invalid_argument("Native MP affine step currently requires native bounding and interval completion");
+            return native_limit->precision();
+        } else {
+            return dp;
+        }
+    }();
     this->_validate_affine_request(request);
-    if (_qualify_numerical_producer) {
+    if (_qualify_numerical_producer || mp) {
         if ((coordinated != nullptr && !coordinated->supports_prepared_local_only() &&
              !(coordinated->supports_prepared_composition() &&
                (symbolic_policy != nullptr || request.has_initial_mapping()))) ||
@@ -984,6 +1013,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         }
     }
     const auto& configuration = *_affine_configuration;
+    const auto physical_limit = Bounds<Raw>(Dyadic(configuration.physical_maximum_error), precision).lower_raw();
+    if (!is_finite(physical_limit) || !(physical_limit > Raw(0u, precision)))
+        throw std::invalid_argument("Physical affine budget is not positive at selected precision");
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     const auto* autonomous = request.field_as<ValidatedBoxMultifunctionInterface>();
     const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
@@ -1001,11 +1033,22 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                                              : patch_factory.create_projection(product(request.initial(), parameters),
                                                                                range(0u, request.initial().dimension()));
     }();
-    if (request.has_bounding_box()) {
-        if (!definitely(subset(cast_exact_box(UpperBoxType(mapping.range())),
-                               cast_exact_box(request.bounding_box())))) {
-            throw std::invalid_argument("Preconditioned initial map exceeds the supplied physical bound");
+    if constexpr (mp) {
+        const auto* native = dynamic_cast<const NativeMapping*>(mapping.raw_pointer());
+        const auto factory_probe = patch_factory.create_zeros(mapping.result_size(), mapping.domain());
+        const auto* probe = dynamic_cast<const NativeMapping*>(factory_probe.raw_pointer());
+        if (native == nullptr || probe == nullptr || native->precision() != precision || probe->precision() != precision)
+            throw std::invalid_argument("Native affine map, factory and budget precision differ");
+        if (!request.has_initial_mapping()) {
+            for (SizeType i = 0u; i != native->result_size(); ++i)
+                if (native->model(i).error().raw() != Raw(0u, precision))
+                    throw std::invalid_argument("Inexact native affine initial projection");
         }
+    }
+    if (request.has_bounding_box() || request.has_native_mp_bounding_box()) {
+        const auto [initial_range, initial_precision] = native_step_map_range<Raw>(mapping);
+        if (!native_compression_box_fits<Raw>(initial_range, initial_precision, request))
+            throw std::invalid_argument("Preconditioned initial map exceeds the supplied physical bound");
     }
     // Carry the frame in the numerical result, not in mutable solver state.
     const auto* frame = request._affine_continuation &&
@@ -1013,6 +1056,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                           ? &request._affine_continuation->state
                           : nullptr;
     const auto state = [&]() {
+        if (frame != nullptr && (frame->uses_native_mp() != mp ||
+            frame->native_centre<Raw>().zero_element().precision() != precision))
+            throw std::invalid_argument("Affine continuation precision differs from requested arithmetic");
         const auto* carried = frame != nullptr ? frame->symbolic_mapping() : nullptr;
         if (symbolic_initial) {
             if (carried != nullptr &&
@@ -1032,13 +1078,16 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         // use different sweepers. Preserve the map's own policy when
         // creating its initial normalized representation. The local
         // transition and numerical certification still use patch_factory.
-        using NativeMapping = ValidatedVectorMultivariateTaylorFunctionModelDP;
         if (const auto* native_mapping = dynamic_cast<const NativeMapping*>(mapping.raw_pointer())) {
             const ValidatedFunctionPatchFactory carried_factory(
                 make_taylor_function_patch_factory(native_mapping->properties()));
-            return precondition_state(mapping, carried_factory, configuration.strategy);
+            return retain_native_interval_frame(factor_native_interval_state<Raw>(
+                mapping, carried_factory, configuration.strategy));
         }
-        return precondition_state(mapping, patch_factory, configuration.strategy);
+        if constexpr (mp)
+            throw std::invalid_argument("Native MP affine state requires its concrete Taylor map");
+        else
+            return precondition_state(mapping, patch_factory, configuration.strategy);
     }();
 
     const auto strategy = configuration.strategy;
@@ -1050,8 +1099,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         coordinated->attempt.affine_input_frame.emplace(
             IntegrationDetail::AffinePredictionFrame::from(strategy, state));
     }
-    if (_qualify_numerical_producer) {
-        using namespace IntegrationDetail;
+    if (_qualify_numerical_producer || mp) {
         // Keep the existing frame preparation and transform the equation
         // once. Independent fixed parameters retain their original axes;
         // external conditioning retains the explicit carried clock and
@@ -1063,21 +1111,27 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             ? std::optional(prepare_conditioning(request.initial_clock(), request.parameter_mapping(), symbolic_initial.has_value()))
             : std::nullopt;
         if (conditioning &&
-            (!request.step_size_is_maximum() || request.has_bounding_box() ||
+            (!request.step_size_is_maximum() || request.has_bounding_box() || request.has_native_mp_bounding_box() ||
              !definitely(conditioning->mapping.domain() == state.parameter_domain()) ||
              conditioning->domain.is_empty() || !conditioning->domain.is_bounded())) {
             throw std::invalid_argument("Qualified correlated affine equation requires an adaptive request on the original chart");
         }
+        if constexpr (mp) {
+            if (conditioning)
+                validate_native_mp_step_patch_precision(conditioning->mapping, precision);
+        }
+        const auto& centre = state.template native_centre<Raw>();
+        const auto& linear_map = state.template native_linear_map<Raw>();
         const auto physical_equation = external
-            ? conditioned_equation_field(*field, state.centre().size(), request.parameter_mapping().result_size())
+            ? conditioned_equation_field(*field, centre.size(), request.parameter_mapping().result_size())
             : (request.has_explicit_time()
-                ? IntegrationDetail::timed_equation_field(*field, state.centre().size(), parameters.dimension())
+                ? IntegrationDetail::timed_equation_field(*field, centre.size(), parameters.dimension())
                 : *field);
         const auto& native_parameters = conditioning ? conditioning->domain : parameters;
         const bool numerical_timed = external || request.has_explicit_time();
-        check_preconditioned_arguments(physical_equation, state, native_parameters,
+        check_preconditioned_arguments<Raw>(physical_equation, state, native_parameters,
                                        numerical_timed, configuration.physical_maximum_error, external);
-        const auto transformed = precondition_vector_field(physical_equation, state.centre(), state.linear_map());
+        const auto transformed = precondition_native_vector_field<Raw>(physical_equation, centre, linear_map);
         const auto start = external ? StepSizeType(0u) : request.initial_time();
         // Completion may need to restore stationary rows using named shared
         // remainder coordinates. Prepare their composition domain now, not
@@ -1095,11 +1149,13 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
         numerical.validate();
         const auto* symbolic_frame = state.symbolic_mapping();
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
-        const auto affine = graded != nullptr &&
-            graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
-            ? std::make_shared<const AffineNumericalContext>(AffineNumericalContext{
-                physical_equation, state.centre(), state.linear_map(), inverse(state.linear_map()), patch_factory})
-            : nullptr;
+        std::shared_ptr<const AffineNumericalContext> affine;
+        if constexpr (!mp) {
+            if (graded != nullptr &&
+                graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE)
+                affine = std::make_shared<const AffineNumericalContext>(AffineNumericalContext{
+                    physical_equation, centre, linear_map, native_affine_inverse<Raw>(linear_map), patch_factory});
+        }
         const PreparedNumericalStep prepared(numerical, state.parameter_domain(),
             request.inherited_parameter_partition(), state.normalised_mapping(),
             conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr,
@@ -1133,7 +1189,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             };
         }
         std::string last_completion_rejection;
-        const auto complete = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
+        const auto complete = [&](ValidatedIntegrationStep& tentative, const TypedNativeParameterFreshEvidence<Raw>& fresh) {
             // The maps already live on the original chart. Reconstruct them
             // there; no leaf-certified correction is ever advertised as a
             // validated flow on the full native rectangle.
@@ -1146,19 +1202,20 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     return retain_symbolic_continuation(
                         std::make_shared<const SymbolicTaylorFlowStep>(std::move(reconstructed)));
                 }
-                return reconstruct_native_affine_step<FloatDP>(
-                    tentative, state.centre(), state.linear_map(), patch_factory);
+                return reconstruct_native_affine_step<Raw>(
+                    tentative, centre, linear_map, patch_factory);
             }();
-            const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
+            const auto stationary = stationary_physical_components<Raw>(physical_equation, physical.template native_reach<Raw>(), physical,
                 conditioning ? &conditioning->domain : nullptr);
             const bool section_endpoint = affine_endpoint_evaluation() == AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION;
-            const auto fresh_physical = prepared_physical_fresh_maps(fresh, state, patch_factory, &stationary,
+            const auto fresh_physical = prepare_native_affine_fresh_maps<Raw>(
+                fresh, centre, linear_map, patch_factory, &stationary,
                 section_endpoint ? std::optional<StepSizeType>(tentative.time_step()) : std::nullopt);
             if (!fresh_physical) {
                 last_completion_rejection = "nonfinite fresh physical evidence";
                 return false;
             }
-            if (symbolic_frame != nullptr) {
+            if constexpr (!mp) if (symbolic_frame != nullptr) {
                 bool any_stationary = false;
                 for (SizeType i = 0u; i != stationary.size(); ++i)
                     any_stationary = any_stationary || stationary[i];
@@ -1182,8 +1239,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }
             // Only after joint symbolic restoration may stationary rows
             // use the same physical fresh-error rule as interval rows.
-            const auto errors = native_additive_error_envelope(fresh_physical->points, fresh_physical->correction);
-            if (!errors || !native_parameter_errors_fit(*errors, FloatDP(configuration.physical_maximum_error, dp))) {
+            const auto errors = typed_native_additive_error_envelope(fresh_physical->points, fresh_physical->correction);
+            if (!errors || !typed_native_parameter_errors_fit<Raw>(*errors, std::optional<Raw>(physical_limit))) {
                 last_completion_rejection = "fresh physical error budget";
                 return false;
             }
@@ -1198,50 +1255,54 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     state.normalised_mapping(), ExactBoxType(0u), std::nullopt, std::nullopt);
                 auto endpoint = compose_native_parameter_branch(branch);
                 for (SizeType i = 0u; i != endpoint.result_size(); ++i)
-                    endpoint.model(i).error() += FloatDPError(fresh_physical->correction.endpoint[i]);
+                    endpoint.model(i).set_error(NativeParameterStepDetail::augmented_native_error(
+                        endpoint, i, fresh_physical->correction.endpoint[i]));
                 const ValidatedVectorMultivariateFunctionPatch section(endpoint);
-                const auto section_range = UpperBoxType(section.range());
-                const auto exact_section_range = cast_exact_box(section_range);
-                if (exact_section_range.is_empty() || !exact_section_range.is_bounded()) {
+                const auto [section_range, section_precision] = native_step_map_range<Raw>(section);
+                if (!native_compression_box_fits<Raw>(section_range, section_precision, request, false)) {
                     last_completion_rejection = "nonfinite physical endpoint section";
                     return false;
                 }
-                physical = ValidatedIntegrationStep(physical.time_step(), physical.reach(),
-                    section_range, {}, physical.reach_models(), section,
-                    physical.initial_time(), physical.reach_time_index(), physical.has_explicit_time(),
-                    physical.constant_parameter_domain(), physical.reach_time_offset());
+                TypedNativeParameterStepMaps<Raw> section_maps{
+                    physical.reach_models(), section, physical.initial_time(), *physical.reach_time_index(),
+                    physical.has_explicit_time(), physical.constant_parameter_domain(), physical.reach_time_offset()};
+                physical = materialize_native_step_maps(physical.time_step(), section_maps);
             }
             if (symbolic_frame == nullptr) {
-                physical = preserve_stationary_components(stationary, physical, state);
-                if (coordinated != nullptr && coordinated->supports_prepared_composition())
-                    physical = complete_prepared_interval_composition(physical, fresh, *coordinated,
-                        &state, &stationary);
-            }
-            if (request.has_bounding_box()) {
-                const auto bound = cast_exact_box(request.bounding_box());
-                if (!definitely(subset(cast_exact_box(physical.reach()), bound)) ||
-                    !definitely(subset(cast_exact_box(physical.evolve()), bound))) {
-                    last_completion_rejection = "supplied physical bound";
-                    return false;
+                if (state.has_physical_mapping())
+                    physical = preserve_native_stationary_components<Raw>(stationary, physical, state.physical_mapping());
+                if constexpr (!mp) {
+                    if (coordinated != nullptr && coordinated->supports_prepared_composition())
+                        physical = complete_prepared_interval_composition(physical, fresh, *coordinated,
+                            &state, &stationary);
                 }
+            }
+            if (!native_compression_box_fits<Raw>(physical.template native_reach<Raw>(), precision, request) ||
+                !native_compression_box_fits<Raw>(physical.template native_evolve<Raw>(), precision, request)) {
+                last_completion_rejection = "supplied physical bound or nonfinite enclosure";
+                return false;
             }
             // Fresh native points select an orientation only. Normalize the
             // ENTIRE certified carried endpoint in that frame. In particular
             // do not compose a local flow carrying a fibre-scoped correction.
             auto seed = section_endpoint
                 ? ValidatedVectorMultivariateFunctionPatch(fresh_physical->points.endpoint)
-                : physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(fresh.points.endpoint),
-                                      state, patch_factory);
+                : reconstruct_native_affine_patch<Raw>(
+                    ValidatedVectorMultivariateFunctionPatch(fresh.points.endpoint), centre, linear_map, patch_factory);
             if (!section_endpoint)
-                restore_local_stationary_components(seed, stationary, state, patch_factory);
-            specialize_carried_constants(seed, stationary, state, patch_factory);
-            const auto transition = factor_conditioned_endpoint(seed, patch_factory, strategy);
+                restore_native_local_stationary_components<Raw>(seed, stationary, centre, linear_map, patch_factory);
+            if (state.has_physical_mapping())
+                specialize_native_carried_constants<Raw>(seed, stationary, state.physical_mapping(), patch_factory);
+            const auto transition = retain_native_interval_frame(
+                factor_native_conditioned_endpoint<Raw>(seed, patch_factory, strategy));
             auto next = [&]() -> PreconditionedState {
                 if (symbolic_frame != nullptr) {
                     return PreconditionedState(transition.centre(), transition.linear_map(),
                         physical.symbolic_continuation()->evolve_model());
                 }
-                return carry_interval_endpoint_in_frame(physical.evolve_model(), state, transition);
+                return retain_native_interval_frame(carry_native_interval_endpoint_in_frame<Raw>(
+                    physical.evolve_model(), state.normalised_mapping(),
+                    transition.template native_centre<Raw>(), transition.template native_linear_map<Raw>()));
             }();
             physical._affine_continuation = std::make_shared<const AffineContinuation>(
                 AffineContinuation{strategy, std::move(next)});
@@ -1252,12 +1313,18 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             return true;
         };
         try {
-            return this->_accept_numerical_producer(prepared, {}, complete, coordinated, prepare_bound);
+            if constexpr (mp)
+                return this->_accept_mp_producer(prepared, *native_limit, complete);
+            else
+                return this->_accept_numerical_producer(prepared, {}, complete, coordinated, prepare_bound);
         } catch (const FlowTimeStepException& failure) {
             if (last_completion_rejection.empty()) throw;
             throw FlowTimeStepException(std::string(failure.what()) +
                 " | last affine completion rejection: " + last_completion_rejection);
         }
+    }
+    if constexpr (mp) {
+        throw std::logic_error("Native MP affine step cannot use the legacy solver path");
     }
     auto duration = coordinated != nullptr ? coordinated->attempt.dispatched_duration.value() : request.time_step();
     IntegrationDetail::CoordinatedNativeTrials trials(
@@ -1424,6 +1491,16 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
             }
         }
     }
+}
+
+// Both precisions use the same prepared affine orchestration. The legacy
+// DP dispatch remains available until the migration's default switch.
+ValidatedIntegrationStep IntegratorBase::_affine_step(
+    const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated, const FloatMP* native_limit) const {
+    if (native_limit != nullptr)
+        return _affine_step_native<FloatMP>(request, policy, coordinated, native_limit);
+    return _affine_step_native<FloatDP>(request, policy, coordinated, nullptr);
 }
 
 } // namespace Ariadne

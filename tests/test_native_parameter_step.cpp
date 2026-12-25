@@ -7737,6 +7737,74 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Exercise the common affine transaction through public MP dispatch.
+    void test_mp_public_affine_dispatch() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.125_x, 0.25_x}, {0.5_x, 0.75_x}};
+        const StepSizeType h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            x[1u], EffectiveScalarMultivariateFunction::constant(2u, 0u)});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const auto id = M::identity(chart, exact);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const M carried({id.get(0u) + B(delta), id.get(1u)});
+            const ValidatedVectorMultivariateFunctionPatch mapping(carried);
+            const Sweeper<FloatDP> dp_sweeper = TrivialSweeper<FloatDP>(dp);
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), dp_sweeper,
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
+            graded.set_maximum_error_refinement_iterations(2u);
+            const FloatMP limit(0.03125_x, precision);
+            for (auto* solver : {static_cast<IntegratorBase*>(&ordinary), static_cast<IntegratorBase*>(&graded)}) {
+                solver->set_function_factory(factory);
+                for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                    solver->set_affine_preconditioning(strategy, ExactDouble(0.03125));
+                    const ValidatedIntegrationRequest request(field, mapping, suggest(h));
+                    const auto first = solver->step_native(request, limit);
+                    const auto next = solver->step_native(ValidatedIntegrationRequest(field, first, suggest(h)), limit);
+                    for (const auto* result : {&first, &next}) {
+                        ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                        ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                        const auto& continuation = *result->affine_continuation();
+                        ARIADNE_TESTING_EXPECT_EQUAL(continuation.strategy, strategy);
+                        ARIADNE_TESTING_PROVE(continuation.state.uses_native_mp());
+                        ARIADNE_TESTING_EXPECT_EQUAL(continuation.state.native_centre<FloatMP>()[0u].precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                        ARIADNE_TESTING_PROVE(result->time_step() > StepSizeType(0u));
+                        ARIADNE_TESTING_PROVE(result->time_step() <= h);
+                        const auto* endpoint = dynamic_cast<const M*>(result->evolve_model().raw_pointer());
+                        ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                        ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(endpoint->model(1u).error().raw(), FloatMP(0u, precision));
+                        ARIADNE_TESTING_EXPECT_EQUAL(result->native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+                        for (const auto& a : {chart[0u].lower_bound(), chart[0u].upper_bound()}) {
+                            for (const auto& b : {chart[1u].lower_bound(), chart[1u].upper_bound()}) {
+                                const B state(Dyadic(a), precision), parameter(Dyadic(b), precision);
+                                const B elapsed(Dyadic(result->final_time()), precision);
+                                const auto value = (*endpoint)(Vector<B>{state, parameter});
+                                ARIADNE_TESTING_PROVE(refines(state + B(delta) + elapsed * parameter, value[0u]));
+                                ARIADNE_TESTING_EXPECT_EQUAL(value[1u].lower_raw(), parameter.lower_raw());
+                                ARIADNE_TESTING_EXPECT_EQUAL(value[1u].upper_raw(), parameter.upper_raw());
+                            }
+                        }
+                    }
+                    ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), first.final_time());
+                    const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                        solver->step_native(ValidatedIntegrationRequest(field, first, suggest(h)),
+                            FloatMP(0.03125_x, other)));
+                }
+            }
+        }
+    }
+
     //! \brief Run both actual Picard methods through the shared native producer.
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -9314,6 +9382,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);

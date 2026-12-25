@@ -262,13 +262,14 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     if (native_limit != nullptr) {
         if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, native_limit->precision())))
             throw std::invalid_argument("Native MP step requires a finite positive tolerance");
-        if (coordinated != nullptr || _affine_configuration ||
+        if (coordinated != nullptr ||
             !std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) ||
-            this->directional_continuation_enabled() || source._affine_continuation ||
+            this->directional_continuation_enabled() ||
+            (source._affine_continuation && !source._affine_continuation->state.uses_native_mp()) ||
             source._symbolic_initial_mapping || source._directional_continuations ||
-            source.has_external_conditioning() || source.has_affine_local_bound() ||
+            (source.has_external_conditioning() && !_affine_configuration) || source.has_affine_local_bound() ||
             source.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
-            throw std::invalid_argument("Native MP step currently supports only ordinary interval equations");
+            throw std::invalid_argument("Native MP step requires supported interval equation policies");
         }
     }
     // A box-only controlled first step needs an actual carried chart for
@@ -299,8 +300,11 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     // top-level numerical transaction. Only its returned result may
     // publish a bounding hint. No mutable integrator/clone history.
     auto dispatch = [&]() -> ValidatedIntegrationStep {
-        if (native_limit != nullptr)
+        if (native_limit != nullptr) {
+            if (_affine_configuration)
+                return this->_affine_step(request, nullptr, nullptr, native_limit);
             return this->_accept_mp_producer(IntegrationDetail::PreparedNumericalStep(request), *native_limit);
+        }
         if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
             throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
         }
