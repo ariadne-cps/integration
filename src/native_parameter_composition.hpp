@@ -164,6 +164,18 @@ using NativeParameterAdditiveMaps =
     TypedNativeParameterAdditiveMaps<ValidatedVectorMultivariateTaylorFunctionModelDP>;
 
 struct PreparedSymbolicComposition {
+    //! \brief Shared native assembly after the covering-scoped proof.
+    template<class F>
+    static TypedNativeParameterStepMaps<F> assemble_native(
+        const TypedNativeParameterAdditiveMaps<ValidatedVectorMultivariateTaylorFunctionModel<F>>& points,
+        const TypedNativeParameterErrorEnvelope<F>& correction,
+        const SymbolicRemainderPolicy::Function<F>& previous,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        const StepSizeType& initial_time, const StepSizeType& duration,
+        SizeType native_time_index, bool native_explicit_time,
+        const ExactBoxType& native_parameters, const StepSizeType& time_offset,
+        std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<F>>> output_compression = std::nullopt);
+
     static NativeParameterStepMaps assemble(
         const NativeParameterAdditiveMaps& points,
         const NativeParameterErrorEnvelope& correction,

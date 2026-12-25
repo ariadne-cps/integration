@@ -388,11 +388,13 @@ namespace Ariadne::IntegrationDetail {
 //! interval matrix arithmetic nor generator reduction. Scalar errors of the
 //! appended polynomial arguments become independent residual radii; no
 //! pre-existing scalar error is discarded.
-inline SymbolicTaylorState pad_symbolic_flow_arguments(
-    ValidatedVectorMultivariateTaylorFunctionModelDP polynomial,
-    const SymbolicTaylorState& previous) {
-    using Raw = FloatDP;
-    using Remainder = SymbolicTaylorState::Remainder;
+template<class State>
+State pad_symbolic_flow_arguments(typename State::Polynomial polynomial,
+    const State& previous) {
+    using Raw = typename State::Raw;
+    using Remainder = typename State::Remainder;
+    if (polynomial.precision() != previous.precision())
+        throw std::invalid_argument("Incompatible symbolic argument precision");
     const auto& carried = previous.symbolic_remainder();
     const SizeType n = previous.result_size();
     const SizeType count = polynomial.result_size();
@@ -415,7 +417,7 @@ inline SymbolicTaylorState pad_symbolic_flow_arguments(
             polynomial.model(i).set_error(0u);
         }
     }
-    return SymbolicTaylorState(std::move(polynomial),
+    return State(std::move(polynomial),
                                Remainder(centre, generators, residual),
                                previous.remainder_policy());
 }

@@ -68,11 +68,12 @@ const P& taylor_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
 //! \details Use ordinary polynomial embedding and coordinate construction;
 //! only the output-space remainder needs to be padded, without changing
 //! the old residual radii or generator ordering.
-SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
+template<class State>
+State flow_arguments(const State& previous,
                                    const ExactBoxType& parameters,
                                    const std::optional<IntervalDomainType>& time,
                                    SizeType local_time_index,
-                                   const P* conditioning,
+                                   const typename State::Polynomial* conditioning,
                                    BoxDomainType& outer_domain,
                                    const BoxDomainType& fresh_inputs = BoxDomainType(0u)) {
     const SizeType n = previous.result_size();
@@ -80,7 +81,7 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     const SizeType m = previous.argument_size();
     const auto domain = previous.domain();
     if (conditioning != nullptr) {
-        if (conditioning->result_size() != np || !(conditioning->domain() == domain)) {
+        if (conditioning->precision() != previous.precision() || conditioning->result_size() != np || !(conditioning->domain() == domain)) {
             throw std::invalid_argument("Symbolic conditioning must share the carried parameter domain");
         }
     } else {
@@ -98,7 +99,7 @@ SymbolicTaylorState flow_arguments(const SymbolicTaylorState& previous,
     }
     // Append fresh inclusion axes before time so removing the reach
     // time coordinate gives the endpoint parameter order.
-    P polynomial = previous.polynomial_part();
+    auto polynomial = previous.polynomial_part();
     for (SizeType j = 0u; j != fresh_inputs.dimension(); ++j) {
         polynomial = embed(polynomial, fresh_inputs[j]);
     }
@@ -281,17 +282,17 @@ ExactBoxType symbolic_flow_domain(const SymbolicTaylorState& state) {
 namespace {
 
 //! \brief Enrich a failed inclusion check without changing its acceptance rule.
-template<class Composition>
-SymbolicTaylorState compose_with_domain_context(const Composition& compose_map,
-                                                const P& outer,
-                                                const SymbolicTaylorState& inner,
-                                                const SymbolicTaylorState& previous,
+template<class Composition, class State>
+State compose_with_domain_context(const Composition& compose_map,
+                                                const typename State::Polynomial& outer,
+                                                const State& inner,
+                                                const State& previous,
                                                 const char* stage) {
     try {
         return compose_map(outer, inner);
     } catch (const DomainException& failure) {
-        const auto segment = symbolic_flow_domain(inner);
-        const auto before = symbolic_flow_domain(previous);
+        const auto segment = IntegrationDetail::native_symbolic_flow_domain(inner);
+        const auto before = IntegrationDetail::native_symbolic_flow_domain(previous);
         const auto domain = outer.domain();
         std::ostringstream message;
         message << failure.what() << " | stage=" << stage;
@@ -338,12 +339,14 @@ SymbolicTaylorState absorb_first_order_velocity_axes(const SymbolicTaylorState& 
 //! The numerical kernel is independent of chart normalization and
 //! conditioning; keep the outer model unchanged when no normalization
 //! is necessary.
-template<class Composition>
-SymbolicTaylorState compose_local_chart(
-    const P& outer, const SymbolicTaylorState& previous,
+template<class Composition, class State>
+State compose_local_chart(
+    const typename State::Polynomial& outer, const State& previous,
     const ExactBoxType& parameters, std::optional<SizeType> time_index,
-    const P* conditioning, const BoxDomainType& fresh_inputs,
+    const typename State::Polynomial* conditioning, const BoxDomainType& fresh_inputs,
     const Composition& operation) {
+    if (outer.precision() != previous.precision())
+        throw std::invalid_argument("Incompatible symbolic composition precision");
     auto chart = outer.domain();
     const auto time = time_index ? std::optional<IntervalDomainType>(chart[*time_index]) : std::nullopt;
     const auto arguments = flow_arguments(previous, parameters, time,
@@ -352,7 +355,7 @@ SymbolicTaylorState compose_local_chart(
     if (chart == outer.domain()) {
         return compose_with_domain_context(operation, outer, arguments, previous, role);
     }
-    const P normalized(chart, outer.models());
+    const typename State::Polynomial normalized(chart, outer.models());
     return compose_with_domain_context(operation, normalized, arguments, previous, role);
 }
 
@@ -420,20 +423,33 @@ auto compose_symbolic_maps(const ValidatedIntegrationStep& local,
 //! \details Numerical corrections and intrinsic model errors remain separate
 //! at the caller. Only this operation constructs, maps and adds their
 //! independent remainder, with the selected carried generator policy.
-SymbolicTaylorState attach_independent_symbolic_error(
-    const SymbolicTaylorState& state, const Vector<Raw>& radii, SymbolicRemainderPolicy policy,
+template<class State>
+State attach_independent_symbolic_error(
+    const State& state, const Vector<typename State::Raw>& radii, SymbolicRemainderPolicy policy,
     const PreconditionedState* frame = nullptr, std::vector<FloatDP>* evidence = nullptr) {
     const SizeType n = state.result_size();
     if (radii.size() != n)
         throw std::invalid_argument("Invalid independent symbolic error dimension");
-    const Raw zero(0u, state.precision());
-    const SymbolicTaylorState::Remainder local_error(
-        Vector<Raw>(n, zero), Matrix<Raw>(n, 0u, zero), radii);
-    const auto extra = frame != nullptr
-        ? local_error.linear_image(Matrix<X>(frame->linear_map())) : local_error;
-    auto result = SymbolicTaylorState(state.polynomial_part(),
+    using F = typename State::Raw;
+    const F zero(0u, state.precision());
+    if (radii.zero_element().precision() != state.precision())
+        throw std::invalid_argument("Incompatible symbolic correction precision");
+    for (SizeType i = 0u; i != n; ++i) {
+        if (radii[i].precision() != state.precision() || !is_finite(radii[i]) || radii[i] < zero)
+            throw std::invalid_argument("Invalid independent symbolic correction");
+    }
+    typename State::Remainder extra(Vector<F>(n, zero), Matrix<F>(n, 0u, zero), radii);
+    if constexpr (std::is_same_v<F, FloatDP>) {
+        if (frame != nullptr)
+            extra = extra.linear_image(Matrix<X>(frame->linear_map()));
+    } else {
+        if (frame != nullptr || evidence != nullptr)
+            throw std::invalid_argument("Legacy affine symbolic correction requires DP");
+    }
+    auto result = State(state.polynomial_part(),
         state.symbolic_remainder().minkowski_sum(extra), policy);
-    if (evidence != nullptr) {
+    if constexpr (std::is_same_v<F, FloatDP>) {
+      if (evidence != nullptr) {
         const auto box = extra.bounding_box();
         std::vector<FloatDP> physical_radii;
         physical_radii.reserve(n);
@@ -442,6 +458,7 @@ SymbolicTaylorState attach_independent_symbolic_error(
             physical_radii.push_back(max(-enclosure.lower_raw(), enclosure.upper_raw()));
         }
         *evidence = std::move(physical_radii);
+      }
     }
     return result;
 }
@@ -449,12 +466,13 @@ SymbolicTaylorState attach_independent_symbolic_error(
 //! \brief Materialize the public interval views of a prepared symbolic result.
 //! \details Retain the authoritative joint state and metadata unchanged;
 //! numerical evidence is attached separately by the producer.
-IntegrationDetail::NativeParameterStepMaps prepared_symbolic_views(
-    std::shared_ptr<const SymbolicTaylorFlowStep> symbolic) {
+template<class F>
+IntegrationDetail::TypedNativeParameterStepMaps<F> prepared_symbolic_views(
+    std::shared_ptr<const TypedSymbolicTaylorFlowStep<F>> symbolic) {
     List<ValidatedVectorMultivariateFunctionPatch> materialized;
     for (const auto& reach : symbolic->reach_models())
         materialized.append(ValidatedVectorMultivariateFunctionPatch(reach.materialize()));
-    return IntegrationDetail::NativeParameterStepMaps{std::move(materialized),
+    return IntegrationDetail::TypedNativeParameterStepMaps<F>{std::move(materialized),
         ValidatedVectorMultivariateFunctionPatch(symbolic->evolve_model().materialize()),
         symbolic->initial_time(), symbolic->reach_time_index(), symbolic->has_explicit_time(),
         symbolic->constant_parameter_domain(), symbolic->reach_time_offset(), {}, std::move(symbolic)};
@@ -463,21 +481,27 @@ IntegrationDetail::NativeParameterStepMaps prepared_symbolic_views(
 //! \brief Compose a certified additive branch with the shared symbolic state.
 //! \details The correction is valid on the covered fibres, not globally on
 //! the numerical point's rectangle.
-SymbolicTaylorState compose_prepared_symbolic_branch(
-    const P& point, const SymbolicTaylorState& previous,
+template<class State>
+State compose_prepared_symbolic_branch(
+    const typename State::Polynomial& point, const State& previous,
     const ExactBoxType& native_parameters, std::optional<SizeType> time,
-    const P* conditioning, const std::vector<FloatDP>& radii,
+    const typename State::Polynomial* conditioning, const std::vector<typename State::Raw>& radii,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
     const IntegrationDetail::PreparedAffineOutput* output = nullptr,
     const SymbolicRemainderPolicy* physical_policy = nullptr,
     const PreconditionedState* correction_frame = nullptr) {
+    using F = typename State::Raw;
+    using Model = typename State::Polynomial;
     const SizeType n = previous.result_size();
-    const auto attach = [&](SymbolicTaylorState composed, const std::vector<FloatDP>& correction) {
-        const Vector<Raw> errors(n, [&](SizeType j) { return correction[j]; });
+    if (radii.size() != n)
+        throw std::invalid_argument("Invalid prepared symbolic correction dimensions");
+    const auto attach = [&](State composed, const std::vector<F>& correction) {
+        const Vector<F> errors(n, [&](SizeType j) { return correction[j]; }, previous.precision());
         return attach_independent_symbolic_error(composed, errors,
             correction_frame != nullptr ? *physical_policy : previous.remainder_policy(), correction_frame);
     };
-    const auto operation = [&](const P& outer, const SymbolicTaylorState& inner) {
+    const auto operation = [&](const Model& outer, const State& inner) {
+      if constexpr (std::is_same_v<F, FloatDP>) {
         if (coordinated != nullptr && output != nullptr)
             return coordinated->compose_scoped_affine_branch(time.has_value(),
                 [&](const auto& budget, auto& record, const auto& suggestions) {
@@ -486,6 +510,10 @@ SymbolicTaylorState compose_prepared_symbolic_branch(
                 });
         if (coordinated != nullptr)
             return coordinated->compose_scoped_branch(outer, inner, radii, time.has_value(), attach);
+      } else {
+        if (coordinated != nullptr || output != nullptr || correction_frame != nullptr)
+            throw std::invalid_argument("Native MP affine or controlled symbolic assembly is not implemented");
+      }
         return attach(compose(outer, inner), radii);
     };
     // A selected inclusion surrogate may append independent input axes
@@ -505,6 +533,60 @@ SymbolicTaylorState compose_prepared_symbolic_branch(
 
 } // namespace
 
+template<class F>
+IntegrationDetail::TypedNativeParameterStepMaps<F> IntegrationDetail::PreparedSymbolicComposition::assemble_native(
+    const TypedNativeParameterAdditiveMaps<ValidatedVectorMultivariateTaylorFunctionModel<F>>& points,
+    const TypedNativeParameterErrorEnvelope<F>& correction,
+    const SymbolicRemainderPolicy::Function<F>& previous,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    SizeType native_time_index, bool native_explicit_time,
+    const ExactBoxType& native_parameters, const StepSizeType& time_offset,
+    std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<F>>> output_compression) {
+    // Reuse the same symbolic branch chart lifting and composition. The
+    // polynomial maps are globally defined; the new ODE correction is
+    // not. It is valid on the carried fibres covered by the accepted leaves.
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<F>;
+    using State = SymbolicRemainderPolicy::Function<F>;
+    if (points.endpoint.precision() != previous.precision() ||
+        !typed_native_additive_error_envelope(points, correction))
+        throw std::logic_error("Nonfinite symbolic native correction");
+    const Model* conditioning_patch = conditioning != nullptr
+        ? dynamic_cast<const Model*>(conditioning->raw_pointer()) : nullptr;
+    if (conditioning != nullptr && (conditioning_patch == nullptr ||
+        conditioning_patch->precision() != previous.precision()))
+        throw std::invalid_argument("Incompatible native symbolic conditioning");
+    const SizeType n = previous.result_size();
+    const SizeType np = native_parameters.dimension();
+    const SizeType persistent = conditioning_patch != nullptr ? conditioning_patch->result_size() : np;
+    if (persistent > np || native_time_index < n || native_time_index > n + persistent ||
+        points.endpoint.argument_size() != n + np ||
+        points.endpoint.result_size() != n) {
+        throw std::logic_error("Invalid prepared symbolic native chart");
+    }
+    const auto branch = [&](const Model& point, std::optional<SizeType> time,
+                            const std::vector<F>& radii) {
+        return compose_prepared_symbolic_branch(point, previous, native_parameters,
+            time, conditioning_patch, radii);
+    };
+    std::vector<State> reaches;
+    reaches.reserve(points.reaches.size());
+    for (SizeType slab = 0u; slab != points.reaches.size(); ++slab) {
+        if (points.reaches[slab].argument_size() != n + np + 1u ||
+            points.reaches[slab].result_size() != n)
+            throw std::logic_error("Invalid prepared symbolic reach chart");
+        reaches.push_back(branch(points.reaches[slab], native_time_index, correction.reach[slab]));
+    }
+    auto endpoint = branch(points.endpoint, std::nullopt, correction.endpoint);
+    using Flow = TypedSymbolicTaylorFlowStep<F>;
+    auto symbolic = std::make_shared<const Flow>(
+        Flow::from_certified_branches(std::move(reaches), std::move(endpoint), initial_time,
+            duration, time_offset, conditioning == nullptr && native_explicit_time,
+            conditioning != nullptr ? ExactBoxType(0u) : native_parameters));
+    return retain_native_fresh_evidence(prepared_symbolic_views(std::move(symbolic)),
+        points, correction, native_time_index, nullptr, std::move(output_compression));
+}
+
 IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble(
     const NativeParameterAdditiveMaps& points,
     const NativeParameterErrorEnvelope& correction,
@@ -514,41 +596,19 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
     SizeType native_time_index, bool native_explicit_time,
     const ExactBoxType& native_parameters, const StepSizeType& time_offset,
     std::optional<NativeParameterOutputCompression> output_compression) {
-    // Reuse the same symbolic branch chart lifting and composition. The
-    // polynomial maps are globally defined; the new ODE correction is
-    // not. It is valid on the carried fibres covered by the accepted leaves.
-    if (!native_additive_error_envelope(points, correction))
-        throw std::logic_error("Nonfinite symbolic native correction");
-    const auto* conditioning_patch = conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr;
-    const SizeType n = previous.result_size();
-    const SizeType np = native_parameters.dimension();
-    const SizeType persistent = conditioning_patch != nullptr ? conditioning_patch->result_size() : np;
-    if (persistent > np || native_time_index < n || native_time_index > n + persistent ||
-        points.endpoint.argument_size() != n + np ||
-        points.endpoint.result_size() != n) {
-        throw std::logic_error("Invalid prepared symbolic native chart");
-    }
-    const auto branch = [&](const P& point, std::optional<SizeType> time,
-                            const std::vector<FloatDP>& radii) {
-        return compose_prepared_symbolic_branch(point, previous, native_parameters,
-            time, conditioning_patch, radii);
-    };
-    std::vector<SymbolicTaylorState> reaches;
-    reaches.reserve(points.reaches.size());
-    for (SizeType slab = 0u; slab != points.reaches.size(); ++slab) {
-        if (points.reaches[slab].argument_size() != n + np + 1u ||
-            points.reaches[slab].result_size() != n)
-            throw std::logic_error("Invalid prepared symbolic reach chart");
-        reaches.push_back(branch(points.reaches[slab], native_time_index, correction.reach[slab]));
-    }
-    auto endpoint = branch(points.endpoint, std::nullopt, correction.endpoint);
-    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
-        SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), initial_time,
-            duration, time_offset, conditioning == nullptr && native_explicit_time,
-            conditioning != nullptr ? ExactBoxType(0u) : native_parameters));
-    return retain_native_fresh_evidence(prepared_symbolic_views(std::move(symbolic)),
-        points, correction, native_time_index, nullptr, std::move(output_compression));
+    return assemble_native<FloatDP>(points, correction, previous, conditioning, initial_time,
+        duration, native_time_index, native_explicit_time, native_parameters, time_offset,
+        std::move(output_compression));
 }
+
+template IntegrationDetail::TypedNativeParameterStepMaps<FloatMP>
+IntegrationDetail::PreparedSymbolicComposition::assemble_native<FloatMP>(
+    const TypedNativeParameterAdditiveMaps<ValidatedVectorMultivariateTaylorFunctionModel<FloatMP>>&,
+    const TypedNativeParameterErrorEnvelope<FloatMP>&,
+    const SymbolicRemainderPolicy::Function<FloatMP>&,
+    const ValidatedVectorMultivariateFunctionPatch*, const StepSizeType&, const StepSizeType&,
+    SizeType, bool, const ExactBoxType&, const StepSizeType&,
+    std::optional<TypedNativeParameterOutputCompression<FloatMP>>);
 
 ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complete_controlled(
     const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
