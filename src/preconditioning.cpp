@@ -27,6 +27,7 @@
  */
 
 #include "integration/preconditioning.hpp"
+#include "native_interval_affine_frame.hpp"
 #include "integration/integrator.hpp"
 
 #include <algorithm>
@@ -111,16 +112,17 @@ namespace {
 
 // An exact constant must have no uncertain remainder and no nonconstant
 // coefficients.  Checking only the value() or range() would not certify this.
+template<class Raw>
 Bool exact_constant_taylor_model_component(
-    const ValidatedTaylorModelDP& model, const FloatDP& value) {
-    if (model.error().raw().get_d() != 0.0 ||
-        model.value().raw().get_d() != value.get_d()) {
+    const TaylorModel<ValidatedTag, Raw>& model, const Raw& value) {
+    const Raw zero(0u, model.precision());
+    if (model.error().raw() != zero || model.value().raw() != value) {
         return false;
     }
     for (auto it = model.expansion().begin();
          it != model.expansion().end(); ++it) {
         if (it->index().degree() != 0u &&
-            it->coefficient().get_d() != 0.0) {
+            it->coefficient() != zero) {
             return false;
         }
     }
@@ -129,30 +131,39 @@ Bool exact_constant_taylor_model_component(
 
 } // namespace
 
-PreconditionedState precondition_state(
+template<class Raw>
+IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::factor_native_interval_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
     AffinePreconditioningStrategy strategy) {
-    const auto& state_taylor =
-        dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP&>(
-            state.reference());
-
+    using Native = typename NativeIntervalAffineFrame<Raw>::Model;
+    using A = Approximation<Raw>;
+    using B = Bounds<Raw>;
+    const auto& state_taylor = dynamic_cast<const Native&>(state.reference());
+    const auto precision = state_taylor.precision();
     const SizeType n = state_taylor.size();
+    if (strategy != AffinePreconditioningStrategy::TRANSLATE &&
+        strategy != AffinePreconditioningStrategy::QR)
+        throw std::invalid_argument("Invalid native affine orientation");
+    const auto zeros = [&]() {
+        auto patch = factory.create_zeros(n, state.domain());
+        const auto* native = dynamic_cast<const Native*>(patch.raw_pointer());
+        if (native == nullptr || native->precision() != precision)
+            throw std::invalid_argument("Incompatible native affine factory precision");
+        return *native;
+    };
 
-    Vector<FloatDP> centre(n, FloatDP(dp));
+    Vector<Raw> centre(n, Raw(0u, precision));
     Vector<Bool> exactly_zero_centred(n, false);
-    ValidatedVectorMultivariateFunctionPatch centred =
-        factory.create_zeros(n, state.domain());
+    auto centred = zeros();
     for (SizeType i = 0u; i != n; ++i) {
         centre[i] = state_taylor.model(i).value().raw();
         exactly_zero_centred[i] =
             exact_constant_taylor_model_component(state_taylor.model(i), centre[i]);
         // Subtracting equal constants through general interval arithmetic can
         // introduce an artificial remainder.  Retain the certified zero.
-        if (exactly_zero_centred[i]) {
-            centred[i] = factory.create_zero(state.domain());
-        } else {
-            centred[i] = state[i] - FloatDPBounds(centre[i]);
+        if (!exactly_zero_centred[i]) {
+            centred.set(i, state_taylor.get(i) - B(centre[i]));
         }
     }
 
@@ -160,18 +171,17 @@ PreconditionedState precondition_state(
     // Taylor map.  Flow* obtains an orthogonal matrix from these linear
     // coefficients; the same idea is used here.  If the parameter dimension
     // does not match the state dimension, retain the identity orientation.
-    Matrix<FloatDP> rotation = Matrix<FloatDP>::identity(n, dp);
+    Matrix<Raw> rotation = Matrix<Raw>::identity(n, precision);
     if (strategy == AffinePreconditioningStrategy::QR && state_taylor.argument_size() == n) {
-        // Extract the first-order coefficients directly.  Calling the
-        // jacobian_value template here would require a FloatDP instantiation
-        // that is not exported by the algebra library.
-        Matrix<FloatDPApproximation> approximate_J(n, n, dp);
+        // Extract the scaled first-order coefficients without a Jacobian
+        // evaluation or a change of arithmetic.
+        Matrix<A> approximate_J(n, n, precision);
         MultiIndex a(n);
         for (SizeType i = 0u; i != n; ++i) {
             for (SizeType j = 0u; j != n; ++j) {
                 a[j] = 1u;
                 approximate_J[i][j] =
-                    FloatDPApproximation(state_taylor.model(i)[a]);
+                    A(state_taylor.model(i)[a]);
                 a[j] = 0u;
             }
         }
@@ -181,12 +191,12 @@ PreconditionedState precondition_state(
         // the first orthogonal direction follow the dominant dependency.
         for (SizeType j = 0u; j + 1u < n; ++j) {
             SizeType jmax = j;
-            FloatDPApproximation max_norm_square(0, dp);
+            A max_norm_square(0, precision);
             for (SizeType i = 0u; i != n; ++i) {
                 max_norm_square += sqr(approximate_J[i][j]);
             }
             for (SizeType k = j + 1u; k != n; ++k) {
-                FloatDPApproximation norm_square(0, dp);
+                A norm_square(0, precision);
                 for (SizeType i = 0u; i != n; ++i) {
                     norm_square += sqr(approximate_J[i][k]);
                 }
@@ -205,29 +215,27 @@ PreconditionedState precondition_state(
         }
 
         const auto approximate_QR = orthogonal_decomposition(approximate_J);
-        Matrix<FloatDPApproximation> approximate_Q = std::get<0>(approximate_QR);
+        Matrix<A> approximate_Q = std::get<0>(approximate_QR);
 
         // Ariadne's public orthogonal_decomposition returns orthogonal
         // columns, but they are not required to have unit norm.  Turn them
-        // into an actual rotation so that the coordinate change itself has
-        // condition number one.
+        // into an approximately orthonormal rotation. The validated inverse
+        // below, not an assumed exact orthogonality, justifies the change.
         for (SizeType j = 0u; j != n; ++j) {
-            FloatDPApproximation norm_square(0, dp);
+            A norm_square(0, precision);
             for (SizeType i = 0u; i != n; ++i) {
                 norm_square += sqr(approximate_Q[i][j]);
             }
-            const FloatDPApproximation column_norm = sqrt(norm_square);
-            // A positive finite sqrt of a double is normal: even the square
-            // root of the least subnormal exceeds the least normal double.
-            // Thus this rejects precisely zero and nonfinite column norms.
-            if (std::isnormal(column_norm.get_d())) {
+            const A column_norm = sqrt(norm_square);
+            const auto native_norm = cast_exact(column_norm);
+            if (is_finite(native_norm) && native_norm > Raw(0u, precision)) {
                 for (SizeType i = 0u; i != n; ++i) {
                     approximate_Q[i][j] /= column_norm;
                 }
             } else {
                 // Degenerate linear direction: use the identity orientation
                 // rather than introducing a singular preconditioner.
-                approximate_Q = Matrix<FloatDPApproximation>::identity(n, dp);
+                approximate_Q = Matrix<A>::identity(n, precision);
                 break;
             }
         }
@@ -235,15 +243,20 @@ PreconditionedState precondition_state(
         rotation = cast_exact(approximate_Q);
     }
 
-    const Matrix<FloatDPBounds> inverse_rotation = inverse(rotation);
-    ValidatedVectorMultivariateFunctionPatch rotated =
-        factory.create_zeros(n, state.domain());
+    // Use Algebra's existing validated LU inverse for either arithmetic.
+    // MP has no exported inverse(Matrix<Raw>) specialization.
+    Matrix<B> bounded_rotation(n, n, precision);
+    for (SizeType i = 0u; i != n; ++i)
+        for (SizeType j = 0u; j != n; ++j)
+            bounded_rotation[i][j] = B(rotation[i][j]);
+    const Matrix<B> inverse_rotation = lu_inverse(bounded_rotation);
+    auto rotated = zeros();
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
             if (exactly_zero_centred[j]) {
                 continue;
             }
-            rotated[i] = rotated[i] + centred[j] * inverse_rotation[i][j];
+            rotated.set(i, rotated.get(i) + centred.get(j) * inverse_rotation[i][j]);
         }
     }
 
@@ -252,13 +265,30 @@ PreconditionedState precondition_state(
     // of its external domain.  Repeating that scaling here divides the
     // accumulated remainder by the physical set radius at every step and was
     // the source of the rapid error growth seen in the QR diagnostic.
-    Matrix<FloatDP> linear_map = rotation;
-    ExactBoxType local_domain =
-        cast_exact_box(widen(rotated.range()));
+    // The local function chart is the sole DP boundary. Widen an
+    // outward DP embedding of the native enclosure, not its midpoint.
+    ExactBoxType local_domain = cast_exact_box(widen(UpperBoxType(rotated.range())));
+    return {std::move(centre), std::move(rotation), std::move(local_domain),
+        std::move(rotated), state_taylor};
+}
 
-    return PreconditionedState(
-        std::move(centre), std::move(linear_map), std::move(local_domain),
-        std::move(rotated), state);
+template IntegrationDetail::NativeIntervalAffineFrame<FloatDP>
+IntegrationDetail::factor_native_interval_state<FloatDP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedFunctionPatchFactory&,
+    AffinePreconditioningStrategy);
+template IntegrationDetail::NativeIntervalAffineFrame<FloatMP>
+IntegrationDetail::factor_native_interval_state<FloatMP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedFunctionPatchFactory&,
+    AffinePreconditioningStrategy);
+
+PreconditionedState precondition_state(
+    const ValidatedVectorMultivariateFunctionPatch& state,
+    const ValidatedFunctionPatchFactory& factory,
+    AffinePreconditioningStrategy strategy) {
+    auto frame = IntegrationDetail::factor_native_interval_state<FloatDP>(state, factory, strategy);
+    return PreconditionedState(std::move(frame.centre), std::move(frame.linear_map),
+        std::move(frame.local_domain), ValidatedVectorMultivariateFunctionPatch(frame.normalised_mapping),
+        state);
 }
 
 ExactBoxType affine_physical_state_box(

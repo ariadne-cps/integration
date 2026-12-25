@@ -33,6 +33,7 @@
 #include <string_view>
 
 #include "../src/affine_step_profile.hpp"
+#include "../src/native_interval_affine_frame.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/integrator.hpp"
 #include "integration/reconditioning.hpp"
@@ -215,6 +216,77 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Common preconditioning without invoking a graded solver.
+    //! \brief Native affine frames preserve MP coefficients and the DP chart.
+    Void test_native_mp_affine_frame() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}, {-1, 1}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const auto id = M::identity(chart, sweeper);
+            const FloatMP tiny(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const auto shift = add(up, FloatMP(1u, precision), tiny);
+            const M state({id[0u] + id[1u] * B(3, precision) + B(shift),
+                           id[0u] * B(2, precision) + id[1u] * B(0.5_x, precision)});
+            const ValidatedVectorMultivariateFunctionPatch erased(state);
+            for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                const auto frame = factor_native_interval_state<FloatMP>(erased, factory, strategy);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.centre[0u], shift);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.normalised_mapping.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.physical_mapping.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.normalised_mapping.domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.physical_mapping.domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.local_domain.dimension(), 2u);
+                const auto range = frame.normalised_mapping.range();
+                for (SizeType i = 0u; i != 2u; ++i) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(frame.centre[i].precision(), precision);
+                    ARIADNE_TESTING_PROVE(Dyadic(frame.local_domain[i].lower_bound()) <= Dyadic(range[i].lower_bound().raw()));
+                    ARIADNE_TESTING_PROVE(Dyadic(range[i].upper_bound().raw()) <= Dyadic(frame.local_domain[i].upper_bound()));
+                    for (SizeType j = 0u; j != 2u; ++j) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(frame.linear_map[i][j].precision(), precision);
+                        if (strategy == AffinePreconditioningStrategy::TRANSLATE)
+                            ARIADNE_TESTING_EXPECT_EQUAL(frame.linear_map[i][j], FloatMP(i == j ? 1u : 0u, precision));
+                    }
+                }
+                if (strategy == AffinePreconditioningStrategy::QR)
+                    ARIADNE_TESTING_PROVE(frame.linear_map[1u][0u] != FloatMP(0u, precision));
+                for (const auto& sample : {Vector<B>{B(0u, precision), B(0u, precision)},
+                                           Vector<B>{B(1u, precision), B(-1, precision)}}) {
+                    const auto expected = state(sample);
+                    const auto local = frame.normalised_mapping(sample);
+                    for (SizeType i = 0u; i != 2u; ++i) {
+                        B reconstructed(frame.centre[i]);
+                        for (SizeType j = 0u; j != 2u; ++j)
+                            reconstructed += B(frame.linear_map[i][j]) * local[j];
+                        ARIADNE_TESTING_PROVE(refines(expected[i], reconstructed));
+                    }
+                }
+            }
+
+            // A rectangular state has no square QR orientation. A certified
+            // constant stays exactly zero after centring, while a nonzero
+            // native remainder must never be treated as an exact constant.
+            const auto constant = id[0u].create_constant(B(shift));
+            M rectangular({constant});
+            const auto zero_frame = factor_native_interval_state<FloatMP>(
+                ValidatedVectorMultivariateFunctionPatch(rectangular), factory, AffinePreconditioningStrategy::QR);
+            ARIADNE_TESTING_EXPECT_EQUAL(zero_frame.linear_map[0u][0u], FloatMP(1u, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(zero_frame.normalised_mapping.model(0u).error().raw(), FloatMP(0u, precision));
+            rectangular.model(0u).set_error(FloatMPError(tiny));
+            const auto uncertain_frame = factor_native_interval_state<FloatMP>(
+                ValidatedVectorMultivariateFunctionPatch(rectangular), factory, AffinePreconditioningStrategy::TRANSLATE);
+            ARIADNE_TESTING_PROVE(uncertain_frame.normalised_mapping.model(0u).error().raw() >= tiny);
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const ValidatedFunctionPatchFactory wrong(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(
+                TrivialSweeper<FloatMP>(other)));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                factor_native_interval_state<FloatMP>(erased, wrong, AffinePreconditioningStrategy::QR));
+        }
+    }
+
     Void test_solver_independent_preconditioning() {
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
         const ExactBoxType domain{
@@ -1838,6 +1910,7 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_frame);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);
