@@ -547,6 +547,54 @@ std::optional<std::pair<
     return std::make_pair(std::move(points), std::move(correction));
 }
 
+//! \brief Extract a physical time section in the arithmetic of the patch.
+//! \details Time remains exact in the geometric check. The type-erased
+//! partial evaluation already converts that exact value at the model's
+//! precision; it must not pass through a FloatDP numerical value.
+inline ValidatedVectorMultivariateFunctionPatch physical_flow_section(
+    const ValidatedVectorMultivariateFunctionPatch& reach, SizeType time_index,
+    const StepSizeType& time, const ExactBoxType& endpoint_domain) {
+    if (time_index >= reach.argument_size() ||
+        time < reach.domain()[time_index].lower_bound() ||
+        time > reach.domain()[time_index].upper_bound())
+        throw std::invalid_argument("Physical flow section excludes the final time");
+    auto section = partial_evaluate(reach, time_index, time);
+    if (!definitely(section.domain() == endpoint_domain))
+        throw std::invalid_argument("Physical flow section has incompatible endpoint domain");
+    return section;
+}
+
+//! \brief Replace an independent physical endpoint by a certified reach section.
+//! \details Copy the selected slab's correction, not the independent endpoint
+//! correction. Commit the pair only after checking the new point and radius.
+template<class Raw, class Model>
+bool select_native_affine_section(TypedNativeParameterAdditiveMaps<Model>& points,
+    TypedNativeParameterErrorEnvelope<Raw>& correction, SizeType slab,
+    SizeType time_index, const StepSizeType& time) {
+    if (!typed_native_additive_error_envelope(points, correction))
+        return false;
+    if (slab >= points.reaches.size())
+        throw std::invalid_argument("Invalid native physical section slab");
+    const auto section = physical_flow_section(
+        ValidatedVectorMultivariateFunctionPatch(points.reaches[slab]), time_index,
+        time, points.endpoint.domain());
+    const auto* native = dynamic_cast<const Model*>(section.raw_pointer());
+    if (native == nullptr || native->precision() != points.endpoint.precision())
+        throw std::logic_error("Native physical section changed arithmetic precision");
+    // The reach maps and radii were checked above and are unchanged.
+    // Validate only the replacement endpoint; avoid copying all slabs.
+    const auto& radii = correction.reach[slab];
+    if (native->result_size() != radii.size())
+        throw std::logic_error("Native physical section changed output dimension");
+    for (SizeType j = 0u; j != radii.size(); ++j) {
+        const auto error = NativeParameterStepDetail::augmented_native_error(*native, j, radii[j]);
+        if (!is_finite(error.raw())) return false;
+    }
+    points.endpoint = *native;
+    correction.endpoint = radii;
+    return true;
+}
+
 //! \brief Check finite augmented errors against a caller-supplied budget.
 //! \details The caller chooses whether this budget applies in these
 //! coordinates; it is not a new universal tolerance or a replacement for

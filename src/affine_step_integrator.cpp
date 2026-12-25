@@ -56,21 +56,7 @@ ValidatedVectorMultivariateFunctionPatch IntegrationDetail::StepOrchestration::p
 
 namespace {
 
-//! \brief Evaluate a physical flow after reconstruction, before carried composition.
-//! \details Used both for the historical rectangular flow and for a
-//! global numerical point with its separate covering-scoped correction.
-ValidatedVectorMultivariateFunctionPatch physical_flow_section(
-    const ValidatedVectorMultivariateFunctionPatch& reach, SizeType time_index,
-    const StepSizeType& time, const ExactBoxType& endpoint_domain) {
-    if (time_index >= reach.argument_size() ||
-        time < reach.domain()[time_index].lower_bound() ||
-        time > reach.domain()[time_index].upper_bound())
-        throw std::invalid_argument("Physical flow section excludes the final time");
-    ValidatedVectorMultivariateFunctionPatch section(partial_evaluate(reach, time_index, time));
-    if (section.domain() != endpoint_domain)
-        throw std::invalid_argument("Physical flow section has incompatible endpoint domain");
-    return section;
-}
+using IntegrationDetail::physical_flow_section;
 
 // Reconstruct each certified reach slab in the same frame and compute
 // its physical tube. The caller retains ownership of the time/chart
@@ -1107,14 +1093,8 @@ std::optional<PreparedPhysicalFreshMaps> prepared_physical_fresh_maps(
         if (points.reaches.size() != 1u || points.reaches.front().argument_size() != n + 1u ||
             points.endpoint.argument_size() != n)
             throw std::invalid_argument("Physical flow section requires an autonomous single-flow point");
-        const auto section = physical_flow_section(
-            ValidatedVectorMultivariateFunctionPatch(points.reaches.front()), n, *section_time,
-            points.endpoint.domain());
-        const auto* native = dynamic_cast<const Native*>(section.raw_pointer());
-        if (native == nullptr)
-            throw std::invalid_argument("Physical flow section requires a native DP Taylor patch");
-        points.endpoint = *native;
-        correction.endpoint = correction.reach.front();
+        if (!select_native_affine_section<FloatDP>(points, correction, 0u, n, *section_time))
+            return std::nullopt;
     }
     if (!native_additive_error_envelope(points, correction)) return std::nullopt;
     return PreparedPhysicalFreshMaps{std::move(points), std::move(correction)};

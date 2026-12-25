@@ -34,6 +34,7 @@
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/native_parameter_step.hpp"
 #include "../src/native_interval_affine_frame.hpp"
+#include "../src/step_orchestration.hpp"
 #include "../src/numerical_producer.hpp"
 #include "../src/affine_step_profile.hpp"
 #include "../src/bounding_search_context.hpp"
@@ -8560,6 +8561,84 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Correlated conditioning and physical sections retain native arithmetic.
+    void test_mp_affine_conditioning_and_sections() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}};
+        const StepSizeType h(0.125_x);
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const FloatMP zero(0u, precision), one(1u, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const auto shift = add(up, one, delta);
+            const auto id = M::identity(chart, exact);
+            const auto clock = id.get(0u) * B(0.125_x, precision) + B(shift);
+            const M parameters({-id.get(0u) * B(0.125_x, precision) + B(shift)});
+            const auto conditioned = StepOrchestration::prepare_conditioning(
+                ValidatedScalarMultivariateFunctionPatch(clock),
+                ValidatedVectorMultivariateFunctionPatch(parameters), false);
+            const auto* joint = dynamic_cast<const M*>(conditioned.mapping.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(joint != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(joint->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(joint->domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(conditioned.domain.dimension(), 2u);
+            const auto range = joint->range();
+            for (SizeType i = 0u; i != 2u; ++i) {
+                ARIADNE_TESTING_PROVE(Dyadic(conditioned.domain[i].lower_bound()) <= Dyadic(range[i].lower_bound().raw()));
+                ARIADNE_TESTING_PROVE(Dyadic(range[i].upper_bound().raw()) <= Dyadic(conditioned.domain[i].upper_bound()));
+            }
+            const auto centre = (*joint)(Vector<B>{B(zero)});
+            ARIADNE_TESTING_EXPECT_EQUAL(centre[0u].lower_raw(), shift);
+            ARIADNE_TESTING_EXPECT_EQUAL(centre[0u].upper_raw(), shift);
+            ARIADNE_TESTING_EXPECT_EQUAL(centre[1u].lower_raw(), shift);
+            const auto cancel = joint->get(0u) + joint->get(1u);
+            const auto combined = cancel(Vector<B>{B(one)});
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.lower_raw(), add(up, shift, shift));
+            ARIADNE_TESTING_EXPECT_EQUAL(combined.upper_raw(), add(up, shift, shift));
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const M wrong = M::identity(chart, TrivialSweeper<FloatMP>(other));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                StepOrchestration::prepare_conditioning(ValidatedScalarMultivariateFunctionPatch(clock),
+                    ValidatedVectorMultivariateFunctionPatch(wrong), false));
+
+            // Independent reach branches have distinct covering corrections.
+            // Select a noninitial slab and fix its time at an exact dyadic.
+            const auto first_chart = product(chart, ExactBoxType{{0, 0.125_x}});
+            const auto second_chart = product(chart, ExactBoxType{{0.125_x, 0.25_x}});
+            const auto first_id = M::identity(first_chart, exact);
+            const auto second_id = M::identity(second_chart, exact);
+            const M first({first_id.get(0u) + first_id.get(1u) + B(shift)});
+            const M second({second_id.get(0u) + second_id.get(1u) + B(shift)});
+            const M endpoint({id.get(0u)});
+            const FloatMP first_radius(0.03125_x, precision), second_radius(0.0625_x, precision);
+            const FloatMP endpoint_radius(0.015625_x, precision);
+            TypedNativeParameterAdditiveMaps<M> points{{first, second}, endpoint};
+            TypedNativeParameterErrorEnvelope<FloatMP> correction{{{first_radius}, {second_radius}}, {endpoint_radius}};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                select_native_affine_section<FloatMP>(points, correction, 1u, 1u, StepSizeType(0u)));
+            ARIADNE_TESTING_EXPECT_EQUAL(correction.endpoint[0u], endpoint_radius);
+            const StepSizeType section_time = h + Dyadic(delta);
+            const auto selected = select_native_affine_section<FloatMP>(points, correction, 1u, 1u, section_time);
+            ARIADNE_TESTING_PROVE(selected);
+            ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(correction.endpoint[0u], second_radius);
+            ARIADNE_TESTING_EXPECT_EQUAL(correction.reach[0u][0u], first_radius);
+            const auto value = points.endpoint(Vector<B>{B(zero)})[0u];
+            const auto expected = add(up, shift, FloatMP(section_time, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(value.lower_raw(), expected);
+            ARIADNE_TESTING_EXPECT_EQUAL(value.upper_raw(), expected);
+            const auto assembled = assemble_typed_native_additive_maps(points, correction,
+                StepSizeType(0u), 1u, false, ExactBoxType(0u), StepSizeType(0u));
+            const auto* native = dynamic_cast<const M*>(assembled.endpoint.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->model(0u).error().raw(), second_radius);
+        }
+    }
+
     //! \brief Native MP compression must distinguish budgets below binary64 resolution.
     void test_mp_scoped_output_compression() {
         using namespace IntegrationDetail;
@@ -9170,6 +9249,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_scoped_output_compression);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_affine_fresh_reconstruction);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_affine_conditioning_and_sections);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_compressed_interval_maps);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_optional_compression_transaction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);

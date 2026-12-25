@@ -310,15 +310,35 @@ ValidatedVectorMultivariateFunction IntegrationDetail::StepOrchestration::condit
 
 namespace {
 
-ExactBoxType conditioning_box(const ValidatedVectorMultivariateFunctionPatch& conditioning, bool symbolic) {
-    if (!symbolic) {
-        return cast_exact_box(UpperBoxType(conditioning.range()));
+//! \brief Construct the numerical DP chart from a joint native carried map.
+//! \details Both input patches must agree in actual precision. The outward
+//! DP chart does not replace the original native clock/parameter polynomials.
+template<class Raw>
+ConditioningChart prepare_native_conditioning(
+    const ValidatedScalarMultivariateFunctionPatch& initial_clock,
+    const ValidatedVectorMultivariateFunctionPatch& parameters, bool symbolic) {
+    using Scalar = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const auto* clock = dynamic_cast<const Scalar*>(initial_clock.raw_pointer());
+    const auto* values = dynamic_cast<const Model*>(parameters.raw_pointer());
+    if (clock == nullptr || values == nullptr || clock->precision() != values->precision())
+        throw std::invalid_argument("Incompatible native clock and parameter precision");
+    if (!definitely(clock->domain() == values->domain()))
+        throw std::invalid_argument("Incompatible native conditioning parameter chart");
+    const auto mapping = join(Model(1u, *clock), *values);
+    if (mapping.precision() != clock->precision())
+        throw std::logic_error("Native conditioning changed arithmetic precision");
+    if (symbolic) {
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            auto domain = symbolic_flow_domain(SymbolicTaylorState::from_taylor_function(
+                mapping, SymbolicRemainderPolicy(0u)));
+            return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
+        } else {
+            throw std::invalid_argument("Symbolic conditioning requires native DP Taylor maps");
+        }
     }
-    const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(conditioning.raw_pointer());
-    if (native == nullptr) {
-        throw std::invalid_argument("Symbolic conditioning requires native DP Taylor maps");
-    }
-    return symbolic_flow_domain(SymbolicTaylorState::from_taylor_function(*native, SymbolicRemainderPolicy(0u)));
+    auto domain = cast_exact_box(UpperBoxType(mapping.range()));
+    return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
 }
 
 } // namespace
@@ -327,8 +347,16 @@ ConditioningChart IntegrationDetail::StepOrchestration::prepare_conditioning(
     const ValidatedScalarMultivariateFunctionPatch& initial_clock,
     const ValidatedVectorMultivariateFunctionPatch& parameters,
     bool symbolic) {
+    const bool mp = dynamic_cast<const ValidatedScalarMultivariateTaylorFunctionModelMP*>(initial_clock.raw_pointer()) != nullptr ||
+        dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelMP*>(parameters.raw_pointer()) != nullptr;
+    if (mp) return prepare_native_conditioning<FloatMP>(initial_clock, parameters, symbolic);
+    if (dynamic_cast<const ValidatedScalarMultivariateTaylorFunctionModelDP*>(initial_clock.raw_pointer()) != nullptr &&
+        dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(parameters.raw_pointer()) != nullptr)
+        return prepare_native_conditioning<FloatDP>(initial_clock, parameters, symbolic);
+    // Retain the existing non-Taylor DP compatibility path.
+    if (symbolic) throw std::invalid_argument("Symbolic conditioning requires native DP Taylor maps");
     auto mapping = join(initial_clock, parameters);
-    auto domain = conditioning_box(mapping, symbolic);
+    auto domain = cast_exact_box(UpperBoxType(mapping.range()));
     return {std::move(mapping), std::move(domain)};
 }
 
