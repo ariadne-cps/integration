@@ -489,6 +489,96 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Run actual interval and symbolic Horner composition with native MP certificates.
+    void test_native_mp_allocated_composition() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using S = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType outer_domain{{-1, 1}, {-1, 1}};
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision);
+            const FloatMP radius(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const FloatMP inherited(0.03125_x, precision);
+            const FloatMP twice = add(up, radius, radius);
+            const FloatMP budget = add(up, twice, twice);
+            const Sweeper<FloatMP> graded = GradedPolicySweeper<FloatMP>(
+                precision, 2u, GradedSweepMode::Threshold, radius);
+            const SymbolicRemainderPolicy policy(32u);
+            const auto polynomial = M::identity(chart, graded);
+            const S state(polynomial, S::Remainder(Vector<FloatMP>(2u, zero),
+                Matrix<FloatMP>(2u, 1u, inherited), Vector<FloatMP>(2u, zero)), policy);
+            const auto interval = state.materialize();
+            auto point = M::identity(outer_domain, TrivialSweeper<FloatMP>(precision));
+            point.model(0u).set_error(M::ErrorType(radius));
+            const std::vector<FloatMP> correction{radius, zero};
+            const std::vector<FloatMP> budgets{budget, budget};
+            const Vector<B> centre(2u, B(zero));
+            TypedCompositionAccuracyRecord<FloatMP> ordinary;
+            const auto attach_interval = [](M result, const auto& radii) {
+                for (SizeType i = 0u; i != result.result_size(); ++i)
+                    result.model(i).error() += M::ErrorType(radii[i]);
+                return result;
+            };
+            const auto attach_symbolic = [&](S result, const auto& radii) {
+                const S::Remainder extra(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 0u, zero),
+                    Vector<FloatMP>(2u, [&](SizeType i) { return radii[i]; }, precision));
+                return S(result.polynomial_part(), result.symbolic_remainder().minkowski_sum(extra), policy);
+            };
+            const auto check_ordinary = [&](const auto& result) {
+                const auto certificate = composition_certificate(ordinary);
+                ARIADNE_TESTING_PROVE(certificate.complete());
+                ARIADNE_TESTING_EXPECT_EQUAL(certificate.native_local_errors[0u], twice);
+                ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[0u].precision(), precision);
+                ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] >= twice);
+                ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] <= budget);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.precision(), precision);
+                const auto value = result(centre);
+                ARIADNE_TESTING_PROVE(refines(B(-inherited, inherited), value[1u]));
+            };
+            check_ordinary(compose_with_scoped_accuracy(point, interval, correction, budgets, ordinary, attach_interval));
+            check_ordinary(compose_with_scoped_accuracy(point, state, correction, budgets, ordinary, attach_symbolic));
+            ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+                compose_with_scoped_accuracy(point, interval, correction,
+                    std::vector<FloatMP>{radius, budget}, ordinary, attach_interval));
+            ARIADNE_TESTING_PROVE(!ordinary.accepted);
+            ARIADNE_TESTING_PROVE(ordinary.composition.attempts.empty());
+
+            // A signed physical map cancels the shared inherited direction
+            // in row zero, but retains independent fresh error in that row.
+            Matrix<B> output(2u, 2u, B(zero));
+            output[0u][0u] = B(one);
+            output[0u][1u] = B(-one);
+            output[1u][1u] = B(one);
+            const Vector<FloatMP> offset(2u, zero);
+            TypedAffineCompositionAccuracyRecord<FloatMP> affine;
+            const auto boxed = compose_affine_with_scoped_accuracy(
+                output, offset, point, interval, correction, budgets, affine);
+            ARIADNE_TESTING_PROVE(composition_certificate(affine).complete());
+            ARIADNE_TESTING_PROVE(refines(B(-inherited, inherited), boxed(centre)[0u]));
+            const auto joint = compose_affine_with_scoped_accuracy(
+                output, offset, point, state, policy, correction, budgets, affine);
+            const auto certificate = composition_certificate(affine);
+            ARIADNE_TESTING_PROVE(certificate.complete());
+            ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[0u].precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(affine.mapped_scoped_correction[0u], radius);
+            ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] >= twice);
+            ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] <= budget);
+            ARIADNE_TESTING_EXPECT_EQUAL(joint.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(joint.precision(), precision);
+            const auto value = joint(centre);
+            ARIADNE_TESTING_PROVE(refines(B(-twice, twice), value[0u]));
+            ARIADNE_TESTING_PROVE(refines(B(-inherited, inherited), value[1u]));
+            const Vector<FloatMP> direction{one, zero};
+            ARIADNE_TESTING_PROVE(joint.symbolic_remainder().support(direction).raw() < inherited);
+            ARIADNE_TESTING_EXPECT_EQUAL(point.model(0u).error().raw(), radius);
+            ARIADNE_TESTING_EXPECT_EQUAL(state.symbolic_remainder().generators()[0u][0u], inherited);
+        }
+    }
+
     //! \brief Allocate each independent local radius before bounded Horner composition.
     void test_coordinated_accuracy_allocation() {
         check_coordinated_accuracy_allocation(false);
@@ -3902,6 +3992,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_endpoint_only);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_composition_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_affine_composition_allocation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_allocated_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);

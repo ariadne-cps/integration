@@ -122,12 +122,15 @@ TypedCompositionAccuracyAllocation<Raw> allocate_composition_accuracy(
 
 //! \brief Retain the allocation and all scalar attempts for a single composition.
 //! \details No history, prediction update, profiling scope or retry loop is owned here.
-struct CompositionAccuracyRecord {
-    CompositionAccuracyAllocation allocation;
-    TaylorRemainderDetail::CompositionBudgetReport<FloatDP::PrecisionType> composition;
-    std::vector<FloatDP> certified_scalar_errors;
+template<class Raw>
+struct TypedCompositionAccuracyRecord {
+    TypedCompositionAccuracyAllocation<Raw> allocation;
+    TaylorRemainderDetail::CompositionBudgetReport<typename Raw::PrecisionType> composition;
+    std::vector<Raw> certified_scalar_errors;
     bool accepted = false;
 };
+
+using CompositionAccuracyRecord = TypedCompositionAccuracyRecord<FloatDP>;
 
 //! \brief Translate the active composition exception only for an indexed Horner failure.
 [[noreturn]] inline void rethrow_composition_failure(const std::optional<std::size_t>& failed_output) {
@@ -144,12 +147,12 @@ struct CompositionAccuracyRecord {
 //! interval and symbolic states and ordinary rectangular outer maps.
 //! Neither inherited uncertainty nor enclosure assembly inflation is
 //! counted again as a fresh scalar error.
-template<class Patch, class State, class Attach>
+template<class Patch, class State, class Raw, class Attach>
 State certify_allocated_composition(
-    const Patch& point, const State& inner, const std::vector<FloatDP>& total_targets,
-    CompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions,
-    const std::vector<FloatDP>* correction, const Attach& attach) {
-    record = CompositionAccuracyRecord{};
+    const Patch& point, const State& inner, const std::vector<Raw>& total_targets,
+    TypedCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions,
+    const std::vector<Raw>* correction, const Attach& attach) {
+    record = TypedCompositionAccuracyRecord<Raw>{};
     record.allocation = allocate_composition_accuracy_from_radii(
         composition_local_errors(point, correction), total_targets);
     auto result = [&] {
@@ -160,11 +163,18 @@ State certify_allocated_composition(
             rethrow_composition_failure(record.composition.failed_output);
         }
     }();
-    std::vector<FloatDP> totals;
+    std::vector<Raw> totals;
     totals.reserve(total_targets.size());
+    if (record.composition.attempts.size() != total_targets.size())
+        throw std::logic_error("Incomplete scalar composition accuracy certificate");
     for (std::size_t i = 0u; i != total_targets.size(); ++i) {
-        const FloatDP horner = record.composition.attempts.at(i).back().raw();
-        const auto total = (FloatDPBounds(record.allocation.local_errors[i]) + FloatDPBounds(horner)).upper_raw();
+        if (record.composition.attempts[i].empty())
+            throw std::logic_error("Missing scalar Horner trial");
+        const Raw horner = record.composition.attempts[i].back().raw();
+        const auto precision = total_targets[i].precision();
+        if (horner.precision() != precision || !is_finite(horner) || horner < Raw(0u, precision))
+            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, i);
+        const auto total = (Bounds<Raw>(record.allocation.local_errors[i]) + Bounds<Raw>(horner)).upper_raw();
         if (!is_finite(total) || total > total_targets[i])
             throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, i);
         totals.push_back(total);
@@ -178,12 +188,12 @@ State certify_allocated_composition(
 }
 
 //! \brief Compose an ordinary rectangular outer map under scalar budgets.
-template<class Patch, class State>
+template<class Patch, class State, class Raw>
 State compose_with_allocated_accuracy(
-    const Patch& outer, const State& inner, const std::vector<FloatDP>& total_targets,
-    CompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions = {}) {
+    const Patch& outer, const State& inner, const std::vector<Raw>& total_targets,
+    TypedCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions = {}) {
     return certify_allocated_composition(outer, inner, total_targets, record, suggestions,
-        nullptr, [](State result) { return result; });
+        static_cast<const std::vector<Raw>*>(nullptr), [](State result) { return result; });
 }
 
 //! \brief Compose the global point, then attach a certified fibre correction.
@@ -192,11 +202,11 @@ State compose_with_allocated_accuracy(
 //! it does not select a new candidate or perform another numerical solve.
 //! \details This is deliberately not composition of a corrected native
 //! patch: its correction has only been proved on the selected covering.
-template<class Patch, class State, class Attach>
+template<class Patch, class State, class Raw, class Attach>
 State compose_with_scoped_accuracy(
-    const Patch& point, const State& inner, const std::vector<FloatDP>& correction,
-    const std::vector<FloatDP>& total_targets, CompositionAccuracyRecord& record,
-    const Attach& attach, const std::vector<FloatDP>& suggestions = {}) {
+    const Patch& point, const State& inner, const std::vector<Raw>& correction,
+    const std::vector<Raw>& total_targets, TypedCompositionAccuracyRecord<Raw>& record,
+    const Attach& attach, const std::vector<Raw>& suggestions = {}) {
     return certify_allocated_composition(point, inner, total_targets, record, suggestions,
         &correction, [&](State result) { return attach(std::move(result), correction); });
 }
@@ -398,12 +408,12 @@ auto certify_allocated_affine_composition(
 }
 
 //! \brief Symbolic affine composition using the common physical allocator.
-template<class Patch, class State>
+template<class Patch, class State, class Raw>
 State compose_affine_with_allocated_accuracy(
-    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& outer, const State& inner, SymbolicRemainderPolicy physical_policy,
-    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
-    const std::vector<FloatDP>& suggestions = {}) {
+    const std::vector<Raw>& targets, TypedAffineCompositionAccuracyRecord<Raw>& record,
+    const std::vector<Raw>& suggestions = {}) {
     return certify_allocated_affine_composition(output, outer, targets, record,
                                                 [&](const auto& allowances, auto& report) {
                                                     return compose_affine_with_budget(output, offset, outer, inner,
@@ -412,12 +422,12 @@ State compose_affine_with_allocated_accuracy(
 }
 
 //! \brief Native interval affine composition with identical physical acceptance.
-template<class Patch>
+template<class Patch, class Raw>
 Patch compose_affine_with_allocated_accuracy(
-    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& outer, const Patch& inner,
-    const std::vector<FloatDP>& targets, AffineCompositionAccuracyRecord& record,
-    const std::vector<FloatDP>& suggestions = {}) {
+    const std::vector<Raw>& targets, TypedAffineCompositionAccuracyRecord<Raw>& record,
+    const std::vector<Raw>& suggestions = {}) {
     return certify_allocated_affine_composition(output, outer, targets, record,
                                                 [&](const auto& allowances, auto& report) {
                                                     return compose_affine_with_budget(output, offset, outer, inner,
@@ -429,12 +439,12 @@ Patch compose_affine_with_allocated_accuracy(
 //! \details The point remains valid on its numerical rectangle. The
 //! correction is mapped and reserved before Horner, then attached only
 //! on the carried result. Its correlation is not replaced by a box.
-template<class Patch, class State>
+template<class Patch, class State, class Raw>
 State compose_affine_with_scoped_accuracy(
-    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& point, const State& inner, SymbolicRemainderPolicy physical_policy,
-    const std::vector<FloatDP>& correction, const std::vector<FloatDP>& targets,
-    AffineCompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions = {}) {
+    const std::vector<Raw>& correction, const std::vector<Raw>& targets,
+    TypedAffineCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions = {}) {
     return certify_affine_composition(output, point, targets, record,
         [&](const auto& allowances, auto& report) {
             return compose_affine_with_budget(output, offset, point, inner,
@@ -446,16 +456,16 @@ State compose_affine_with_scoped_accuracy(
 }
 
 //! \brief Scoped affine interval composition with the identical physical budget.
-template<class Patch>
+template<class Patch, class Raw>
 Patch compose_affine_with_scoped_accuracy(
-    const Matrix<FloatDPBounds>& output, const Vector<FloatDP>& offset,
+    const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& point, const Patch& inner,
-    const std::vector<FloatDP>& correction, const std::vector<FloatDP>& targets,
-    AffineCompositionAccuracyRecord& record, const std::vector<FloatDP>& suggestions = {}) {
+    const std::vector<Raw>& correction, const std::vector<Raw>& targets,
+    TypedAffineCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions = {}) {
     return certify_affine_composition(output, point, targets, record,
         [&](const auto& allowances, auto& report) {
             return compose_affine_with_budget(output, offset, point, inner, allowances, report, suggestions);
-        }, &correction, [](Patch result, const auto&, const std::vector<FloatDP>& radii) {
+        }, &correction, [](Patch result, const auto&, const std::vector<Raw>& radii) {
             for (SizeType i = 0u; i != result.result_size(); ++i)
                 result.model(i).error() += typename Patch::ErrorType(radii[i]);
             return result;
@@ -468,12 +478,13 @@ Patch compose_affine_with_scoped_accuracy(
 //! In the ordinary kernel these coordinate systems coincide. The view borrows
 //! the record; do not retain it across candidate reset or record mutation.
 //! Intrinsic input approximation and inherited uncertainty are not included.
-struct CompositionCertificateView {
-    const std::vector<FloatDP>& physical_targets;
-    const std::vector<FloatDP>& physical_total_errors;
-    const std::vector<FloatDP>& native_local_errors;
-    const std::vector<FloatDP>& native_horner_targets;
-    const TaylorRemainderDetail::CompositionBudgetReport<FloatDP::PrecisionType>& native_horner;
+template<class Raw>
+struct TypedCompositionCertificateView {
+    const std::vector<Raw>& physical_targets;
+    const std::vector<Raw>& physical_total_errors;
+    const std::vector<Raw>& native_local_errors;
+    const std::vector<Raw>& native_horner_targets;
+    const TaylorRemainderDetail::CompositionBudgetReport<typename Raw::PrecisionType>& native_horner;
     bool accepted;
 
     //! \brief Require a complete accepted physical certificate, not a partial trial.
@@ -482,15 +493,19 @@ struct CompositionCertificateView {
     }
 };
 
+using CompositionCertificateView = TypedCompositionCertificateView<FloatDP>;
+
 //! \brief Ordinary evidence uses the same rows for native and physical outputs.
-inline CompositionCertificateView composition_certificate(const CompositionAccuracyRecord& record) {
+template<class Raw>
+TypedCompositionCertificateView<Raw> composition_certificate(const TypedCompositionAccuracyRecord<Raw>& record) {
     return {record.allocation.total_targets, record.certified_scalar_errors,
             record.allocation.local_errors, record.allocation.horner_targets,
             record.composition, record.accepted};
 }
 
 //! \brief Affine evidence keeps native Horner columns distinct from physical rows.
-inline CompositionCertificateView composition_certificate(const AffineCompositionAccuracyRecord& record) {
+template<class Raw>
+TypedCompositionCertificateView<Raw> composition_certificate(const TypedAffineCompositionAccuracyRecord<Raw>& record) {
     return {record.physical_targets, record.composition.physical_total_error,
             record.native_local_errors, record.native_horner_targets,
             record.composition.local, record.accepted && record.composition.physical_certified};
