@@ -157,13 +157,14 @@ IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::factor_nati
     Vector<Bool> exactly_zero_centred(n, false);
     auto centred = zeros();
     for (SizeType i = 0u; i != n; ++i) {
-        centre[i] = state_taylor.model(i).value().raw();
+        const Raw value = state_taylor.model(i).value().raw();
+        centre.set(i, value);
         exactly_zero_centred[i] =
-            exact_constant_taylor_model_component(state_taylor.model(i), centre[i]);
+            exact_constant_taylor_model_component<Raw>(state_taylor.model(i), value);
         // Subtracting equal constants through general interval arithmetic can
         // introduce an artificial remainder.  Retain the certified zero.
         if (!exactly_zero_centred[i]) {
-            centred.set(i, state_taylor.get(i) - B(centre[i]));
+            centred.set(i, state_taylor.get(i) - B(value));
         }
     }
 
