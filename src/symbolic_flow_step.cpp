@@ -189,57 +189,71 @@ PreconditionedState::PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP>
     _local_domain = cast_exact_box(widen(hull(segment_domain, UpperBoxType(_normalised_mapping.range()))));
 }
 
-SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
-                                               const ValidatedIntegrationStep& local, bool externally_conditioned)
-    : SymbolicTaylorFlowStep(std::move(reaches), std::move(evolve),
-                             local.initial_time(), local.time_step(), local.reach_time_offset(),
-                             !externally_conditioned && local.has_explicit_time(),
-                             externally_conditioned ? ExactBoxType(0u) : local.constant_parameter_domain()) {}
+template<class Raw>
+TypedSymbolicTaylorFlowStep<Raw>::TypedSymbolicTaylorFlowStep(
+    std::vector<State> reaches, State evolve,
+    const ValidatedIntegrationStep& local, bool externally_conditioned)
+    : TypedSymbolicTaylorFlowStep(std::move(reaches), std::move(evolve),
+        local.initial_time(), local.time_step(), local.reach_time_offset(),
+        !externally_conditioned && local.has_explicit_time(),
+        externally_conditioned ? ExactBoxType(0u) : local.constant_parameter_domain()) {}
 
-SymbolicTaylorFlowStep::SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
-                                               const StepSizeType& initial_time, const StepSizeType& duration,
-                                               const StepSizeType& reach_time_offset, bool explicit_time,
-                                               ExactBoxType parameters)
+template<class Raw>
+TypedSymbolicTaylorFlowStep<Raw>::TypedSymbolicTaylorFlowStep(
+    std::vector<State> reaches, State evolve,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    const StepSizeType& reach_time_offset, bool explicit_time, ExactBoxType parameters)
     : _reach_models(std::move(reaches)), _evolve_model(std::move(evolve)),
       _initial_time(initial_time), _time_step(duration),
       _reach_time_offset(reach_time_offset), _has_explicit_time(explicit_time),
-      _constant_parameter_domain(std::move(parameters)) {}
-
-const SymbolicTaylorState& SymbolicTaylorFlowStep::reach_model() const {
-    if (_reach_models.size() != 1u) {
-        throw std::logic_error("Symbolic reach_model requires a single reach patch");
+      _constant_parameter_domain(std::move(parameters)) {
+    if (_reach_models.empty() || _reach_models.front().argument_size() == 0u ||
+        !(duration > StepSizeType(0u)))
+        throw std::invalid_argument("Invalid symbolic flow branch metadata");
+    for (const auto& model : _reach_models) {
+        if (model.precision() != precision() || model.result_size() != _evolve_model.result_size() ||
+            model.argument_size() <= reach_time_index())
+            throw std::invalid_argument("Incompatible symbolic flow branch characteristics");
     }
+}
+
+template<class Raw>
+const typename TypedSymbolicTaylorFlowStep<Raw>::State&
+TypedSymbolicTaylorFlowStep<Raw>::reach_model() const {
+    if (_reach_models.size() != 1u)
+        throw std::logic_error("Symbolic reach_model requires a single reach patch");
     return _reach_models.front();
 }
 
-std::vector<SymbolicTaylorState> SymbolicTaylorFlowStep::reach_sections(
-    const StepSizeType& absolute_time) const {
+template<class Raw>
+std::vector<typename TypedSymbolicTaylorFlowStep<Raw>::State>
+TypedSymbolicTaylorFlowStep<Raw>::reach_sections(const StepSizeType& absolute_time) const {
     return IntegrationDetail::native_symbolic_reach_sections(_reach_models, reach_time_index(),
         initial_time(), time_step(), reach_time_offset(), absolute_time);
 }
 
-SymbolicTaylorState SymbolicTaylorFlowStep::reach_section(const StepSizeType& absolute_time) const {
+template<class Raw>
+typename TypedSymbolicTaylorFlowStep<Raw>::State
+TypedSymbolicTaylorFlowStep<Raw>::reach_section(const StepSizeType& absolute_time) const {
     auto sections = IntegrationDetail::native_symbolic_reach_sections(_reach_models, reach_time_index(),
         initial_time(), time_step(), reach_time_offset(), absolute_time, true);
     return std::move(sections.front());
 }
 
-ValidatedIntegrationStep SymbolicTaylorFlowStep::materialize() const {
-    const ValidatedVectorMultivariateFunctionPatch endpoint(_evolve_model.materialize());
+template<class Raw>
+ValidatedIntegrationStep TypedSymbolicTaylorFlowStep<Raw>::materialize() const {
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    const ValidatedVectorMultivariateFunctionPatch first(_reach_models.front().materialize());
-    UpperBoxType reach_box(first.range());
-    reaches.append(first);
-    for (SizeType i = 1u; i != _reach_models.size(); ++i) {
-        const ValidatedVectorMultivariateFunctionPatch reach(_reach_models[i].materialize());
-        reach_box = hull(reach_box, UpperBoxType(reach.range()));
-        reaches.append(reach);
-    }
-    return ValidatedIntegrationStep(_time_step, reach_box, UpperBoxType(endpoint.range()),
-                                    {}, std::move(reaches), endpoint, _initial_time,
-                                    reach_time_index(), _has_explicit_time, _constant_parameter_domain,
-                                    _reach_time_offset);
+    for (const auto& model : _reach_models)
+        reaches.append(ValidatedVectorMultivariateFunctionPatch(model.materialize()));
+    IntegrationDetail::TypedNativeParameterStepMaps<Raw> maps{
+        std::move(reaches), ValidatedVectorMultivariateFunctionPatch(_evolve_model.materialize()),
+        _initial_time, reach_time_index(), _has_explicit_time, _constant_parameter_domain, _reach_time_offset};
+    IntegrationDetail::validate_native_step_precision(maps, precision());
+    return IntegrationDetail::materialize_native_step_maps(_time_step, maps);
 }
+
+template class TypedSymbolicTaylorFlowStep<FloatDP>;
+template class TypedSymbolicTaylorFlowStep<FloatMP>;
 
 ValidatedIntegrationStep retain_symbolic_continuation(std::shared_ptr<const SymbolicTaylorFlowStep> symbolic) {
     ARIADNE_PRECONDITION(symbolic != nullptr);

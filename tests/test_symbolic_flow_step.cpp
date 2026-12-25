@@ -645,6 +645,65 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Materialize native symbolic branches without narrowing their certified range.
+    void test_native_mp_symbolic_flow_result() {
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using S = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        using Flow = TypedSymbolicTaylorFlowStep<FloatMP>;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const ExactBoxType reach_chart{{-0.125_x, 0.125_x}, {0, 1}};
+        const StepSizeType start(0.5_x), duration(1u);
+        const SymbolicRemainderPolicy policy(8u);
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const FloatMP radius(0.03125_x, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto coordinate = M::identity(reach_chart, sweeper).get(1u);
+            const M reach({coordinate + B(delta), coordinate + B(delta)});
+            const S::Remainder remainder(Vector<FloatMP>(2u, zero),
+                Matrix<FloatMP>(2u, 1u, radius), Vector<FloatMP>(2u, zero));
+            const S tube(reach, remainder, policy);
+            // The independently certified endpoint is deliberately supplied
+            // separately from the reach and remains on the original chart.
+            const S endpoint(M::constant(chart, Vector<B>(2u, B(one) + B(delta)), sweeper),
+                remainder, policy);
+            const std::vector<S> slabs{tube.restriction(ExactBoxType{{-0.125_x, 0.125_x}, {0, 0.5_x}}),
+                tube.restriction(ExactBoxType{{-0.125_x, 0.125_x}, {0.5_x, 1}})};
+            const auto flow = Flow::from_certified_branches(slabs, endpoint, start, duration,
+                start, false, ExactBoxType(0u));
+            ARIADNE_TESTING_EXPECT_EQUAL(flow.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(flow.final_time(), start + duration);
+            ARIADNE_TESTING_EXPECT_EQUAL(flow.reach_sections(start + hlf(duration)).size(), 2u);
+            const auto ordinary = flow.materialize();
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.reach_models().size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.reach_time_offset(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.evolve_model().domain(), chart);
+            const auto* native = dynamic_cast<const M*>(ordinary.evolve_model().raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+            const auto native_endpoint = native->range();
+            for (SizeType i = 0u; i != 2u; ++i) {
+                const auto& retained = ordinary.native_evolve<FloatMP>()[i];
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.lower_bound().raw().precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.lower_bound().raw(), native_endpoint[i].lower_bound().raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.upper_bound().raw(), native_endpoint[i].upper_bound().raw());
+                ARIADNE_TESTING_EXPECT_EQUAL(ordinary.native_reach<FloatMP>()[i].upper_bound().raw().precision(), precision);
+            }
+            const Vector<FloatMP> difference{one, -one};
+            ARIADNE_TESTING_EXPECT_EQUAL(flow.evolve_model().symbolic_remainder().support(difference).raw(), zero);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, ordinary.native_evolve<FloatDP>());
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                Flow::from_certified_branches({}, endpoint, start, duration, start, false, ExactBoxType(0u)));
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const S incompatible = S::identity(reach_chart, TrivialSweeper<FloatMP>(other), policy);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                Flow::from_certified_branches({incompatible}, endpoint, start, duration, start, false, ExactBoxType(0u)));
+        }
+    }
+
     //! \brief Allocate each independent local radius before bounded Horner composition.
     void test_coordinated_accuracy_allocation() {
         check_coordinated_accuracy_allocation(false);
@@ -4060,6 +4119,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_affine_composition_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_allocated_composition);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_flow_geometry);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_flow_result);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);

@@ -42,7 +42,8 @@
 
 namespace Ariadne {
 
-class SymbolicTaylorFlowStep;
+template<class Raw> class TypedSymbolicTaylorFlowStep;
+using SymbolicTaylorFlowStep = TypedSymbolicTaylorFlowStep<FloatDP>;
 namespace IntegrationDetail {
 template<class Raw> struct TypedNativeParameterStepMaps;
 using NativeParameterStepMaps = TypedNativeParameterStepMaps<FloatDP>;

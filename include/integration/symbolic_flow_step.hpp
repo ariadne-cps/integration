@@ -28,6 +28,7 @@
 #ifndef ARIADNE_SYMBOLIC_FLOW_STEP_HPP
 #define ARIADNE_SYMBOLIC_FLOW_STEP_HPP
 
+#include <utility>
 #include <vector>
 
 #include "integration/validated_integration_request.hpp"
@@ -53,21 +54,23 @@ struct SymbolicPreconditionedMapping {
 //! argument for time, after its own carried and fresh input arguments. High-order
 //! reach and endpoint may have different fresh input domains. Neither model is implicitly converted to a scalar-error
 //! patch. No reconditioning or choice of local solver is performed here.
-class SymbolicTaylorFlowStep {
-    std::vector<SymbolicTaylorState> _reach_models;
-    SymbolicTaylorState _evolve_model;
+template<class Raw>
+class TypedSymbolicTaylorFlowStep {
+    using State = SymbolicRemainderPolicy::Function<Raw>;
+    std::vector<State> _reach_models;
+    State _evolve_model;
     StepSizeType _initial_time;
     StepSizeType _time_step;
     StepSizeType _reach_time_offset;
     bool _has_explicit_time;
     ExactBoxType _constant_parameter_domain;
 
-    SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
+    TypedSymbolicTaylorFlowStep(std::vector<State> reaches, State evolve,
                            const ValidatedIntegrationStep& local, bool externally_conditioned);
     //! \brief Assemble directly from already composed certified symbolic branches.
     //! \details Used when no native ValidatedIntegrationStep describes the
     //! actual physical inclusion. Materialization validates the final maps.
-    SymbolicTaylorFlowStep(std::vector<SymbolicTaylorState> reaches, SymbolicTaylorState evolve,
+    TypedSymbolicTaylorFlowStep(std::vector<State> reaches, State evolve,
                            const StepSizeType& initial_time, const StepSizeType& duration,
                            const StepSizeType& reach_time_offset, bool explicit_time,
                            ExactBoxType parameters);
@@ -82,16 +85,32 @@ class SymbolicTaylorFlowStep {
         const ValidatedVectorMultivariateFunctionPatch*);
 
   public:
+    //! \brief Assemble already certified symbolic reach and endpoint branches.
+    //! \pre Each branch is a validated enclosure of the same accepted step.
+    //! \details This operation checks structural compatibility, not the
+    //! underlying numerical proof. The public integration dispatch remains
+    //! responsible for acquiring that proof.
+    static TypedSymbolicTaylorFlowStep from_certified_branches(
+        std::vector<State> reaches, State evolve, const StepSizeType& initial_time,
+        const StepSizeType& duration, const StepSizeType& reach_time_offset,
+        bool explicit_time, ExactBoxType parameters) {
+        return TypedSymbolicTaylorFlowStep(std::move(reaches), std::move(evolve),
+            initial_time, duration, reach_time_offset, explicit_time, std::move(parameters));
+    }
+
+    //! \brief Actual arithmetic precision shared by every branch.
+    auto precision() const { return _evolve_model.precision(); }
+
     //! \brief All validated reach patches on the original arguments and their time slabs.
     //! \details Slabs are ordered by nondecreasing start time.
     //! Every patch is composed from the same carried state, not the
     //! previous slab's endpoint. The collection covers the entire step.
-    const std::vector<SymbolicTaylorState>& reach_models() const { return _reach_models; }
+    const std::vector<State>& reach_models() const { return _reach_models; }
     //! \brief Single-patch convenience accessor retained for ordinary local solvers.
     //! \throws std::logic_error if the tube consists of more than one patch.
-    const SymbolicTaylorState& reach_model() const;
+    const State& reach_model() const;
     //! \brief Validated endpoint over the original arguments, including fixed parameters.
-    const SymbolicTaylorState& evolve_model() const { return _evolve_model; }
+    const State& evolve_model() const { return _evolve_model; }
     //! \brief Duration actually certified by the local solver.
     const StepSizeType& time_step() const { return _time_step; }
     //! \brief Absolute start time.
@@ -109,11 +128,11 @@ class SymbolicTaylorFlowStep {
     //! \brief All certified sections at an absolute time in this step.
     //! \details Overlapping slabs, including shared boundary times, may
     //! provide several independent certificates for the same flow section.
-    std::vector<SymbolicTaylorState> reach_sections(const StepSizeType& absolute_time) const;
+    std::vector<State> reach_sections(const StepSizeType& absolute_time) const;
     //! \brief One certified reach section at an absolute time in this step.
     //! \details Select the first containing slab in collection order.
     //! Use reach_sections to obtain every available certificate.
-    SymbolicTaylorState reach_section(const StepSizeType& absolute_time) const;
+    State reach_section(const StepSizeType& absolute_time) const;
     //! \brief Explicitly box the remainder for existing common step consumers.
     //! \details This produces a conservative ordinary result; it is not the
     //! symbolic state to carry forward. The native maps are unchanged.
