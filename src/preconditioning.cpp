@@ -132,6 +132,23 @@ Bool exact_constant_taylor_model_component(
 } // namespace
 
 template<class Raw>
+Matrix<Bounds<Raw>> IntegrationDetail::native_affine_inverse(const Matrix<Raw>& linear_map) {
+    const auto n = linear_map.row_size();
+    if (linear_map.column_size() != n)
+        throw std::invalid_argument("Native affine map must be square");
+    const auto precision = linear_map.zero_element().precision();
+    Matrix<Bounds<Raw>> bounded(n, n, precision);
+    for (SizeType i = 0u; i != n; ++i)
+        for (SizeType j = 0u; j != n; ++j) {
+            const Raw& entry = linear_map[i][j];
+            if (entry.precision() != precision || !is_finite(entry))
+                throw std::invalid_argument("Invalid native affine matrix coefficient");
+            bounded[i][j] = Bounds<Raw>(entry);
+        }
+    return lu_inverse(bounded);
+}
+
+template<class Raw>
 IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::factor_native_interval_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
@@ -244,13 +261,7 @@ IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::factor_nati
         rotation = cast_exact(approximate_Q);
     }
 
-    // Use Algebra's existing validated LU inverse for either arithmetic.
-    // MP has no exported inverse(Matrix<Raw>) specialization.
-    Matrix<B> bounded_rotation(n, n, precision);
-    for (SizeType i = 0u; i != n; ++i)
-        for (SizeType j = 0u; j != n; ++j)
-            bounded_rotation[i][j] = B(rotation[i][j]);
-    const Matrix<B> inverse_rotation = lu_inverse(bounded_rotation);
+    const auto inverse_rotation = native_affine_inverse<Raw>(rotation);
     auto rotated = zeros();
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
@@ -309,40 +320,60 @@ ExactBoxType affine_physical_state_box(
     return cast_exact_box(widen(physical.range()));
 }
 
-UpperBoxType precondition_state_box(const UpperBoxType& physical,
-                                    const Vector<FloatDP>& centre,
-                                    const Matrix<FloatDP>& linear_map) {
+template<class Raw>
+Box<Interval<UpperBound<Raw>>> IntegrationDetail::precondition_native_state_box(
+    const Box<Interval<UpperBound<Raw>>>& physical,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map) {
+    using B = Bounds<Raw>;
     const SizeType n = centre.size();
     ARIADNE_PRECONDITION(physical.dimension() == n);
     ARIADNE_PRECONDITION(linear_map.row_size() == n && linear_map.column_size() == n);
-    const Matrix<FloatDPBounds> inverse_map = inverse(linear_map);
-    UpperBoxType local(n);
+    const auto precision = centre.zero_element().precision();
+    if (linear_map.zero_element().precision() != precision)
+        throw std::invalid_argument("Incompatible native affine matrix precision");
+    for (SizeType j = 0u; j != n; ++j) {
+        if (centre[j].precision() != precision || !is_finite(centre[j]) ||
+            physical[j].lower_bound().raw().precision() != precision ||
+            physical[j].upper_bound().raw().precision() != precision)
+            throw std::invalid_argument("Incompatible native affine box precision");
+    }
+    const auto inverse_map = native_affine_inverse<Raw>(linear_map);
+    Box<Interval<UpperBound<Raw>>> local(n, make_interval(B(0u, precision)));
     for (SizeType i = 0u; i != n; ++i) {
-        FloatDPBounds value(0u, dp);
+        B value(0u, precision);
         for (SizeType j = 0u; j != n; ++j) {
             value += inverse_map[i][j] * (cast_singleton(physical[j]) - centre[j]);
         }
-        local[i] = UpperIntervalType(value.lower(), value.upper());
+        local[i] = make_interval(value);
     }
     return local;
 }
 
-ValidatedVectorMultivariateFunction precondition_vector_field(
+template<class Raw>
+ValidatedVectorMultivariateFunction IntegrationDetail::precondition_native_vector_field(
     const ValidatedVectorMultivariateFunction& field,
-    const Vector<FloatDP>& centre,
-    const Matrix<FloatDP>& linear_map,
+    const Vector<Raw>& centre,
+    const Matrix<Raw>& linear_map,
     bool insert_unused_time) {
+    using B = Bounds<Raw>;
     const SizeType n = centre.size();
     ARIADNE_PRECONDITION(n != 0u && field.result_size() == n && field.argument_size() >= n);
     ARIADNE_PRECONDITION(linear_map.row_size() == n && linear_map.column_size() == n);
-    const FloatDP zero(0u, dp), one(1u, dp), minus_one(-1, dp);
+    const auto precision = centre.zero_element().precision();
+    if (linear_map.zero_element().precision() != precision)
+        throw std::invalid_argument("Incompatible native affine matrix precision");
+    const Raw zero(0u, precision), one(1u, precision), minus_one(-1, precision);
     bool identity = true;
     bool translated = false;
     for (SizeType i = 0u; i != n; ++i) {
+        if (centre[i].precision() != precision || !is_finite(centre[i]))
+            throw std::invalid_argument("Invalid native affine centre coefficient");
         if (centre[i] != zero) {
             translated = true;
         }
         for (SizeType j = 0u; j != n; ++j) {
+            if (linear_map[i][j].precision() != precision || !is_finite(linear_map[i][j]))
+                throw std::invalid_argument("Invalid native affine matrix coefficient");
             if (linear_map[i][j] != (i == j ? one : zero)) {
                 identity = false;
             }
@@ -360,7 +391,7 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
     // In particular, do not multiply a non-singleton inverse entry by
     // an approximate zero or replace it by its midpoint.
     const auto append_term = [&](std::optional<ScalarFunction>& sum,
-                                 const ScalarFunction& variable, const FloatDPBounds& weight) {
+                                 const ScalarFunction& variable, const B& weight) {
         if (weight.lower_raw() == zero && weight.upper_raw() == zero) {
             return;
         }
@@ -371,7 +402,7 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
             if (weight.lower_raw() == minus_one && weight.upper_raw() == minus_one) {
                 return -variable;
             }
-            return variable * weight;
+            return variable * ValidatedNumber(weight);
         }();
         if (sum) {
             *sum = *sum + term;
@@ -383,10 +414,10 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
     for (SizeType i = 0u; i != n; ++i) {
         std::optional<ScalarFunction> value;
         if (centre[i] != zero) {
-            value.emplace(ScalarFunction::constant(arity, FloatDPBounds(centre[i])));
+            value.emplace(ScalarFunction::constant(arity, ValidatedNumber(B(centre[i]))));
         }
         for (SizeType j = 0u; j != n; ++j) {
-            append_term(value, coordinates[j], FloatDPBounds(linear_map[i][j]));
+            append_term(value, coordinates[j], B(linear_map[i][j]));
         }
         arguments.append(value ? *value : ScalarFunction::constant(arity, 0));
     }
@@ -399,7 +430,7 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
     if (identity) {
         return physical_field;
     }
-    const Matrix<FloatDPBounds> inverse_map = inverse(linear_map);
+    const auto inverse_map = native_affine_inverse<Raw>(linear_map);
     List<ScalarFunction> components;
     for (SizeType i = 0u; i != n; ++i) {
         std::optional<ScalarFunction> value;
@@ -409,6 +440,30 @@ ValidatedVectorMultivariateFunction precondition_vector_field(
         components.append(value ? *value : ScalarFunction::constant(arity, 0));
     }
     return ValidatedVectorMultivariateFunction(components);
+}
+
+template Matrix<FloatDPBounds> IntegrationDetail::native_affine_inverse<FloatDP>(const Matrix<FloatDP>&);
+template Matrix<FloatMPBounds> IntegrationDetail::native_affine_inverse<FloatMP>(const Matrix<FloatMP>&);
+
+template Box<Interval<UpperBound<FloatDP>>> IntegrationDetail::precondition_native_state_box<FloatDP>(
+    const Box<Interval<UpperBound<FloatDP>>>&, const Vector<FloatDP>&, const Matrix<FloatDP>&);
+template Box<Interval<UpperBound<FloatMP>>> IntegrationDetail::precondition_native_state_box<FloatMP>(
+    const Box<Interval<UpperBound<FloatMP>>>&, const Vector<FloatMP>&, const Matrix<FloatMP>&);
+
+template ValidatedVectorMultivariateFunction IntegrationDetail::precondition_native_vector_field<FloatDP>(
+    const ValidatedVectorMultivariateFunction&, const Vector<FloatDP>&, const Matrix<FloatDP>&, bool);
+template ValidatedVectorMultivariateFunction IntegrationDetail::precondition_native_vector_field<FloatMP>(
+    const ValidatedVectorMultivariateFunction&, const Vector<FloatMP>&, const Matrix<FloatMP>&, bool);
+
+UpperBoxType precondition_state_box(const UpperBoxType& physical,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map) {
+    return IntegrationDetail::precondition_native_state_box<FloatDP>(physical, centre, linear_map);
+}
+
+ValidatedVectorMultivariateFunction precondition_vector_field(
+    const ValidatedVectorMultivariateFunction& field,
+    const Vector<FloatDP>& centre, const Matrix<FloatDP>& linear_map, bool insert_unused_time) {
+    return IntegrationDetail::precondition_native_vector_field<FloatDP>(field, centre, linear_map, insert_unused_time);
 }
 
 } // namespace Ariadne

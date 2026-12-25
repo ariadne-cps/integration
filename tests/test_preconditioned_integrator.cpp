@@ -287,6 +287,80 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Retain the native inverse and coefficient constants in the actual field.
+    Void test_native_mp_affine_field() {
+        using namespace IntegrationDetail;
+        using B = FloatMPBounds;
+        const auto v = EffectiveScalarMultivariateFunction::coordinates(4u);
+        const ValidatedVectorMultivariateFunction field =
+            EffectiveVectorMultivariateFunction({v[0u] + v[2u] + v[3u], v[1u] - v[3u]});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), two(2u, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const FloatMP shift = add(up, one, delta);
+            const Vector<FloatMP> centre{shift, two};
+            auto map = Matrix<FloatMP>::identity(2u, precision);
+            map[0u][1u] = shift;
+            const auto inverse = native_affine_inverse<FloatMP>(map);
+            ARIADNE_TESTING_EXPECT_EQUAL(inverse[0u][1u].precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(inverse[0u][1u].lower_raw(), -shift);
+            ARIADNE_TESTING_EXPECT_EQUAL(inverse[0u][1u].upper_raw(), -shift);
+            const auto transformed = precondition_native_vector_field<FloatMP>(field, centre, map);
+            ARIADNE_TESTING_EXPECT_EQUAL(transformed.argument_size(), 4u);
+            const auto result = transformed(Vector<B>{B(zero), B(zero), B(zero), B(zero)});
+            // g(0,0,0,0) = (-(1+delta), 2), exactly representable in MP.
+            // Containment alone would not detect a silent outward DP conversion.
+            ARIADNE_TESTING_EXPECT_EQUAL(result[0u].lower_raw(), -shift);
+            ARIADNE_TESTING_EXPECT_EQUAL(result[0u].upper_raw(), -shift);
+            ARIADNE_TESTING_EXPECT_EQUAL(result[1u].lower_raw(), two);
+            ARIADNE_TESTING_EXPECT_EQUAL(result[1u].upper_raw(), two);
+            ARIADNE_TESTING_EXPECT_EQUAL(result[0u].precision(), precision);
+            const auto timed = transformed(Vector<B>{B(zero), B(zero), B(one), B(one)});
+            // g(0,0,1,1) = (2,1); both trailing arguments matter.
+            ARIADNE_TESTING_PROVE(refines(B(two), timed[0u]));
+            ARIADNE_TESTING_PROVE(refines(B(one), timed[1u]));
+            const auto extended = precondition_native_vector_field<FloatMP>(field, centre, map, true);
+            ARIADNE_TESTING_EXPECT_EQUAL(extended.argument_size(), 5u);
+            const auto extended_result = extended(Vector<B>{B(zero), B(zero), B(7, precision), B(one), B(one)});
+            ARIADNE_TESTING_EXPECT_EQUAL(extended_result[0u].lower_raw(), timed[0u].lower_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(extended_result[0u].upper_raw(), timed[0u].upper_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(extended_result[1u].lower_raw(), timed[1u].lower_raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(extended_result[1u].upper_raw(), timed[1u].upper_raw());
+
+            // A physical enclosure whose endpoint differs from the centre
+            // by a native-only amount. The inverse box is not a function domain.
+            const auto physical_shift = add(up, shift, delta);
+            const Box<Interval<UpperBound<FloatMP>>> physical{
+                make_interval(B(physical_shift)), make_interval(B(two))};
+            const auto local = precondition_native_state_box<FloatMP>(physical, centre, map);
+            ARIADNE_TESTING_EXPECT_EQUAL(local[0u].lower_bound().raw(), delta);
+            ARIADNE_TESTING_EXPECT_EQUAL(local[0u].upper_bound().raw(), delta);
+            ARIADNE_TESTING_EXPECT_EQUAL(local[1u].lower_bound().raw(), zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(local[1u].upper_bound().raw(), zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(local[0u].upper_bound().raw().precision(), precision);
+
+            // Non-dyadic inverse: 1/3 must remain a validated native
+            // interval, not a midpoint or an outward DP approximation.
+            const Vector<FloatMP> origin{zero, zero};
+            auto scaled = Matrix<FloatMP>::identity(2u, precision);
+            scaled[1u][1u] = FloatMP(3u, precision);
+            const auto bounded_inverse = native_affine_inverse<FloatMP>(scaled);
+            ARIADNE_TESTING_PROVE(bounded_inverse[1u][1u].lower_raw() < bounded_inverse[1u][1u].upper_raw());
+            ARIADNE_TESTING_PROVE(refines(B(one), bounded_inverse[1u][1u] * B(3, precision)));
+            const auto scaled_field = precondition_native_vector_field<FloatMP>(field, origin, scaled);
+            const auto scaled_value = scaled_field(Vector<B>{B(zero), B(one), B(zero), B(zero)});
+            ARIADNE_TESTING_PROVE(refines(B(one), scaled_value[1u]));
+            ARIADNE_TESTING_EXPECT_EQUAL(scaled_value[1u].precision(), precision);
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const auto wrong = Matrix<FloatMP>::identity(2u, other);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                precondition_native_vector_field<FloatMP>(field, centre, wrong));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                precondition_native_state_box<FloatMP>(physical, centre, wrong));
+        }
+    }
+
     Void test_solver_independent_preconditioning() {
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
         const ExactBoxType domain{
@@ -1911,6 +1985,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_preconditioned_integrator");
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_solver_independent_preconditioning);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_frame);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_field);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);

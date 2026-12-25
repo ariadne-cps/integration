@@ -57,6 +57,26 @@ NativeIntervalAffineFrame<Raw> factor_native_interval_state(
     const ValidatedFunctionPatchFactory& factory,
     AffinePreconditioningStrategy strategy);
 
+//! \brief Validated inverse of the actual rounded frame matrix.
+//! \details Reuse Algebra's native interval LU, without assuming orthogonality.
+template<class Raw>
+Matrix<Bounds<Raw>> native_affine_inverse(const Matrix<Raw>& linear_map);
+
+//! \brief Map a native physical box through the certified inverse frame.
+template<class Raw>
+Box<Interval<UpperBound<Raw>>> precondition_native_state_box(
+    const Box<Interval<UpperBound<Raw>>>& physical,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map);
+
+//! \brief Transform the actual validated equation, preserving trailing arguments.
+//! \details Constants carry the native bounded coefficients through the
+//! precision-independent function interface; no DP surrogate is constructed.
+template<class Raw>
+ValidatedVectorMultivariateFunction precondition_native_vector_field(
+    const ValidatedVectorMultivariateFunction& field,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map,
+    bool insert_unused_time = false);
+
 } // namespace Ariadne::IntegrationDetail
 
 #endif
