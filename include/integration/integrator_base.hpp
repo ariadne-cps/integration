@@ -61,10 +61,13 @@ struct CoordinatedAccuracyCandidate;
 
 //! \brief Fixed trial tube in numerical coordinates, with optional directly
 //! certified physical enclosure of the same initial trajectories.
-struct PreparedFlowBounds {
-    UpperBoxType local;
-    std::optional<UpperBoxType> physical;
+template<class Raw>
+struct TypedPreparedFlowBounds {
+    using BoxType = Box<Interval<UpperBound<Raw>>>;
+    BoxType local;
+    std::optional<BoxType> physical;
 };
+using PreparedFlowBounds = TypedPreparedFlowBounds<FloatDP>;
 } // namespace IntegrationDetail
 
 //! \brief Native solver accuracy settings, not a local flow certificate.
@@ -389,7 +392,9 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _accept_mp_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
         const FloatMP& native_limit,
         const std::function<bool(ValidatedIntegrationStep&,
-            const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh = {}) const;
+            const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh = {},
+        const std::function<std::optional<IntegrationDetail::TypedPreparedFlowBounds<FloatMP>>(
+            const StepSizeType&)>& prepare_bound = {}) const;
 
     //! \brief Shared method, affine configuration and caller retry floor.
     StepSizeType _affine_numerical_retry_floor(const StepSizeType& method_floor) const;

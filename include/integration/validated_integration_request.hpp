@@ -305,7 +305,7 @@ class ValidatedIntegrationRequest {
     const Vector<FloatMPBounds>& native_mp_bounding_box() const;
     //! \brief A caller-imposed state constraint, distinct from an internal certified tube.
     bool has_state_bound_constraint() const {
-        return has_native_mp_bounding_box() || (has_bounding_box() && !_bounding_box_is_existence_evidence);
+        return (has_native_mp_bounding_box() || has_bounding_box()) && !_bounding_box_is_existence_evidence;
     }
     /** @throws std::logic_error if the solver must choose its own bound. */
     const UpperBoxType& bounding_box() const;

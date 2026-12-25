@@ -7805,6 +7805,116 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Explicit affine bounder uses the selected coordinates and native precision.
+    void test_mp_explicit_affine_bounder() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        struct RecordingBounder final : BounderBase {
+            EulerBounder native;
+            mutable std::vector<StepSizeType> durations;
+            mutable std::vector<Vector<B>> observations;
+            StepSizeType maximum;
+            explicit RecordingBounder(const StepSizeType& cap)
+                : BounderBase(DEFAULT_LIPSCHITZ_TOLERANCE, DEFAULT_MINIMUM_STEP_SIZE), maximum(cap) {}
+            using BounderBase::compute;
+            RecordingBounder* clone() const override { return new RecordingBounder(*this); }
+            Void _write(OutputStream& os) const override { os << "RecordingMPAffineBounder"; }
+            Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction&,
+                const BoxDomainType&, const BoxDomainType&, const Suggestion<StepSizeType>&) const override {
+                throw std::logic_error("MP affine bounding fell back to adaptive DP");
+            }
+            Pair<StepSizeType, UpperBoxType> compute(const ValidatedVectorMultivariateFunction&,
+                const BoxDomainType&, const StepSizeType&, const BoxDomainType&,
+                const Suggestion<StepSizeType>&) const override {
+                throw std::logic_error("MP affine bounding fell back to adaptive DP");
+            }
+            std::optional<UpperBoxType> try_compute_fixed(const ValidatedVectorMultivariateFunction&,
+                const BoxDomainType&, const StepSizeType&, const BoxDomainType&,
+                bool, const StepSizeType&) const override {
+                throw std::logic_error("MP affine bounding fell back to fixed DP");
+            }
+            std::optional<Vector<B>> try_compute_fixed_mp(const ValidatedVectorMultivariateFunction& field,
+                const Vector<B>& initial, const StepSizeType& start, const Vector<B>& parameters,
+                bool timed, const StepSizeType& duration, MultiplePrecision precision) const override {
+                durations.push_back(duration);
+                observations.push_back(initial);
+                if (duration > maximum) return std::nullopt;
+                return native.try_compute_fixed_mp(field, initial, start, parameters, timed, duration, precision);
+            }
+        };
+        const ExactBoxType chart{{1, 1.125_x}};
+        const StepSizeType h(0.03125_x), cap(0.015625_x);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            EffectiveScalarMultivariateFunction::constant(1u, 1u)});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const auto id = M::identity(chart, exact);
+            const M carried({id.get(0u) + B(delta)});
+            const ValidatedVectorMultivariateFunctionPatch mapping(carried);
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
+            graded.set_maximum_error_refinement_iterations(2u);
+            const FloatMP limit(0.03125_x, precision);
+            for (auto* solver : {static_cast<IntegratorBase*>(&ordinary), static_cast<IntegratorBase*>(&graded)}) {
+                solver->set_function_factory(factory);
+                solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.03125));
+                for (const auto coordinates : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+                    solver->set_affine_bounding_coordinates(coordinates);
+                    solver->set_affine_bounder(RecordingBounder(cap));
+                    const ValidatedIntegrationRequest request(field, mapping, suggest(h));
+                    const auto result = solver->step_native(request, limit);
+                    const auto& bounder = dynamic_cast<const RecordingBounder&>(solver->affine_bounder());
+                    ARIADNE_TESTING_REQUIRE(bounder.durations.size() >= 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(bounder.durations.front(), h);
+                    ARIADNE_TESTING_EXPECT_EQUAL(bounder.durations[1u], cap);
+                    ARIADNE_TESTING_PROVE(result.time_step() <= cap);
+                    ARIADNE_TESTING_PROVE(result.time_step() > StepSizeType(0u));
+                    for (const auto& observed : bounder.observations) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(observed[0u].lower_raw().precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(observed[0u].upper_raw().precision(), precision);
+                        if (coordinates == AffineBoundingCoordinates::PHYSICAL)
+                            ARIADNE_TESTING_PROVE(observed[0u].lower_raw() > FloatMP(0.5_x, precision));
+                        else
+                            ARIADNE_TESTING_PROVE(observed[0u].upper_raw() < FloatMP(0.5_x, precision));
+                    }
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.native_evolve<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+                    for (const auto& x0 : {chart[0u].lower_bound(), chart[0u].upper_bound()}) {
+                        const auto x = B(Dyadic(x0), precision);
+                        const auto actual = result.evolve_model()(Vector<B>{x})[0u];
+                        ARIADNE_TESTING_PROVE(refines(x + B(delta) + B(Dyadic(result.time_step()), precision), actual));
+                    }
+
+                    // A fixed request cannot accept a shorter bounder result.
+                    solver->set_affine_bounder(RecordingBounder(cap));
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                        solver->step_native(NumericalProducerTestAccess::fixed_request(request), limit));
+                    const auto& refused = dynamic_cast<const RecordingBounder&>(solver->affine_bounder());
+                    ARIADNE_TESTING_EXPECT_EQUAL(refused.durations.size(), 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(refused.durations.front(), h);
+
+                    // Internal local proof and caller's physical hard tube
+                    // are different constraints, including on continuation.
+                    solver->set_affine_bounder(RecordingBounder(h));
+                    const Vector<B> wide{B(0u, 4u, precision)};
+                    const auto continuation = ValidatedIntegrationRequest(field, result, suggest(cap));
+                    const auto bounded = solver->step_native(continuation.with_native_mp_bounding_box(wide), limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(bounded.time_step(), cap);
+                    ARIADNE_TESTING_PROVE(refines(cast_singleton(bounded.native_reach<FloatMP>()[0u]), wide[0u]));
+                    ARIADNE_TESTING_EXPECT_EQUAL(bounded.initial_time(), result.final_time());
+                    const auto end = result.native_evolve<FloatMP>()[0u];
+                    const Vector<B> tight{B(end.lower_bound().raw(), end.upper_bound().raw())};
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                        solver->step_native(continuation.with_native_mp_bounding_box(tight), limit));
+                }
+            }
+        }
+    }
+
     //! \brief Run both actual Picard methods through the shared native producer.
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
@@ -9383,6 +9493,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_explicit_affine_bounder);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);

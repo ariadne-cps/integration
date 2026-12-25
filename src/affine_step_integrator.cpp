@@ -982,9 +982,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     constexpr bool mp = std::is_same_v<Raw, FloatMP>;
     const auto precision = [&]() {
         if constexpr (mp) {
-            if (native_limit == nullptr || coordinated != nullptr || symbolic_policy != nullptr ||
-                affine_bounding_coordinates() != AffineBoundingCoordinates::NATIVE || _affine_bounder_override)
-                throw std::invalid_argument("Native MP affine step currently requires native bounding and interval completion");
+            if (native_limit == nullptr || coordinated != nullptr || symbolic_policy != nullptr)
+                throw std::invalid_argument("Native MP affine step requires interval completion");
             return native_limit->precision();
         } else {
             return dp;
@@ -1165,27 +1164,79 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         // Certify exactly the current common trial duration, including
         // the whole numerical initial box (not merely the carried image).
         // The producer still performs its own native error/existence proof.
-        std::function<std::optional<PreparedFlowBounds>(const StepSizeType&)> prepare_bound;
+        using NativeBox = Box<Interval<UpperBound<Raw>>>;
+        using B = Bounds<Raw>;
+        std::function<std::optional<TypedPreparedFlowBounds<Raw>>(const StepSizeType&)> prepare_bound;
         if (affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL || _affine_bounder_override) {
-            prepare_bound = [&](const StepSizeType& duration) -> std::optional<PreparedFlowBounds> {
+            prepare_bound = [&](const StepSizeType& duration) -> std::optional<TypedPreparedFlowBounds<Raw>> {
                 AffineProfileTimer timer(AffineProfileStage::Bounds);
-                std::optional<UpperBoxType> local_bound, physical_bound;
+                const auto embed_chart = [&](const ExactBoxType& chart) {
+                    return NativeBox(chart.dimension(), [&](SizeType i) {
+                        return make_interval(B(Dyadic(chart[i].lower_bound()), Dyadic(chart[i].upper_bound()), precision));
+                    });
+                };
+                const auto certify = [&](const ValidatedVectorMultivariateFunction& equation,
+                    const NativeBox& initial, const ExactBoxType& parameter_chart, bool timed_equation)
+                    -> std::optional<NativeBox> {
+                    std::optional<NativeBox> result;
+                    if constexpr (mp) {
+                        const auto parameters_box = embed_chart(parameter_chart);
+                        const auto proof = affine_bounder().try_compute_fixed_mp(equation,
+                            cast_singleton(initial), start, cast_singleton(parameters_box),
+                            timed_equation, duration, precision);
+                        if (!proof) return std::nullopt;
+                        if (proof->size() != initial.dimension())
+                            throw std::logic_error("Native affine bounder changed tube dimension");
+                        for (SizeType i = 0u; i != proof->size(); ++i) {
+                            const auto lo = (*proof)[i].lower_raw(), hi = (*proof)[i].upper_raw();
+                            if (lo.precision() != precision || hi.precision() != precision ||
+                                !is_finite(lo) || !is_finite(hi) || !(lo <= hi))
+                                throw std::logic_error("Native affine bounder returned invalid MP tube");
+                        }
+                        result.emplace(proof->size(), [&](SizeType i) { return make_interval((*proof)[i]); });
+                    } else {
+                        result = affine_bounder().try_compute_fixed(equation, cast_exact_box(initial),
+                            start, parameter_chart, timed_equation, duration);
+                    }
+                    if (!result) return std::nullopt;
+                    if (result->dimension() != initial.dimension())
+                        throw std::logic_error("Affine bounder changed tube dimension");
+                    for (SizeType i = 0u; i != result->dimension(); ++i) {
+                        const auto lo = (*result)[i].lower_bound().raw();
+                        const auto hi = (*result)[i].upper_bound().raw();
+                        if (lo.precision() != precision || hi.precision() != precision ||
+                            !is_finite(lo) || !is_finite(hi) ||
+                            !(lo <= initial[i].lower_bound().raw() && initial[i].upper_bound().raw() <= hi))
+                            throw std::logic_error("Affine bounder returned invalid or incomplete tube");
+                    }
+                    return result;
+                };
+                std::optional<NativeBox> local_bound, physical_bound;
                 if (affine_bounding_coordinates() == AffineBoundingCoordinates::PHYSICAL) {
-                    const auto initial = affine_physical_state_box(numerical_domain,
-                        state.centre(), state.linear_map(), patch_factory);
-                    physical_bound = affine_bounder().try_compute_fixed(
-                        physical_equation, initial, start, ExactBoxType(0u), false, duration);
+                    const auto initial = [&]() {
+                        if constexpr (mp)
+                            return native_affine_physical_box<Raw>(numerical_domain, centre, linear_map, patch_factory);
+                        else
+                            return NativeBox(affine_physical_state_box(numerical_domain, centre, linear_map, patch_factory));
+                    }();
+                    physical_bound = certify(physical_equation, initial, ExactBoxType(0u), false);
                     if (physical_bound)
-                        local_bound = precondition_state_box(*physical_bound, state.centre(), state.linear_map());
+                        local_bound = precondition_native_state_box<Raw>(*physical_bound, centre, linear_map);
                 } else {
-                    local_bound = affine_bounder().try_compute_fixed(
-                        transformed, numerical_domain, start, native_parameters, numerical_timed, duration);
+                    local_bound = certify(transformed, embed_chart(numerical_domain), native_parameters, numerical_timed);
                 }
                 if (!local_bound) return std::nullopt;
-                const auto exact = cast_exact_box(*local_bound);
-                if (exact.is_empty() || !exact.is_bounded() ||
-                    !definitely(subset(numerical_domain, exact))) return std::nullopt;
-                return PreparedFlowBounds{std::move(*local_bound), std::move(physical_bound)};
+                // The proof must cover the entire local DP chart, not only
+                // the carried image or the inward-rounded native endpoints.
+                for (SizeType i = 0u; i != local_bound->dimension(); ++i) {
+                    const auto lo = (*local_bound)[i].lower_bound().raw();
+                    const auto hi = (*local_bound)[i].upper_bound().raw();
+                    if (!is_finite(lo) || !is_finite(hi) ||
+                        Dyadic(lo) > Dyadic(numerical_domain[i].lower_bound()) ||
+                        Dyadic(hi) < Dyadic(numerical_domain[i].upper_bound()))
+                        return std::nullopt;
+                }
+                return TypedPreparedFlowBounds<Raw>{std::move(*local_bound), std::move(physical_bound)};
             };
         }
         std::string last_completion_rejection;
@@ -1314,7 +1365,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         };
         try {
             if constexpr (mp)
-                return this->_accept_mp_producer(prepared, *native_limit, complete);
+                return this->_accept_mp_producer(prepared, *native_limit, complete, prepare_bound);
             else
                 return this->_accept_numerical_producer(prepared, {}, complete, coordinated, prepare_bound);
         } catch (const FlowTimeStepException& failure) {

@@ -29,6 +29,37 @@
 #include "numerical_producer.hpp"
 
 namespace Ariadne {
+namespace IntegrationDetail {
+
+//! \brief One duration-scoped explicit bound preparation for either arithmetic.
+//! \details Retain the tube across alternatives at the same duration; a failed
+//! proof rejects the proposal, and the common retry ladder owns the duration.
+template<class Raw>
+std::optional<NumericalCandidateHandle> generate_with_prepared_bound(
+    NumericalProducerInterface<Raw>& producer, const PreparedNumericalStep& prepared,
+    const ValidatedIntegrationRequest& fixed, SizeType slot,
+    const std::optional<TypedNativeProposalFeedback<Raw>>& previous,
+    const std::function<std::optional<TypedPreparedFlowBounds<Raw>>(const StepSizeType&)>& prepare_bound,
+    std::optional<TypedPreparedFlowBounds<Raw>>& retained,
+    const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr) {
+    if (prepare_bound && slot == 0u)
+        retained = prepare_bound(fixed.time_step());
+    ScopedBoundingSearch::FixedProposal bounding_proposal;
+    if (prepare_bound && !retained) return std::nullopt;
+    std::optional<ValidatedIntegrationRequest> bounded;
+    if (retained) bounded.emplace(CertifiedFlowBoundAccess::fixed(fixed, retained->local));
+    std::optional<UpperBoxType> physical;
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        if (retained) physical = retained->physical;
+    }
+    // Only the existing DP original-procedure producer consumes a separate
+    // physical tube; MP Picard consumes the inverse-transformed native tube.
+    return generate_prepared_numerical_candidate(producer, prepared,
+        bounded ? *bounded : fixed, slot, previous, physical, factory_projection);
+}
+
+} // namespace IntegrationDetail
+
 std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical_producer() const {
     return nullptr;
 }
@@ -47,15 +78,18 @@ StepSizeType IntegratorBase::_affine_numerical_retry_floor(const StepSizeType& m
 ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
     const IntegrationDetail::PreparedNumericalStep& prepared, const FloatMP& native_limit,
     const std::function<bool(ValidatedIntegrationStep&,
-        const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh) const {
+        const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh,
+    const std::function<std::optional<IntegrationDetail::TypedPreparedFlowBounds<FloatMP>>(
+        const StepSizeType&)>& prepare_bound) const {
     using namespace IntegrationDetail;
     auto producer = _mp_numerical_producer(native_limit);
     if (!producer)
         throw std::invalid_argument("Native MP numerical producer is not available for this integrator");
+    std::optional<TypedPreparedFlowBounds<FloatMP>> prepared_bound;
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType slot,
                               const std::optional<TypedNativeProposalFeedback<FloatMP>>& previous) {
-        ScopedBoundingSearch::FixedProposal bounding_proposal;
-        return generate_prepared_numerical_candidate(*producer, prepared, fixed, slot, previous);
+        return generate_with_prepared_bound(*producer, prepared, fixed, slot, previous,
+            prepare_bound, prepared_bound);
     };
     std::shared_ptr<const TypedNativeParameterFreshEvidence<FloatMP>> compression_source;
     const auto after_assembly = [&](const auto& maps, const auto&) {
@@ -149,19 +183,8 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     std::optional<PreparedFlowBounds> prepared_bound;
     const auto generate = [&](const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
                               const std::optional<NativeProposalFeedback>& previous) -> std::optional<NumericalCandidateHandle> {
-        if (prepare_bound && proposal_index == 0u)
-            prepared_bound = prepare_bound(fixed.time_step());
-        // Only native global proposal bounding may publish the rectangular
-        // geometry hint. A physical preparation bound lives in another frame.
-        ScopedBoundingSearch::FixedProposal bounding_proposal;
-        if (prepare_bound && !prepared_bound) return std::nullopt;
-        std::optional<ValidatedIntegrationRequest> bounded;
-        if (prepared_bound) {
-            bounded.emplace(CertifiedFlowBoundAccess::fixed(fixed, prepared_bound->local));
-        }
-        return generate_prepared_numerical_candidate(*producer, prepared, bounded ? *bounded : fixed,
-            proposal_index, previous, prepared_bound ? prepared_bound->physical : std::nullopt,
-            factory_projection ? &*factory_projection : nullptr);
+        return generate_with_prepared_bound(*producer, prepared, fixed, proposal_index, previous,
+            prepare_bound, prepared_bound, factory_projection ? &*factory_projection : nullptr);
     };
     std::optional<NativeParameterErrorEnvelope> local_errors;
     std::optional<CompositionAccuracyExceeded> completion_failure;

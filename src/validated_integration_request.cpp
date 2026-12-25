@@ -363,6 +363,7 @@ ValidatedIntegrationRequest ValidatedIntegrationRequest::with_native_mp_bounding
     const Vector<FloatMPBounds>& bound) const {
     auto result = *this;
     result._native_mp_bounding_box = bound;
+    result._bounding_box_is_existence_evidence = false;
     result._maximum_step = false;
     result.validate();
     return result;
@@ -407,7 +408,8 @@ void ValidatedIntegrationRequest::validate() const {
     if (_native_mp_bounding_box) {
         const auto& bound = *_native_mp_bounding_box;
         if (_bounding_box || _maximum_step || !field_as<ValidatedVectorMultivariateFunction>() ||
-            _symbolic_initial_mapping || _affine_continuation || _directional_continuations ||
+            _symbolic_initial_mapping ||
+            (_affine_continuation && !_affine_continuation->state.uses_native_mp()) || _directional_continuations ||
             _external_conditioning || _affine_local_bound || bound.size() != _initial.dimension())
             throw std::invalid_argument("Invalid native MP prescribed state tube request");
         for (SizeType i = 0u; i != bound.size(); ++i) {

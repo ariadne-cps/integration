@@ -61,6 +61,31 @@ struct CertifiedFlowBoundAccess {
         request.validate();
         return request;
     }
+
+    //! \brief Attach the same internal existence evidence in MP arithmetic.
+    static ValidatedIntegrationRequest fixed(ValidatedIntegrationRequest request,
+                                            const Box<Interval<UpperBound<FloatMP>>>& tube) {
+        if (request.has_bounding_box() || request.has_native_mp_bounding_box() ||
+            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
+            tube.dimension() == 0u || tube.dimension() != request.initial().dimension())
+            throw std::invalid_argument("Invalid internal native MP equation tube");
+        const auto precision = tube[0u].lower_bound().raw().precision();
+        Vector<FloatMPBounds> bounds(tube.dimension(), precision);
+        for (SizeType i = 0u; i != tube.dimension(); ++i) {
+            const auto lo = tube[i].lower_bound().raw(), hi = tube[i].upper_bound().raw();
+            if (lo.precision() != precision || hi.precision() != precision ||
+                !is_finite(lo) || !is_finite(hi) || !(lo <= hi) ||
+                Dyadic(lo) > Dyadic(request.initial()[i].lower_bound()) ||
+                Dyadic(hi) < Dyadic(request.initial()[i].upper_bound()))
+                throw std::invalid_argument("Invalid internal native MP equation tube");
+            bounds.set(i, FloatMPBounds(lo, hi));
+        }
+        request._native_mp_bounding_box = std::move(bounds);
+        request._bounding_box_is_existence_evidence = true;
+        request._maximum_step = false;
+        request.validate();
+        return request;
+    }
 };
 
 //! \brief Immutable provenance for a numerical equation expressed in an affine frame.
