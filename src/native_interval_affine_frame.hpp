@@ -57,6 +57,31 @@ NativeIntervalAffineFrame<Raw> factor_native_interval_state(
     const ValidatedFunctionPatchFactory& factory,
     AffinePreconditioningStrategy strategy);
 
+//! \brief Normalize the entire certified physical endpoint in a chosen frame.
+//! \details Preserve the original argument chart, native arithmetic and
+//! carried map. The widened local DP chart encloses the full normalized map.
+template<class Raw>
+NativeIntervalAffineFrame<Raw> native_interval_endpoint_in_frame(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map,
+    const ValidatedFunctionPatchFactory& factory);
+
+//! \brief Choose a frame using a fixed-parameter slice only as a heuristic.
+//! \details Reconstruct the full endpoint in the chosen frame, retaining
+//! all independent parameter axes and their uncertainty.
+template<class Raw>
+NativeIntervalAffineFrame<Raw> factor_native_conditioned_endpoint(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const ValidatedFunctionPatchFactory& factory,
+    AffinePreconditioningStrategy strategy);
+
+//! \brief Reframe the certified endpoint using the previous carried sweeper.
+template<class Raw>
+NativeIntervalAffineFrame<Raw> carry_native_interval_endpoint_in_frame(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const ValidatedVectorMultivariateFunctionPatch& previous_normalised,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map);
+
 //! \brief Validated inverse of the actual rounded frame matrix.
 //! \details Reuse Algebra's native interval LU, without assuming orthogonality.
 template<class Raw>

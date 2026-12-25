@@ -180,59 +180,26 @@ ValidatedIntegrationStep preserve_stationary_components(
         stationary, physical, previous.physical_mapping());
 }
 
-// Transform the complete physical endpoint in a chosen frame. The
-// independently certified physical map remains the authoritative result.
-PreconditionedState interval_endpoint_in_frame(
-    const ValidatedVectorMultivariateFunctionPatch& endpoint,
-    const ValidatedFunctionPatchFactory& factory, const PreconditionedState& frame) {
-    const SizeType n = endpoint.result_size();
-    const auto inverse_map = inverse(frame.linear_map());
-    auto normalized = factory.create_zeros(n, endpoint.domain());
-    for (SizeType i = 0u; i != n; ++i) {
-        for (SizeType j = 0u; j != n; ++j) {
-            // Avoid arithmetic on structurally zero coefficients.
-            if (inverse_map[i][j].lower_raw().get_d() == 0.0 &&
-                inverse_map[i][j].upper_raw().get_d() == 0.0) {
-                continue;
-            }
-            normalized[i] = normalized[i] +
-                            (endpoint[j] - FloatDPBounds(frame.centre()[j])) * inverse_map[i][j];
-        }
-    }
-    return PreconditionedState(frame.centre(), frame.linear_map(),
-                               cast_exact_box(widen(normalized.range())), normalized, endpoint);
+// The DP adapter preserves the public continuation representation.
+PreconditionedState dp_interval_frame(IntegrationDetail::NativeIntervalAffineFrame<FloatDP> frame) {
+    return PreconditionedState(std::move(frame.centre), std::move(frame.linear_map),
+        std::move(frame.local_domain), ValidatedVectorMultivariateFunctionPatch(frame.normalised_mapping),
+        ValidatedVectorMultivariateFunctionPatch(frame.physical_mapping));
 }
 
-// The carried map owns the sweeper policy. This is independent of the
-// numerical producer and of the factory used to choose the orientation.
 PreconditionedState carry_interval_endpoint_in_frame(
     const ValidatedVectorMultivariateFunctionPatch& endpoint,
     const PreconditionedState& previous, const PreconditionedState& transition) {
-    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    const auto* carried = dynamic_cast<const Native*>(previous.normalised_mapping().raw_pointer());
-    if (carried == nullptr)
-        throw std::invalid_argument("Affine continuation requires a native interval frame");
-    const ValidatedFunctionPatchFactory carried_factory(
-        make_taylor_function_patch_factory(carried->properties()));
-    return interval_endpoint_in_frame(endpoint, carried_factory, transition);
+    return dp_interval_frame(IntegrationDetail::carry_native_interval_endpoint_in_frame<FloatDP>(
+        endpoint, previous.normalised_mapping(), transition.centre(), transition.linear_map()));
 }
 
-// Select an orientation from a fixed-parameter slice, but transform the
-// ENTIRE endpoint. Slicing is only an orientation heuristic, not a proof.
 PreconditionedState factor_conditioned_endpoint(
     const ValidatedVectorMultivariateFunctionPatch& endpoint,
     const ValidatedFunctionPatchFactory& factory,
     AffinePreconditioningStrategy strategy) {
-    const SizeType n = endpoint.result_size();
-    if (endpoint.argument_size() == n) {
-        return precondition_state(endpoint, factory, strategy);
-    }
-    auto seed = endpoint;
-    while (seed.argument_size() > n) {
-        const SizeType j = seed.argument_size() - 1u;
-        seed = partial_evaluate(seed, j, FloatDPBounds(seed.domain()[j].midpoint()));
-    }
-    return interval_endpoint_in_frame(endpoint, factory, precondition_state(seed, factory, strategy));
+    return dp_interval_frame(IntegrationDetail::factor_native_conditioned_endpoint<FloatDP>(
+        endpoint, factory, strategy));
 }
 
 void check_inclusion_geometry(

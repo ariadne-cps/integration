@@ -446,6 +446,51 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Orientation selection never discards parameters or carried error.
+    Void test_native_mp_affine_continuation_frame() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-1, 1}, {-1, 1}, {-1, 1}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const FloatMP shift = add(up, FloatMP(1u, precision), delta);
+            const auto id = M::identity(chart, exact);
+            M carried({id.get(0u) + id.get(1u) + id.get(2u) * B(2, precision) + B(shift),
+                       id.get(0u) * B(2, precision) - id.get(1u)});
+            carried.model(0u).set_error(FloatMPError(delta));
+            const ValidatedVectorMultivariateFunctionPatch original(carried);
+            for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                const auto frame = factor_native_conditioned_endpoint<FloatMP>(original, factory, strategy);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.normalised_mapping.domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.physical_mapping.domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.normalised_mapping.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.physical_mapping.model(0u).error().raw(), delta);
+                const auto next = carry_native_interval_endpoint_in_frame<FloatMP>(
+                    original, ValidatedVectorMultivariateFunctionPatch(frame.normalised_mapping),
+                    frame.centre, frame.linear_map);
+                const auto rebuilt = reconstruct_native_affine_patch<FloatMP>(
+                    ValidatedVectorMultivariateFunctionPatch(next.normalised_mapping),
+                    next.centre, next.linear_map, factory);
+                const auto range = next.normalised_mapping.range();
+                for (SizeType i = 0u; i != 2u; ++i) {
+                    ARIADNE_TESTING_PROVE(Dyadic(next.local_domain[i].lower_bound()) <= Dyadic(range[i].lower_bound().raw()));
+                    ARIADNE_TESTING_PROVE(Dyadic(range[i].upper_bound().raw()) <= Dyadic(next.local_domain[i].upper_bound()));
+                }
+                for (const auto& sample : {Vector<B>{B(0u, precision), B(0u, precision), B(-1, precision)},
+                                           Vector<B>{B(0u, precision), B(0u, precision), B(1u, precision)}}) {
+                    const auto expected = carried(sample);
+                    const auto actual = rebuilt(sample);
+                    for (SizeType i = 0u; i != 2u; ++i)
+                        ARIADNE_TESTING_PROVE(refines(expected[i], actual[i]));
+                }
+            }
+        }
+    }
+
     Void test_solver_independent_preconditioning() {
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(TrivialSweeper<FloatDP>(dp)));
         const ExactBoxType domain{
@@ -2072,6 +2117,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_frame);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_field);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_stationary_restoration);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_continuation_frame);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);

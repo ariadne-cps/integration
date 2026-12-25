@@ -270,6 +270,111 @@ IntegrationDetail::factor_native_interval_state<FloatMP>(
     const ValidatedVectorMultivariateFunctionPatch&, const ValidatedFunctionPatchFactory&,
     AffinePreconditioningStrategy);
 
+template<class Raw>
+IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::native_interval_endpoint_in_frame(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map,
+    const ValidatedFunctionPatchFactory& factory) {
+    using Native = typename NativeIntervalAffineFrame<Raw>::Model;
+    using B = Bounds<Raw>;
+    const auto* physical = dynamic_cast<const Native*>(endpoint.raw_pointer());
+    const SizeType n = endpoint.result_size();
+    const auto precision = centre.zero_element().precision();
+    if (physical == nullptr || physical->precision() != precision ||
+        centre.size() != n || linear_map.row_size() != n ||
+        linear_map.column_size() != n || linear_map.zero_element().precision() != precision)
+        throw std::invalid_argument("Incompatible native affine continuation frame");
+    for (SizeType i = 0u; i != n; ++i)
+        if (centre[i].precision() != precision || !is_finite(centre[i]))
+            throw std::invalid_argument("Invalid native affine continuation centre");
+    const auto inverse_map = native_affine_inverse<Raw>(linear_map);
+    const auto empty = factory.create_zeros(n, endpoint.domain());
+    const auto* native = dynamic_cast<const Native*>(empty.raw_pointer());
+    if (native == nullptr || native->precision() != precision)
+        throw std::invalid_argument("Incompatible native affine continuation factory");
+    auto normalized = *native;
+    const Raw zero(0u, precision);
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            const B& coefficient = inverse_map[i][j];
+            if (coefficient.lower_raw() == zero && coefficient.upper_raw() == zero)
+                continue;
+            const auto& model = physical->model(j);
+            if (exact_constant_taylor_model_component<Raw>(model, centre[j]))
+                continue;
+            normalized.set(i, normalized.get(i) +
+                (physical->get(j) - B(centre[j])) * coefficient);
+        }
+    }
+    auto domain = cast_exact_box(widen(UpperBoxType(normalized.range())));
+    return {centre, linear_map, std::move(domain), std::move(normalized), *physical};
+}
+
+template<class Raw>
+IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::factor_native_conditioned_endpoint(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const ValidatedFunctionPatchFactory& factory,
+    AffinePreconditioningStrategy strategy) {
+    using Native = typename NativeIntervalAffineFrame<Raw>::Model;
+    const auto* physical = dynamic_cast<const Native*>(endpoint.raw_pointer());
+    if (physical == nullptr)
+        throw std::invalid_argument("Native affine orientation requires native Taylor maps");
+    const auto precision = physical->precision();
+    const SizeType n = endpoint.result_size();
+    if (endpoint.argument_size() == n)
+        return factor_native_interval_state<Raw>(endpoint, factory, strategy);
+    auto seed = endpoint;
+    while (seed.argument_size() > n) {
+        const SizeType j = seed.argument_size() - 1u;
+        // The midpoint selects an orientation only. Embed the DP chart
+        // coordinate in native arithmetic, without changing its domain type.
+        seed = partial_evaluate(seed, j, ValidatedNumber(
+            Bounds<Raw>(Dyadic(seed.domain()[j].midpoint()), precision)));
+    }
+    const auto frame = factor_native_interval_state<Raw>(seed, factory, strategy);
+    return native_interval_endpoint_in_frame<Raw>(endpoint, frame.centre, frame.linear_map, factory);
+}
+
+template<class Raw>
+IntegrationDetail::NativeIntervalAffineFrame<Raw> IntegrationDetail::carry_native_interval_endpoint_in_frame(
+    const ValidatedVectorMultivariateFunctionPatch& endpoint,
+    const ValidatedVectorMultivariateFunctionPatch& previous_normalised,
+    const Vector<Raw>& centre, const Matrix<Raw>& linear_map) {
+    using Native = typename NativeIntervalAffineFrame<Raw>::Model;
+    const auto* carried = dynamic_cast<const Native*>(previous_normalised.raw_pointer());
+    if (carried == nullptr || carried->precision() != centre.zero_element().precision())
+        throw std::invalid_argument("Affine continuation requires a matching native carried frame");
+    const ValidatedFunctionPatchFactory carried_factory(
+        make_taylor_function_patch_factory(carried->properties()));
+    return native_interval_endpoint_in_frame<Raw>(endpoint, centre, linear_map, carried_factory);
+}
+
+template IntegrationDetail::NativeIntervalAffineFrame<FloatDP>
+IntegrationDetail::native_interval_endpoint_in_frame<FloatDP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const Vector<FloatDP>&,
+    const Matrix<FloatDP>&, const ValidatedFunctionPatchFactory&);
+template IntegrationDetail::NativeIntervalAffineFrame<FloatDP>
+IntegrationDetail::factor_native_conditioned_endpoint<FloatDP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedFunctionPatchFactory&,
+    AffinePreconditioningStrategy);
+template IntegrationDetail::NativeIntervalAffineFrame<FloatDP>
+IntegrationDetail::carry_native_interval_endpoint_in_frame<FloatDP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedVectorMultivariateFunctionPatch&,
+    const Vector<FloatDP>&, const Matrix<FloatDP>&);
+
+template IntegrationDetail::NativeIntervalAffineFrame<FloatMP>
+IntegrationDetail::native_interval_endpoint_in_frame<FloatMP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const Vector<FloatMP>&,
+    const Matrix<FloatMP>&, const ValidatedFunctionPatchFactory&);
+template IntegrationDetail::NativeIntervalAffineFrame<FloatMP>
+IntegrationDetail::factor_native_conditioned_endpoint<FloatMP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedFunctionPatchFactory&,
+    AffinePreconditioningStrategy);
+template IntegrationDetail::NativeIntervalAffineFrame<FloatMP>
+IntegrationDetail::carry_native_interval_endpoint_in_frame<FloatMP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedVectorMultivariateFunctionPatch&,
+    const Vector<FloatMP>&, const Matrix<FloatMP>&);
+
 PreconditionedState precondition_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
