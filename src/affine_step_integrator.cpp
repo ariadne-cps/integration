@@ -27,6 +27,7 @@
 #include "integration/validated_integration_request.hpp"
 #include "native_parameter_step.hpp"
 #include "native_interval_affine_frame.hpp"
+#include "native_affine_completion.hpp"
 #include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
 #include "timed_step.hpp"
@@ -174,35 +175,9 @@ ValidatedIntegrationStep preserve_stationary_components(
     const Vector<Bool>& stationary,
     const ValidatedIntegrationStep& physical,
     const PreconditionedState& previous) {
-    if (!previous.has_physical_mapping()) {
-        return physical;
-    }
-    const auto& original = previous.physical_mapping();
-    if (!(original.domain() == physical.evolve_model().domain())) {
-        throw std::invalid_argument("Original physical map has incompatible continuation domain");
-    }
-    bool any_stationary = false;
-    for (SizeType i = 0u; i != original.result_size(); ++i) {
-        any_stationary = any_stationary || stationary[i];
-    }
-    if (!any_stationary) {
-        return physical;
-    }
-    auto endpoint = physical.evolve_model();
-    restore_carried_stationary_components(endpoint, stationary, previous);
-    List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    std::optional<UpperBoxType> tube;
-    for (const auto& model: physical.reach_models()) {
-        auto reach = model;
-        restore_carried_stationary_components(reach, stationary, previous);
-        const UpperBoxType box(reach.range());
-        tube = tube.has_value() ? hull(*tube, box) : box;
-        reaches.append(reach);
-    }
-    return ValidatedIntegrationStep(physical.time_step(), *tube,
-                                    UpperBoxType(endpoint.range()), {}, std::move(reaches), endpoint,
-                                    physical.initial_time(), physical.reach_time_index(), physical.has_explicit_time(),
-                                    physical.constant_parameter_domain(), physical.reach_time_offset());
+    if (!previous.has_physical_mapping()) return physical;
+    return IntegrationDetail::preserve_native_stationary_components<FloatDP>(
+        stationary, physical, previous.physical_mapping());
 }
 
 // Transform the complete physical endpoint in a chosen frame. The
@@ -1004,45 +979,14 @@ void certify_affine_inclusion_bound(const PreconditionedState& state,
 
 namespace {
 
-struct PreparedPhysicalFreshMaps {
-    IntegrationDetail::NativeParameterAdditiveMaps points;
-    IntegrationDetail::NativeParameterErrorEnvelope correction;
-};
+using PreparedPhysicalFreshMaps = IntegrationDetail::TypedPreparedPhysicalFreshMaps<FloatDP>;
 
-//! \brief Transform the actual native point and its scoped correction together.
-//! \details A physical endpoint section must use the transformed reach
-//! point and its reach correction, never the independent endpoint radius.
 std::optional<PreparedPhysicalFreshMaps> prepared_physical_fresh_maps(
     const IntegrationDetail::NativeParameterFreshEvidence& fresh, const PreconditionedState& frame,
     const ValidatedFunctionPatchFactory& factory, const Vector<Bool>* stationary,
     const std::optional<StepSizeType>& section_time = std::nullopt) {
-    using namespace IntegrationDetail;
-    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    const auto& A = frame.linear_map();
-    const SizeType n = A.row_size();
-    if (n != frame.centre().size())
-        throw std::invalid_argument("Incompatible fresh affine frame dimension");
-    const auto transform = [&](const Native& point) {
-        auto mapped = physical_flow_patch(ValidatedVectorMultivariateFunctionPatch(point), frame, factory);
-        if (stationary != nullptr)
-            restore_local_stationary_components(mapped, *stationary, frame, factory);
-        const auto* native = dynamic_cast<const Native*>(mapped.raw_pointer());
-        if (native == nullptr)
-            throw std::invalid_argument("Fresh affine reconstruction requires native DP Taylor patches");
-        return *native;
-    };
-    auto reconstructed = reconstruct_native_affine_fresh<FloatDP>(fresh, A, transform, stationary);
-    if (!reconstructed) return std::nullopt;
-    auto& [points, correction] = *reconstructed;
-    if (section_time) {
-        if (points.reaches.size() != 1u || points.reaches.front().argument_size() != n + 1u ||
-            points.endpoint.argument_size() != n)
-            throw std::invalid_argument("Physical flow section requires an autonomous single-flow point");
-        if (!select_native_affine_section<FloatDP>(points, correction, 0u, n, *section_time))
-            return std::nullopt;
-    }
-    if (!native_additive_error_envelope(points, correction)) return std::nullopt;
-    return PreparedPhysicalFreshMaps{std::move(points), std::move(correction)};
+    return IntegrationDetail::prepare_native_affine_fresh_maps<FloatDP>(
+        fresh, frame.centre(), frame.linear_map(), factory, stationary, section_time);
 }
 
 } // namespace
@@ -1242,11 +1186,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step(
                     return retain_symbolic_continuation(
                         std::make_shared<const SymbolicTaylorFlowStep>(std::move(reconstructed)));
                 }
-                auto reconstructed = physical_reach_slabs(tentative, state, patch_factory);
-                const auto endpoint = physical_flow_patch(tentative.evolve_model(), state, patch_factory);
-                return ValidatedIntegrationStep(tentative.time_step(), reconstructed.tube, UpperBoxType(endpoint.range()), {},
-                    std::move(reconstructed.maps), endpoint, tentative.initial_time(), tentative.reach_time_index(),
-                    tentative.has_explicit_time(), tentative.constant_parameter_domain(), tentative.reach_time_offset());
+                return reconstruct_native_affine_step<FloatDP>(
+                    tentative, state.centre(), state.linear_map(), patch_factory);
             }();
             const auto stationary = stationary_physical_components(physical_equation, physical.reach(), physical,
                 conditioning ? &conditioning->domain : nullptr);

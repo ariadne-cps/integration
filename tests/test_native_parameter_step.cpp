@@ -34,6 +34,7 @@
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/native_parameter_step.hpp"
 #include "../src/native_interval_affine_frame.hpp"
+#include "../src/native_affine_completion.hpp"
 #include "../src/step_orchestration.hpp"
 #include "../src/numerical_producer.hpp"
 #include "../src/affine_step_profile.hpp"
@@ -8517,7 +8518,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ValidatedVectorMultivariateFunctionPatch(point), centre, matrix, factory);
                 return dynamic_cast<const M&>(patch.reference());
             };
-            const auto mapped = reconstruct_native_affine_fresh<FloatMP>(fresh, matrix, transform);
+            const auto mapped = prepare_native_affine_fresh_maps<FloatMP>(
+                fresh, centre, matrix, factory, nullptr);
             ARIADNE_TESTING_REQUIRE(mapped.has_value());
             const auto& [points, correction] = *mapped;
             const auto sum = B(two) + B(shift);
@@ -8554,6 +8556,31 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             // Detect loss of the native-only correction contribution even
             // if a rounded DP value would remain an outward enclosure.
             ARIADNE_TESTING_PROVE(correction.endpoint[0u] > FloatMP(0.1875_x, precision));
+            // Complete the already certified carried maps, retaining native
+            // bounds and all time metadata. The stationary second row of
+            // this identity-flow fixture is restored from its original map.
+            auto local_maps = assemble_typed_native_additive_maps(fresh.points, fresh.correction,
+                StepSizeType(0u), 2u, false, ExactBoxType(0u), StepSizeType(0u));
+            const auto local = materialize_native_step_maps(h, local_maps);
+            const auto physical = reconstruct_native_affine_step<FloatMP>(local, centre, matrix, factory);
+            ARIADNE_TESTING_EXPECT_EQUAL(physical.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(physical.reach_time_index(), local.reach_time_index());
+            ARIADNE_TESTING_EXPECT_EQUAL(physical.evolve_model().domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(physical.native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+            const auto original = ValidatedVectorMultivariateFunctionPatch(transform(M::identity(chart, exact)));
+            Vector<Bool> stationary(2u, false);
+            stationary[1u] = true;
+            const auto restored = preserve_native_stationary_components<FloatMP>(stationary, physical, original);
+            const auto* restored_model = dynamic_cast<const M*>(restored.evolve_model().raw_pointer());
+            ARIADNE_TESTING_REQUIRE(restored_model != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored_model->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored_model->model(1u).error().raw(), zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored.native_evolve<FloatMP>()[1u].lower_bound().raw(), FloatMP(-2, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(restored.native_evolve<FloatMP>()[1u].upper_bound().raw(), FloatMP(6u, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(restored.native_evolve<FloatMP>()[0u].upper_bound().raw(),
+                physical.native_evolve<FloatMP>()[0u].upper_bound().raw());
+            ARIADNE_TESTING_EXPECT_EQUAL(restored.reach_models()[0u].domain(), physical.reach_models()[0u].domain());
+
             const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
             const auto wrong = Matrix<FloatMP>::identity(2u, other);
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
