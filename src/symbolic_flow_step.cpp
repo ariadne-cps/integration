@@ -741,20 +741,24 @@ template TypedSymbolicTaylorFlowStep<FloatMP>
 IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical_native<FloatMP>(
     const TypedSymbolicTaylorFlowStep<FloatMP>&, const PreconditionedState&);
 
-IntegrationDetail::PreparedSymbolicComposition::StationaryPreparation
-IntegrationDetail::PreparedSymbolicComposition::prepare_stationary_physical(
-    const PreconditionedState& frame, const SymbolicTaylorState& original) {
+template<class Raw>
+IntegrationDetail::PreparedSymbolicComposition::TypedStationaryPreparation<Raw>
+IntegrationDetail::PreparedSymbolicComposition::prepare_stationary_physical_native(
+    const PreconditionedState& frame, const SymbolicRemainderPolicy::Function<Raw>& original) {
+    using State = SymbolicRemainderPolicy::Function<Raw>;
     const SizeType n = original.result_size();
-    if (frame.symbolic_mapping() == nullptr || n != frame.centre().size() ||
+    const auto* symbolic = frame.native_symbolic_mapping<Raw>();
+    if (symbolic == nullptr || n != frame.native_centre<Raw>().size() ||
+        original.precision() != symbolic->local.precision() ||
         !definitely(original.domain() == frame.parameter_domain()))
         throw std::invalid_argument("Invalid stationary symbolic preparation");
     const SymbolicRemainderPolicy unlimited(std::numeric_limits<SizeType>::max());
-    const SymbolicTaylorState full(original.polynomial_part(), original.symbolic_remainder(), unlimited);
+    const State full(original.polynomial_part(), original.symbolic_remainder(), unlimited);
     // Name each original generator and nonzero independent residual
     // once. Retain the remainder centre separately, so a stationary
     // coordinate need not incur rounding by adding it to its polynomial.
     const auto exposed = full.expose_remainder(unlimited.max_generators);
-    const Raw zero(0u, dp);
+    const Raw zero(0u, original.precision());
     for (SizeType i = 0u; i != n; ++i) {
         if (exposed.symbolic_remainder().error()[i] != zero)
             throw std::logic_error("Stationary reconstruction did not expose every residual axis");
@@ -762,16 +766,26 @@ IntegrationDetail::PreparedSymbolicComposition::prepare_stationary_physical(
     if (exposed.symbolic_remainder().number_of_generators() != 0u)
         throw std::logic_error("Stationary reconstruction did not expose every generator");
 
-    const auto normalized = local_symbolic_mapping(exposed, frame.centre(), frame.linear_map()).local;
+    const auto normalized = local_symbolic_mapping(exposed, frame.native_centre<Raw>(), frame.native_linear_map<Raw>()).local;
     // Exposing generators before normalization changes interval arithmetic.
     // Even equivalent carried sets can have different polynomial-to-error
     // segment hulls. Generate on a rectangle containing BOTH representations.
     // This is a proposal domain only: leaf observations stay on the original
     // symbolic carried map and never acquire these temporary axes.
     const auto domain = hull(frame.local_domain(),
-        cast_exact_box(widen(UpperBoxType(symbolic_flow_domain(normalized)))));
+        cast_exact_box(widen(UpperBoxType(IntegrationDetail::native_symbolic_flow_domain(normalized)))));
     return {exposed, normalized, domain};
 }
+
+IntegrationDetail::PreparedSymbolicComposition::StationaryPreparation
+IntegrationDetail::PreparedSymbolicComposition::prepare_stationary_physical(
+    const PreconditionedState& frame, const SymbolicTaylorState& original) {
+    return prepare_stationary_physical_native<FloatDP>(frame, original);
+}
+
+template IntegrationDetail::PreparedSymbolicComposition::TypedStationaryPreparation<FloatMP>
+IntegrationDetail::PreparedSymbolicComposition::prepare_stationary_physical_native<FloatMP>(
+    const PreconditionedState&, const SymbolicRemainderPolicy::Function<FloatMP>&);
 
 SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::restore_stationary_physical(
     const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,

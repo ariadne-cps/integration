@@ -224,11 +224,17 @@ struct PreparedSymbolicComposition {
         const SymbolicTaylorFlowStep& local, const PreconditionedState& frame);
 
     //! \brief Temporary joint physical and numerical charts for stationary restoration.
-    struct StationaryPreparation {
-        SymbolicTaylorState exposed;
-        SymbolicTaylorState normalized;
+    template<class Raw>
+    struct TypedStationaryPreparation {
+        SymbolicRemainderPolicy::Function<Raw> exposed;
+        SymbolicRemainderPolicy::Function<Raw> normalized;
         ExactBoxType numerical_domain;
     };
+    using StationaryPreparation = TypedStationaryPreparation<FloatDP>;
+
+    template<class Raw>
+    static TypedStationaryPreparation<Raw> prepare_stationary_physical_native(
+        const PreconditionedState& frame, const SymbolicRemainderPolicy::Function<Raw>& original);
 
     //! \brief Prepare the actual composition segments before native generation.
     static StationaryPreparation prepare_stationary_physical(

@@ -885,6 +885,58 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Expose and jointly abstract stationary reconstruction axes at native precision.
+    void test_native_mp_stationary_symbolic_preparation() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), radius(0.03125_x, precision);
+            Dyadic exact_tiny(1u);
+            for (unsigned i = 0u; i != 1100u; ++i) exact_tiny = hlf(exact_tiny);
+            const FloatMP tiny(exact_tiny, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const SymbolicRemainderPolicy policy(8u);
+            const State original(M::identity(chart, sweeper),
+                State::Remainder(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 1u, radius),
+                    Vector<FloatMP>{tiny, zero}), policy);
+            Matrix<FloatMP> matrix = Matrix<FloatMP>::identity(2u, precision);
+            matrix[0u][1u] = one;
+            const PreconditionedState frame(Vector<FloatMP>(2u, zero), matrix, original);
+            const auto preparation = PreparedSymbolicComposition::prepare_stationary_physical_native<FloatMP>(
+                frame, original);
+            const auto& exposed = preparation.exposed;
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.argument_size(), 4u);
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.symbolic_remainder().number_of_generators(), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.symbolic_remainder().error()[0u], zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.symbolic_remainder().error()[1u], zero);
+            ARIADNE_TESTING_PROVE(definitely(subset(frame.local_domain(), preparation.numerical_domain)));
+            ARIADNE_TESTING_PROVE(definitely(subset(native_symbolic_flow_domain(preparation.normalized),
+                preparation.numerical_domain)));
+            // Remove only the two temporary axes. Joint monomial abstraction
+            // must retain the shared generator instead of boxing each row.
+            const ReconditioningPlan projection(exposed.domain(), {2u, 3u}, 0u);
+            const auto restored = projection.abstract_symbolic(exposed);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(restored.precision(), precision);
+            ARIADNE_TESTING_PROVE(tiny > zero);
+            const Vector<FloatMP> difference{one, -one};
+            const auto support = restored.symbolic_remainder().support(difference).raw();
+            ARIADNE_TESTING_PROVE(support >= tiny);
+            ARIADNE_TESTING_PROVE(support < radius);
+            const Vector<B> sample(2u, B(zero));
+            const auto actual = restored(sample);
+            const auto expected = original(sample);
+            for (SizeType i = 0u; i != 2u; ++i)
+                ARIADNE_TESTING_PROVE(refines(expected[i], actual[i]));
+            ARIADNE_TESTING_EXPECT_EQUAL(ReconditioningPlan::symbolic_error_axes(original), 2u);
+        }
+    }
+
     //! \brief Allocate each independent local radius before bounded Horner composition.
     void test_coordinated_accuracy_allocation() {
         check_coordinated_accuracy_allocation(false);
@@ -4303,6 +4355,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_flow_result);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_prepared_symbolic_assembly);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_affine_frame);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_stationary_symbolic_preparation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);

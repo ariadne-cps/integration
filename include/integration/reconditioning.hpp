@@ -33,6 +33,7 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include <type_traits>
 
 #include "function/taylor_remainder_policy.hpp"
 #include "integration/preconditioning.hpp"
@@ -66,7 +67,8 @@ class ReconditioningPlan {
     SizeType _error_axes;
 
     //! \brief Apply the existing Function primitives without a fresh sweep.
-    Model _apply_model(const Model& model, std::optional<SizeType> error_slot) const {
+    template<class NativeModel>
+    NativeModel _apply_model(const NativeModel& model, std::optional<SizeType> error_slot) const {
         auto reduced = discard_variables(model, _discarded);
         if (!error_slot) {
             return embed(0u, reduced, _error_axes);
@@ -145,7 +147,8 @@ class ReconditioningPlan {
     //! \details Intermediate policy is deliberately unlimited: a later exposure
     //! can move every direction into the common parameter domain. Do not carry
     //! this intermediate state into a numerical integration step.
-    SymbolicState abstract_symbolic(const SymbolicState& state) const {
+    template<class State>
+    State abstract_symbolic(const State& state) const {
         if (!(state.domain() == _source)) {
             throw std::invalid_argument("Reconditioning symbolic state must use the source domain");
         }
@@ -160,18 +163,19 @@ class ReconditioningPlan {
                 }
             }
         }
-        const SymbolicState unlimited(state.polynomial_part(), state.symbolic_remainder(),
+        const State unlimited(state.polynomial_part(), state.symbolic_remainder(),
                                       SymbolicRemainderPolicy(std::numeric_limits<SizeType>::max()));
         const auto abstracted = unlimited.discard_terms(terms);
         const ReconditioningPlan projection(_source, std::vector<SizeType>(_discarded.begin(), _discarded.end()), 0u);
-        return SymbolicState(projection.apply(abstracted.polynomial_part()), abstracted.symbolic_remainder(),
+        return State(projection.apply_native_vector(abstracted.polynomial_part()), abstracted.symbolic_remainder(),
                              unlimited.remainder_policy());
     }
 
     //! \brief Number of nonzero shared generator and independent residual directions.
-    static SizeType symbolic_error_axes(const SymbolicState& state) {
+    template<class State>
+    static SizeType symbolic_error_axes(const State& state) {
         const auto& remainder = state.symbolic_remainder();
-        const FloatDP zero(0u, dp);
+        const typename State::Raw zero(0u, state.precision());
         SizeType count = 0u;
         for (SizeType j = 0u; j != remainder.number_of_generators(); ++j) {
             for (SizeType i = 0u; i != state.result_size(); ++i) {
@@ -194,7 +198,8 @@ class ReconditioningPlan {
     //! axis. Restore the original generator budget after exposure. Extra
     //! appended axes are available for the other maps of the enclosure.
     //! Never materialize the symbolic remainder into independent intervals.
-    SymbolicState apply_symbolic(const SymbolicState& state) const {
+    template<class State>
+    State apply_symbolic(const State& state) const {
         const auto abstracted = abstract_symbolic(state);
         const SizeType required = symbolic_error_axes(abstracted);
         if (required > _error_axes) {
@@ -202,7 +207,7 @@ class ReconditioningPlan {
         }
         const auto exposed = abstracted.expose_remainder(required);
         const ReconditioningPlan padding(exposed.domain(), {}, _error_axes - required);
-        return SymbolicState(padding.apply(exposed.polynomial_part()), exposed.symbolic_remainder(),
+        return State(padding.apply_native_vector(exposed.polynomial_part()), exposed.symbolic_remainder(),
                              state.remainder_policy());
     }
 
@@ -219,12 +224,16 @@ class ReconditioningPlan {
     //! \brief Transform a vector map with independent, optional output slots.
     //! \details Empty slots retains all uniform errors. Distinct outputs
     //! cannot use the same slot in this overload.
-    VectorPatch apply(const VectorPatch& patch, const std::vector<std::optional<SizeType>>& slots = {}) const {
+    template<class Patch>
+    Patch apply_native_vector(const Patch& patch,
+        const std::vector<std::optional<SizeType>>& slots = {}) const {
         if (!(patch.domain() == _source) || (!slots.empty() && slots.size() != patch.result_size())) {
             throw std::invalid_argument("Incompatible reconditioning vector map or error slots");
         }
         std::vector<bool> used(_error_axes, false);
-        Vector<Model> models(patch.result_size(), Model(target_domain().dimension(), patch.properties()));
+        using NativeModel = std::remove_cvref_t<decltype(patch.model(0u))>;
+        Vector<NativeModel> models(patch.result_size(),
+            NativeModel(target_domain().dimension(), patch.properties()));
         for (SizeType i = 0u; i != patch.result_size(); ++i) {
             const auto slot = slots.empty() ? std::optional<SizeType>{} : slots[i];
             if (slot) {
@@ -235,7 +244,11 @@ class ReconditioningPlan {
             }
             models[i] = _apply_model(patch.model(i), slot);
         }
-        return VectorPatch(target_domain(), models);
+        return Patch(target_domain(), models);
+    }
+
+    VectorPatch apply(const VectorPatch& patch, const std::vector<std::optional<SizeType>>& slots = {}) const {
+        return apply_native_vector(patch, slots);
     }
 };
 
