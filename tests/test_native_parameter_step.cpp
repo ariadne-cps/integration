@@ -8801,6 +8801,94 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Replay compressed interval operands without projecting an MP range to DP.
+    //! \brief Replay compressed symbolic operands using the original correlated state.
+    void test_mp_compressed_symbolic_maps() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const ExactBoxType local{{-1, 1}, {-1, 1}};
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const ExactIntervalType slab(0u, h);
+        const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x[0u]-x[0u], x[1u]-x[1u]});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const FloatMP zero(0u, precision), one(1u, precision), inherited(0.0625_x, precision);
+            const FloatMP small(0.0078125_x, precision), threshold(0.015625_x, precision);
+            const FloatMP limit(0.03125_x, precision);
+            const State previous(M::identity(chart, exact),
+                State::Remainder(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 1u, inherited),
+                    Vector<FloatMP>(2u, zero)), SymbolicRemainderPolicy(16u));
+            const auto coordinates = M::identity(local, exact);
+            const M point({coordinates[0u] + sqr(coordinates[0u]) * B(small), coordinates[1u]});
+            const TypedNativeParameterAdditiveMaps<M> points{{embed(point, slab)}, point};
+            // For a stationary ODE the small quadratic perturbation is
+            // bounded by small everywhere on the reference rectangle.
+            const TypedNativeParameterErrorEnvelope<FloatMP> correction{{{small, zero}}, {small, zero}};
+            const auto maps = PreparedSymbolicComposition::assemble_native<FloatMP>(points, correction,
+                previous, nullptr, start, h, 2u, false, ExactBoxType(0u), start,
+                TypedNativeParameterOutputCompression<FloatMP>{threshold, limit});
+            const auto original = materialize_native_step_maps(h, maps);
+            const auto fresh = maps.fresh;
+            const ValidatedIntegrationRequest numerical(field, native_symbolic_flow_domain(previous),
+                suggest(h), start);
+            auto compressed = compressed_native_output_maps(original, *fresh, numerical, &previous, nullptr);
+            ARIADNE_TESTING_REQUIRE(compressed.has_value());
+            ARIADNE_TESTING_REQUIRE(compressed->symbolic != nullptr && compressed->fresh != nullptr);
+            ARIADNE_TESTING_PROVE(!compressed->fresh->interval_composition);
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed->fresh->correction.endpoint[0u], small);
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed->fresh->points.endpoint.model(0u).number_of_terms(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh->points.endpoint.model(0u).number_of_terms(), 2u);
+            const auto result = materialize_native_step_maps(h, *compressed);
+            const auto* flow = result.native_symbolic_continuation<FloatMP>();
+            ARIADNE_TESTING_REQUIRE(flow != nullptr);
+            const Vector<FloatMP> direction{one, -one};
+            const auto check = [&](const State& branch) {
+                ARIADNE_TESTING_EXPECT_EQUAL(branch.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(branch.domain(), chart);
+                const auto value = branch(Vector<B>(2u, B(zero)));
+                for (SizeType i = 0u; i != 2u; ++i) {
+                    ARIADNE_TESTING_PROVE(refines(B(-inherited), value[i]));
+                    ARIADNE_TESTING_PROVE(refines(B(inherited), value[i]));
+                }
+                ARIADNE_TESTING_PROVE(branch.symbolic_remainder().support(direction).raw() < inherited);
+            };
+            check(flow->reach_section(start + hlf(h)));
+            check(flow->evolve_model());
+            auto tentative = original;
+            SizeType trials = 0u, fallbacks = 0u, completions = 0u;
+            const auto accepted = complete_with_optional_native_compression<FloatMP>(
+                tentative, fresh.get(), fresh.get(), numerical, false,
+                [&](const auto& step, const auto& evidence) {
+                    return compressed_native_output_maps(step, evidence, numerical, &previous, nullptr);
+                },
+                [&](auto&, const auto& evidence) {
+                    ++trials;
+                    ARIADNE_TESTING_EXPECT_EQUAL(evidence.points.endpoint.model(0u).number_of_terms(), 1u);
+                },
+                [&](bool attempted) {
+                    ARIADNE_TESTING_PROVE(attempted);
+                    ++fallbacks;
+                },
+                [&](auto&, const auto* evidence) {
+                    ++completions;
+                    return evidence == fresh.get();
+                });
+            ARIADNE_TESTING_PROVE(accepted);
+            ARIADNE_TESTING_EXPECT_EQUAL(trials, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(fallbacks, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(completions, 2u);
+            ARIADNE_TESTING_PROVE(tentative.native_symbolic_continuation<FloatMP>() ==
+                original.native_symbolic_continuation<FloatMP>());
+            ARIADNE_TESTING_EXPECT_EQUAL(tentative.native_evolve<FloatMP>()[0u].upper_bound().raw(),
+                original.native_evolve<FloatMP>()[0u].upper_bound().raw());
+        }
+    }
+
+    //! \brief Replay compressed interval operands without projecting an MP range to DP.
     void test_mp_compressed_interval_maps() {
         using namespace IntegrationDetail;
         using Model = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -9832,6 +9920,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_affine_fresh_reconstruction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_affine_conditioning_and_sections);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_compressed_interval_maps);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_compressed_symbolic_maps);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_optional_compression_transaction);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);

@@ -103,7 +103,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
             [&](const auto& original, const auto& fresh) {
                 ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
                 return compressed_native_output_maps(original, fresh, prepared.numerical(),
-                    nullptr, prepared.conditioning());
+                    prepared.native_symbolic_state<FloatMP>().get(), prepared.conditioning());
             },
             [&](auto& compressed, const auto&) {
                 compressed._parameter_partition = tentative._parameter_partition;

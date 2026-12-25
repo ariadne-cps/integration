@@ -760,16 +760,15 @@ bool native_compression_box_fits(const Box<Interval<UpperBound<Raw>>>& box,
 template<class Raw>
 std::optional<TypedNativeParameterStepMaps<Raw>> compressed_native_output_maps(
     const ValidatedIntegrationStep& original, const TypedNativeParameterFreshEvidence<Raw>& fresh,
-    const ValidatedIntegrationRequest& numerical, const SymbolicTaylorState* symbolic,
+    const ValidatedIntegrationRequest& numerical,
+    const std::type_identity_t<SymbolicRemainderPolicy::Function<Raw>>* symbolic,
     const ValidatedVectorMultivariateFunctionPatch* conditioning) {
     if (!fresh.output_compression) return std::nullopt;
     using Native = typename TypedNativeParameterFreshEvidence<Raw>::Model;
     using Branch = TypedNativeParameterAdditiveBranch<Native>;
     using Composition = TypedNativeParameterAdditiveComposition<Native>;
-    if constexpr (std::is_same_v<Raw, FloatMP>) {
-        if (symbolic != nullptr)
-            throw std::invalid_argument("Native MP symbolic compression is not implemented");
-    }
+    if (symbolic != nullptr && symbolic->precision() != fresh.points.endpoint.precision())
+        throw std::invalid_argument("Incompatible native symbolic compression precision");
     if (original.has_symbolic_continuation() != (symbolic != nullptr) ||
         fresh.symbolic_native_time_index.has_value() != (symbolic != nullptr) ||
         (symbolic != nullptr && fresh.interval_composition))
@@ -792,16 +791,22 @@ std::optional<TypedNativeParameterStepMaps<Raw>> compressed_native_output_maps(
     for (const auto& reach : local.reaches)
         if (!finite_and_bounded(reach)) return std::nullopt;
     if (!finite_and_bounded(local.endpoint)) return std::nullopt;
-    if constexpr (std::is_same_v<Raw, FloatDP>) {
-        if (symbolic != nullptr) {
-            auto maps = PreparedSymbolicComposition::assemble(*points, fresh.correction, *symbolic,
-                conditioning, original.initial_time(), original.time_step(), *fresh.symbolic_native_time_index,
-                numerical.has_explicit_time(), numerical.constant_parameter_domain(), original.reach_time_offset());
-            for (const auto& reach : maps.reaches)
-                if (!finite_and_bounded(reach)) return std::nullopt;
-            if (!finite_and_bounded(maps.endpoint)) return std::nullopt;
-            return maps;
-        }
+    if (symbolic != nullptr) {
+        const auto assemble = [&](const auto& state) {
+            if constexpr (std::is_same_v<Raw, FloatDP>)
+                return PreparedSymbolicComposition::assemble(*points, fresh.correction, state,
+                    conditioning, original.initial_time(), original.time_step(), *fresh.symbolic_native_time_index,
+                    numerical.has_explicit_time(), numerical.constant_parameter_domain(), original.reach_time_offset());
+            else
+                return PreparedSymbolicComposition::assemble_native<Raw>(*points, fresh.correction, state,
+                    conditioning, original.initial_time(), original.time_step(), *fresh.symbolic_native_time_index,
+                    numerical.has_explicit_time(), numerical.constant_parameter_domain(), original.reach_time_offset());
+        };
+        auto maps = assemble(*symbolic);
+        for (const auto& reach : maps.reaches)
+            if (!finite_and_bounded(reach)) return std::nullopt;
+        if (!finite_and_bounded(maps.endpoint)) return std::nullopt;
+        return maps;
     }
     std::shared_ptr<const Composition> operands;
     if (fresh.interval_composition) {
