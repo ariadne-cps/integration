@@ -819,6 +819,72 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Transform and reconstruct a correlated native MP state in a non-diagonal frame.
+    void test_native_mp_symbolic_affine_frame() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using Flow = TypedSymbolicTaylorFlowStep<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const SymbolicRemainderPolicy policy(4u);
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), two(2u, precision);
+            const FloatMP radius(0.03125_x, precision);
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto identity = M::identity(chart, sweeper);
+            const M polynomial({identity.get(0u) + B(delta), identity.get(1u) + B(delta)});
+            const State physical(polynomial, State::Remainder(Vector<FloatMP>(2u, zero),
+                Matrix<FloatMP>(2u, 1u, radius), Vector<FloatMP>(2u, zero)), policy);
+            // Exact triangular orientation with a nontrivial inverse.
+            Matrix<FloatMP> matrix(2u, 2u, zero);
+            matrix[0u][0u] = one;
+            matrix[0u][1u] = one;
+            matrix[1u][1u] = two;
+            const Vector<FloatMP> centre{delta, delta};
+            const PreconditionedState frame(centre, matrix, physical);
+            ARIADNE_TESTING_PROVE(frame.uses_native_mp());
+            ARIADNE_TESTING_PROVE(frame.has_symbolic_mapping());
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, frame.symbolic_mapping());
+            const auto* native = frame.native_symbolic_mapping<FloatMP>();
+            ARIADNE_TESTING_REQUIRE(native != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->local.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->local.domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(native->physical_policy.max_generators, policy.max_generators);
+            ARIADNE_TESTING_PROVE(definitely(subset(native_symbolic_flow_domain(native->local), frame.local_domain())));
+            ARIADNE_TESTING_EXPECT_EQUAL(frame.native_centre<FloatMP>()[0u], delta);
+            // The stationary local flow is exact: keep its correlated remainder
+            // and append only the independent time coordinate to the polynomial.
+            const State reach(embed(native->local.polynomial_part(), ExactIntervalType(0u, h)),
+                native->local.symbolic_remainder(), native->local.remainder_policy());
+            const auto local = Flow::from_certified_branches({reach}, native->local,
+                start, h, start, false, ExactBoxType(0u));
+            const auto result = PreparedSymbolicComposition::reconstruct_physical_native(local, frame);
+            const auto check = [&](const State& branch) {
+                ARIADNE_TESTING_EXPECT_EQUAL(branch.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(branch.domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(branch.remainder_policy().max_generators, policy.max_generators);
+                const Vector<B> sample(2u, B(zero));
+                const auto expected = physical(sample);
+                const auto value = branch(sample);
+                for (SizeType i = 0u; i != 2u; ++i)
+                    ARIADNE_TESTING_PROVE(refines(expected[i], value[i]));
+                ARIADNE_TESTING_PROVE(branch.symbolic_remainder().support(Vector<FloatMP>{one, -one}).raw() < radius);
+            };
+            check(result.evolve_model());
+            check(result.reach_section(start + hlf(h)));
+            const auto materialized = retain_native_symbolic_continuation<FloatMP>(
+                std::make_shared<const Flow>(result));
+            ARIADNE_TESTING_EXPECT_EQUAL(materialized.native_evolve<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                PreconditionedState(Vector<FloatMP>(2u, FloatMP(0u, other)), matrix, physical));
+        }
+    }
+
     //! \brief Allocate each independent local radius before bounded Horner composition.
     void test_coordinated_accuracy_allocation() {
         check_coordinated_accuracy_allocation(false);
@@ -4236,6 +4302,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_flow_geometry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_flow_result);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_prepared_symbolic_assembly);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_affine_frame);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);

@@ -216,6 +216,10 @@ struct PreparedSymbolicComposition {
     //! \brief Reconstruct an already certified carried symbolic flow in physical coordinates.
     //! \details Apply the physical generator policy only after the output-space
     //! transformation, retaining the original chart and independent endpoint.
+    template<class Raw>
+    static TypedSymbolicTaylorFlowStep<Raw> reconstruct_physical_native(
+        const TypedSymbolicTaylorFlowStep<Raw>& local, const PreconditionedState& frame);
+
     static SymbolicTaylorFlowStep reconstruct_physical(
         const SymbolicTaylorFlowStep& local, const PreconditionedState& frame);
 

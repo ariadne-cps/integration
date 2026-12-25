@@ -46,7 +46,8 @@ class SymbolicTaylorFunction;
 }
 
 using SymbolicTaylorState = TaylorRemainderDetail::SymbolicTaylorFunction<FloatDP>;
-struct SymbolicPreconditionedMapping;
+template<class Raw> struct TypedSymbolicPreconditionedMapping;
+using SymbolicPreconditionedMapping = TypedSymbolicPreconditionedMapping<FloatDP>;
 
 //! \brief Orientation selection for affine state preconditioning.
 //! \details TRANSLATE retains centring without rotating the coordinates.
@@ -86,7 +87,9 @@ class PreconditionedState {
         Matrix<Raw> linear_map;
     };
     std::variant<Geometry<FloatDP>, Geometry<FloatMP>> _geometry;
-    std::shared_ptr<const SymbolicPreconditionedMapping> _symbolic_mapping;
+    std::variant<std::monostate,
+        std::shared_ptr<const TypedSymbolicPreconditionedMapping<FloatDP>>,
+        std::shared_ptr<const TypedSymbolicPreconditionedMapping<FloatMP>>> _symbolic_mapping;
     ExactBoxType _local_domain;
     ValidatedVectorMultivariateFunctionPatch _normalised_mapping;
     // The original physical parameterisation is retained separately from the
@@ -117,11 +120,29 @@ class PreconditionedState {
         ValidatedVectorMultivariateFunctionPatch physical_mapping);
 
     //! \brief Transform a native symbolic state into this affine frame.
-    PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP> linear_map,
-                        const SymbolicTaylorState& physical_mapping);
+    template<class Raw>
+    PreconditionedState(Vector<Raw> centre, Matrix<Raw> linear_map,
+                        const TaylorRemainderDetail::SymbolicTaylorFunction<Raw>& physical_mapping);
 
     //! \brief Native local map when the frame carries a symbolic remainder.
-    const SymbolicPreconditionedMapping* symbolic_mapping() const { return _symbolic_mapping.get(); }
+    template<class Raw>
+    const TypedSymbolicPreconditionedMapping<Raw>* native_symbolic_mapping() const {
+        static_assert(std::is_same_v<Raw, FloatDP> || std::is_same_v<Raw, FloatMP>);
+        const auto* retained = std::get_if<std::shared_ptr<const TypedSymbolicPreconditionedMapping<Raw>>>(
+            &_symbolic_mapping);
+        return retained == nullptr ? nullptr : retained->get();
+    }
+
+    bool has_symbolic_mapping() const {
+        return !std::holds_alternative<std::monostate>(_symbolic_mapping);
+    }
+
+    //! \brief Historical DP symbolic view; an MP symbolic frame must be accessed natively.
+    const SymbolicPreconditionedMapping* symbolic_mapping() const {
+        if (native_symbolic_mapping<FloatMP>() != nullptr)
+            throw std::invalid_argument("Symbolic affine mapping uses native MP arithmetic");
+        return native_symbolic_mapping<FloatDP>();
+    }
 
     Bool has_physical_mapping() const;
     const ValidatedVectorMultivariateFunctionPatch& physical_mapping() const;

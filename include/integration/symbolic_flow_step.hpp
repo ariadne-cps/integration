@@ -41,8 +41,9 @@ struct PreparedSymbolicComposition;
 }
 
 //! \brief Native symbolic state in local coordinates and its physical generator policy.
-struct SymbolicPreconditionedMapping {
-    SymbolicTaylorState local;
+template<class Raw>
+struct TypedSymbolicPreconditionedMapping {
+    SymbolicRemainderPolicy::Function<Raw> local;
     SymbolicRemainderPolicy physical_policy;
 };
 

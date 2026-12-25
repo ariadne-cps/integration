@@ -41,6 +41,7 @@
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
 #include "native_parameter_step.hpp"
+#include "native_interval_affine_frame.hpp"
 #include "native_symbolic_flow.hpp"
 #include "numerical_producer.hpp"
 #include "sweeping_step_profile.hpp"
@@ -131,30 +132,40 @@ State flow_arguments(const State& previous,
     return IntegrationDetail::pad_symbolic_flow_arguments(std::move(polynomial), previous);
 }
 
-SymbolicTaylorState translate_symbolic_mapping(const SymbolicTaylorState& state,
-                                               const Vector<Raw>& offset,
-                                               SymbolicRemainderPolicy policy) {
+template<class State>
+State translate_symbolic_mapping(const State& state,
+                                 const Vector<typename State::Raw>& offset,
+                                 SymbolicRemainderPolicy policy) {
+    using F = typename State::Raw;
+    const auto precision = state.precision();
+    if (offset.size() != state.result_size() || offset.zero_element().precision() != precision)
+        throw std::invalid_argument("Incompatible symbolic affine translation");
     auto polynomial = state.polynomial_part();
     for (SizeType i = 0u; i != state.result_size(); ++i) {
-        if (offset[i] != Raw(0u, dp)) {
-            polynomial.model(i) += X(offset[i]);
-        }
+        if (offset[i].precision() != precision || !is_finite(offset[i]))
+            throw std::invalid_argument("Invalid native symbolic affine centre");
+        if (offset[i] != F(0u, precision))
+            polynomial.model(i) += Bounds<F>(offset[i]);
     }
-    return SymbolicTaylorState(std::move(polynomial), state.symbolic_remainder(), policy);
+    return State(std::move(polynomial), state.symbolic_remainder(), policy);
 }
 
-SymbolicPreconditionedMapping local_symbolic_mapping(const SymbolicTaylorState& physical,
-                                                     const Vector<Raw>& centre,
-                                                     const Matrix<Raw>& linear_map) {
+template<class State, class F>
+TypedSymbolicPreconditionedMapping<F> local_symbolic_mapping(const State& physical,
+    const Vector<F>& centre, const Matrix<F>& linear_map) {
+    const auto precision = physical.precision();
     if (centre.size() != physical.result_size() || linear_map.row_size() != centre.size() ||
-        linear_map.column_size() != centre.size()) {
-        throw std::invalid_argument("Invalid symbolic affine frame dimensions");
-    }
-    // The generator budget is measured in physical coordinates. Delay
-    // reduction until the flow result has been mapped back to that space.
+        linear_map.column_size() != centre.size() || centre.zero_element().precision() != precision ||
+        linear_map.zero_element().precision() != precision)
+        throw std::invalid_argument("Invalid symbolic affine frame dimensions or precision");
+    for (SizeType i = 0u; i != centre.size(); ++i)
+        if (centre[i].precision() != precision || !is_finite(centre[i]))
+            throw std::invalid_argument("Invalid native symbolic affine centre");
+    // Delay reduction until the flow has been mapped back to physical space.
     const SymbolicRemainderPolicy unbounded(std::numeric_limits<SizeType>::max());
     const auto centred = translate_symbolic_mapping(physical, -centre, unbounded);
-    return {centred.linear_image(inverse(linear_map)), physical.remainder_policy()};
+    return {centred.linear_image(IntegrationDetail::native_affine_inverse(linear_map)),
+            physical.remainder_policy()};
 }
 
 void check_symbolic_initial_bound(const ExactBoxType& domain, const UpperBoxType& bound) {
@@ -178,17 +189,26 @@ ValidatedIntegrationStep ordinary_local_step(const IntegratorInterface& integrat
 
 } // namespace
 
-PreconditionedState::PreconditionedState(Vector<FloatDP> centre, Matrix<FloatDP> linear_map,
-                                         const SymbolicTaylorState& physical_mapping)
-    : _geometry(Geometry<FloatDP>{std::move(centre), std::move(linear_map)}),
-      _symbolic_mapping(std::make_shared<const SymbolicPreconditionedMapping>(
-          local_symbolic_mapping(physical_mapping, native_centre<FloatDP>(), native_linear_map<FloatDP>()))),
-      _local_domain(0u), _normalised_mapping(_symbolic_mapping->local.materialize()),
+template<class Raw>
+PreconditionedState::PreconditionedState(Vector<Raw> centre, Matrix<Raw> linear_map,
+    const TaylorRemainderDetail::SymbolicTaylorFunction<Raw>& physical_mapping)
+    : _geometry(Geometry<Raw>{std::move(centre), std::move(linear_map)}),
+      _symbolic_mapping(std::make_shared<const TypedSymbolicPreconditionedMapping<Raw>>(
+          local_symbolic_mapping(physical_mapping, native_centre<Raw>(), native_linear_map<Raw>()))),
+      _local_domain(0u), _normalised_mapping(native_symbolic_mapping<Raw>()->local.materialize()),
       _physical_mapping(std::make_shared<const ValidatedVectorMultivariateFunctionPatch>(
           physical_mapping.materialize())) {
-    const UpperBoxType segment_domain(symbolic_flow_domain(_symbolic_mapping->local));
+    const UpperBoxType segment_domain(IntegrationDetail::native_symbolic_flow_domain(
+        native_symbolic_mapping<Raw>()->local));
+    // Only the external function chart is DP; the retained local and physical
+    // maps, inverse, generators and residual radii remain native.
     _local_domain = cast_exact_box(widen(hull(segment_domain, UpperBoxType(_normalised_mapping.range()))));
 }
+
+template PreconditionedState::PreconditionedState(Vector<FloatDP>, Matrix<FloatDP>,
+    const TaylorRemainderDetail::SymbolicTaylorFunction<FloatDP>&);
+template PreconditionedState::PreconditionedState(Vector<FloatMP>, Matrix<FloatMP>,
+    const TaylorRemainderDetail::SymbolicTaylorFunction<FloatMP>&);
 
 template<class Raw>
 TypedSymbolicTaylorFlowStep<Raw>::TypedSymbolicTaylorFlowStep(
@@ -686,29 +706,40 @@ IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicCo
     return prepared_symbolic_views(std::move(symbolic));
 }
 
-SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical(
-    const SymbolicTaylorFlowStep& local, const PreconditionedState& frame) {
-    const auto* symbolic = frame.symbolic_mapping();
+template<class Raw>
+TypedSymbolicTaylorFlowStep<Raw> IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical_native(
+    const TypedSymbolicTaylorFlowStep<Raw>& local, const PreconditionedState& frame) {
+    using Flow = TypedSymbolicTaylorFlowStep<Raw>;
+    using State = SymbolicRemainderPolicy::Function<Raw>;
+    const auto* symbolic = frame.native_symbolic_mapping<Raw>();
     if (symbolic == nullptr ||
         !definitely(local.evolve_model().domain() == frame.parameter_domain()) ||
-        local.evolve_model().result_size() != frame.centre().size()) {
+        local.evolve_model().result_size() != frame.native_centre<Raw>().size() ||
+        local.precision() != symbolic->local.precision())
         throw std::invalid_argument("Incompatible prepared symbolic affine reconstruction");
-    }
-    // Local composition and correction have retained the unreduced
-    // generators. Transform the complete symbolic remainder, not its box.
-    const auto reconstruct = [&](const SymbolicTaylorState& branch) {
-        return translate_symbolic_mapping(branch.linear_image(frame.linear_map()),
-                                          frame.centre(), symbolic->physical_policy);
+    // Reconstruct the complete correlated remainder before applying the
+    // physical generator budget. Do not box the local state.
+    const auto reconstruct = [&](const State& branch) {
+        return translate_symbolic_mapping(branch.linear_image(frame.native_linear_map<Raw>()),
+            frame.native_centre<Raw>(), symbolic->physical_policy);
     };
-    std::vector<SymbolicTaylorState> reaches;
+    std::vector<State> reaches;
     reaches.reserve(local.reach_models().size());
-    for (const auto& branch : local.reach_models()) {
+    for (const auto& branch : local.reach_models())
         reaches.push_back(reconstruct(branch));
-    }
-    return SymbolicTaylorFlowStep(std::move(reaches), reconstruct(local.evolve_model()),
+    return Flow::from_certified_branches(std::move(reaches), reconstruct(local.evolve_model()),
         local.initial_time(), local.time_step(), local.reach_time_offset(),
         local.has_explicit_time(), local.constant_parameter_domain());
 }
+
+SymbolicTaylorFlowStep IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical(
+    const SymbolicTaylorFlowStep& local, const PreconditionedState& frame) {
+    return reconstruct_physical_native(local, frame);
+}
+
+template TypedSymbolicTaylorFlowStep<FloatMP>
+IntegrationDetail::PreparedSymbolicComposition::reconstruct_physical_native<FloatMP>(
+    const TypedSymbolicTaylorFlowStep<FloatMP>&, const PreconditionedState&);
 
 IntegrationDetail::PreparedSymbolicComposition::StationaryPreparation
 IntegrationDetail::PreparedSymbolicComposition::prepare_stationary_physical(
