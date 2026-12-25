@@ -1023,8 +1023,10 @@ SymbolicTaylorState IntegratorBase::_symbolic_initial_state(const ValidatedInteg
         throw std::invalid_argument("Symbolic continuation requires a single-valued equation");
     }
 
-    if (request._symbolic_initial_mapping) {
-        auto carried = *request._symbolic_initial_mapping;
+    if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
+        throw std::invalid_argument("Native MP symbolic request dispatch is not implemented");
+    if (const auto* symbolic = request.native_symbolic_initial_mapping<FloatDP>()) {
+        auto carried = *symbolic;
         if (carried.remainder_policy().max_generators != policy.max_generators) {
             carried.reduce_remainder(policy.max_generators);
         }
@@ -1366,6 +1368,8 @@ bool IntegrationDetail::CoordinatedAccuracyCandidate::retry_accuracy(
 
 ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
+    if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
+        throw std::invalid_argument("Native MP coordinated symbolic dispatch is not implemented");
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
     if (integrator._directional_directions &&
@@ -1578,6 +1582,8 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
     const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
     const std::vector<bool>& protected_axes,
     const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
+    if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
+        throw std::invalid_argument("Native MP symbolic reconditioning is not implemented");
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool inclusion = !equation &&
@@ -1677,7 +1683,7 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
                 numerical._initial_mapping.reset();
                 numerical._set_symbolic_initial_mapping(*prepared.physical);
             } else {
-                numerical._symbolic_initial_mapping.reset();
+                numerical._clear_symbolic_initial_mapping();
                 numerical._initial_mapping.emplace(*prepared.physical);
                 numerical._initial = cast_exact_box(UpperBoxType(prepared.physical->range()));
             }
@@ -1723,7 +1729,7 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
     };
     if (policy != nullptr)
         return prepare(this->_symbolic_initial_state(request, *policy, inclusion));
-    if (request._symbolic_initial_mapping && !request.has_initial_mapping())
+    if (request.has_symbolic_initial_mapping() && !request.has_initial_mapping())
         throw std::invalid_argument("Interval reconditioning requires a materialized initial map");
     const auto mapping = request.has_initial_mapping()
                            ? request.initial_mapping()
@@ -1900,7 +1906,7 @@ ValidatedIntegrationStep IntegratorBase::_symbolic_step(const ValidatedIntegrati
     numerical._initial_mapping.reset();
     numerical._affine_continuation.reset();
     numerical._directional_continuations.reset();
-    numerical._symbolic_initial_mapping.reset();
+    numerical._clear_symbolic_initial_mapping();
     numerical.validate();
 
     if (high_order_inclusion) {

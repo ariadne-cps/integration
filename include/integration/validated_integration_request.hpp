@@ -79,7 +79,9 @@ class ValidatedIntegrationRequest {
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
     std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
-    std::shared_ptr<const SymbolicTaylorState> _symbolic_initial_mapping;
+    std::variant<std::monostate,
+        std::shared_ptr<const SymbolicTaylorState>,
+        std::shared_ptr<const SymbolicRemainderPolicy::Function<FloatMP>>> _symbolic_initial_mapping;
     std::optional<ParameterPartition> _inherited_parameter_partition;
     std::optional<BoundingPartitionHistory> _inherited_bounding_partition_history;
     struct ExternalConditioning {
@@ -121,6 +123,14 @@ class ValidatedIntegrationRequest {
     //! Requires the integrator's symbolic remainder policy.
     ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                 const SymbolicTaylorState& initial,
+                                const Suggestion<StepSizeType>& maximum_step,
+                                const StepSizeType& initial_time = StepSizeType(0u));
+
+    //! \brief Adaptive equation request with an authoritative native MP symbolic state.
+    //! \details Construction preserves the state, but native symbolic solver
+    //! dispatch is not enabled until its composition transaction is available.
+    ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
+                                const SymbolicRemainderPolicy::Function<FloatMP>& initial,
                                 const Suggestion<StepSizeType>& maximum_step,
                                 const StepSizeType& initial_time = StepSizeType(0u));
 
@@ -324,6 +334,20 @@ class ValidatedIntegrationRequest {
         return _inherited_bounding_partition_history;
     }
     bool has_initial_mapping() const;
+
+    //! \brief Whether the request retains an authoritative symbolic initial map.
+    bool has_symbolic_initial_mapping() const {
+        return !std::holds_alternative<std::monostate>(_symbolic_initial_mapping);
+    }
+
+    //! \brief Access a symbolic initial map without changing arithmetic or policy.
+    template<class Raw>
+    const SymbolicRemainderPolicy::Function<Raw>* native_symbolic_initial_mapping() const {
+        static_assert(std::is_same_v<Raw, FloatDP> || std::is_same_v<Raw, FloatMP>);
+        using State = SymbolicRemainderPolicy::Function<Raw>;
+        const auto* retained = std::get_if<std::shared_ptr<const State>>(&_symbolic_initial_mapping);
+        return retained == nullptr ? nullptr : retained->get();
+    }
     const ValidatedVectorMultivariateFunctionPatch& initial_mapping() const;
 
     template<class T>
@@ -341,7 +365,9 @@ class ValidatedIntegrationRequest {
                                 const ExactBoxType& initial, const StepSizeType& initial_time,
                                 const StepSizeType& duration, const ExactBoxType& constant_parameters,
                                 std::optional<UpperBoxType> bound);
-    void _set_symbolic_initial_mapping(const SymbolicTaylorState& initial);
+    template<class State> void _set_symbolic_initial_mapping(const State& initial);
+    template<class State> void _retain_symbolic_initial_mapping(std::shared_ptr<const State> initial);
+    void _clear_symbolic_initial_mapping() { _symbolic_initial_mapping = std::monostate{}; }
     //! \brief Inherit the authoritative symbolic state without a lossy interval fallback.
     void _inherit_symbolic_initial_mapping(const ValidatedIntegrationStep& previous);
 

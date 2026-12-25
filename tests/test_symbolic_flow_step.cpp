@@ -713,11 +713,38 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(!ordinary.has_symbolic_continuation());
             const auto copied = retained;
             ARIADNE_TESTING_PROVE(copied.native_symbolic_continuation<FloatMP>() == identity);
-            // The common request cannot silently discard the symbolic state.
+            // The common request owns the same symbolic endpoint, not
+            // an independently boxed reconstruction of its generators.
             const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
             const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x[0u], x[1u]});
+            const auto maximum = suggest(StepSizeType(0.125_x));
+            const ValidatedIntegrationRequest request(field, retained, maximum);
+            ARIADNE_TESTING_PROVE(request.has_symbolic_initial_mapping());
+            const auto* carried = request.native_symbolic_initial_mapping<FloatMP>();
+            ARIADNE_TESTING_REQUIRE(carried != nullptr);
+            ARIADNE_TESTING_PROVE(carried == &source->evolve_model());
+            ARIADNE_TESTING_EXPECT_EQUAL(carried->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(carried->domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(request.initial_time(), flow.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(carried->symbolic_remainder().support(difference).raw(), zero);
+            ARIADNE_TESTING_PROVE(request.native_symbolic_initial_mapping<FloatDP>() == nullptr);
+            const auto request_copy = request;
+            ARIADNE_TESTING_PROVE(request_copy.native_symbolic_initial_mapping<FloatMP>() == carried);
+            const ValidatedIntegrationRequest fresh(field, endpoint, maximum, start);
+            ARIADNE_TESTING_REQUIRE(fresh.native_symbolic_initial_mapping<FloatMP>() != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.native_symbolic_initial_mapping<FloatMP>()->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.initial_time(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.initial(), IntegrationDetail::native_symbolic_flow_domain(endpoint));
+            // No numerical path may consume only the compatibility box
+            // before the native symbolic composition transaction is wired.
+            TaylorPicardIntegrator solver(StepMaximumError(1e-6));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(request));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                ValidatedIntegrationRequest(field, retained, suggest(StepSizeType(0.125_x))));
+                solver.step_native(request, FloatMP(0x1p-20_x, precision)));
+            solver.set_remainder_policy(policy);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step(fresh));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                solver.step_native(fresh, FloatMP(0x1p-20_x, precision)));
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                 Flow::from_certified_branches({}, endpoint, start, duration, start, false, ExactBoxType(0u)));
             const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);

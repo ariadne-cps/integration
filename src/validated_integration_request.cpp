@@ -8,6 +8,7 @@
  */
 
 #include "integration/validated_integration_request.hpp"
+#include "native_symbolic_flow.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "function/taylor_function.hpp"
@@ -41,14 +42,14 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial,
     const Suggestion<StepSizeType>& maximum_step, const StepSizeType& initial_time)
     : ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), maximum_step, initial_time) {
-    _symbolic_initial_mapping = std::make_shared<const SymbolicTaylorState>(initial);
+    this->_set_symbolic_initial_mapping(initial);
 }
 
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     const ValidatedVectorMultivariateFunction& field, const SymbolicTaylorState& initial,
     const StepSizeType& time_step, const UpperBoxType& bounding_box, const StepSizeType& initial_time)
     : ValidatedIntegrationRequest(field, symbolic_flow_domain(initial), time_step, bounding_box, initial_time) {
-    _symbolic_initial_mapping = std::make_shared<const SymbolicTaylorState>(initial);
+    this->_set_symbolic_initial_mapping(initial);
 }
 
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(
@@ -60,28 +61,52 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(
     this->_set_symbolic_initial_mapping(initial);
 }
 
-void ValidatedIntegrationRequest::_inherit_symbolic_initial_mapping(const ValidatedIntegrationStep& previous) {
-    // Until the request/producer dispatch is generalized, refuse an MP
-    // symbolic continuation rather than quietly integrate its boxed view.
-    if (previous.native_symbolic_continuation<FloatMP>() != nullptr)
-        throw std::invalid_argument("Native MP symbolic request dispatch is not implemented");
-    const auto* retained = std::get_if<std::shared_ptr<const SymbolicTaylorFlowStep>>(
-        &previous._symbolic_continuation);
-    if (retained != nullptr && *retained) {
-        _symbolic_initial_mapping = std::shared_ptr<const SymbolicTaylorState>(
-            *retained, &(*retained)->evolve_model());
-    }
+ValidatedIntegrationRequest::ValidatedIntegrationRequest(
+    const ValidatedVectorMultivariateFunction& field,
+    const SymbolicRemainderPolicy::Function<FloatMP>& initial,
+    const Suggestion<StepSizeType>& maximum_step, const StepSizeType& initial_time)
+    : ValidatedIntegrationRequest(field, IntegrationDetail::native_symbolic_flow_domain(initial),
+                                  maximum_step, initial_time) {
+    this->_set_symbolic_initial_mapping(initial);
 }
 
-void ValidatedIntegrationRequest::_set_symbolic_initial_mapping(const SymbolicTaylorState& initial) {
-    const SizeType n = initial.result_size();
+void ValidatedIntegrationRequest::_inherit_symbolic_initial_mapping(const ValidatedIntegrationStep& previous) {
+    std::visit([&](const auto& retained) {
+        using Retained = std::remove_cvref_t<decltype(retained)>;
+        if constexpr (!std::is_same_v<Retained, std::monostate>) {
+            if (retained) {
+                using State = std::remove_cvref_t<decltype(retained->evolve_model())>;
+                this->_retain_symbolic_initial_mapping(std::shared_ptr<const State>(
+                    retained, &retained->evolve_model()));
+            }
+        }
+    }, previous._symbolic_continuation);
+}
+
+template<class State>
+void ValidatedIntegrationRequest::_retain_symbolic_initial_mapping(std::shared_ptr<const State> initial) {
+    const SizeType n = initial->result_size();
     const SizeType p = _constant_parameter_domain.dimension();
-    if (p != 0u && (initial.argument_size() < n + p ||
-                    !(initial.domain()[range(n, n + p)] == _constant_parameter_domain))) {
+    if (n != _initial.dimension() ||
+        (p != 0u && (initial->argument_size() < n + p ||
+                     !(initial->domain()[range(n, n + p)] == _constant_parameter_domain)))) {
         throw std::invalid_argument("Symbolic continuation must reuse the original trajectory-constant parameter domain");
     }
-    _symbolic_initial_mapping = std::make_shared<const SymbolicTaylorState>(initial);
+    // The MP state needs the whole perturbation segment, not the range of
+    // the boxed compatibility map. The fixed DP function chart is outward.
+    if constexpr (std::is_same_v<typename State::Raw, FloatMP>) {
+        _initial = IntegrationDetail::native_symbolic_flow_domain(*initial);
+    }
+    _symbolic_initial_mapping = std::move(initial);
 }
+
+template<class State>
+void ValidatedIntegrationRequest::_set_symbolic_initial_mapping(const State& initial) {
+    this->_retain_symbolic_initial_mapping(std::make_shared<const State>(initial));
+}
+
+template void ValidatedIntegrationRequest::_set_symbolic_initial_mapping<SymbolicTaylorState>(
+    const SymbolicTaylorState&);
 
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                                          const ValidatedIntegrationStep& previous,
@@ -185,7 +210,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMu
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     _inherit_symbolic_initial_mapping(previous);
-    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
+    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u &&
+        native_symbolic_initial_mapping<FloatMP>() == nullptr)
         _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
 }
@@ -206,7 +232,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _has_explicit_time(previous.has_explicit_time()),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     _inherit_symbolic_initial_mapping(previous);
-    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
+    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u &&
+        native_symbolic_initial_mapping<FloatMP>() == nullptr)
         _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
 }
@@ -227,7 +254,8 @@ ValidatedIntegrationRequest::ValidatedIntegrationRequest(std::reference_wrapper<
                                                                                              _has_explicit_time(true),
                                                                                              _constant_parameter_domain(previous.constant_parameter_domain()) {
     _inherit_symbolic_initial_mapping(previous);
-    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u)
+    if (_initial_mapping && _constant_parameter_domain.dimension() == 0u &&
+        native_symbolic_initial_mapping<FloatMP>() == nullptr)
         _initial = cast_exact_box(UpperBoxType(_initial_mapping->range()));
     this->validate();
 }
@@ -406,7 +434,7 @@ void ValidatedIntegrationRequest::validate() const {
     if (_native_mp_bounding_box) {
         const auto& bound = *_native_mp_bounding_box;
         if (_bounding_box || _maximum_step || !field_as<ValidatedVectorMultivariateFunction>() ||
-            _symbolic_initial_mapping ||
+            has_symbolic_initial_mapping() ||
             (_affine_continuation && !_affine_continuation->state.uses_native_mp()) || _directional_continuations ||
             _external_conditioning || _affine_local_bound || bound.size() != _initial.dimension())
             throw std::invalid_argument("Invalid native MP prescribed state tube request");

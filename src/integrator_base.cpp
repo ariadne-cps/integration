@@ -250,6 +250,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     const ValidatedIntegrationRequest& source,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
     const FloatMP* native_limit) const {
+    if (source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
+        throw std::invalid_argument("Native MP symbolic request dispatch is not implemented");
     if (source.has_native_mp_bounding_box()) {
         if (native_limit == nullptr)
             throw std::invalid_argument("Native MP state tube requires native MP integration");
@@ -266,7 +268,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             !std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) ||
             this->directional_continuation_enabled() ||
             (source._affine_continuation && !source._affine_continuation->state.uses_native_mp()) ||
-            source._symbolic_initial_mapping || source._directional_continuations ||
+            source.has_symbolic_initial_mapping() || source._directional_continuations ||
             (source.has_external_conditioning() && !_affine_configuration) || source.has_affine_local_bound() ||
             source.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
             throw std::invalid_argument("Native MP step requires supported interval equation policies");
@@ -280,7 +282,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     if (_qualify_numerical_producer && coordinated != nullptr &&
         coordinated->supports_prepared_composition() &&
         source.field_as<ValidatedVectorMultivariateFunction>() != nullptr &&
-        !source.has_initial_mapping() && !source._symbolic_initial_mapping &&
+        !source.has_initial_mapping() && !source.has_symbolic_initial_mapping() &&
         !source.has_external_conditioning() && !source.has_affine_local_bound()) {
         using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
         const auto chart = product(source.initial(), source.constant_parameter_domain());
@@ -322,10 +324,10 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                    (symbolic_policy == nullptr || dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
                     dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr))) ||
              request.has_affine_local_bound() ||
-             (symbolic_policy == nullptr && request._symbolic_initial_mapping))) {
+             (symbolic_policy == nullptr && request.has_symbolic_initial_mapping()))) {
             throw std::invalid_argument("Numerical producer qualification does not support this dispatch configuration");
         }
-        if (symbolic_policy == nullptr && request._symbolic_initial_mapping && !request.has_initial_mapping()) {
+        if (symbolic_policy == nullptr && request.has_symbolic_initial_mapping() && !request.has_initial_mapping()) {
             throw std::invalid_argument("A native symbolic initial map requires the symbolic remainder policy");
         }
         if (!_affine_configuration && request.has_external_conditioning() && !request.has_affine_local_bound()) {
@@ -348,7 +350,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                 numerical._inherited_parameter_partition.reset();
                 numerical._initial_mapping.reset();
                 numerical._affine_continuation.reset();
-                numerical._symbolic_initial_mapping.reset();
+                numerical._clear_symbolic_initial_mapping();
                 numerical._directional_continuations.reset();
                 numerical.validate();
                 if (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
