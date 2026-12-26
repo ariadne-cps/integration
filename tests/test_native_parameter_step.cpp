@@ -8063,7 +8063,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Public affine conditioning retains native clock/state/parameter fibres.
-    void check_mp_public_affine_conditioning(bool symbolic) {
+    void check_mp_public_affine_conditioning(const IntegratorBase& prototype, bool symbolic) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
@@ -8086,92 +8086,87 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const ValidatedScalarMultivariateFunctionPatch clock(id.get(0u) + one + shift);
             const ValidatedVectorMultivariateFunctionPatch parameters(M({-id.get(0u) + one + shift}));
             const FloatMP limit(0.0009765625_x, precision);
-            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
-                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
-            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
-            graded.set_maximum_error_refinement_iterations(2u);
-            for (auto* solver : {static_cast<IntegratorBase*>(&ordinary), static_cast<IntegratorBase*>(&graded)}) {
+            for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                const std::unique_ptr<IntegratorBase> solver(prototype.clone());
                 solver->set_function_factory(factory);
                 if (symbolic) solver->set_remainder_policy(SymbolicRemainderPolicy(16u));
-                for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
-                    solver->set_affine_preconditioning(strategy, ExactDouble(0.0009765625));
-                    solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
-                    solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
-                    const auto request = ValidatedIntegrationRequest::with_conditioning(
-                        field, mapping, clock, parameters, suggest(h));
-                    const auto first = solver->step_native(request, limit);
-                    const auto next_clock = first.endpoint_clock_map(clock);
-                    const auto* native_clock = dynamic_cast<const S*>(next_clock.raw_pointer());
-                    ARIADNE_TESTING_REQUIRE(native_clock != nullptr);
-                    ARIADNE_TESTING_EXPECT_EQUAL(native_clock->precision(), precision);
-                    ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), chart);
-                    const auto second = solver->step_native(ValidatedIntegrationRequest::with_conditioning(
-                        field, first, next_clock, parameters, suggest(h)), limit);
-                    for (const auto* result : {&first, &second}) {
-                        ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
-                        ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
-                        const auto& frame = result->affine_continuation()->state;
-                        if (symbolic) {
-                            ARIADNE_TESTING_REQUIRE(result->native_symbolic_continuation<FloatMP>() != nullptr);
-                            ARIADNE_TESTING_REQUIRE(frame.native_symbolic_mapping<FloatMP>() != nullptr);
-                        }
-                        ARIADNE_TESTING_PROVE(frame.uses_native_mp());
-                        ARIADNE_TESTING_EXPECT_EQUAL(frame.parameter_domain(), chart);
-                        ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
-                        ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
-                        ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), StepSizeType(0u));
-                        ARIADNE_TESTING_PROVE(!result->has_explicit_time());
-                        ARIADNE_TESTING_EXPECT_EQUAL(result->constant_parameter_domain(), ExactBoxType(0u));
-                        ARIADNE_TESTING_REQUIRE(result->time_step() > StepSizeType(0u));
-                        ARIADNE_TESTING_PROVE(result->time_step() <= h);
-                        const auto before = result == &first ? StepSizeType(0u) : first.time_step();
-                        for (const auto& a : {chart[0u].lower_bound(), chart[0u].upper_bound()}) {
-                            for (const auto& b : {chart[1u].lower_bound(), chart[1u].upper_bound()}) {
-                                const B u(Dyadic(a), precision), v(Dyadic(b), precision);
-                                const Vector<B> sample{u, v};
-                                const auto check = [&](const ValidatedVectorMultivariateFunctionPatch& map, const StepSizeType& elapsed) {
-                                    const auto* native = dynamic_cast<const M*>(map.raw_pointer());
-                                    ARIADNE_TESTING_REQUIRE(native != nullptr);
-                                    ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
-                                    ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
-                                    const B t(Dyadic(elapsed), precision);
-                                    const auto value = (*native)(sample);
-                                    const auto expected = u + v + two + shift + (two + shift + shift)*t + hlf(sqr(t));
-                                    ARIADNE_TESTING_PROVE(refines(expected, value[0u]));
-                                    ARIADNE_TESTING_PROVE(refines(v + three, value[1u]));
-                                    ARIADNE_TESTING_PROVE(refines(value[1u], v + three));
-                                    // At a fixed fibre, clock and parameter cancel their
-                                    // shared uncertain coordinate. A box-only replacement
-                                    // would introduce spurious width of order h.
-                                    ARIADNE_TESTING_PROVE(sub(up, value[0u].upper_raw(), value[0u].lower_raw())
-                                        < FloatMP(0.00390625_x, precision));
-                                };
-                                check(result->evolve_model(), before + result->time_step());
-                                check(frame.physical_mapping(), before + result->time_step());
-                                const auto middle = hlf(result->time_step());
-                                const auto sections = result->reach_sections(middle);
-                                ARIADNE_TESTING_REQUIRE(!sections.empty());
-                                for (const auto& section : sections) check(section, before + middle);
-                                const auto actual_clock = (*native_clock)(sample);
-                                ARIADNE_TESTING_PROVE(refines(u + one + shift + B(Dyadic(first.time_step()), precision), actual_clock));
-                            }
+                solver->set_affine_preconditioning(strategy, ExactDouble(0.0009765625));
+                solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+                solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+                const auto request = ValidatedIntegrationRequest::with_conditioning(
+                    field, mapping, clock, parameters, suggest(h));
+                const auto first = solver->step_native(request, limit);
+                const auto next_clock = first.endpoint_clock_map(clock);
+                const auto* native_clock = dynamic_cast<const S*>(next_clock.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(native_clock != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(native_clock->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(next_clock.domain(), chart);
+                const auto second = solver->step_native(ValidatedIntegrationRequest::with_conditioning(
+                    field, first, next_clock, parameters, suggest(h)), limit);
+                for (const auto* result : {&first, &second}) {
+                    ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                    ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                    const auto& frame = result->affine_continuation()->state;
+                    if (symbolic) {
+                        ARIADNE_TESTING_REQUIRE(result->native_symbolic_continuation<FloatMP>() != nullptr);
+                        ARIADNE_TESTING_REQUIRE(frame.native_symbolic_mapping<FloatMP>() != nullptr);
+                    }
+                    ARIADNE_TESTING_PROVE(frame.uses_native_mp());
+                    ARIADNE_TESTING_EXPECT_EQUAL(frame.parameter_domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), StepSizeType(0u));
+                    ARIADNE_TESTING_PROVE(!result->has_explicit_time());
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->constant_parameter_domain(), ExactBoxType(0u));
+                    ARIADNE_TESTING_REQUIRE(result->time_step() > StepSizeType(0u));
+                    ARIADNE_TESTING_PROVE(result->time_step() <= h);
+                    const auto before = result == &first ? StepSizeType(0u) : first.time_step();
+                    for (const auto& a : {chart[0u].lower_bound(), chart[0u].upper_bound()}) {
+                        for (const auto& b : {chart[1u].lower_bound(), chart[1u].upper_bound()}) {
+                            const B u(Dyadic(a), precision), v(Dyadic(b), precision);
+                            const Vector<B> sample{u, v};
+                            const auto check = [&](const ValidatedVectorMultivariateFunctionPatch& map, const StepSizeType& elapsed) {
+                                const auto* native = dynamic_cast<const M*>(map.raw_pointer());
+                                ARIADNE_TESTING_REQUIRE(native != nullptr);
+                                ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                                ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
+                                const B t(Dyadic(elapsed), precision);
+                                const auto value = (*native)(sample);
+                                const auto expected = u + v + two + shift + (two + shift + shift)*t + hlf(sqr(t));
+                                ARIADNE_TESTING_PROVE(refines(expected, value[0u]));
+                                ARIADNE_TESTING_PROVE(refines(v + three, value[1u]));
+                                ARIADNE_TESTING_PROVE(refines(value[1u], v + three));
+                                // At a fixed fibre, clock and parameter cancel their
+                                // shared uncertain coordinate. A box-only replacement
+                                // would introduce spurious width of order h.
+                                ARIADNE_TESTING_PROVE(sub(up, value[0u].upper_raw(), value[0u].lower_raw())
+                                    < FloatMP(0.00390625_x, precision));
+                            };
+                            check(result->evolve_model(), before + result->time_step());
+                            check(frame.physical_mapping(), before + result->time_step());
+                            const auto middle = hlf(result->time_step());
+                            const auto sections = result->reach_sections(middle);
+                            ARIADNE_TESTING_REQUIRE(!sections.empty());
+                            for (const auto& section : sections) check(section, before + middle);
+                            const auto actual_clock = (*native_clock)(sample);
+                            ARIADNE_TESTING_PROVE(refines(u + one + shift + B(Dyadic(first.time_step()), precision), actual_clock));
                         }
                     }
-                    const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
-                    const auto wrong = M::identity(chart, TrivialSweeper<FloatMP>(other));
-                    const ValidatedVectorMultivariateFunctionPatch wrong_parameters(M({wrong.get(0u)}));
-                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                        solver->step_native(ValidatedIntegrationRequest::with_conditioning(
-                            field, mapping, clock, wrong_parameters, suggest(h)), limit));
-                    // Unsupported coordinate/endpoint combinations must not
-                    // silently fall back to an autonomous DP path.
-                    solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
-                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step_native(request, limit));
-                    solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
-                    solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
-                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step_native(request, limit));
-                    solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
                 }
+                const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+                const auto wrong = M::identity(chart, TrivialSweeper<FloatMP>(other));
+                const ValidatedVectorMultivariateFunctionPatch wrong_parameters(M({wrong.get(0u)}));
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    solver->step_native(ValidatedIntegrationRequest::with_conditioning(
+                        field, mapping, clock, wrong_parameters, suggest(h)), limit));
+                // Unsupported coordinate/endpoint combinations must not
+                // silently fall back to an autonomous DP path.
+                solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step_native(request, limit));
+                solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+                solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step_native(request, limit));
+                solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
             }
         }
     }
@@ -8324,8 +8319,23 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         });
     }
 
-    void test_mp_public_affine_conditioning() { check_mp_public_affine_conditioning(false); }
-    void test_mp_public_affine_symbolic_conditioning() { check_mp_public_affine_conditioning(true); }
+    //! \brief Preserve the original Picard configurations while extending to every producer.
+    void check_mp_affine_conditioning_matrix(bool symbolic) {
+        TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
+        graded.set_maximum_error_refinement_iterations(2u);
+        check_mp_public_affine_conditioning(ordinary, symbolic);
+        check_mp_public_affine_conditioning(graded, symbolic);
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr &&
+                dynamic_cast<const GradedTaylorPicardIntegrator*>(&prototype) == nullptr)
+                check_mp_public_affine_conditioning(prototype, symbolic);
+        });
+    }
+
+    void test_mp_public_affine_conditioning() { check_mp_affine_conditioning_matrix(false); }
+    void test_mp_public_affine_symbolic_conditioning() { check_mp_affine_conditioning_matrix(true); }
 
     //! \brief Public physical sections compose the native reach on the carried chart.
     void test_mp_public_affine_physical_sections() {
