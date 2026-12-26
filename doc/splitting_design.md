@@ -5144,3 +5144,8 @@ Parameterize the shared physical request preparation and result auxiliary maps b
 ### 2026-12-26 — P7.2d native correlated reconditioning transaction regression
 
 Exercise the public MP reconditioned controller at 53, 128 and 256 bits with the correlated timed equation x'=t+p, an inherited physical radius, and independent clock and parameter errors. Cover interval and symbolic remainder without a frame and with TRANSLATE/QR, automatically protected source dependencies, blocked/disabled decisions, wrong conditioning precision rejection, distinct native auxiliary slots, and a second certified step using the returned start maps. Check analytic fibres at both source endpoints with equal/opposite clock and parameter error signs. This is targeted coverage of the shared transaction, not exhaustive P8 qualification. No production code, dependencies, workflows or benchmark changes; CI pending.
+
+
+### 2026-12-26 — P7.3a native directional slab integration
+
+Parameterize signed derivative slab evidence and the existing consecutive/overlapping slab integration by native precision. Retain the DP compatibility aliases and forwarding overload. Validate interval endpoints at the selected bit count, including point sections, and retain exact time geometry. Add MP53/128/256 regressions for signed cancellation with a native-only offset, overlapping certificates and point sections, incompatible derivative bounds, coverage gaps and mismatched precision. Native field observation, projection, direction selection and public attachment remain outstanding. No dependency, benchmark or workflow changes; CI pending.

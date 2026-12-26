@@ -994,6 +994,64 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_slabs(huge, StepSizeType(0u), StepSizeType(2u)).has_value());
     }
 
+    //! \brief Native signed slab integration and overlapping certificate intersection.
+    Void test_native_mp_directional_slabs() {
+        using B = FloatMPBounds;
+        using Slab = IntegrationDetail::TypedDirectionalDerivativeSlab<FloatMP>;
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), two(2u, precision),
+                three(3u, precision), five(5u, precision), seven(7u, precision);
+            const auto integrate = [&](const std::vector<Slab>& slabs, unsigned finish) {
+                return IntegrationDetail::integrate_directional_slabs<FloatMP>(
+                    slabs, StepSizeType(0u), StepSizeType(finish), precision);
+            };
+            const FloatMP delta(precision.bits()==53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const FloatMP shifted = add(up, one, delta);
+            const std::vector<Slab> signed_slabs{
+                {StepSizeType(0u), StepSizeType(1u), B(shifted)},
+                {StepSizeType(1u), StepSizeType(2u), B(-one)}
+            };
+            const auto signed_result = integrate(signed_slabs, 2u);
+            ARIADNE_TESTING_REQUIRE(signed_result.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(signed_result->endpoint.lower_raw(), delta);
+            ARIADNE_TESTING_EXPECT_EQUAL(signed_result->endpoint.upper_raw(), delta);
+            ARIADNE_TESTING_EXPECT_EQUAL(signed_result->maximum_derivative, shifted);
+            ARIADNE_TESTING_EXPECT_EQUAL(signed_result->endpoint.lower_raw().precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(signed_result->tube[0u].lower_raw(), zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(signed_result->tube[1u].lower_raw(), delta);
+
+            const std::vector<Slab> overlapping{
+                {StepSizeType(0u), StepSizeType(2u), B(one, two)},
+                {StepSizeType(1u), StepSizeType(3u), B(two, three)},
+                {StepSizeType(1u), StepSizeType(1u), B(zero)}
+            };
+            const auto overlap = integrate(overlapping, 3u);
+            ARIADNE_TESTING_REQUIRE(overlap.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(overlap->endpoint.lower_raw(), five);
+            ARIADNE_TESTING_EXPECT_EQUAL(overlap->endpoint.upper_raw(), seven);
+            ARIADNE_TESTING_EXPECT_EQUAL(overlap->maximum_derivative, three);
+            ARIADNE_TESTING_EXPECT_EQUAL(overlap->tube[2u].lower_raw(), one);
+            ARIADNE_TESTING_EXPECT_EQUAL(overlap->tube[2u].upper_raw(), two);
+            for (const auto& bound : overlap->tube) {
+                ARIADNE_TESTING_EXPECT_EQUAL(bound.lower_raw().precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(bound.upper_raw().precision(), precision);
+            }
+            auto disjoint = overlapping;
+            disjoint[1u].derivative = B(three);
+            ARIADNE_TESTING_PROVE(!integrate(disjoint, 3u).has_value());
+            const std::vector<Slab> gap{
+                {StepSizeType(0u), StepSizeType(1u), B(one)},
+                {StepSizeType(2u), StepSizeType(3u), B(one)}
+            };
+            ARIADNE_TESTING_PROVE(!integrate(gap, 3u).has_value());
+            const auto other = MultiplePrecision(precision.bits()==53u ? 128_bits : 53_bits);
+            auto mismatch = overlapping;
+            mismatch[2u].derivative = B(0u, other);
+            ARIADNE_TESTING_PROVE(!integrate(mismatch, 3u).has_value());
+        }
+    }
+
     //! \brief Steps without structured maps and degenerate directions yield no observable increments.
     //! \brief Directional continuation attaches nothing to a box-only result.
     Void test_directional_continuation_box_only() {
@@ -2965,6 +3023,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_increment_with_correlated_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_increments);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_slab_rejections);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_mp_directional_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_observable_rejections);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_continuation_box_only);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);

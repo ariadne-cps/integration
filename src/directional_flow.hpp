@@ -172,17 +172,22 @@ inline FloatDPBounds directional_polynomial_drift(
 }
 
 //! \brief Enclose signed increments of a physical observable on a certified tube.
-struct DirectionalFlowIncrements {
-    std::vector<FloatDPBounds> tube;
-    FloatDPBounds endpoint;
-    FloatDP maximum_derivative;
+template<class Raw>
+struct TypedDirectionalFlowIncrements {
+    std::vector<Bounds<Raw>> tube;
+    Bounds<Raw> endpoint;
+    Raw maximum_derivative;
 };
 
-struct DirectionalDerivativeSlab {
+template<class Raw>
+struct TypedDirectionalDerivativeSlab {
     StepSizeType left;
     StepSizeType right;
-    FloatDPBounds derivative;
+    Bounds<Raw> derivative;
 };
+
+using DirectionalFlowIncrements = TypedDirectionalFlowIncrements<FloatDP>;
+using DirectionalDerivativeSlab = TypedDirectionalDerivativeSlab<FloatDP>;
 
 // Integrate chronologically ordered slabs, including point sections.
 // Consecutive slabs need only a linear scan. For overlapping intervals,
@@ -190,14 +195,23 @@ struct DirectionalDerivativeSlab {
 // Active slabs certify the same admissible trajectories on the overlapping
 // time interval, so their physical derivative bounds can be intersected.
 // They need not use the same free input coordinates.
-inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
-    const std::vector<DirectionalDerivativeSlab>& slabs, const StepSizeType& start,
-    const StepSizeType& finish) {
-    using X = FloatDPBounds;
-    const FloatDP zero(0u, dp);
-    DirectionalFlowIncrements result{std::vector<X>(slabs.size(), X(zero)), X(zero), zero};
+template<class Raw>
+std::optional<TypedDirectionalFlowIncrements<Raw>> integrate_directional_slabs(
+    const std::vector<TypedDirectionalDerivativeSlab<Raw>>& slabs, const StepSizeType& start,
+    const StepSizeType& finish, typename Raw::PrecisionType precision) {
+    using X = Bounds<Raw>;
+    const Raw zero(0u, precision);
+    // Precision belongs to the whole proof, including point sections.
+    if (finish < start) return std::nullopt;
+    for (const auto& slab: slabs) {
+        if (slab.derivative.lower_raw().precision() != precision ||
+            slab.derivative.upper_raw().precision() != precision ||
+            !finite_interval(slab.derivative))
+            return std::nullopt;
+    }
+    TypedDirectionalFlowIncrements<Raw> result{std::vector<X>(slabs.size(), X(zero)), X(zero), zero};
     const auto integrate_interval = [&](const X& derivative, const StepSizeType& duration) -> std::optional<X> {
-        const X length(duration, dp);
+        const X length(duration, precision);
         if (!finite_interval(length) || !(length.lower_raw() > zero)) {
             return std::nullopt;
         }
@@ -266,8 +280,8 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
         if (active.empty()) {
             return std::nullopt;
         }
-        FloatDP lower = slabs[active.front()].derivative.lower_raw();
-        FloatDP upper = slabs[active.front()].derivative.upper_raw();
+        Raw lower = slabs[active.front()].derivative.lower_raw();
+        Raw upper = slabs[active.front()].derivative.upper_raw();
         for (const SizeType slab: active) {
             lower = max(lower, slabs[slab].derivative.lower_raw());
             upper = min(upper, slabs[slab].derivative.upper_raw());
@@ -286,6 +300,13 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
         }
     }
     return result;
+}
+
+//! \brief Compatibility adapter for existing DP directional producers.
+inline std::optional<DirectionalFlowIncrements> integrate_directional_slabs(
+    const std::vector<DirectionalDerivativeSlab>& slabs, const StepSizeType& start,
+    const StepSizeType& finish) {
+    return integrate_directional_slabs<FloatDP>(slabs, start, finish, dp);
 }
 
 //! \brief Original argument domain after removing the reach time coordinate.
