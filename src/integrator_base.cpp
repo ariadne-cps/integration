@@ -320,7 +320,6 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             this->directional_continuation_enabled() ||
             (source._affine_continuation && !source._affine_continuation->state.uses_native_mp()) ||
             source._directional_continuations ||
-            (source.has_external_conditioning() && !_affine_configuration && native_coordinated != nullptr) ||
             source.has_affine_local_bound() ||
             source.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
             throw std::invalid_argument("Native MP step requires supported equation policies");
@@ -415,7 +414,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                 const PreparedNumericalStep prepared(numerical, mapping.domain(),
                     request.inherited_parameter_partition(), mapping, &conditioning.mapping, &request,
                     symbolic ? &*symbolic : nullptr);
-                return this->_accept_mp_producer(prepared, *native_limit);
+                return this->_accept_mp_producer(prepared, *native_limit, {}, {}, nullptr, native_coordinated);
             }
             if (native_symbolic_policy != nullptr) {
                 using namespace IntegrationDetail;

@@ -8173,7 +8173,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \\brief Non-affine MP conditioning retains the original chart and correlated fibres.
-    void check_mp_public_nonaffine_conditioning(bool symbolic) {
+    void check_mp_public_nonaffine_conditioning(bool symbolic, bool controlled = false) {
+        using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
@@ -8184,7 +8185,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + parameter});
         for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
                                      MultiplePrecision(256_bits)}) {
-            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const Sweeper<FloatMP> exact = controlled
+                ? Sweeper<FloatMP>(GradedThresholdSweeper<FloatMP>(precision, 4u, FloatMP(0x1p-15_x, precision)))
+                : Sweeper<FloatMP>(TrivialSweeper<FloatMP>(precision));
             const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
             const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
             const B one(1u, precision), two(2u, precision), shift(delta);
@@ -8204,13 +8207,40 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const FloatMP limit(0.0009765625_x, precision);
             const auto request = ValidatedIntegrationRequest::with_conditioning(
                 field, mapping, clock, parameters, suggest(h));
-            const auto first = solver.step_native(request, limit);
+            const FloatMP reach_budget(0.001953125_x, precision), endpoint_budget(0.0009765625_x, precision);
+            const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                {std::vector<FloatMP>{reach_budget}, std::vector<FloatMP>{endpoint_budget}},
+                0u, false, std::nullopt,
+                TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 0u, true, std::nullopt}};
+            NativeMPCoordinatedAccuracyController controller(configuration, limit);
+            const auto advance = [&](const ValidatedIntegrationRequest& input) {
+                if (!controlled) return solver.step_native(input, limit);
+                auto result = controller.step(solver, input);
+                const auto& report = controller.last_attempt();
+                ARIADNE_TESTING_PROVE(report.accepted);
+                ARIADNE_TESTING_REQUIRE(report.local.has_value());
+                ARIADNE_TESTING_REQUIRE(report.record.endpoint.has_value());
+                ARIADNE_TESTING_PROVE(!report.affine_record.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(report.record.reaches.size(), result.reach_models().size());
+                const auto check_certificate = [&](const auto& record, const FloatMP& target) {
+                    const auto certificate = composition_certificate(record);
+                    ARIADNE_TESTING_PROVE(certificate.complete());
+                    ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_targets[0u], target);
+                    ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[0u].precision(), precision);
+                    ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] <= target);
+                };
+                check_certificate(*report.record.endpoint, endpoint_budget);
+                for (const auto& reach : report.record.reaches)
+                    check_certificate(reach, reach_budget);
+                return result;
+            };
+            const auto first = advance(request);
             const auto next_clock = first.endpoint_clock_map(clock);
             const auto* native_clock = dynamic_cast<const S*>(next_clock.raw_pointer());
             ARIADNE_TESTING_REQUIRE(native_clock != nullptr);
             ARIADNE_TESTING_EXPECT_EQUAL(native_clock->precision(), precision);
-            const auto second = solver.step_native(ValidatedIntegrationRequest::with_conditioning(
-                field, first, next_clock, parameters, suggest(h)), limit);
+            const auto second = advance(ValidatedIntegrationRequest::with_conditioning(
+                field, first, next_clock, parameters, suggest(h)));
             for (const auto* result : {&first, &second}) {
                 ARIADNE_TESTING_PROVE(!result->has_affine_continuation());
                 if (symbolic) {
@@ -8269,6 +8299,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     void test_mp_public_interval_conditioning() { check_mp_public_nonaffine_conditioning(false); }
     void test_mp_public_symbolic_conditioning() { check_mp_public_nonaffine_conditioning(true); }
+    void test_mp_public_coordinated_conditioning() {
+        check_mp_public_nonaffine_conditioning(false, true);
+        check_mp_public_nonaffine_conditioning(true, true);
+    }
 
     void test_mp_public_affine_conditioning() { check_mp_public_affine_conditioning(false); }
     void test_mp_public_affine_symbolic_conditioning() { check_mp_public_affine_conditioning(true); }
@@ -11102,6 +11136,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_prescribed_tube);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_interval_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_conditioning);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_coordinated_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_physical_sections);
