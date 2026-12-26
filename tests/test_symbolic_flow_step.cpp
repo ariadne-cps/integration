@@ -46,11 +46,11 @@ using namespace Ariadne;
 
 namespace {
 
-using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-using X = FloatDPBounds;
-
 //! \brief Check carried correlations, independent endpoint composition and metadata.
 class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
+    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    using X = FloatDPBounds;
+
   public:
     using ContextFixture::ContextFixture;
 
@@ -400,9 +400,9 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(exact.local_errors[0u], tiny);
             ARIADNE_TESTING_EXPECT_EQUAL(exact.horner_targets[0u], zero);
             ARIADNE_TESTING_EXPECT_EQUAL(exact.horner_targets[0u].precision(), precision);
-            const auto rounded = allocate_composition_accuracy(patch, std::vector<FloatMP>{one});
-            ARIADNE_TESTING_PROVE(rounded.horner_targets[0u] < one);
-            ARIADNE_TESTING_PROVE((B(rounded.horner_targets[0u]) + B(tiny)).upper_raw() <= one);
+            const auto unit_budget_allocation = allocate_composition_accuracy(patch, std::vector<FloatMP>{one});
+            ARIADNE_TESTING_PROVE(unit_budget_allocation.horner_targets[0u] < one);
+            ARIADNE_TESTING_PROVE((B(unit_budget_allocation.horner_targets[0u]) + B(tiny)).upper_raw() <= one);
             const auto local = composition_local_errors(patch, &targets);
             ARIADNE_TESTING_EXPECT_EQUAL(local[0u], add(up, tiny, tiny));
             ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
