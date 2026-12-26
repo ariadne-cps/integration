@@ -206,6 +206,87 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Prepare a new physical MP chart and optionally refactor its affine frame.
+    Void test_native_mp_reconditioning_preparation() {
+        using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
+        using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType domain{{-1, 1}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const FloatMP zero(0u, precision), radius(0.125_x, precision), limit(0.0625_x, precision);
+            const FloatMP shift = add(up, FloatMP(1u, precision),
+                FloatMP(precision.bits()==53u ? 0x1p-45_x : 0x1p-80_x, precision));
+            const auto x = Scalar::coordinate(domain, 0u, exact);
+            const Patch polynomial({x+B(shift), x});
+            auto ordinary = polynomial;
+            ordinary.model(1u).set_error(FloatMPError(radius));
+            Matrix<FloatMP> generators(2u, 1u, radius);
+            generators[1u][0u] = -radius;
+            const State symbolic(polynomial, State::Remainder(Vector<FloatMP>(2u, zero),
+                generators, Vector<FloatMP>(2u, zero)), SymbolicRemainderPolicy(2u));
+            const TypedAdaptiveReconditioningPolicy<FloatMP> policy({limit});
+            const auto plain = prepare_reconditioning(policy, ordinary, factory);
+            const auto shared = prepare_reconditioning(policy, symbolic, factory);
+            ARIADNE_TESTING_REQUIRE(plain.physical.has_value() && shared.physical.has_value());
+            ARIADNE_TESTING_PROVE(!plain.affine && !shared.affine);
+            ARIADNE_TESTING_EXPECT_EQUAL(plain.physical->argument_size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(shared.physical->domain(), plain.physical->domain());
+
+            const Vector<B> sample{B(0.5_x, precision), B(1u, precision)};
+            const auto check_frame = [&](const PreconditionedState& frame, const Vector<B>& expected) {
+                ARIADNE_TESTING_PROVE(frame.uses_native_mp());
+                ARIADNE_TESTING_EXPECT_EQUAL(frame.parameter_domain(), plain.physical->domain());
+                const auto& centre = frame.native_centre<FloatMP>();
+                const auto& linear = frame.native_linear_map<FloatMP>();
+                ARIADNE_TESTING_EXPECT_EQUAL(centre[0u], shift);
+                const auto* local = dynamic_cast<const Patch*>(frame.normalised_mapping().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(local != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(local->precision(), precision);
+                const auto values = (*local)(sample);
+                for (SizeType i = 0u; i != 2u; ++i) {
+                    B reconstructed(centre[i]);
+                    for (SizeType j = 0u; j != 2u; ++j) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(linear[i][j].precision(), precision);
+                        reconstructed += B(linear[i][j])*values[j];
+                    }
+                    ARIADNE_TESTING_PROVE(refines(expected[i], reconstructed));
+                }
+            };
+            for (const auto orientation : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                const auto prepared = prepare_reconditioning(policy, ordinary, factory, orientation);
+                const auto retained = prepare_reconditioning(policy, symbolic, factory, orientation);
+                ARIADNE_TESTING_REQUIRE(prepared.physical.has_value() && prepared.affine.has_value());
+                ARIADNE_TESTING_REQUIRE(retained.physical.has_value() && retained.affine.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(prepared.affine->strategy, orientation);
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.affine->strategy, orientation);
+                ARIADNE_TESTING_PROVE(!prepared.affine->state.has_symbolic_mapping());
+                ARIADNE_TESTING_REQUIRE(retained.affine->state.native_symbolic_mapping<FloatMP>() != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.physical->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(prepared.physical->precision(), precision);
+                check_frame(prepared.affine->state, Vector<B>{B(shift)+sample[0u], sample[0u]+B(radius)});
+                check_frame(retained.affine->state, Vector<B>{B(shift)+sample[0u]+B(radius), sample[0u]-B(radius)});
+            }
+
+            const auto other = MultiplePrecision(precision.bits()==53u ? 128_bits : 53_bits);
+            const ValidatedFunctionPatchFactory wrong(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(
+                TrivialSweeper<FloatMP>(other)));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                prepare_reconditioning(policy, ordinary, wrong, AffinePreconditioningStrategy::QR));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                prepare_reconditioning(policy, symbolic, wrong, AffinePreconditioningStrategy::QR));
+            const TypedAdaptiveReconditioningPolicy<FloatMP> capped({limit, 1u});
+            const auto blocked = prepare_reconditioning(capped, symbolic, wrong, AffinePreconditioningStrategy::QR, {true});
+            ARIADNE_TESTING_PROVE(blocked.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+            ARIADNE_TESTING_PROVE(!blocked.physical && !blocked.affine);
+            ARIADNE_TESTING_EXPECT_EQUAL(ordinary.model(1u).error().raw(), radius);
+            ARIADNE_TESTING_EXPECT_EQUAL(symbolic.symbolic_remainder().number_of_generators(), 1u);
+        }
+    }
+
     Void test_reconditioned_affine_restart() {
         using Scalar = ReconditioningPlan::ScalarPatch;
         using Patch = ReconditioningPlan::VectorPatch;
@@ -2243,6 +2324,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_affine_continuation_storage);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_reconditioning_policy);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_reconditioning_preparation);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);

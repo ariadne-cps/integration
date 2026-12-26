@@ -194,6 +194,19 @@ PreconditionedState precondition_state(
     const ValidatedFunctionPatchFactory& factory,
     AffinePreconditioningStrategy strategy);
 
+namespace IntegrationDetail {
+
+//! \brief Retain the common affine factorisation at the carried map's precision.
+//! \details Used by physical reconditioning; the DP compatibility entry
+//! point delegates here. The factory must agree with the selected arithmetic.
+template<class Raw>
+PreconditionedState precondition_state_native(
+    const ValidatedVectorMultivariateFunctionPatch& state,
+    const ValidatedFunctionPatchFactory& factory,
+    AffinePreconditioningStrategy strategy);
+
+} // namespace IntegrationDetail
+
 //! \brief Bound the physical image of a full local state box.
 //! \details Use the same patch arithmetic and outward widening as the
 //! original carried affine solver, not the narrower accumulated map.

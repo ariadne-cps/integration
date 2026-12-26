@@ -408,14 +408,29 @@ IntegrationDetail::carry_native_interval_endpoint_in_frame<FloatMP>(
     const ValidatedVectorMultivariateFunctionPatch&, const ValidatedVectorMultivariateFunctionPatch&,
     const Vector<FloatMP>&, const Matrix<FloatMP>&);
 
+template<class Raw>
+PreconditionedState IntegrationDetail::precondition_state_native(
+    const ValidatedVectorMultivariateFunctionPatch& state,
+    const ValidatedFunctionPatchFactory& factory,
+    AffinePreconditioningStrategy strategy) {
+    auto frame = factor_native_interval_state<Raw>(state, factory, strategy);
+    return PreconditionedState(std::move(frame.centre), std::move(frame.linear_map),
+        std::move(frame.local_domain), ValidatedVectorMultivariateFunctionPatch(frame.normalised_mapping),
+        state);
+}
+
+template PreconditionedState IntegrationDetail::precondition_state_native<FloatDP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedFunctionPatchFactory&,
+    AffinePreconditioningStrategy);
+template PreconditionedState IntegrationDetail::precondition_state_native<FloatMP>(
+    const ValidatedVectorMultivariateFunctionPatch&, const ValidatedFunctionPatchFactory&,
+    AffinePreconditioningStrategy);
+
 PreconditionedState precondition_state(
     const ValidatedVectorMultivariateFunctionPatch& state,
     const ValidatedFunctionPatchFactory& factory,
     AffinePreconditioningStrategy strategy) {
-    auto frame = IntegrationDetail::factor_native_interval_state<FloatDP>(state, factory, strategy);
-    return PreconditionedState(std::move(frame.centre), std::move(frame.linear_map),
-        std::move(frame.local_domain), ValidatedVectorMultivariateFunctionPatch(frame.normalised_mapping),
-        state);
+    return IntegrationDetail::precondition_state_native<FloatDP>(state, factory, strategy);
 }
 
 template<class Raw>

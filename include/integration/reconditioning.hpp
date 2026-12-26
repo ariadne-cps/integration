@@ -547,20 +547,21 @@ struct PreparedReconditioning {
 //! The caller supplies the carried-map factory (not necessarily the solver's
 //! native factory). No affine arithmetic is performed for an inactive decision
 //! or when orientation is absent. Existing integration defaults are unchanged.
-inline PreparedReconditioning<ReconditioningPlan::VectorPatch> prepare_reconditioning(
-    const AdaptiveReconditioningPolicy& policy, const ReconditioningPlan::VectorPatch& physical,
+template<class Raw>
+PreparedReconditioning<ValidatedVectorMultivariateTaylorFunctionModel<Raw>> prepare_reconditioning(
+    const TypedAdaptiveReconditioningPolicy<Raw>& policy, const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& physical,
     const ValidatedFunctionPatchFactory& factory,
     std::optional<AffinePreconditioningStrategy> orientation = std::nullopt,
     const std::vector<bool>& protected_axes = {},
-    const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) {
+    const std::vector<TypedReconditioningAuxiliaryMap<Raw>>& auxiliary = {}) {
     auto decision = policy.decide(physical, protected_axes, auxiliary);
     if (decision.status != ReconditioningDecisionStatus::Ready) {
         return {std::move(decision), std::nullopt, std::nullopt};
     }
-    auto replacement = decision.plan->apply(physical, decision.state_error_slots);
+    auto replacement = decision.plan->apply_native_vector(physical, decision.state_error_slots);
     std::optional<AffineContinuation> frame;
     if (orientation) {
-        frame.emplace(AffineContinuation{*orientation, precondition_state(replacement, factory, *orientation)});
+        frame.emplace(AffineContinuation{*orientation, IntegrationDetail::precondition_state_native<Raw>(replacement, factory, *orientation)});
     }
     return {std::move(decision), std::move(replacement), std::move(frame)};
 }
@@ -571,12 +572,13 @@ inline PreparedReconditioning<ReconditioningPlan::VectorPatch> prepare_reconditi
 //! retain the same parameter domain. Do not box inherited generators to
 //! construct the replacement. As with ordinary reconditioning, a changed
 //! domain requires a new request and coordinated transformation of all maps.
-inline PreparedReconditioning<ReconditioningPlan::SymbolicState> prepare_reconditioning(
-    const AdaptiveReconditioningPolicy& policy, const ReconditioningPlan::SymbolicState& physical,
+template<class Raw>
+PreparedReconditioning<ValidatedVectorTaylorFunction<Raw, SymbolicRemainderPolicy>> prepare_reconditioning(
+    const TypedAdaptiveReconditioningPolicy<Raw>& policy, const ValidatedVectorTaylorFunction<Raw, SymbolicRemainderPolicy>& physical,
     const ValidatedFunctionPatchFactory& factory,
     std::optional<AffinePreconditioningStrategy> orientation = std::nullopt,
     const std::vector<bool>& protected_axes = {},
-    const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) {
+    const std::vector<TypedReconditioningAuxiliaryMap<Raw>>& auxiliary = {}) {
     auto decision = policy.decide(physical, protected_axes, auxiliary);
     if (decision.status != ReconditioningDecisionStatus::Ready) {
         return {std::move(decision), std::nullopt, std::nullopt};
@@ -584,11 +586,30 @@ inline PreparedReconditioning<ReconditioningPlan::SymbolicState> prepare_recondi
     auto replacement = decision.plan->apply_symbolic(physical);
     std::optional<AffineContinuation> frame;
     if (orientation) {
-        const auto chosen = precondition_state(replacement.polynomial_part(), factory, *orientation);
+        const auto chosen = IntegrationDetail::precondition_state_native<Raw>(replacement.polynomial_part(), factory, *orientation);
         frame.emplace(AffineContinuation{*orientation,
-                                         PreconditionedState(chosen.centre(), chosen.linear_map(), replacement)});
+                                         PreconditionedState(chosen.template native_centre<Raw>(), chosen.template native_linear_map<Raw>(), replacement)});
     }
     return {std::move(decision), std::move(replacement), std::move(frame)};
+}
+
+//! \brief Preserve the historical DP overloads and their default arguments.
+inline PreparedReconditioning<ReconditioningPlan::VectorPatch> prepare_reconditioning(
+    const AdaptiveReconditioningPolicy& policy, const ReconditioningPlan::VectorPatch& physical,
+    const ValidatedFunctionPatchFactory& factory,
+    std::optional<AffinePreconditioningStrategy> orientation = std::nullopt,
+    const std::vector<bool>& protected_axes = {},
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) {
+    return prepare_reconditioning<FloatDP>(policy, physical, factory, orientation, protected_axes, auxiliary);
+}
+
+inline PreparedReconditioning<ReconditioningPlan::SymbolicState> prepare_reconditioning(
+    const AdaptiveReconditioningPolicy& policy, const ReconditioningPlan::SymbolicState& physical,
+    const ValidatedFunctionPatchFactory& factory,
+    std::optional<AffinePreconditioningStrategy> orientation = std::nullopt,
+    const std::vector<bool>& protected_axes = {},
+    const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) {
+    return prepare_reconditioning<FloatDP>(policy, physical, factory, orientation, protected_axes, auxiliary);
 }
 
 //! \brief A reconditioning decision and, when permitted, the next certified step.
