@@ -67,9 +67,9 @@ struct PreparedCoordinatedCompletion {
     using Envelope = TypedNativeParameterErrorEnvelope<Raw>;
     Candidate* candidate;
     Trials& trials;
-    std::optional<Envelope> errors;
-    std::optional<CompositionAccuracyExceeded> failure;
-    std::shared_ptr<const Fresh> compression_source;
+    std::optional<Envelope> errors = std::nullopt;
+    std::optional<CompositionAccuracyExceeded> failure = std::nullopt;
+    std::shared_ptr<const Fresh> compression_source = nullptr;
 
     void reset_attempt() {
         candidate->clear_completion_evidence();
