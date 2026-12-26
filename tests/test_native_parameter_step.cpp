@@ -8759,6 +8759,118 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     //! \brief Exercise the ordinary native Picard producer transaction.
     //! \brief Classical SERIES uses native jets and one retained reference through public continuation.
     //! \brief Retain native original physical Procedure provenance through affine continuation.
+    //! \brief Native Gronwall evidence, materialized proposals and ordered fallback.
+    void test_mp_graded_gronwall_producer() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        // Expose the actual native producer, without substituting a fixture theorem.
+        struct Probe : GradedTaylorSeriesIntegrator {
+            using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
+            using GradedTaylorSeriesIntegrator::_mp_numerical_producer;
+        };
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        const ExactBoxType narrow{{1.0_x, 1.015625_x}};
+        const StepSizeType start(0.5_x), h(0.125_x), short_step(0.015625_x);
+        const auto fixed = NumericalProducerTestAccess::fixed_request(
+            ValidatedIntegrationRequest(field, narrow, suggest(h), start));
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const auto make_solver = [&](DegreeType order, GradedTaylorSeriesCorrection correction) {
+                Probe solver(StepMaximumError(1.0));
+                solver.set_function_factory(factory);
+                solver.set_minimum_spacial_order(order);
+                solver.set_maximum_spacial_order(order);
+                solver.set_minimum_temporal_order(order);
+                solver.set_maximum_temporal_order(order);
+                solver.set_correction(correction);
+                solver.set_gronwall_residual_evaluation_degree(8u);
+                NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+                return solver;
+            };
+            const auto verify = [&](const ValidatedIntegrationStep& result) {
+                const auto endpoint = result.evolve_model();
+                const auto* native = dynamic_cast<const M*>(endpoint.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(native != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), narrow);
+                const B elapsed(result.final_time() - start, precision);
+                for (const auto& a : {narrow[0u].lower_bound(), narrow[0u].upper_bound()}) {
+                    const B sample(Dyadic(a), precision);
+                    ARIADNE_TESTING_PROVE(refines(sample*exp(elapsed), (*native)(Vector<B>{sample})[0u]));
+                }
+            };
+            const auto maximum = [](const TypedNumericalCertificate<FloatMP>& proof) {
+                return max(proof.errors.reach[0u][0u], proof.errors.endpoint[0u]);
+            };
+            auto probe = make_solver(1u, GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+            auto alternatives = probe._mp_numerical_producer(FloatMP(1u, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(alternatives->candidate_count(), 2u);
+            const auto gronwall = alternatives->generate(FixedNumericalRequest(fixed), 0u, std::nullopt);
+            ARIADNE_TESTING_REQUIRE(gronwall != nullptr);
+            const auto gp = alternatives->certify(*gronwall, narrow);
+            ARIADNE_TESTING_REQUIRE(gp.has_value());
+            const TypedNativeProposalFeedback<FloatMP> feedback{true, NativeParameterProofStatus::AboveTolerance, gp->errors};
+            const auto series = alternatives->generate(FixedNumericalRequest(fixed), 1u, feedback);
+            ARIADNE_TESTING_REQUIRE(series != nullptr);
+            const auto sp = alternatives->certify(*series, narrow);
+            ARIADNE_TESTING_REQUIRE(sp.has_value());
+            const FloatMP ge = maximum(*gp), se = maximum(*sp);
+            ARIADNE_TESTING_REQUIRE(se < ge);
+            const FloatMP separated = hlf(B(ge)+B(se)).value();
+            ARIADNE_TESTING_PROVE(se < separated);
+            ARIADNE_TESTING_PROVE(separated < ge);
+            auto pure = make_solver(1u, GradedTaylorSeriesCorrection::GRONWALL);
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, pure.step_native(fixed, separated));
+            const auto recovered = probe.step_native(fixed, separated);
+            ARIADNE_TESTING_EXPECT_EQUAL(recovered.time_step(), h);
+            verify(recovered);
+
+            const FloatMP limit(0x1p-10_x, precision);
+            const Vector<B> wide{B(Dyadic(0), Dyadic(2), precision)};
+            for (auto construction : {GradedTaylorSeriesCandidate::DIRECT, GradedTaylorSeriesCandidate::TAYLOR_PATCH}) {
+                auto solver = make_solver(4u, GradedTaylorSeriesCorrection::GRONWALL);
+                solver.set_candidate_construction(construction);
+                const auto first = solver.step_native(fixed.with_native_mp_bounding_box(wide), limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+                verify(first);
+                const auto next = solver.step_native(
+                    ValidatedIntegrationRequest(field, first, suggest(short_step)).with_native_mp_bounding_box(wide), limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), first.final_time());
+                verify(next);
+                const Vector<B> excludes_future{B(Dyadic(narrow[0u].lower_bound()), Dyadic(narrow[0u].upper_bound()), precision)};
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                    solver.step_native(fixed.with_native_mp_bounding_box(excludes_future), limit));
+            }
+
+            // The physical-patch materialization and the fallback use the
+            // original Procedure provenance; certification is on the actual
+            // transformed field, not the surrogate patch.
+            for (auto construction : {GradedTaylorSeriesCandidate::DIRECT, GradedTaylorSeriesCandidate::TAYLOR_PATCH,
+                                      GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH}) {
+                auto solver = make_solver(4u, GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+                solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+                solver.set_candidate_construction(construction);
+                solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.0009765625));
+                for (auto coordinates : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+                    solver.set_affine_bounding_coordinates(coordinates);
+                    const auto first = solver.step_native(
+                        ValidatedIntegrationRequest(field, narrow, suggest(short_step), start), limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), short_step);
+                    ARIADNE_TESTING_REQUIRE(first.has_affine_continuation());
+                    verify(first);
+                    const auto next = solver.step_native(ValidatedIntegrationRequest(field, first, suggest(short_step)), limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), first.final_time());
+                    ARIADNE_TESTING_REQUIRE(next.has_affine_continuation());
+                    verify(next);
+                }
+            }
+        }
+    }
+
     void test_mp_original_affine_series_and_residual_coefficients() {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -10678,6 +10790,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_classical_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_original_affine_series_and_residual_coefficients);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);

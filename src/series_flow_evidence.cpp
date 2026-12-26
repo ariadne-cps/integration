@@ -1415,6 +1415,19 @@ std::optional<IntegrationDetail::TypedClassicalSeriesLeafEvidence<Raw>> certify_
 
 } // namespace
 
+ValidatedVectorMultivariateTaylorFunctionModelMP IntegrationDetail::graded_series_centre_polynomial(
+    const Vector<ValidatedProcedure>& procedure, const SeriesFlowChart& chart,
+    const Sweeper<FloatMP>& sweeper, DegreeType spatial_degree, DegreeType temporal_degree) {
+    // The Gronwall point is generated from the selected local proposal
+    // field. The independent certificate evaluates the original local field.
+    const SeriesFlowChart local{chart.initial, chart.time, chart.parameters};
+    const auto centre = native_graded_centre<FloatMP>(procedure, local, spatial_degree,
+        temporal_degree, sweeper.precision());
+    return make_taylor_function_model(
+        flow_differential(centre, centre, spatial_degree, temporal_degree),
+        series_reference_domain(local), sweeper);
+}
+
 IntegrationDetail::GradedSeriesStepCandidate IntegrationDetail::prepare_graded_series_candidate(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,

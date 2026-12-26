@@ -158,6 +158,11 @@ ValidatedVectorMultivariateTaylorFunctionModelDP assemble_graded_series(
     DegreeType spatial_degree, DegreeType temporal_degree,
     std::optional<SeriesAssemblyEvidence>* evidence = nullptr);
 
+//! \brief Native MP centre-only Gronwall proposal, not a certified flow.
+ValidatedVectorMultivariateTaylorFunctionModelMP graded_series_centre_polynomial(
+    const Vector<Procedure<ValidatedNumber>>& procedure, const SeriesFlowChart& chart,
+    const Sweeper<FloatMP>& sweeper, DegreeType spatial_degree, DegreeType temporal_degree);
+
 //! \brief Coefficient evidence from the original classical SERIES formula.
 SeriesCoefficientEvidence classical_series_coefficients(
     const SeriesFlowChart& chart, const SeriesDerivatives& centre,
