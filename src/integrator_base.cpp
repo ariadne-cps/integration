@@ -266,8 +266,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, native_limit->precision())))
             throw std::invalid_argument("Native MP step requires a finite positive tolerance");
         if (coordinated != nullptr ||
-            (native_symbolic_policy != nullptr && !_affine_configuration &&
-             (source._affine_continuation || source.has_native_mp_bounding_box())) ||
+            (native_symbolic_policy != nullptr && !_affine_configuration && source._affine_continuation) ||
             (native_symbolic_policy == nullptr && source.has_symbolic_initial_mapping()) ||
             source.native_symbolic_initial_mapping<FloatDP>() != nullptr ||
             this->directional_continuation_enabled() ||
@@ -315,9 +314,11 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                     request, this->function_factory(), *native_symbolic_policy, native_limit->precision());
                 auto numerical = request;
                 numerical._initial = native_symbolic_flow_domain(previous);
-                if (request.has_bounding_box() &&
-                    !definitely(subset(numerical._initial, cast_exact_box(request.bounding_box()))))
-                    throw std::invalid_argument("Symbolic initial segment is outside the supplied state bound");
+                if (request.has_bounding_box() || request.has_native_mp_bounding_box()) {
+                    if (!native_compression_box_fits<FloatMP>(native_symbolic_segment_box(previous),
+                        previous.precision(), request))
+                        throw std::invalid_argument("Symbolic initial segment is outside the supplied state bound");
+                }
                 numerical._inherited_parameter_partition.reset();
                 numerical._initial_mapping.reset();
                 numerical._affine_continuation.reset();

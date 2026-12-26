@@ -7739,6 +7739,78 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Exercise the common affine transaction through public MP dispatch.
     //! \brief Public native affine symbolic dispatch, both endpoint policies.
+    //! \brief Prescribed native symbolic tubes remain hard constraints after composition.
+    void test_mp_public_symbolic_prescribed_tube() {
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            x[0u]-x[0u]+1, x[1u]-x[1u]});
+        const SymbolicRemainderPolicy policy(16u);
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), radius(0.03125_x, precision);
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const State initial(M::identity(chart, exact),
+                State::Remainder(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 1u, radius),
+                    Vector<FloatMP>(2u, zero)), policy);
+            const auto request = ValidatedIntegrationRequest(field, initial, suggest(h), start);
+            const Vector<B> wide{B(-1, 1, precision), B(-1, 1, precision)};
+            const auto bounded = request.with_native_mp_bounding_box(wide);
+            ARIADNE_TESTING_PROVE(!bounded.step_size_is_maximum());
+            ARIADNE_TESTING_PROVE(bounded.has_state_bound_constraint());
+            ARIADNE_TESTING_REQUIRE(bounded.native_symbolic_initial_mapping<FloatMP>() != nullptr);
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, request.with_native_mp_bounding_box(
+                Vector<B>{B(-1, 1, other), B(-1, 1, other)}));
+            const Vector<B> excludes_initial{B(zero), B(-1, 1, precision)};
+            // The first row admits all initial values but cannot contain
+            // the exact endpoint of the positive constant derivative.
+            const Vector<B> excludes_future{B(-0.15625_x, 0.15625_x, precision),
+                                            B(-1, 1, precision)};
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
+            graded.set_maximum_error_refinement_iterations(2u);
+            const FloatMP limit(0.0009765625_x, precision);
+            for (auto* solver : {static_cast<IntegratorBase*>(&ordinary), static_cast<IntegratorBase*>(&graded)}) {
+                solver->set_function_factory(factory);
+                solver->set_remainder_policy(policy);
+                for (const bool affine : {false, true}) {
+                    if (affine)
+                        solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.0009765625));
+                    else
+                        solver->clear_affine_preconditioning();
+                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step(bounded));
+                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                        solver->step_native(request.with_native_mp_bounding_box(excludes_initial), limit));
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                        solver->step_native(request.with_native_mp_bounding_box(excludes_future), limit));
+                    const auto first = solver->step_native(bounded, limit);
+                    const auto continuation = ValidatedIntegrationRequest(field, first, suggest(h));
+                    const auto second = solver->step_native(continuation.with_native_mp_bounding_box(wide), limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                    for (const auto* result : {&first, &second}) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                        const auto* flow = result->native_symbolic_continuation<FloatMP>();
+                        ARIADNE_TESTING_REQUIRE(flow != nullptr);
+                        ARIADNE_TESTING_EXPECT_EQUAL(flow->precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(flow->evolve_model().domain(), chart);
+                        for (SizeType i = 0u; i != 2u; ++i) {
+                            ARIADNE_TESTING_PROVE(refines(cast_singleton(result->native_reach<FloatMP>()[i]), wide[i]));
+                            ARIADNE_TESTING_PROVE(refines(cast_singleton(result->native_evolve<FloatMP>()[i]), wide[i]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    //! \brief Public native affine symbolic dispatch, both endpoint policies.
     void test_mp_public_affine_symbolic_dispatch() {
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using State = SymbolicRemainderPolicy::Function<FloatMP>;
@@ -9990,6 +10062,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_prescribed_tube);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_physical_sections);

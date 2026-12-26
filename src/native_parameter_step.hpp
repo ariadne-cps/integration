@@ -250,7 +250,18 @@ bool complete_with_optional_native_compression(ValidatedIntegrationStep& tentati
         }
         rollback(attempted);
     }
-    return complete(tentative, original_fresh);
+    if (!complete(tentative, original_fresh)) return false;
+    if (!check_constraint) return true;
+    // The original representation must satisfy the same hard physical
+    // constraint as the optional compressed representation. Certification
+    // of a numerical point does not alone imply this after composition.
+    const auto& reach = tentative.template native_reach<Raw>();
+    const auto& endpoint = tentative.template native_evolve<Raw>();
+    if (reach.dimension() == 0u || endpoint.dimension() != reach.dimension())
+        throw std::logic_error("Invalid native completion range dimension");
+    const auto precision = reach[0u].lower_bound().raw().precision();
+    return native_compression_box_fits<Raw>(reach, precision, numerical) &&
+           native_compression_box_fits<Raw>(endpoint, precision, numerical);
 }
 
 //! \brief Assemble the covering proof through one method-independent boundary.

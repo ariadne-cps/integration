@@ -1053,11 +1053,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     }
     if (request.has_bounding_box() || request.has_native_mp_bounding_box()) {
         if (symbolic_initial) {
-            const auto segment = native_symbolic_segment_bounds(*symbolic_initial);
-            const Box<Interval<UpperBound<Raw>>> box(segment.size(), [&](SizeType i) {
-                return make_interval(segment[i]);
-            });
-            if (!native_compression_box_fits<Raw>(box, precision, request))
+            if (!native_compression_box_fits<Raw>(native_symbolic_segment_box(*symbolic_initial),
+                precision, request))
                 throw std::invalid_argument("Symbolic initial segment exceeds the supplied physical bound");
         }
         const auto [initial_range, initial_precision] = native_step_map_range<Raw>(mapping);

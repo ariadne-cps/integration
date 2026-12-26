@@ -434,7 +434,7 @@ void ValidatedIntegrationRequest::validate() const {
     if (_native_mp_bounding_box) {
         const auto& bound = *_native_mp_bounding_box;
         if (_bounding_box || _maximum_step || !field_as<ValidatedVectorMultivariateFunction>() ||
-            has_symbolic_initial_mapping() ||
+            native_symbolic_initial_mapping<FloatDP>() != nullptr ||
             (_affine_continuation && !_affine_continuation->state.uses_native_mp()) || _directional_continuations ||
             _external_conditioning || _affine_local_bound || bound.size() != _initial.dimension())
             throw std::invalid_argument("Invalid native MP prescribed state tube request");
@@ -444,6 +444,10 @@ void ValidatedIntegrationRequest::validate() const {
                 upper.precision() != lower.precision() ||
                 !is_finite(lower) || !is_finite(upper) || !(lower <= upper))
                 throw std::invalid_argument("Invalid native MP state tube interval");
+        }
+        if (const auto* symbolic = native_symbolic_initial_mapping<FloatMP>()) {
+            if (bound.size() == 0u || symbolic->precision() != bound[0u].lower_raw().precision())
+                throw std::invalid_argument("Native MP state tube and symbolic state precision differ");
         }
     }
     if (_constant_parameter_domain.dimension() != 0u && not _has_explicit_time) {

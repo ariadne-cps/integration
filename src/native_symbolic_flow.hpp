@@ -64,6 +64,18 @@ auto native_symbolic_segment_bounds(const State& state) {
     return result;
 }
 
+//! \brief Native upper box of the entire symbolic perturbation segment.
+//! \details Use this for hard physical state constraints, not the outward
+//! DP chart used for numerical function construction.
+template<class State>
+auto native_symbolic_segment_box(const State& state) {
+    using Raw = typename State::Raw;
+    const auto bounds = native_symbolic_segment_bounds(state);
+    return Box<Interval<UpperBound<Raw>>>(bounds.size(), [&](SizeType i) {
+        return make_interval(bounds[i]);
+    });
+}
+
 //! \brief Outward embedding of the native segment into the fixed DP function chart.
 //! \details Only the geometric chart is projected; the native state and
 //! its remainder are unchanged.
