@@ -40,6 +40,8 @@ class TaylorSeriesBounderIntegrator
   protected:
     //! \brief Expose the native centre-series proposal and self-inclusion proof.
     std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
+    std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+        _mp_numerical_producer(const FloatMP& native_limit) const override;
 
   public:
     //! \brief Constructor.

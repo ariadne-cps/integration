@@ -1260,11 +1260,198 @@ ExactBoxType IntegrationDetail::self_bounding_series_proposal_domain(const Integ
     return product(widened, ExactIntervalType(start, start + h + hlf(h)), chart.parameters);
 }
 
+namespace {
+
+// The DP box below is a geometric chart for restriction, not a numerical
+// state tube. All certified ranges and comparisons retain native arithmetic.
+template<class NativeScalar>
+auto native_self_bounding_proposal(const IntegrationDetail::SeriesFlowChart& chart,
+    const IntegrationDetail::TypedSeriesDerivatives<NativeScalar>& centre,
+    const Sweeper<NativeScalar>& sweeper) {
+    return make_taylor_function_model(
+        IntegrationDetail::self_bounding_series_proposal_domain(chart), centre, centre, sweeper);
+}
+
+template<class NativeScalar, class RangeBox>
+bool finite_series_range(const RangeBox& enclosure, typename NativeScalar::PrecisionType precision) {
+    const auto bounds = cast_singleton(enclosure);
+    for (SizeType j = 0u; j != bounds.size(); ++j) {
+        const auto& value = bounds[j];
+        if (value.lower_raw().precision() != precision || value.upper_raw().precision() != precision)
+            throw std::invalid_argument("Self-bounding SERIES range precision differs");
+        if (!is_finite(value.lower_raw()) || !is_finite(value.upper_raw()) ||
+            !(value.lower_raw() <= value.upper_raw())) return false;
+    }
+    return true;
+}
+
+template<class NativeScalar, class RangeBox>
+IntegrationDetail::ClassicalSeriesBound<NativeScalar> self_bounding_jet_range(const RangeBox& enclosure) {
+    if constexpr (std::is_same_v<NativeScalar, FloatDP>) return UpperBoxType(enclosure);
+    else return cast_singleton(enclosure);
+}
+
+template<class NativeScalar>
+IntegrationDetail::TypedSelfBoundingSeriesCandidate<NativeScalar> prepare_native_self_bounding_series(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const IntegrationDetail::SeriesFlowChart& chart,
+    DegreeType degree, const Sweeper<NativeScalar>& sweeper) {
+    using NativePatch = ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar>;
+    using RangeBox = typename NativePatch::RangeType;
+    const auto n = chart.initial.dimension(), np = chart.parameters.dimension();
+    const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+    const auto precision = sweeper.precision();
+    if (degree == 0u || field.result_size() != n || mapping.result_size() != n ||
+        (field.argument_size() != n + np && field.argument_size() != n + np + 1u) ||
+        chart.initial.is_empty() || !chart.initial.is_bounded() ||
+        chart.parameters.is_empty() || !chart.parameters.is_bounded() || !(duration > StepSizeType(0u)))
+        throw std::invalid_argument("Invalid self-bounding SERIES configuration");
+    if constexpr (!std::is_same_v<NativeScalar, FloatDP>) {
+        if (IntegrationDetail::native_picard_model<NativePatch>(mapping).precision() != precision)
+            throw std::invalid_argument("Self-bounding SERIES factory and carried precision differ");
+        // Validate even an inadmissible supplied tube before proposal construction.
+        (void)IntegrationDetail::native_mp_supplied_flow_tube(chart, precision);
+    }
+    auto centre = native_classical_series_centre<NativeScalar>(field, chart, degree, precision);
+    auto proposal = native_self_bounding_proposal<NativeScalar>(chart, centre, sweeper);
+    const RangeBox proposed_range(proposal.range());
+    // The widened centre-series range is conditional proposal data only.
+    // In particular a finite range is not by itself a solution certificate.
+    const auto ranges = finite_series_range<NativeScalar>(proposed_range, precision)
+        ? native_classical_series_ranges<NativeScalar>(field, chart,
+            self_bounding_jet_range<NativeScalar>(proposed_range), degree, precision)
+        : centre;
+    auto point = IntegrationDetail::series_point_reference(make_taylor_function_model(
+        series_reference_domain(chart), centre, ranges, sweeper));
+    return {duration, field, mapping, chart, degree, std::move(centre), std::move(proposal), std::move(point)};
+}
+
+//! \brief One conditional Taylor remainder and self-inclusion proof at either precision.
+//! \details The restriction chart may outward-enclose native observed states;
+//! only the final leaf budget uses the narrower native observations. No
+//! external bounder, new point polynomial, or adaptive solve is invoked.
+template<class NativeScalar>
+std::optional<IntegrationDetail::TypedClassicalSeriesLeafEvidence<NativeScalar>>
+certify_native_self_bounding_series(
+    const IntegrationDetail::TypedSelfBoundingSeriesCandidate<NativeScalar>& candidate,
+    const ExactBoxType& observation_chart,
+    const Vector<Bounds<NativeScalar>>& observed_states,
+    const Vector<Bounds<NativeScalar>>& observed_parameters) {
+    using NativePatch = ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar>;
+    using RangeBox = typename NativePatch::RangeType;
+    using NativeInterval = typename RangeBox::IntervalType;
+    using NativeBounds = Bounds<NativeScalar>;
+    const auto& chart = candidate.reference_chart;
+    const auto precision = candidate.point.precision();
+    if (observed_states.size() != chart.initial.dimension() ||
+        observed_parameters.size() != chart.parameters.dimension() ||
+        !definitely(subset(observation_chart, chart.initial)))
+        throw std::invalid_argument("Self-bounding SERIES observation outside reference chart");
+
+    auto interpolation = observation_chart;
+    for (SizeType j = 0u; j != interpolation.dimension(); ++j) {
+        const auto centre = chart.initial[j].midpoint();
+        interpolation[j] = hull(interpolation[j], ExactIntervalType(centre, centre));
+    }
+    const IntegrationDetail::SeriesFlowChart observed_chart{interpolation, chart.time, chart.parameters};
+    const auto proposal_domain = IntegrationDetail::self_bounding_series_proposal_domain(observed_chart);
+    if (!definitely(subset(proposal_domain, candidate.proposal.domain()))) return std::nullopt;
+    const RangeBox bound(definitely(interpolation == chart.initial)
+        ? candidate.proposal.range()
+        : candidate.proposal.range(proposal_domain, BoundingMethod::Bernstein, 0u));
+    if (!finite_series_range<NativeScalar>(bound, precision)) return std::nullopt;
+    const auto interpolation_states = series_chart_intervals<NativeScalar>(interpolation, precision);
+    const auto bound_values = cast_singleton(bound);
+    for (SizeType j = 0u; j != interpolation_states.size(); ++j)
+        if (!refines(interpolation_states[j], bound_values[j])) return std::nullopt;
+
+    // Retain full reference parameter/time evidence in the interpolation
+    // theorem. Narrowing the correlated parameters is only for the leaf error.
+    auto jet_bound = self_bounding_jet_range<NativeScalar>(bound);
+    const auto ranges = native_classical_series_ranges<NativeScalar>(candidate.field, chart,
+        jet_bound, candidate.degree, precision);
+    const auto coefficients = native_classical_series_coefficients<NativeScalar>(chart, candidate.centre, ranges);
+    const auto interpolation_tube = product(interpolation, chart.time, chart.parameters);
+    const auto inclusion_radii = native_series_polynomial_error<NativeScalar>(candidate.point, coefficients,
+        series_chart_intervals<NativeScalar>(interpolation_tube, precision));
+    if (!inclusion_radii) return std::nullopt;
+
+    // This is a range enclosure of the conditional Taylor series, not a
+    // validated local patch. Existence precedes any returned error radius.
+    RangeBox enclosure(candidate.point.range(interpolation_tube, BoundingMethod::Bernstein, 0u));
+    for (SizeType j = 0u; j != enclosure.dimension(); ++j) {
+        const auto& radius = (*inclusion_radii)[j];
+        enclosure[j] = enclosure[j] + NativeInterval(-radius, radius);
+    }
+    if (!finite_series_range<NativeScalar>(enclosure, precision) || !refines(enclosure, bound))
+        return std::nullopt;
+    // A prescribed hard bound is an independent acceptance constraint.
+    // Internal existence evidence must not be reinterpreted as a hard bound.
+    if (!chart.supplied_bound_is_existence_evidence) {
+        if constexpr (std::is_same_v<NativeScalar, FloatDP>) {
+            if (chart.supplied_mp_bound)
+                throw std::invalid_argument("Native MP state tube requires MP SERIES proof");
+            if (chart.supplied_bound &&
+                !definitely(subset(cast_exact_box(UpperBoxType(enclosure)), cast_exact_box(*chart.supplied_bound))))
+                return std::nullopt;
+        } else {
+            if (!IntegrationDetail::native_mp_supplied_flow_tube_contains(chart, cast_singleton(enclosure)))
+                return std::nullopt;
+        }
+    }
+
+    const NativeBounds clock(Dyadic(chart.time.lower_bound()), Dyadic(chart.time.upper_bound()), precision);
+    auto radii = native_series_polynomial_error<NativeScalar>(candidate.point, coefficients,
+        join(observed_states, clock, observed_parameters));
+    if (!radii) return std::nullopt;
+    return IntegrationDetail::TypedClassicalSeriesLeafEvidence<NativeScalar>{std::move(jet_bound), std::move(*radii)};
+}
+
+} // namespace
+
 //! \brief One global centre-series bound proposal, not a validated flow.
 FlowStepTaylorModelType IntegrationDetail::self_bounding_series_proposal(
     const IntegrationDetail::SeriesFlowChart& chart, const IntegrationDetail::SeriesDerivatives& centre,
     const Sweeper<FloatDP>& sweeper) {
-    return make_taylor_function_model(self_bounding_series_proposal_domain(chart), centre, centre, sweeper);
+    return native_self_bounding_proposal<FloatDP>(chart, centre, sweeper);
+}
+
+IntegrationDetail::SelfBoundingSeriesCandidate IntegrationDetail::prepare_self_bounding_series_candidate(
+    const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const SeriesFlowChart& chart, DegreeType degree, const Sweeper<FloatDP>& sweeper) {
+    return prepare_native_self_bounding_series<FloatDP>(field, mapping, chart, degree, sweeper);
+}
+
+IntegrationDetail::MPSelfBoundingSeriesCandidate IntegrationDetail::prepare_self_bounding_series_candidate(
+    const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const SeriesFlowChart& chart, DegreeType degree, const Sweeper<FloatMP>& sweeper) {
+    return prepare_native_self_bounding_series<FloatMP>(field, mapping, chart, degree, sweeper);
+}
+
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence>
+IntegrationDetail::evaluate_self_bounding_series_leaf(
+    const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters) {
+    const auto& chart = candidate.reference_chart;
+    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
+    if (observed_parameters && !definitely(subset(*observed_parameters, chart.parameters)))
+        throw std::invalid_argument("Self-bounding SERIES parameters outside reference chart");
+    return certify_native_self_bounding_series<FloatDP>(candidate, observation, cast_singleton(observation),
+        cast_singleton(observed_parameters ? *observed_parameters : chart.parameters));
+}
+
+std::optional<IntegrationDetail::TypedClassicalSeriesLeafEvidence<FloatMP>>
+IntegrationDetail::evaluate_self_bounding_series_leaf(
+    const MPSelfBoundingSeriesCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
+    const auto precision = candidate.point.precision();
+    // Only the restriction subdomain is rounded outward to the fixed DP
+    // function chart. The retained observations and proof remain native MP.
+    const auto observation_chart = enclosing_function_chart(states, candidate.reference_chart.initial, precision);
+    (void)enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
+    return certify_native_self_bounding_series<FloatMP>(candidate, observation_chart,
+        cast_singleton(states), cast_singleton(parameters));
 }
 
 } // namespace Ariadne

@@ -8808,6 +8808,72 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Self-bounding MP SERIES must use its own inclusion proof, not an external Euler tube.
+    void test_mp_self_bounding_series_public_continuation() {
+        using namespace IntegrationDetail;
+        using NativePatch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using NativeBounds = FloatMPBounds;
+        const ExactBoxType states{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{{0.25_x, 0.5_x}};
+        const auto chart = product(states, parameters);
+        const StepSizeType start(0.5_x), duration(0.125_x);
+        const auto clock = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{clock + parameter});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            TaylorSeriesBounderIntegrator solver(StepMaximumError(1e-8), Order(4u));
+            solver.set_function_factory(factory);
+            solver.set_bounder(EulerBounder(LipschitzTolerance(0.0009765625_x), DEFAULT_MINIMUM_STEP_SIZE));
+            const FloatMP limit(0x1p-10_x, precision);
+            const ValidatedIntegrationRequest request(field, states, start, suggest(duration), parameters);
+            const Vector<NativeBounds> wide{NativeBounds(Dyadic(-2), Dyadic(2), precision)};
+            const auto first = solver.step_native(request.with_native_mp_bounding_box(wide), limit);
+            const auto second = solver.step_native(ValidatedIntegrationRequest(field, first, suggest(duration)), limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), duration);
+            ARIADNE_TESTING_PROVE(second.time_step() > StepSizeType(0u));
+            ARIADNE_TESTING_PROVE(second.time_step() <= duration);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            for (const auto* result : {&first, &second}) {
+                const auto endpoint = result->evolve_model();
+                const auto* native = dynamic_cast<const NativePatch*>(endpoint.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(native != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
+                const NativeBounds elapsed(result->final_time() - start, precision), initial_clock(start, precision);
+                for (const auto& a : {states[0u].lower_bound(), states[0u].upper_bound()}) {
+                    for (const auto& b : {parameters[0u].lower_bound(), parameters[0u].upper_bound()}) {
+                        const NativeBounds state(Dyadic(a), precision), param(Dyadic(b), precision);
+                        const auto exact = state + elapsed * (param + initial_clock) + hlf(elapsed * elapsed);
+                        ARIADNE_TESTING_PROVE(refines(exact, (*native)(Vector<NativeBounds>{state, param})[0u]));
+                    }
+                }
+            }
+            const Vector<NativeBounds> too_small{NativeBounds(Dyadic(-0.125_x), Dyadic(0.125_x), precision)};
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                solver.step_native(request.with_native_mp_bounding_box(too_small), limit));
+
+            // Independently of the tolerance, the degree-one centre proposal
+            // on this narrow positive box fails the native inclusion test.
+            TaylorSeriesBounderIntegrator loose(StepMaximumError(100.0), Order(1u));
+            loose.set_function_factory(factory);
+            const auto state_coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+            const ValidatedVectorMultivariateFunction exponential(EffectiveVectorMultivariateFunction{state_coordinate});
+            const ExactBoxType narrow{{1.0_x, 1.015625_x}};
+            const auto bad = NumericalProducerTestAccess::fixed_request(
+                ValidatedIntegrationRequest(exponential, narrow, suggest(StepSizeType(0.5_x))));
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                loose.step_native(bad, FloatMP(100u, precision)));
+            const auto adaptive = loose.step_native(
+                ValidatedIntegrationRequest(exponential, narrow, suggest(StepSizeType(0.5_x))),
+                FloatMP(100u, precision));
+            ARIADNE_TESTING_PROVE(adaptive.time_step() > StepSizeType(0u));
+            ARIADNE_TESTING_PROVE(adaptive.time_step() < StepSizeType(0.5_x));
+        }
+    }
+
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
         using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -10473,6 +10539,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_classical_series_public_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_coordinated_prepared_retry);

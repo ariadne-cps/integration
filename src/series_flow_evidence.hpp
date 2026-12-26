@@ -306,6 +306,44 @@ std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(
     const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters = nullptr);
 
+//! \brief Immutable self-bounding proposal and its independently retained reference.
+template<class NativeScalar>
+struct TypedSelfBoundingSeriesCandidate {
+    StepSizeType duration;
+    ValidatedVectorMultivariateFunction field;
+    ValidatedVectorMultivariateFunctionPatch mapping;
+    SeriesFlowChart reference_chart;
+    DegreeType degree;
+    TypedSeriesDerivatives<NativeScalar> centre;
+    ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar> proposal;
+    ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar> point;
+
+    const StepSizeType& time_step() const { return duration; }
+    const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
+};
+
+using SelfBoundingSeriesCandidate = TypedSelfBoundingSeriesCandidate<FloatDP>;
+using MPSelfBoundingSeriesCandidate = TypedSelfBoundingSeriesCandidate<FloatMP>;
+
+//! \brief Construct the centre-series proposal without an external bounder.
+SelfBoundingSeriesCandidate prepare_self_bounding_series_candidate(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType degree, const Sweeper<FloatDP>& sweeper);
+MPSelfBoundingSeriesCandidate prepare_self_bounding_series_candidate(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType degree, const Sweeper<FloatMP>& sweeper);
+
+//! \brief Prove self-inclusion on the full interpolation region before accepting any error evidence.
+std::optional<ClassicalSeriesLeafEvidence> evaluate_self_bounding_series_leaf(
+    const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters);
+std::optional<TypedClassicalSeriesLeafEvidence<FloatMP>> evaluate_self_bounding_series_leaf(
+    const MPSelfBoundingSeriesCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters);
+
 //! \brief Native self-bounding proposal domain.
 ExactBoxType self_bounding_series_proposal_domain(const SeriesFlowChart& chart);
 
