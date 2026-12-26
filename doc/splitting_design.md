@@ -5149,3 +5149,8 @@ Exercise the public MP reconditioned controller at 53, 128 and 256 bits with the
 ### 2026-12-26 — P7.3a native directional slab integration
 
 Parameterize signed derivative slab evidence and the existing consecutive/overlapping slab integration by native precision. Retain the DP compatibility aliases and forwarding overload. Validate interval endpoints at the selected bit count, including point sections, and retain exact time geometry. Add MP53/128/256 regressions for signed cancellation with a native-only offset, overlapping certificates and point sections, incompatible derivative bounds, coverage gaps and mismatched precision. Native field observation, projection, direction selection and public attachment remain outstanding. No dependency, benchmark or workflow changes; CI pending.
+
+
+### 2026-12-26 — P7.3 native directional field and polynomial certification
+
+Generalize the directional field observation, conditioned argument construction, polynomial drift and error-box certificate to native arithmetic. Use the existing native signed slab integration and preserve DP entry points, including the inclusion adapter. MP observes the native physical slab box and exact temporal interval within the outward DP function chart; no DP numerical budget conversion. Add a correlated timed MP53/128/256 field projection regression, including mixed precision rejection. Public attachment, native direction selection and reconditioning remain outstanding. No dependencies or workflows changed; CI qualification pending.

@@ -34,6 +34,7 @@
 #include <optional>
 #include <vector>
 #include "exponential_polynomial.hpp"
+#include "flow_argument_coordinates.hpp"
 #include "integration/validated_integration_step.hpp"
 #include "state_jacobian_bound.hpp"
 #include <stdexcept>
@@ -130,21 +131,25 @@ inline std::optional<Matrix<FloatDPBounds>> choose_near_null_direction(
 //! \details Tube entries follow the original ordered reach partition; the
 //! independent endpoint is certified separately. The box radius is the
 //! conventional projection of its native independent remainder box.
-struct DirectionalFlowCertificate {
-    std::vector<FloatDP> tube_radii;
-    FloatDP endpoint_radius;
-    FloatDP endpoint_box_radius;
-    FloatDP maximum_derivative;
-    std::vector<FloatDPBounds> tube_increments;
-    FloatDPBounds endpoint_increment;
+template<class Raw>
+struct TypedDirectionalFlowCertificate {
+    std::vector<Raw> tube_radii;
+    Raw endpoint_radius;
+    Raw endpoint_box_radius;
+    Raw maximum_derivative;
+    std::vector<Bounds<Raw>> tube_increments;
+    Bounds<Raw> endpoint_increment;
 };
 
+using DirectionalFlowCertificate = TypedDirectionalFlowCertificate<FloatDP>;
+
 //! \brief Bound the support of a native independent error box in a fixed direction.
-inline FloatDP directional_box_radius(
-    const Matrix<FloatDPBounds>& direction,
-    const ValidatedVectorMultivariateTaylorFunctionModelDP& patch) {
-    using X = FloatDPBounds;
-    X radius(0u, dp);
+template<class Raw>
+Raw directional_box_radius(
+    const Matrix<Bounds<Raw>>& direction,
+    const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& patch) {
+    using X = Bounds<Raw>;
+    X radius(0u, patch.precision());
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
         radius += abs(direction[0u][i]) * X(patch.model(i).error().raw());
     }
@@ -156,19 +161,21 @@ inline FloatDP directional_box_radius(
 //! the directional certificate independently bounds the difference between
 //! the original point polynomial and the exact trajectory. The linear
 //! action itself is outward, including coefficient rounding.
-inline FloatDPBounds directional_polynomial_drift(
-    const Matrix<FloatDPBounds>& direction,
-    ValidatedVectorMultivariateTaylorFunctionModelDP patch) {
-    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+template<class Raw>
+Bounds<Raw> directional_polynomial_drift(
+    const Matrix<Bounds<Raw>>& direction,
+    ValidatedVectorMultivariateTaylorFunctionModel<Raw> patch) {
+    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
     const SizeType n = patch.result_size();
-    const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+    const Sweeper<Raw> sweeper = TrivialSweeper<Raw>(patch.precision());
     patch.clobber();
     patch.set_properties(sweeper);
     const auto domain = patch.domain();
     const P identity = domain.dimension() == n ? P::identity(domain, sweeper)
                                                : P::projection(domain, range(0u, n), sweeper);
-    const auto projected = coefficient_matrix_product(direction, patch - identity);
-    return cast_singleton(projected.range()[0u]);
+    const auto projected = coefficient_matrix_product<Raw>(direction, patch - identity);
+    const auto enclosure = projected.range()[0u];
+    return Bounds<Raw>(enclosure.lower_bound().raw(), enclosure.upper_bound().raw());
 }
 
 //! \brief Enclose signed increments of a physical observable on a certified tube.
@@ -318,18 +325,20 @@ inline BoxDomainType directional_parameter_domain(const BoxDomainType& reach_dom
 // time partition. Equations retain their common non-time domain. Inclusion
 // slabs can have independent input suffixes: the derivative enclosure is
 // evaluated on each physical slab box, not on its input coordinates.
-template<class ProjectDerivative>
-std::optional<DirectionalFlowIncrements> integrate_directional_reach_slabs(
+template<class Raw, class ProjectDerivative>
+std::optional<TypedDirectionalFlowIncrements<Raw>> integrate_directional_reach_slabs(
     const ValidatedIntegrationStep& step, const BoxDomainType* common_parameters,
-    const ProjectDerivative& project_derivative) {
-    using X = FloatDPBounds;
+    const ProjectDerivative& project_derivative, typename Raw::PrecisionType precision) {
+    using X = Bounds<Raw>;
+    using Native = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    if (!step.reach_time_index()) return std::nullopt;
     const SizeType time_index = *step.reach_time_index();
     const auto offset = step.reach_time_offset();
-    std::vector<DirectionalDerivativeSlab> slabs;
+    std::vector<TypedDirectionalDerivativeSlab<Raw>> slabs;
     slabs.reserve(step.reach_models().size());
     for (const auto& model: step.reach_models()) {
-        const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(model.raw_pointer());
-        if (native == nullptr || time_index >= native->argument_size()) {
+        const auto* native = dynamic_cast<const Native*>(model.raw_pointer());
+        if (native == nullptr || native->precision() != precision || time_index >= native->argument_size()) {
             return std::nullopt;
         }
         const auto domain = native->domain();
@@ -342,16 +351,26 @@ std::optional<DirectionalFlowIncrements> integrate_directional_reach_slabs(
         }
         const StepSizeType left(domain[time_index].lower_bound());
         const StepSizeType right(domain[time_index].upper_bound());
-        X derivative(0u, dp);
+        X derivative(0u, precision);
         if (right > left) {
-            derivative = project_derivative(UpperBoxType(native->range()), left + offset, right + offset);
+            if constexpr (std::is_same_v<Raw, FloatDP>)
+                derivative = project_derivative(UpperBoxType(native->range()), left + offset, right + offset);
+            else
+                derivative = project_derivative(native->range(), left + offset, right + offset);
             if (!finite_interval(derivative)) {
                 return std::nullopt;
             }
         }
         slabs.push_back({left, right, derivative});
     }
-    return integrate_directional_slabs(slabs, step.initial_time() - offset, step.final_time() - offset);
+    return integrate_directional_slabs<Raw>(slabs, step.initial_time() - offset, step.final_time() - offset, precision);
+}
+
+template<class ProjectDerivative>
+std::optional<DirectionalFlowIncrements> integrate_directional_reach_slabs(
+    const ValidatedIntegrationStep& step, const BoxDomainType* common_parameters,
+    const ProjectDerivative& project_derivative) {
+    return integrate_directional_reach_slabs<FloatDP>(step, common_parameters, project_derivative, dp);
 }
 
 //! \brief Arguments of the physical equation over a certified reach slab.
@@ -366,13 +385,14 @@ inline BoxDomainType directional_field_domain(const ValidatedIntegrationStep& st
 
 // Keep the clock and parameters as functions of the same original arguments.
 // The validated slab state box supplies the leading physical coordinates.
-inline ValidatedVectorMultivariateTaylorFunctionModelDP conditioned_directional_arguments(
+template<class Raw>
+ValidatedVectorMultivariateTaylorFunctionModel<Raw> conditioned_directional_arguments(
     const ValidatedVectorMultivariateFunction& field, const ExactBoxType& physical,
     const StepSizeType& start, const StepSizeType& end,
-    const ValidatedVectorMultivariateTaylorFunctionModelDP& conditioning,
-    const Sweeper<FloatDP>& sweeper, const BoxDomainType& inputs = BoxDomainType(0u)) {
-    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
+    const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& conditioning,
+    const Sweeper<Raw>& sweeper, const BoxDomainType& inputs = BoxDomainType(0u)) {
+    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using S = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
     const SizeType n = physical.dimension();
     const SizeType count = conditioning.result_size();
     const SizeType timed_arity = n + count + inputs.dimension();
@@ -404,15 +424,16 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP conditioned_directional_
 //! retain cancellations between field components. The slabs share the
 //! original parameter domain. Their reported time index and offset give
 //! the absolute time interval for each field evaluation.
-inline std::optional<DirectionalFlowIncrements> integrate_directional_observable(
+template<class Raw>
+std::optional<TypedDirectionalFlowIncrements<Raw>> integrate_directional_observable(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& step,
-    const Matrix<FloatDPBounds>& direction,
+    const Matrix<Bounds<Raw>>& direction, typename Raw::PrecisionType precision,
     DegreeType field_degree = 5u,
-    const ValidatedVectorMultivariateTaylorFunctionModelDP* conditioning = nullptr) {
-    using X = FloatDPBounds;
-    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    const FloatDP zero(0u, dp);
+    const ValidatedVectorMultivariateTaylorFunctionModel<Raw>* conditioning = nullptr) {
+    using X = Bounds<Raw>;
+    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const Raw zero(0u, precision);
     const SizeType n = field.result_size();
     const SizeType conditioning_size = step.has_explicit_time()
                                          ? 1u + step.constant_parameter_domain().dimension()
@@ -424,14 +445,15 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
     }
     const auto* endpoint = dynamic_cast<const P*>(step.evolve_model().raw_pointer());
     const SizeType time_index = *step.reach_time_index();
-    if (endpoint == nullptr || endpoint->result_size() != n ||
+    if (endpoint == nullptr || endpoint->precision() != precision || endpoint->result_size() != n ||
         time_index > endpoint->argument_size()) {
         return std::nullopt;
     }
     bool nonzero = false;
     for (SizeType j = 0u; j != n; ++j) {
         const X entry = direction[0u][j];
-        if (!finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
+        if (entry.lower_raw().precision() != precision || entry.upper_raw().precision() != precision ||
+            !finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
             return std::nullopt;
         }
         if (entry.lower_raw() != zero) {
@@ -443,64 +465,101 @@ inline std::optional<DirectionalFlowIncrements> integrate_directional_observable
     }
     const auto initial_domain = endpoint->domain();
     if (conditioning != nullptr) {
-        if (!(conditioning->domain() == initial_domain)) {
+        if (conditioning->precision() != precision || !(conditioning->domain() == initial_domain)) {
             return std::nullopt;
         }
     }
-    const Sweeper<FloatDP> field_sweeper = GradedSweeper<FloatDP>(dp, field_degree);
-    const auto project_derivative = [&](const UpperBoxType& box, const StepSizeType& start, const StepSizeType& end) {
-        const auto physical = cast_exact_box(box);
+    const Sweeper<Raw> field_sweeper = GradedSweeper<Raw>(precision, field_degree);
+    const auto project_derivative = [&](const auto& box, const StepSizeType& start, const StepSizeType& end) -> X {
+        // DP is only the static function chart in the native MP path.
+        const auto physical = [&]() {
+            if constexpr (std::is_same_v<Raw, FloatDP>) return cast_exact_box(box);
+            else return outward_function_chart(box, precision);
+        }();
         const auto coordinates = conditioning != nullptr
-                                   ? conditioned_directional_arguments(field, physical, start, end, *conditioning, field_sweeper)
+                                   ? conditioned_directional_arguments<Raw>(field, physical, start, end, *conditioning, field_sweeper)
                                    : P::identity(directional_field_domain(step, physical, start, end), field_sweeper);
-        return cast_singleton(coefficient_matrix_product(direction, compose(field, coordinates)).range()[0u]);
+        const auto projected = coefficient_matrix_product<Raw>(direction, compose(field, coordinates));
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            return cast_singleton(projected.range()[0u]);
+        } else {
+            // Restrict the observation to the original native slab box and
+            // exact time interval. The rounded chart is not the proof box.
+            const auto domain = projected.domain();
+            Vector<X> arguments(domain.dimension(), precision);
+            for (SizeType i = 0u; i != domain.dimension(); ++i)
+                arguments[i] = X(Raw(Dyadic(domain[i].lower_bound()), down, precision),
+                                 Raw(Dyadic(domain[i].upper_bound()), up, precision));
+            for (SizeType i = 0u; i != n; ++i)
+                arguments[i] = X(box[i].lower_bound().raw(), box[i].upper_bound().raw());
+            if (conditioning != nullptr || step.has_explicit_time())
+                arguments[n] = X(Raw(start, down, precision), Raw(end, up, precision));
+            return projected(arguments)[0u];
+        }
     };
-    return integrate_directional_reach_slabs(step, &initial_domain, project_derivative);
+    return integrate_directional_reach_slabs<Raw>(step, &initial_domain, project_derivative, precision);
+}
+
+inline std::optional<DirectionalFlowIncrements> integrate_directional_observable(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedIntegrationStep& step,
+    const Matrix<FloatDPBounds>& direction,
+    DegreeType field_degree = 5u,
+    const ValidatedVectorMultivariateTaylorFunctionModelDP* conditioning = nullptr) {
+    return integrate_directional_observable<FloatDP>(field, step, direction, dp, field_degree, conditioning);
 }
 
 //! \brief Independently bound directional error on an already certified local flow.
 //! \details The error from the local point polynomial is the signed integral
 //! of l*f minus l*(P(x0,t)-x0), capped by the ordinary error-box support.
-inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
+template<class Raw>
+std::optional<TypedDirectionalFlowCertificate<Raw>> certify_directional_flow_error(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationStep& step,
-    const Matrix<FloatDPBounds>& direction,
+    const Matrix<Bounds<Raw>>& direction, typename Raw::PrecisionType precision,
     DegreeType field_degree = 5u) {
-    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    using X = FloatDPBounds;
-    const FloatDP zero(0u, dp);
+    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using X = Bounds<Raw>;
+    const Raw zero(0u, precision);
     if (step.reach_time_index() != field.result_size()) {
         return std::nullopt;
     }
-    auto increments = integrate_directional_observable(field, step, direction, field_degree);
+    auto increments = integrate_directional_observable<Raw>(field, step, direction, precision, field_degree);
     if (!increments) {
         return std::nullopt;
     }
-    DirectionalFlowCertificate result{{}, zero, zero, increments->maximum_derivative, std::move(increments->tube), increments->endpoint};
+    TypedDirectionalFlowCertificate<Raw> result{{}, zero, zero, increments->maximum_derivative, std::move(increments->tube), increments->endpoint};
     result.tube_radii.reserve(step.reach_models().size());
     SizeType slab = 0u;
     for (const auto& model: step.reach_models()) {
         const auto& native = dynamic_cast<const P&>(*model.raw_pointer());
-        const X error = result.tube_increments[slab++] - directional_polynomial_drift(direction, native);
-        const FloatDP box = directional_box_radius(direction, native);
+        const X error = result.tube_increments[slab++] - directional_polynomial_drift<Raw>(direction, native);
+        const Raw box = directional_box_radius<Raw>(direction, native);
         if (!finite_interval(error) || !is_finite(box) || box < zero) {
             return std::nullopt;
         }
-        const FloatDP radius = abs(error).upper_raw();
+        const Raw radius = abs(error).upper_raw();
         result.tube_radii.push_back(radius < box ? radius : box);
     }
     const auto& endpoint = dynamic_cast<const P&>(*step.evolve_model().raw_pointer());
-    const X endpoint_error = result.endpoint_increment - directional_polynomial_drift(direction, endpoint);
-    result.endpoint_box_radius = directional_box_radius(direction, endpoint);
+    const X endpoint_error = result.endpoint_increment - directional_polynomial_drift<Raw>(direction, endpoint);
+    result.endpoint_box_radius = directional_box_radius<Raw>(direction, endpoint);
     if (!finite_interval(endpoint_error) || !is_finite(result.endpoint_box_radius) ||
         result.endpoint_box_radius < zero) {
         return std::nullopt;
     }
-    const FloatDP radius = abs(endpoint_error).upper_raw();
+    const Raw radius = abs(endpoint_error).upper_raw();
     result.endpoint_radius = radius < result.endpoint_box_radius
                                ? radius
                                : result.endpoint_box_radius;
     return result;
+}
+
+inline std::optional<DirectionalFlowCertificate> certify_directional_flow_error(
+    const ValidatedVectorMultivariateFunction& field,
+    const ValidatedIntegrationStep& step,
+    const Matrix<FloatDPBounds>& direction, DegreeType field_degree = 5u) {
+    return certify_directional_flow_error<FloatDP>(field, step, direction, dp, field_degree);
 }
 
 //! \brief Experimental direction for a general, possibly nonsingular field.

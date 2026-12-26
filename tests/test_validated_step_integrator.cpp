@@ -1052,6 +1052,51 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Native field projection retains correlated cancellation in ordinary and timed fields.
+    Void test_native_mp_directional_field_projection() {
+        using B = FloatMPBounds;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.03125_x);
+        const auto t = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto p = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{t+p});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            solver.set_function_factory(factory);
+            const FloatMP limit(0.0009765625_x, precision);
+            const B one(1u, precision), two(2u, precision), three(3u, precision);
+            const auto identity = M::identity(chart, sweeper);
+            const auto u = identity.get(0u);
+            const FloatMP delta(precision.bits()==53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const auto clock = u + two + B(delta);
+            const M parameters({one-u});
+            const auto conditioning = join(clock, parameters);
+            const auto step = solver.step_native(ValidatedIntegrationRequest::with_conditioning(
+                field, ValidatedVectorMultivariateFunctionPatch(identity), ValidatedScalarMultivariateFunctionPatch(clock),
+                ValidatedVectorMultivariateFunctionPatch(parameters), suggest(h)), limit);
+            const Matrix<B> direction(1u, 1u, one);
+            const auto increments = IntegrationDetail::integrate_directional_observable<FloatMP>(
+                field, step, direction, precision, 5u, &conditioning);
+            ARIADNE_TESTING_REQUIRE(increments.has_value());
+            const B duration(step.time_step(), precision);
+            const auto lo = (three+B(delta))*duration;
+            const auto hi = (three+B(delta)+duration)*duration;
+            ARIADNE_TESTING_PROVE(refines(lo, increments->endpoint));
+            ARIADNE_TESTING_PROVE(refines(hi, increments->endpoint));
+            ARIADNE_TESTING_EXPECT_EQUAL(increments->endpoint.lower_raw().precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(increments->endpoint.upper_raw().precision(), precision);
+            const auto other = MultiplePrecision(precision.bits()==53u ? 128_bits : 53_bits);
+            const Matrix<B> wrong(1u, 1u, B(1u, other));
+            ARIADNE_TESTING_PROVE(!IntegrationDetail::integrate_directional_observable<FloatMP>(
+                field, step, wrong, precision, 5u, &conditioning).has_value());
+        }
+    }
+
     //! \brief Steps without structured maps and degenerate directions yield no observable increments.
     //! \brief Directional continuation attaches nothing to a box-only result.
     Void test_directional_continuation_box_only() {
@@ -3024,6 +3069,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_increments);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_slab_rejections);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_mp_directional_slabs);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_mp_directional_field_projection);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_observable_rejections);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_continuation_box_only);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);
