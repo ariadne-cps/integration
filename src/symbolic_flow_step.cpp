@@ -503,8 +503,8 @@ State compose_prepared_symbolic_branch(
     const typename State::Polynomial& point, const State& previous,
     const ExactBoxType& native_parameters, std::optional<SizeType> time,
     const typename State::Polynomial* conditioning, const std::vector<typename State::Raw>& radii,
-    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated = nullptr,
-    const IntegrationDetail::PreparedAffineOutput* output = nullptr,
+    IntegrationDetail::PreparedAccuracyCandidate<typename State::Raw>* coordinated = nullptr,
+    const IntegrationDetail::TypedPreparedAffineOutput<typename State::Raw>* output = nullptr,
     const SymbolicRemainderPolicy* physical_policy = nullptr,
     const PreconditionedState* correction_frame = nullptr) {
     using F = typename State::Raw;
@@ -518,7 +518,6 @@ State compose_prepared_symbolic_branch(
             correction_frame != nullptr ? *physical_policy : previous.remainder_policy(), correction_frame);
     };
     const auto operation = [&](const Model& outer, const State& inner) {
-      if constexpr (std::is_same_v<F, FloatDP>) {
         if (coordinated != nullptr && output != nullptr)
             return coordinated->compose_scoped_affine_branch(time.has_value(),
                 [&](const auto& budget, auto& record, const auto& suggestions) {
@@ -527,10 +526,6 @@ State compose_prepared_symbolic_branch(
                 });
         if (coordinated != nullptr)
             return coordinated->compose_scoped_branch(outer, inner, radii, time.has_value(), attach);
-      } else {
-        if (coordinated != nullptr || output != nullptr)
-            throw std::invalid_argument("Native MP controlled symbolic assembly is not implemented");
-      }
         return attach(compose(outer, inner), radii);
     };
     // A selected inclusion surrogate may append independent input axes
@@ -627,47 +622,71 @@ IntegrationDetail::PreparedSymbolicComposition::assemble_native<FloatMP>(
     SizeType, bool, const ExactBoxType&, const StepSizeType&,
     std::optional<TypedNativeParameterOutputCompression<FloatMP>>);
 
-ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complete_controlled(
-    const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
-    const SymbolicTaylorState& previous, const ExactBoxType& native_parameters,
+template<class Raw>
+ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complete_controlled_native(
+    const ValidatedIntegrationStep& tentative, const TypedNativeParameterFreshEvidence<Raw>& fresh,
+    const SymbolicRemainderPolicy::Function<Raw>& previous, const ExactBoxType& native_parameters,
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
-    CoordinatedAccuracyCandidate& coordinated) {
-    const auto* original = tentative.symbolic_continuation();
+    PreparedAccuracyCandidate<Raw>& coordinated) {
+    using State = SymbolicRemainderPolicy::Function<Raw>;
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using Flow = TypedSymbolicTaylorFlowStep<Raw>;
+    const auto* original = tentative.native_symbolic_continuation<Raw>();
     if (original == nullptr || !fresh.symbolic_native_time_index || fresh.interval_composition ||
-        !native_additive_error_envelope(fresh.points, fresh.correction) ||
+        !typed_native_additive_error_envelope(fresh.points, fresh.correction) ||
         fresh.points.reaches.size() != original->reach_models().size() ||
         !definitely(previous.domain() == original->evolve_model().domain())) {
         throw std::logic_error("Inconsistent prepared symbolic composition evidence");
     }
+    const auto* conditioning_patch = conditioning != nullptr
+        ? dynamic_cast<const Model*>(conditioning->raw_pointer()) : nullptr;
+    if (conditioning != nullptr && (conditioning_patch == nullptr ||
+        conditioning_patch->precision() != previous.precision()))
+        throw std::invalid_argument("Incompatible controlled native symbolic conditioning");
     const auto& targets = coordinated.configuration.targets;
     const auto& parameters = original->constant_parameter_domain();
-    const auto controlled = [&](const P& point, std::optional<SizeType> time,
-                                const std::vector<FloatDP>& radii,
-                                const SymbolicTaylorState& unchanged) {
+    const auto controlled = [&](const Model& point, std::optional<SizeType> time,
+                                const std::vector<Raw>& radii,
+                                const State& unchanged) {
         const auto& target = time ? targets.reach : targets.endpoint;
         if (!target) return unchanged;
         // The numerical clock/parameter axes are not the published
         // independent parameter domain. Reuse the prepared conditioning
         // map, including its inherited errors, on every targeted branch.
         auto result = compose_prepared_symbolic_branch(point, previous, native_parameters,
-            time, conditioning != nullptr ? &taylor_patch(*conditioning) : nullptr, radii, &coordinated);
+            time, conditioning_patch, radii, &coordinated);
         if (!definitely(result.domain() == unchanged.domain()))
             throw std::logic_error("Prepared symbolic composition changed the carried branch chart");
         return result;
     };
-    std::vector<SymbolicTaylorState> reaches;
+    std::vector<State> reaches;
     reaches.reserve(fresh.points.reaches.size());
     for (SizeType i = 0u; i != fresh.points.reaches.size(); ++i)
         reaches.push_back(controlled(fresh.points.reaches[i], fresh.symbolic_native_time_index,
             fresh.correction.reach[i], original->reach_models()[i]));
     auto endpoint = controlled(fresh.points.endpoint, std::nullopt, fresh.correction.endpoint,
                                original->evolve_model());
-    auto symbolic = std::make_shared<const SymbolicTaylorFlowStep>(
-        SymbolicTaylorFlowStep(std::move(reaches), std::move(endpoint), original->initial_time(),
+    auto symbolic = std::make_shared<const Flow>(
+        Flow::from_certified_branches(std::move(reaches), std::move(endpoint), original->initial_time(),
             original->time_step(), original->reach_time_offset(), original->has_explicit_time(), parameters));
     auto maps = prepared_symbolic_views(std::move(symbolic));
     return materialize_native_step_maps(tentative.time_step(), maps);
 }
+
+ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complete_controlled(
+    const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
+    const SymbolicTaylorState& previous, const ExactBoxType& native_parameters,
+    const ValidatedVectorMultivariateFunctionPatch* conditioning,
+    CoordinatedAccuracyCandidate& coordinated) {
+    return complete_controlled_native<FloatDP>(tentative, fresh, previous, native_parameters,
+        conditioning, coordinated);
+}
+
+template ValidatedIntegrationStep
+IntegrationDetail::PreparedSymbolicComposition::complete_controlled_native<FloatMP>(
+    const ValidatedIntegrationStep&, const TypedNativeParameterFreshEvidence<FloatMP>&,
+    const SymbolicRemainderPolicy::Function<FloatMP>&, const ExactBoxType&,
+    const ValidatedVectorMultivariateFunctionPatch*, PreparedAccuracyCandidate<FloatMP>&);
 
 IntegrationDetail::NativeParameterStepMaps IntegrationDetail::PreparedSymbolicComposition::assemble_selected(
     const SymbolicTaylorFlowStep& reach, const SymbolicTaylorFlowStep& endpoint,
@@ -792,17 +811,13 @@ TypedSymbolicTaylorFlowStep<Raw> IntegrationDetail::PreparedSymbolicComposition:
     const Vector<Bool>& stationary, const TypedNativeParameterFreshEvidence<Raw>& fresh,
     const ExactBoxType& native_parameters,
     const ValidatedVectorMultivariateFunctionPatch* conditioning,
-    CoordinatedAccuracyCandidate* coordinated,
+    PreparedAccuracyCandidate<Raw>* coordinated,
     const std::type_identity_t<ValidatedVectorMultivariateTaylorFunctionModel<Raw>>* physical_section_point) {
     using State = SymbolicRemainderPolicy::Function<Raw>;
     using Flow = TypedSymbolicTaylorFlowStep<Raw>;
     using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
     const SizeType n = original.result_size();
     const auto* symbolic = frame.native_symbolic_mapping<Raw>();
-    if constexpr (!std::is_same_v<Raw, FloatDP>) {
-        if (coordinated != nullptr)
-            throw std::invalid_argument("Native MP controlled stationary restoration is not implemented");
-    }
     if (symbolic == nullptr || stationary.size() != n ||
         n != frame.native_centre<Raw>().size() ||
         original.precision() != symbolic->local.precision() ||
@@ -828,9 +843,7 @@ TypedSymbolicTaylorFlowStep<Raw> IntegrationDetail::PreparedSymbolicComposition:
     const auto& exposed = preparation.exposed;
     const auto& normalized = preparation.normalized;
     const Raw zero(0u, original.precision());
-    std::optional<PreparedAffineOutput> output;
-    if constexpr (std::is_same_v<Raw, FloatDP>)
-        output.emplace(frame, stationary, true);
+    const TypedPreparedAffineOutput<Raw> output(frame, stationary, true);
     bool any_stationary = false;
     for (SizeType i = 0u; i != n; ++i)
         any_stationary = any_stationary || stationary[i];
@@ -873,7 +886,7 @@ TypedSymbolicTaylorFlowStep<Raw> IntegrationDetail::PreparedSymbolicComposition:
                     frame.native_centre<Raw>(), policy);
             return compose_prepared_symbolic_branch(point, symbolic->local,
                 native_parameters, time, conditioning_patch,
-                radii, coordinated, output ? &*output : nullptr, &policy);
+                radii, coordinated, &output, &policy);
         }
         const auto physical = [&] {
             if (physical_section)
@@ -882,7 +895,7 @@ TypedSymbolicTaylorFlowStep<Raw> IntegrationDetail::PreparedSymbolicComposition:
             if (controlled)
                 return compose_prepared_symbolic_branch(point, normalized, native_parameters,
                     time, expanded_conditioning ? &*expanded_conditioning : nullptr, radii,
-                    coordinated, output ? &*output : nullptr, &unlimited);
+                    coordinated, &output, &unlimited);
             const auto composed = compose_prepared_symbolic_branch(point, normalized,
                 native_parameters, time, expanded_conditioning ? &*expanded_conditioning : nullptr, radii);
             return translate_symbolic_mapping(composed.linear_image(frame.native_linear_map<Raw>()),
@@ -950,7 +963,7 @@ IntegrationDetail::PreparedSymbolicComposition::restore_stationary_physical_nati
     const TypedSymbolicTaylorFlowStep<FloatMP>&, const PreconditionedState&,
     const SymbolicRemainderPolicy::Function<FloatMP>&, const TypedStationaryPreparation<FloatMP>&,
     const Vector<Bool>&, const TypedNativeParameterFreshEvidence<FloatMP>&, const ExactBoxType&,
-    const ValidatedVectorMultivariateFunctionPatch*, CoordinatedAccuracyCandidate*,
+    const ValidatedVectorMultivariateFunctionPatch*, PreparedAccuracyCandidate<FloatMP>*,
     const ValidatedVectorMultivariateTaylorFunctionModelMP*);
 
 SymbolicTaylorFlowStep compose_symbolic_flow_step(const ValidatedIntegrationStep& local,

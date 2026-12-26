@@ -28,6 +28,7 @@
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "native_parameter_step.hpp"
+#include "native_interval_affine_frame.hpp"
 #include "native_symbolic_flow.hpp"
 #include "numerical_producer.hpp"
 #include "step_orchestration.hpp"
@@ -515,35 +516,36 @@ ValidatedIntegrationStep IntegratorBase::_conditioned_inclusion_step(
 //! carried result or the possibly differently restricted local budget patch.
 //! Uncontrolled branches retain their existing assembled maps exactly.
 //! No geometry, time, solver or retry policy is owned here.
-ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_composition(
+template<class Raw>
+ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_composition_native(
     const ValidatedIntegrationStep& tentative,
-    const IntegrationDetail::NativeParameterFreshEvidence& fresh,
-    IntegrationDetail::CoordinatedAccuracyCandidate& coordinated,
+    const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>& fresh,
+    IntegrationDetail::PreparedAccuracyCandidate<Raw>& coordinated,
     const PreconditionedState* frame,
     const Vector<Bool>* stationary) {
     using namespace IntegrationDetail;
-    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
-    if (!fresh.interval_composition || tentative.symbolic_continuation() != nullptr)
+    using Native = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    if (!fresh.interval_composition || tentative.native_symbolic_continuation<Raw>() != nullptr)
         throw std::invalid_argument("Controlled prepared interval composition requires retained interval operands");
     const auto& operands = *fresh.interval_composition;
     const auto& targets = coordinated.configuration.targets;
     if (operands.reaches.size() != tentative.reach_models().size() ||
         operands.reaches.size() != fresh.correction.reach.size() ||
-        !native_additive_error_envelope(fresh.points, fresh.correction) ||
+        !typed_native_additive_error_envelope(fresh.points, fresh.correction) ||
         !tentative.reach_time_index())
         throw std::logic_error("Inconsistent prepared interval branch evidence");
     // A stationary physical row is the original carried map, not an
     // approximation to the native flow. Suppress its fresh charge only
     // when the original map is available for exact restoration below.
-    std::optional<PreparedAffineOutput> output;
+    std::optional<TypedPreparedAffineOutput<Raw>> output;
     if (frame != nullptr) {
         if (stationary == nullptr)
             throw std::logic_error("Missing prepared affine stationarity evidence");
         output.emplace(*frame, *stationary, frame->has_physical_mapping());
     }
-    const auto branch = [&](const NativeParameterAdditiveBranch& operand,
+    const auto branch = [&](const TypedNativeParameterAdditiveBranch<Native>& operand,
                             const ValidatedVectorMultivariateFunctionPatch& original,
-                            const std::vector<FloatDP>& radii, bool reach) {
+                            const std::vector<Raw>& radii, bool reach) {
         const auto& target = reach ? targets.reach : targets.endpoint;
         if (!target) return original;
         if (!definitely(operand.arguments.domain() == original.domain()))
@@ -557,13 +559,14 @@ ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_compositi
             ValidatedVectorMultivariateFunctionPatch physical(result);
             // Restore the exact proved stationary rows before constructing
             // any public bounds. No fresh arithmetic is performed on them.
-            restore_carried_stationary_components(physical, *stationary, *frame);
+            if (frame->has_physical_mapping())
+                restore_native_carried_stationary_components<Raw>(physical, *stationary, frame->physical_mapping());
             return physical;
         }
         const auto result = coordinated.compose_scoped_branch(operand.point, operand.arguments,
-            radii, reach, [](Native composed, const std::vector<FloatDP>& correction) {
+            radii, reach, [](Native composed, const std::vector<Raw>& correction) {
                 for (SizeType i = 0u; i != composed.result_size(); ++i)
-                    composed.model(i).error() += Native::ErrorType(correction[i]);
+                    composed.model(i).error() += typename Native::ErrorType(correction[i]);
                 return composed;
             });
         return ValidatedVectorMultivariateFunctionPatch(result);
@@ -572,13 +575,25 @@ ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_compositi
     for (SizeType i = 0u; i != operands.reaches.size(); ++i)
         reaches.append(branch(operands.reaches[i], tentative.reach_models()[i], fresh.correction.reach[i], true));
     auto endpoint = branch(operands.endpoint, tentative.evolve_model(), fresh.correction.endpoint, false);
-    NativeParameterStepMaps maps{std::move(reaches), std::move(endpoint), tentative.initial_time(),
+    TypedNativeParameterStepMaps<Raw> maps{std::move(reaches), std::move(endpoint), tentative.initial_time(),
         *tentative.reach_time_index(), tentative.has_explicit_time(), tentative.constant_parameter_domain(),
         tentative.reach_time_offset()};
     // The old method-specific representation describes the previous
     // assembly, not the new certified maps. Do not retain it.
     return materialize_native_step_maps(tentative.time_step(), maps);
 }
+
+ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_composition(
+    const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
+    CoordinatedAccuracyCandidate& coordinated, const PreconditionedState* frame,
+    const Vector<Bool>* stationary) {
+    return complete_prepared_interval_composition_native<FloatDP>(tentative, fresh, coordinated,
+        frame, stationary);
+}
+
+template ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_composition_native<FloatMP>(
+    const ValidatedIntegrationStep&, const TypedNativeParameterFreshEvidence<FloatMP>&,
+    PreparedAccuracyCandidate<FloatMP>&, const PreconditionedState*, const Vector<Bool>*);
 
 ValidatedIntegrationStep IntegratorBase::_interval_inclusion_step(
     const ValidatedIntegrationRequest& numerical,

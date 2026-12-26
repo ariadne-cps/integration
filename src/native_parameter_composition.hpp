@@ -189,6 +189,15 @@ struct PreparedSymbolicComposition {
     //! \brief Replace targeted symbolic branches after covering certification.
     //! \details Reuse the original symbolic state, native branch points and
     //! scoped corrections; retain untargeted branches without recomposition.
+    template<class Raw>
+    static ValidatedIntegrationStep complete_controlled_native(
+        const ValidatedIntegrationStep& tentative,
+        const TypedNativeParameterFreshEvidence<Raw>& fresh,
+        const SymbolicRemainderPolicy::Function<Raw>& previous,
+        const ExactBoxType& native_parameters,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        PreparedAccuracyCandidate<Raw>& coordinated);
+
     static ValidatedIntegrationStep complete_controlled(
         const ValidatedIntegrationStep& tentative,
         const NativeParameterFreshEvidence& fresh,
@@ -253,7 +262,7 @@ struct PreparedSymbolicComposition {
         const Vector<Bool>& stationary, const TypedNativeParameterFreshEvidence<Raw>& fresh,
         const ExactBoxType& native_parameters,
         const ValidatedVectorMultivariateFunctionPatch* conditioning,
-        CoordinatedAccuracyCandidate* coordinated = nullptr,
+        PreparedAccuracyCandidate<Raw>* coordinated = nullptr,
         const std::type_identity_t<ValidatedVectorMultivariateTaylorFunctionModel<Raw>>* physical_section_point = nullptr);
 
     static SymbolicTaylorFlowStep restore_stationary_physical(

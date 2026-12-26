@@ -179,11 +179,16 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
     using namespace IntegrationDetail;
     using Raw = FloatMP;
     const auto& request = prepared.numerical();
+    const auto symbolic = prepared.native_symbolic_state<Raw>();
+    const bool controlled_composition = coordinated != nullptr &&
+        coordinated->supports_prepared_composition() && !_affine_configuration &&
+        (symbolic || (std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
+                      prepared.has_initial_mapping()));
     std::optional<TypedNativeLocalAccuracyProposal<Raw>> initial;
     if (coordinated != nullptr) {
-        if (proposal != nullptr || !coordinated->configuration.local ||
-            coordinated->configuration.targets.reach || coordinated->configuration.targets.endpoint)
-            throw std::invalid_argument("Prepared native MP controller presently requires local-only accuracy");
+        if (proposal != nullptr ||
+            (!coordinated->supports_prepared_local_only() && !controlled_composition))
+            throw std::invalid_argument("Unsupported prepared native MP controller composition configuration");
         validate_coordinated_accuracy_precision(coordinated->configuration, native_limit.precision());
         initial = coordinated->initial_proposal(native_mp_local_accuracy_baseline(*this, native_limit),
             native_limit.precision());
@@ -233,10 +238,18 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
             [&](bool attempted) { completion.rollback_compression(original_errors, attempted); },
             [&](auto& value, const Fresh* evidence) {
                 return completion.complete_trial(value, [&] {
-                    if (!complete_fresh) return true;
-                    if (evidence == nullptr)
-                        throw std::logic_error("Native MP completion lost its fresh evidence");
-                    return complete_fresh(value, *evidence);
+                    if (controlled_composition || complete_fresh) {
+                        if (evidence == nullptr)
+                            throw std::logic_error("Native MP completion lost its fresh evidence");
+                        if (controlled_composition)
+                            value = symbolic
+                                ? PreparedSymbolicComposition::complete_controlled_native<Raw>(
+                                    value, *evidence, *symbolic, request.constant_parameter_domain(),
+                                    prepared.conditioning(), *coordinated)
+                                : complete_prepared_interval_composition_native<Raw>(value, *evidence, *coordinated);
+                        if (complete_fresh) return complete_fresh(value, *evidence);
+                    }
+                    return true;
                 });
             });
     };
@@ -249,7 +262,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
             return completion.restart(duration, temporal_retry_available, minimum, producer_minimum,
                 temporal_limit, producer, tuned, retune, make, limit);
         }};
-    if (complete_fresh) {
+    if (complete_fresh || controlled_composition) {
         const std::function<bool(ValidatedIntegrationStep&, const Fresh&)> finish =
             [&](ValidatedIntegrationStep& tentative, const Fresh& fresh) {
                 return finish_optional(tentative, &fresh);

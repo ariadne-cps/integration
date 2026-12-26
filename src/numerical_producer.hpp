@@ -291,6 +291,12 @@ std::unique_ptr<NumericalProducerInterface<Raw>> make_numerical_producer(
 //! by the absolute affine matrix. Do not construct a rectangular flow
 //! certificate or charge the carried mapping's error to this budget.
 //! \brief Complete controlled interval branches on the accepted carried chart.
+template<class Raw>
+ValidatedIntegrationStep complete_prepared_interval_composition_native(
+    const ValidatedIntegrationStep& tentative, const TypedNativeParameterFreshEvidence<Raw>& fresh,
+    PreparedAccuracyCandidate<Raw>& coordinated, const PreconditionedState* frame = nullptr,
+    const Vector<Bool>* stationary = nullptr);
+
 ValidatedIntegrationStep complete_prepared_interval_composition(
     const ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh,
     CoordinatedAccuracyCandidate& coordinated, const PreconditionedState* frame = nullptr,

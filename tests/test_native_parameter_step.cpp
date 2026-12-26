@@ -8415,13 +8415,91 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(completions, 2u);
                 ARIADNE_TESTING_REQUIRE(report.rejected_steps.size() == 1u);
                 ARIADNE_TESTING_PROVE(!report.accepted && !history.local);
-                // No controller targets may be silently ignored during the
-                // incremental local-only migration.
+                // A composition target needs actual retained carried operands.
+                const auto unmapped = NumericalProducerTestAccess::fixed_request(
+                    ValidatedIntegrationRequest(field, chart, suggest(duration)));
+                const PreparedNumericalStep unprepared(unmapped);
                 auto unsupported = configuration;
                 unsupported.targets.endpoint = std::vector<FloatMP>{limit};
                 TypedNativeCoordinatedAccuracyCandidate<FloatMP> targeted{unsupported, history, report};
                 ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                    NumericalProducerTestAccess::accept_mp_prepared(*solver, prepared, limit, {}, nullptr, &targeted));
+                    NumericalProducerTestAccess::accept_mp_prepared(*solver, unprepared, limit, {}, nullptr, &targeted));
+            }
+        }
+    }
+
+    //! \brief Certify ordinary interval and symbolic MP composition on real producer coverings.
+    void test_mp_picard_coordinated_composition() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType duration(0.03125_x);
+        const auto one = EffectiveScalarMultivariateFunction::constant(1u, Real(1));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{one});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), inherited(0.03125_x, precision);
+            const FloatMP limit(0.125_x, precision), reach_budget(0.015625_x, precision),
+                endpoint_budget(0.0078125_x, precision);
+            const Sweeper<FloatMP> sweeper = GradedThresholdSweeper<FloatMP>(
+                precision, 4u, FloatMP(0x1p-15_x, precision));
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const auto polynomial = M::identity(chart, sweeper);
+            const SymbolicRemainderPolicy policy(16u);
+            const State state(polynomial, State::Remainder(Vector<FloatMP>(1u, zero),
+                Matrix<FloatMP>(1u, 1u, inherited), Vector<FloatMP>(1u, zero)), policy);
+            const ValidatedVectorMultivariateFunctionPatch mapping(state.materialize());
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
+            graded.set_maximum_error_refinement_iterations(2u);
+            for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&ordinary),
+                                           static_cast<IntegratorBase*>(&graded)}) {
+                solver->set_function_factory(factory);
+                for (bool symbolic : {false, true}) {
+                    if (symbolic) solver->set_remainder_policy(policy);
+                    else solver->set_remainder_policy(IntervalRemainderPolicy{});
+                    const auto fixed = NumericalProducerTestAccess::fixed_request(
+                        ValidatedIntegrationRequest(field, symbolic
+                            ? native_symbolic_flow_domain(state) : cast_exact_box(UpperBoxType(mapping.range())),
+                            suggest(duration)));
+                    const PreparedNumericalStep prepared(fixed, chart, std::nullopt, mapping,
+                        nullptr, nullptr, symbolic ? &state : nullptr);
+                    for (bool target_reach : {false, true}) {
+                        const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                            {target_reach ? std::optional<std::vector<FloatMP>>(std::vector<FloatMP>{reach_budget}) : std::nullopt,
+                             std::vector<FloatMP>{endpoint_budget}}, 0u, false, std::nullopt,
+                            TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 0u, true, std::nullopt}};
+                        const TypedCoordinatedAccuracyHistory<FloatMP> history;
+                        TypedCoordinatedAccuracyAttemptReport<FloatMP> report;
+                        TypedNativeCoordinatedAccuracyCandidate<FloatMP> candidate{configuration, history, report};
+                        const auto result = NumericalProducerTestAccess::accept_mp_prepared(
+                            *solver, prepared, limit, {}, nullptr, &candidate);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), symbolic);
+                        ARIADNE_TESTING_REQUIRE(report.record.endpoint.has_value());
+                        const auto check = [&](const auto& record, const FloatMP& target) {
+                            const auto certificate = composition_certificate(record);
+                            ARIADNE_TESTING_PROVE(certificate.complete());
+                            ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_targets[0u], target);
+                            ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[0u].precision(), precision);
+                            ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] <= target);
+                        };
+                        check(*report.record.endpoint, endpoint_budget);
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.record.reaches.size(),
+                            target_reach ? result.reach_models().size() : 0u);
+                        for (const auto& branch : report.record.reaches) check(branch, reach_budget);
+                        const auto* endpoint = dynamic_cast<const M*>(result.evolve_model().raw_pointer());
+                        ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                        const auto value = (*endpoint)(Vector<B>{B(zero)})[0u];
+                        ARIADNE_TESTING_PROVE(refines(B(duration, precision) - B(inherited), value));
+                        ARIADNE_TESTING_PROVE(refines(B(duration, precision) + B(inherited), value));
+                        ARIADNE_TESTING_PROVE(!report.accepted && !history.local);
+                    }
+                }
             }
         }
     }
@@ -10236,6 +10314,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_coordinated_prepared_retry);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_coordinated_composition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);

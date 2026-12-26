@@ -60,6 +60,9 @@ struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
 template<class Raw> struct TypedNativeLocalAccuracyProposal;
 template<class Raw> struct TypedNativeCoordinatedAccuracyCandidate;
+template<class Raw>
+using PreparedAccuracyCandidate = std::conditional_t<std::is_same_v<Raw, FloatDP>,
+    CoordinatedAccuracyCandidate, TypedNativeCoordinatedAccuracyCandidate<Raw>>;
 
 //! \brief Fixed trial tube in numerical coordinates, with optional directly
 //! certified physical enclosure of the same initial trajectories.

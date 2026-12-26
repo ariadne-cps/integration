@@ -533,55 +533,41 @@ bool retry_coordinated_accuracy(const TypedCoordinatedAccuracyConfiguration<Raw>
 //! \brief Physical output map for a fresh composition.
 //! \details Only rows that the caller will exactly restore from the carried
 //! state may be masked. Their inherited uncertainty is not a fresh charge.
-struct PreparedAffineOutput {
-    Matrix<FloatDPBounds> linear;
-    Vector<FloatDP> offset;
+template<class Raw>
+struct TypedPreparedAffineOutput {
+    Matrix<Bounds<Raw>> linear;
+    Vector<Raw> offset;
 
-    PreparedAffineOutput(const PreconditionedState& frame, const Vector<Bool>& stationary,
-                         bool restore_stationary)
-        : linear(frame.linear_map()), offset(frame.centre()) {
+    TypedPreparedAffineOutput(const PreconditionedState& frame, const Vector<Bool>& stationary,
+                              bool restore_stationary)
+        : linear(frame.native_linear_map<Raw>()), offset(frame.native_centre<Raw>()) {
         if (stationary.size() != offset.size())
             throw std::logic_error("Missing prepared affine stationarity evidence");
         if (restore_stationary) {
             for (SizeType i = 0u; i != linear.row_size(); ++i) {
                 if (!stationary[i]) continue;
-                offset[i] = FloatDP(0u, dp);
+                offset[i] = Raw(0u, offset[i].precision());
                 for (SizeType j = 0u; j != linear.column_size(); ++j)
-                    linear[i][j] = FloatDPBounds(0u, dp);
+                    linear[i][j] = Bounds<Raw>(0u, offset[i].precision());
             }
         }
     }
 };
 
-//! \brief Borrowed context for a single candidate loop.
-//! \details The integrator can write attempt evidence, but cannot mutate
-//! configuration or accepted history. This object never survives a step.
-struct CoordinatedAccuracyCandidate {
-    const CoordinatedAccuracyConfiguration& configuration;
-    const CoordinatedAccuracyHistory& history;
-    CoordinatedAccuracyAttemptReport& attempt;
+using PreparedAffineOutput = TypedPreparedAffineOutput<FloatDP>;
 
-    //! \brief Archive the rejected candidate and clear its current evidence.
-    void reject_step(const StepSizeType& duration, const StepSizeType& next_cap,
-                     const CompositionAccuracyExceeded& failure,
-                     CoordinatedAccuracyRetry retry = CoordinatedAccuracyRetry::ShorterDuration) {
-        attempt.archive_rejection(duration, next_cap, failure, retry);
-        clear_completion_evidence();
-    }
+//! \brief Common branch selection and scoped allocation for either arithmetic.
+//! \details The borrowed references never outlive a candidate transaction.
+template<class Raw, class Proposal>
+struct PreparedCoordinatedBranches {
+    const TypedCoordinatedAccuracyConfiguration<Raw>& configuration;
+    const TypedCoordinatedAccuracyHistory<Raw, Proposal>& history;
+    TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>& attempt;
 
-    //! \brief Discard current covering evidence and samples, not accepted history.
-    void clear_completion_evidence();
-
-    //! \brief Shared native trial proposal (absent without a local configuration).
-    std::optional<LocalAccuracyProposal> initial_proposal(const IntegratorBase& integrator) const;
-
-    //! \brief Record one completed native solve and certify its actual local radii.
-    void inspect_local(const ValidatedIntegrationStep& local);
-
-    //! \brief Consume complete local numerical radii, not carried output errors.
-    void inspect_local_errors(const StepSizeType& duration,
-                              const std::vector<std::vector<FloatDP>>& reaches,
-                              const std::vector<FloatDP>& endpoint);
+    PreparedCoordinatedBranches(const TypedCoordinatedAccuracyConfiguration<Raw>& configuration_,
+        const TypedCoordinatedAccuracyHistory<Raw, Proposal>& history_,
+        TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>& attempt_)
+        : configuration(configuration_), history(history_), attempt(attempt_) {}
 
     //! \brief Qualification of the common local-only controller.
     //! \details Native and coordinated retries share Accept; the same
@@ -606,7 +592,7 @@ struct CoordinatedAccuracyCandidate {
     //! native point and carried arguments of the accepted covering.
     template<class Patch, class State, class Attach>
     State compose_scoped_branch(const Patch& point, const State& inner,
-                                const std::vector<FloatDP>& correction, bool reach,
+                                const std::vector<Raw>& correction, bool reach,
                                 const Attach& attach) {
         const auto& target = reach ? configuration.targets.reach : configuration.targets.endpoint;
         if (!target) throw std::logic_error("Missing prepared composition target");
@@ -629,6 +615,34 @@ struct CoordinatedAccuracyCandidate {
         return operation(*target, record, suggestions);
     }
 
+};
+
+//! \brief Borrowed context for a single candidate loop (legacy DP adapter).
+struct CoordinatedAccuracyCandidate : PreparedCoordinatedBranches<FloatDP, LocalAccuracyProposal> {
+    using PreparedCoordinatedBranches<FloatDP, LocalAccuracyProposal>::PreparedCoordinatedBranches;
+
+    //! \brief Archive the rejected candidate and clear its current evidence.
+    void reject_step(const StepSizeType& duration, const StepSizeType& next_cap,
+                     const CompositionAccuracyExceeded& failure,
+                     CoordinatedAccuracyRetry retry = CoordinatedAccuracyRetry::ShorterDuration) {
+        attempt.archive_rejection(duration, next_cap, failure, retry);
+        clear_completion_evidence();
+    }
+
+    //! \brief Discard current covering evidence and samples, not accepted history.
+    void clear_completion_evidence();
+
+    //! \brief Shared native trial proposal (absent without a local configuration).
+    std::optional<LocalAccuracyProposal> initial_proposal(const IntegratorBase& integrator) const;
+
+    //! \brief Record one completed native solve and certify its actual local radii.
+    void inspect_local(const ValidatedIntegrationStep& local);
+
+    //! \brief Consume complete local numerical radii, not carried output errors.
+    void inspect_local_errors(const StepSizeType& duration,
+                              const std::vector<std::vector<FloatDP>>& reaches,
+                              const std::vector<FloatDP>& endpoint);
+
     //! \brief Shared bounded accuracy retry decision for ordinary and affine paths.
     bool retry_accuracy(const CompositionAccuracyExceeded& failure, StepSizeType& cap,
                         const StepSizeType& minimum, unsigned retry_limit,
@@ -638,14 +652,15 @@ struct CoordinatedAccuracyCandidate {
 
 //! \brief Borrowed native configuration, accepted history and mutable attempt.
 //! \details The owner alone may publish history after a complete result.
-//! Prepared acceptance presently admits local-only native control; branch
-//! composition and public dispatch are separate migration increments.
 template<class Raw>
-struct TypedNativeCoordinatedAccuracyCandidate {
+struct TypedNativeCoordinatedAccuracyCandidate
+    : PreparedCoordinatedBranches<Raw, TypedNativeLocalAccuracyProposal<Raw>> {
     using Proposal = TypedNativeLocalAccuracyProposal<Raw>;
-    const TypedCoordinatedAccuracyConfiguration<Raw>& configuration;
-    const TypedCoordinatedAccuracyHistory<Raw>& history;
-    TypedCoordinatedAccuracyAttemptReport<Raw>& attempt;
+    using Base = PreparedCoordinatedBranches<Raw, Proposal>;
+    using Base::Base;
+    using Base::configuration;
+    using Base::history;
+    using Base::attempt;
 
     void clear_completion_evidence() { attempt.clear_completion_evidence(); }
 
