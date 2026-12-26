@@ -172,8 +172,8 @@ class PreparedSymbolicState {
             using Source = std::remove_cvref_t<decltype(source)>;
             if constexpr (!std::is_same_v<Source, std::monostate>) {
                 using State = std::remove_cvref_t<decltype(*source)>;
-                using Model = typename State::Polynomial;
-                const auto* native_mapping = dynamic_cast<const Model*>(mapping.raw_pointer());
+                using ObservationPolynomial = typename State::Polynomial;
+                const auto* native_mapping = dynamic_cast<const ObservationPolynomial*>(mapping.raw_pointer());
                 if (native_mapping == nullptr || native_mapping->precision() != source->precision() ||
                     source->result_size() != mapping.result_size() ||
                     !definitely(source->domain() == mapping.domain()))
@@ -193,7 +193,7 @@ template<class Raw>
 auto prepare_native_symbolic_initial_state(
     const ValidatedIntegrationRequest& request, const ValidatedFunctionPatchFactory& factory,
     SymbolicRemainderPolicy policy, typename Raw::PrecisionType precision) {
-    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using InitialSymbolicPatch = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
     if (const auto* symbolic = request.template native_symbolic_initial_mapping<Raw>()) {
         if (symbolic->precision() != precision)
             throw std::invalid_argument("Symbolic initial state and selected precision differ");
@@ -207,7 +207,7 @@ auto prepare_native_symbolic_initial_state(
     const auto mapping = request.has_initial_mapping() ? request.initial_mapping()
         : factory.create_projection(product(request.initial(), request.constant_parameter_domain()),
             range(0u, request.initial().dimension()));
-    const auto* concrete = dynamic_cast<const Model*>(mapping.raw_pointer());
+    const auto* concrete = dynamic_cast<const InitialSymbolicPatch*>(mapping.raw_pointer());
     if (concrete == nullptr || concrete->precision() != precision)
         throw std::invalid_argument("Symbolic continuation requires a native Taylor patch at the selected precision");
     if (concrete->result_size() != request.initial().dimension())
@@ -440,14 +440,14 @@ class PreparedNumericalStep {
 
 //! \brief Common ordinary numerical state map on the original carried chart.
 inline ValidatedVectorMultivariateFunctionPatch native_initial_mapping(const FixedNumericalRequest& request) {
-    using Model = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    using InitialDPProjection = ValidatedVectorMultivariateTaylorFunctionModelDP;
     if (request.has_initial_mapping()) return request.initial_mapping();
     if (request.factory_projection() != nullptr) return *request.factory_projection();
     const auto parameters = request.carried_parameter_domain();
     const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
     if (parameters.dimension() == 0u)
-        return ValidatedVectorMultivariateFunctionPatch(Model::identity(request.initial(), sweeper));
-    return ValidatedVectorMultivariateFunctionPatch(Model::projection(product(request.initial(), parameters),
+        return ValidatedVectorMultivariateFunctionPatch(InitialDPProjection::identity(request.initial(), sweeper));
+    return ValidatedVectorMultivariateFunctionPatch(InitialDPProjection::projection(product(request.initial(), parameters),
         range(0u, request.initial().dimension()), sweeper));
 }
 
