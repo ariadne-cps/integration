@@ -759,6 +759,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
     const auto precision = limit.precision();
     const auto bound_for = [&solver, precision](const ValidatedVectorMultivariateFunction& field,
         const SeriesFlowChart& chart, const auto& observation) -> std::optional<Bound> {
+        (void)precision; // Used by the MP specialization.
         if constexpr (std::is_same_v<Raw, FloatDP>)
             return try_native_solution_bound(solver.bounder(), field, chart, observation);
         else
@@ -766,6 +767,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
                 Vector<B>(0u, precision), precision);
     };
     const auto root_observation = [precision](const ExactBoxType& chart) {
+        (void)precision;
         if constexpr (std::is_same_v<Raw, FloatDP>) return chart;
         else {
             Vector<B> values(chart.dimension(), precision);
@@ -775,6 +777,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
         }
     };
     const auto sweeper_for = [&solver, precision](const ExactBoxType& chart) -> Sweeper<Raw> {
+        (void)precision;
         if constexpr (std::is_same_v<Raw, FloatDP>) return solver.sweeper();
         else {
             const auto projection = solver.function_factory().create_identity(chart);
@@ -785,6 +788,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
         }
     };
     const auto materialization_domain = [precision](const Bound& box) -> ExactBoxType {
+        (void)precision;
         if constexpr (std::is_same_v<Raw, FloatDP>) return cast_exact_box(box);
         else {
             // Conversion is exclusively for the required DP function domain.
@@ -872,6 +876,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
     };
     const auto evaluate = [&solver, precision, bound_for, root_observation](
         const Candidate& candidate, const auto& leaf_or_states, const auto* parameters_ptr) -> std::optional<Proof> {
+        (void)precision;
+        (void)root_observation;
         return std::visit([&](const auto& native) -> std::optional<Proof> {
             if constexpr (std::is_same_v<std::decay_t<decltype(native)>, TypedGradedSeriesStepCandidate<Raw>>) {
                 auto proof = [&]() {
