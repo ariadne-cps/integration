@@ -50,7 +50,9 @@ inline const TwoExp SERIES_SWEEP_THRESHOLD_RATIO = TwoExp(-10);
 template<class NativeScalar>
 using TypedSeriesDerivatives = Vector<Differential<Bounds<NativeScalar>>>;
 using SeriesDerivatives = TypedSeriesDerivatives<FloatDP>;
-using GradedSeriesDerivatives = Vector<Graded<Differential<FloatDPBounds>>>;
+template<class NativeScalar>
+using TypedGradedSeriesDerivatives = Vector<Graded<Differential<Bounds<NativeScalar>>>>;
+using GradedSeriesDerivatives = TypedGradedSeriesDerivatives<FloatDP>;
 
 //! \brief Certify the full forward interpolation region for a SERIES observation.
 //! \details The initial box encloses a carried leaf's state image in the fixed
@@ -273,7 +275,8 @@ std::optional<ClassicalSeriesLeafEvidence> certify_classical_series_leaf(
     const ExactBoxType& leaf_domain);
 
 //! \brief One fixed-order graded SERIES proposal, retaining the native jet.
-struct GradedSeriesStepCandidate {
+template<class NativeScalar>
+struct TypedGradedSeriesStepCandidate {
     StepSizeType duration;
     ValidatedVectorMultivariateFunction field;
     ValidatedVectorMultivariateFunctionPatch mapping;
@@ -281,16 +284,19 @@ struct GradedSeriesStepCandidate {
     DegreeType spatial_degree;
     DegreeType temporal_degree;
     Vector<Procedure<ValidatedNumber>> procedure;
-    GradedSeriesDerivatives centre;
-    std::optional<UpperBoxType> global_bound;
-    ValidatedVectorMultivariateTaylorFunctionModelDP point;
+    TypedGradedSeriesDerivatives<NativeScalar> centre;
+    std::optional<ClassicalSeriesBound<NativeScalar>> global_bound;
+    ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar> point;
     // The original native global forward-patch error, only when requested
     // and a valid global bound exists. For order selection, never acceptance.
-    std::optional<FloatDPError> native_order_error;
+    std::optional<Error<NativeScalar>> native_order_error;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
 };
+
+using GradedSeriesStepCandidate = TypedGradedSeriesStepCandidate<FloatDP>;
+using MPGradedSeriesStepCandidate = TypedGradedSeriesStepCandidate<FloatMP>;
 
 //! \brief Select a single global graded reference using the existing recurrence.
 //! \details A centre-only proposal is permitted if the global interpolation
@@ -305,6 +311,19 @@ GradedSeriesStepCandidate prepare_graded_series_candidate(
 std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(
     const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters = nullptr);
+
+//! \brief Native MP direct graded SERIES candidate and its leaf proof.
+//! \details Original physical Procedure provenance is a separate capability.
+MPGradedSeriesStepCandidate prepare_graded_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatMP>& sweeper,
+    bool observe_order_error = false);
+
+std::optional<TypedClassicalSeriesLeafEvidence<FloatMP>> evaluate_graded_series_leaf(
+    const BounderInterface& bounder, const MPGradedSeriesStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters);
 
 //! \brief Immutable self-bounding proposal and its independently retained reference.
 template<class NativeScalar>

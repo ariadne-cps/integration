@@ -483,8 +483,9 @@ bool advance_graded_series_order(DegreeType& so, DegreeType& to,
     return true;
 }
 
-bool insufficient_graded_series_improvement(const FloatDPError& current, const FloatDPError& previous) {
-    return (current * FloatDPError(TRY_SPACIAL_ORDER_INCREASE_FACTOR, dp)).raw() > previous.raw();
+template<class NativeError>
+bool insufficient_graded_series_improvement(const NativeError& current, const NativeError& previous) {
+    return (current * NativeError(TRY_SPACIAL_ORDER_INCREASE_FACTOR, current.raw().precision())).raw() > previous.raw();
 }
 
 } // namespace
@@ -601,6 +602,101 @@ struct GradedGronwallOrSeriesLeafEvidence {
 } // namespace
 
 
+namespace {
+
+template<class Raw>
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_direct_graded_series_producer(
+    const GradedTaylorSeriesIntegrator& solver, const Raw& limit) {
+    using namespace IntegrationDetail;
+    const DegreeType min_so = solver.minimum_spacial_order(), min_to = solver.minimum_temporal_order();
+    const DegreeType max_so = solver.maximum_spacial_order(), max_to = solver.maximum_temporal_order();
+    if (min_so == 0u || min_to == 0u || min_so > max_so || min_to > max_to)
+        throw std::invalid_argument("Invalid graded SERIES order range");
+    const bool original = solver.affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE;
+    if constexpr (!std::is_same_v<Raw, FloatDP>) {
+        if (original) throw std::invalid_argument("Native original affine Procedure evaluation is not yet available");
+    }
+    if (original && (min_so != max_so || min_to != max_to))
+        throw std::invalid_argument("Original affine Procedure requires fixed SERIES orders");
+    const SizeType spatial_count = SizeType(max_so) - SizeType(min_so) + 1u;
+    const SizeType temporal_count = SizeType(max_to) - SizeType(min_to) + 1u;
+    if (spatial_count > std::numeric_limits<SizeType>::max() / temporal_count)
+        throw std::invalid_argument("Graded SERIES order range is too large");
+    const SizeType candidate_count = spatial_count * temporal_count;
+    // This state belongs to this producer, not the integrator or its clone.
+    // The common driver invokes another slot only after rejection, and
+    // resets its feedback at each new duration.
+    auto prepare = [&solver, limit, min_so, min_to, max_so, max_to, candidate_count, original,
+                    so = min_so, to = min_to, exhausted = false,
+                    old_error = std::optional<Error<Raw>>{},
+                    current_error = std::optional<Error<Raw>>{}](
+        const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+        SizeType proposal_index, const std::optional<TypedNativeProposalFeedback<Raw>>& previous) mutable
+        -> std::optional<TypedGradedSeriesStepCandidate<Raw>> {
+        if (original != static_cast<bool>(chart.affine))
+            throw std::invalid_argument("Original affine Procedure requires prepared affine provenance");
+        if (proposal_index == 0u) {
+            if (previous) throw std::logic_error("Unexpected prior graded SERIES proposal");
+            so = min_so;
+            to = min_to;
+            exhausted = false;
+            old_error.reset();
+            current_error.reset();
+        } else {
+            if (!previous) throw std::logic_error("Missing rejected graded SERIES proposal");
+            if (exhausted) return std::nullopt;
+            if (!previous->generated) current_error.reset();
+            // Compare the same native metric as legacy graded SERIES.
+            // If no global metric exists, do not infer a finite error from
+            // an inconclusive proof. Try the temporal increment first.
+            const bool insufficient = old_error && current_error &&
+                insufficient_graded_series_improvement(*current_error, *old_error);
+            if (!advance_graded_series_order(so, to, min_to, max_so, max_to, insufficient)) {
+                exhausted = true;
+                return std::nullopt;
+            }
+            old_error = current_error;
+            current_error.reset();
+        }
+        const auto sweeper = [&]() -> Sweeper<Raw> {
+            if constexpr (std::is_same_v<Raw, FloatDP>) {
+                return solver.sweeper();
+            } else {
+                using NativePatch = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+                const auto projection = solver.function_factory().create_projection(chart.initial, range(0u, chart.initial.dimension()));
+                const auto& native = native_picard_model<NativePatch>(projection);
+                if (native.precision() != limit.precision())
+                    throw std::invalid_argument("Native graded SERIES factory and tolerance precision differ");
+                return native.properties();
+            }
+        }();
+        auto candidate = prepare_graded_series_candidate(solver.bounder(), field, mapping, chart,
+            so, to, sweeper, candidate_count > 1u);
+        current_error = candidate.native_order_error;
+        return candidate;
+    };
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        const auto evaluate = [&solver](const GradedSeriesStepCandidate& candidate, const ExactBoxType& leaf,
+            const ExactBoxType* observed_parameters) {
+            return evaluate_graded_series_leaf(solver.bounder(), candidate, leaf, observed_parameters);
+        };
+        return make_ordinary_additive_producer<GradedSeriesStepCandidate, ClassicalSeriesLeafEvidence>(limit,
+            std::move(prepare), evaluate, candidate_count, false, true);
+    } else {
+        using NativePatch = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+        const auto evaluate = [&solver](const TypedGradedSeriesStepCandidate<Raw>& candidate,
+            const typename NativePatch::RangeType& states, const typename NativePatch::RangeType& parameters) {
+            return evaluate_graded_series_leaf(solver.bounder(), candidate, states, parameters);
+        };
+        return make_ordinary_additive_producer<TypedGradedSeriesStepCandidate<Raw>,
+            TypedClassicalSeriesLeafEvidence<Raw>, Raw>(limit, std::move(prepare), evaluate,
+                candidate_count, false, true, &solver.function_factory());
+    }
+}
+
+} // namespace
+
 std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrator::_numerical_producer() const {
     using namespace IntegrationDetail;
     if (this->correction() == GradedTaylorSeriesCorrection::GRONWALL ||
@@ -698,66 +794,17 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorSeriesIntegrat
         this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT) {
         throw std::invalid_argument("Graded SERIES producer currently requires direct SERIES correction");
     }
-    const DegreeType min_so = this->minimum_spacial_order(), min_to = this->minimum_temporal_order();
-    const DegreeType max_so = this->maximum_spacial_order(), max_to = this->maximum_temporal_order();
-    if (min_so == 0u || min_to == 0u || min_so > max_so || min_to > max_to)
-        throw std::invalid_argument("Invalid graded SERIES order range");
-    const bool original = this->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE;
-    if (original && (min_so != max_so || min_to != max_to))
-        throw std::invalid_argument("Original affine Procedure requires fixed SERIES orders");
-    const SizeType spatial_count = SizeType(max_so) - SizeType(min_so) + 1u;
-    const SizeType temporal_count = SizeType(max_to) - SizeType(min_to) + 1u;
-    if (spatial_count > std::numeric_limits<SizeType>::max() / temporal_count)
-        throw std::invalid_argument("Graded SERIES order range is too large");
-    const SizeType candidate_count = spatial_count * temporal_count;
-    const FloatDP limit(this->step_maximum_error(), dp);
-    // This state belongs to this producer, not the integrator or its clone.
-    // The common driver invokes another slot only after rejection, and
-    // resets its feedback at each new duration.
-    auto prepare = [this, min_so, min_to, max_so, max_to, candidate_count, original,
-                    so = min_so, to = min_to, exhausted = false,
-                    old_error = std::optional<FloatDPError>{},
-                    current_error = std::optional<FloatDPError>{}](
-        const ValidatedVectorMultivariateFunction& field,
-        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-        SizeType proposal_index, const std::optional<NativeProposalFeedback>& previous) mutable
-        -> std::optional<GradedSeriesStepCandidate> {
-        if (original != static_cast<bool>(chart.affine))
-            throw std::invalid_argument("Original affine Procedure requires prepared affine provenance");
-        if (proposal_index == 0u) {
-            if (previous) throw std::logic_error("Unexpected prior graded SERIES proposal");
-            so = min_so;
-            to = min_to;
-            exhausted = false;
-            old_error.reset();
-            current_error.reset();
-        } else {
-            if (!previous) throw std::logic_error("Missing rejected graded SERIES proposal");
-            if (exhausted) return std::nullopt;
-            if (!previous->generated) current_error.reset();
-            // Compare the same native metric as legacy graded SERIES.
-            // If no global metric exists, do not infer a finite error from
-            // an inconclusive proof. Try the temporal increment first.
-            const bool insufficient = old_error && current_error &&
-                insufficient_graded_series_improvement(*current_error, *old_error);
-            if (!advance_graded_series_order(so, to, min_to, max_so, max_to, insufficient)) {
-                exhausted = true;
-                return std::nullopt;
-            }
-            old_error = current_error;
-            current_error.reset();
-        }
-        auto candidate = prepare_graded_series_candidate(this->bounder(), field, mapping, chart,
-            so, to, this->sweeper(), candidate_count > 1u);
-        current_error = candidate.native_order_error;
-        return candidate;
-    };
-    const auto evaluate = [this](const GradedSeriesStepCandidate& candidate, const ExactBoxType& leaf,
-        const ExactBoxType* observed_parameters) {
-        return evaluate_graded_series_leaf(this->bounder(), candidate, leaf, observed_parameters);
-    };
-    return make_ordinary_additive_producer<GradedSeriesStepCandidate, ClassicalSeriesLeafEvidence>(limit,
-        std::move(prepare), evaluate, candidate_count, false, true);
+    return make_direct_graded_series_producer(*this, FloatDP(this->step_maximum_error(), dp));
+}
+
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+GradedTaylorSeriesIntegrator::_mp_numerical_producer(const FloatMP& native_limit) const {
+    if (!is_finite(native_limit) || !(native_limit > FloatMP(0u, native_limit.precision())))
+        throw std::invalid_argument("Native graded SERIES requires a finite positive tolerance");
+    if (this->correction() != GradedTaylorSeriesCorrection::SERIES ||
+        this->candidate_construction() != GradedTaylorSeriesCandidate::DIRECT)
+        throw std::invalid_argument("Native graded Gronwall candidate is not yet available");
+    return make_direct_graded_series_producer(*this, native_limit);
 }
 
 FlowStepModelType

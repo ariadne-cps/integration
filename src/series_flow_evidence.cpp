@@ -70,8 +70,15 @@
 #include "utility/tuple.hpp"
 #include "algebra/graded.hpp"
 #include "function/procedure.hpp"
+#include "algebra/fixed_univariate_differential.hpp"
+#include "function/procedure.tpl.hpp"
 
 namespace Ariadne {
+
+// The pinned Function library already provides the DP specialization.
+extern template Void _execute(List<Graded<Differential<FloatDPBounds>>>&,
+    const List<ProcedureInstruction>&, const List<ValidatedNumber>&,
+    const Vector<Graded<Differential<FloatDPBounds>>>&);
 
 using FlowStepTaylorModelType = ValidatedVectorMultivariateTaylorFunctionModelDP;
 
@@ -120,10 +127,11 @@ Void append_join(Expansion<MultiIndex, X>& e, const MultiIndex& a1, const Degree
     e.append(a, c);
 }
 
+template<class X>
 Void graded_flow_init(const Vector<ValidatedProcedure>& f,
-                      Vector<GradedValidatedDifferential>& fy, List<GradedValidatedDifferential>& tmp,
-                      Vector<GradedValidatedDifferential>& yta,
-                      const Vector<ValidatedNumericType>& x, const ValidatedNumericType& t0, const Vector<ValidatedNumericType>& a,
+                      Vector<Graded<Differential<X>>>& fy, List<Graded<Differential<X>>>& tmp,
+                      Vector<Graded<Differential<X>>>& yta,
+                      const Vector<X>& x, const X& t0, const Vector<X>& a,
                       DegreeType so, DegreeType) {
     LOGGING_SCOPE_CREATE;
     const SizeType xs = x.size();
@@ -135,36 +143,37 @@ Void graded_flow_init(const Vector<ValidatedProcedure>& f,
     // The flow entry points validate state, time and parameter dimensions.
     const bool is_autonomous = (args == xs + as);
 
-    CharacteristicsType<ValidatedDifferential> prs(xs + as, so, x.element_characteristics());
-    GradedValidatedDifferential null(prs);
-    GradedValidatedDifferential zero_differential(0u, prs);
-    fy = Vector<GradedValidatedDifferential>(ress, null);
-    tmp = List<GradedValidatedDifferential>(tmps, null);
-    yta = Vector<GradedValidatedDifferential>(args, zero_differential);
+    CharacteristicsType<Differential<X>> prs(xs + as, so, x.element_characteristics());
+    Graded<Differential<X>> null(prs);
+    Graded<Differential<X>> zero_differential(0u, prs);
+    fy = Vector<Graded<Differential<X>>>(ress, null);
+    tmp = List<Graded<Differential<X>>>(tmps, null);
+    yta = Vector<Graded<Differential<X>>>(args, zero_differential);
     for (SizeType i = 0; i != xs; ++i) {
-        yta[i] = GradedValidatedDifferential(ValidatedDifferential::variable(xs + as, so, x[i], i));
+        yta[i] = Graded<Differential<X>>(Differential<X>::variable(xs + as, so, x[i], i));
     }
     if (is_autonomous) {
         for (SizeType i = 0; i != as; ++i) {
-            yta[xs + i] = GradedValidatedDifferential(ValidatedDifferential::variable(xs + as, so, a[i], xs + i));
+            yta[xs + i] = Graded<Differential<X>>(Differential<X>::variable(xs + as, so, a[i], xs + i));
         }
     } else {
-        yta[xs] = GradedValidatedDifferential(ValidatedDifferential::constant(xs + as, so, t0));
+        yta[xs] = Graded<Differential<X>>(Differential<X>::constant(xs + as, so, t0));
         for (SizeType i = 0; i != as; ++i) {
-            yta[xs + 1u + i] = GradedValidatedDifferential(ValidatedDifferential::variable(xs + as, so, a[i], xs + i));
+            yta[xs + 1u + i] = Graded<Differential<X>>(Differential<X>::variable(xs + as, so, a[i], xs + i));
         }
     }
     LOGGING_PRINTLN_AT(1, "fy=" << fy << ", tmp=" << tmp << ", yta=" << yta);
 }
 
+template<class X>
 Void graded_flow_iterate(const Vector<ValidatedProcedure>& p,
-                         Vector<GradedValidatedDifferential>& fy, List<GradedValidatedDifferential>& tmp, Vector<GradedValidatedDifferential>& yta) {
+                         Vector<Graded<Differential<X>>>& fy, List<Graded<Differential<X>>>& tmp, Vector<Graded<Differential<X>>>& yta) {
     LOGGING_SCOPE_CREATE;
     LOGGING_PRINTLN_AT(1, "degree=" << yta[0].degree());
     const bool is_autonomous = (p.argument_size() == yta[0][0].argument_size());
     const SizeType n = p.result_size();
 
-    ValidatedDifferential z = nul(yta[0][0]);
+    Differential<X> z = nul(yta[0][0]);
 
     Ariadne::compute_procedure(p, fy, tmp, yta);
 
@@ -177,7 +186,7 @@ Void graded_flow_iterate(const Vector<ValidatedProcedure>& p,
             yta[i].append(z);
         }
     } else {
-        GradedValidatedDifferential& t = yta[n];
+        Graded<Differential<X>>& t = yta[n];
         if (t.degree() == 0) {
             t.append(z + 1);
         } else {
@@ -189,29 +198,30 @@ Void graded_flow_iterate(const Vector<ValidatedProcedure>& p,
     }
 }
 
-Vector<GradedValidatedDifferential>
-    graded_flow_differential(const Vector<GradedValidatedDifferential>& dphic, const Vector<GradedValidatedDifferential>& dphib,
+template<class X>
+Vector<Graded<Differential<X>>>
+    graded_flow_differential(const Vector<Graded<Differential<X>>>& dphic, const Vector<Graded<Differential<X>>>& dphib,
                              DegreeType so, DegreeType to) {
     const SizeType rs = dphic.size();
     const SizeType as = dphic[0][0].argument_size();
     auto z = dphic[0][0].zero_coefficient();
 
-    Vector<GradedValidatedDifferential> gdphi(rs, GradedValidatedDifferential(List<ValidatedDifferential>(to + 1u, ValidatedDifferential(as, so, z))));
+    Vector<Graded<Differential<X>>> gdphi(rs, Graded<Differential<X>>(List<Differential<X>>(to + 1u, Differential<X>(as, so, z))));
     for (SizeType i = 0; i != rs; ++i) {
         for (DegreeType j = 0; j != to; ++j) {
-            for (ValidatedDifferential::ConstIterator iter = dphic[i][j].begin(); iter != dphic[i][j].end(); ++iter) {
+            for (typename Differential<X>::ConstIterator iter = dphic[i][j].begin(); iter != dphic[i][j].end(); ++iter) {
                 if (iter->index().degree() < so) {
                     gdphi[i][j].expansion().append(iter->index(), iter->coefficient());
                 }
             }
-            for (ValidatedDifferential::ConstIterator iter = dphib[i][j].begin(); iter != dphib[i][j].end(); ++iter) {
+            for (typename Differential<X>::ConstIterator iter = dphib[i][j].begin(); iter != dphib[i][j].end(); ++iter) {
                 if (iter->index().degree() == so) {
                     gdphi[i][j].expansion().append(iter->index(), iter->coefficient());
                 }
             }
         }
         DegreeType j = to;
-        for (ValidatedDifferential::ConstIterator iter = dphib[i][j].begin(); iter != dphib[i][j].end(); ++iter) {
+        for (typename Differential<X>::ConstIterator iter = dphib[i][j].begin(); iter != dphib[i][j].end(); ++iter) {
             gdphi[i][j].expansion().append(iter->index(), iter->coefficient());
         }
     }
@@ -220,20 +230,21 @@ Vector<GradedValidatedDifferential>
     return gdphi;
 }
 
-Vector<ValidatedDifferential>
-    differential(const Vector<GradedValidatedDifferential>& gdphi, SizeType gind,
+template<class X>
+Vector<Differential<X>>
+    differential(const Vector<Graded<Differential<X>>>& gdphi, SizeType gind,
                  DegreeType so, DegreeType to) {
     SizeType rs = gdphi.size();
     SizeType as = gdphi[0][0].argument_size();
     auto z = gdphi[0][0].zero_coefficient();
 
-    Vector<ValidatedDifferential> dphi(rs, as + 1u, so + to, z);
+    Vector<Differential<X>> dphi(rs, as + 1u, so + to, z);
     MultiIndex a(as + 1u);
     for (SizeType i = 0; i != rs; ++i) {
-        Expansion<MultiIndex, FloatDPBounds>& component = dphi[i].expansion();
+        Expansion<MultiIndex, X>& component = dphi[i].expansion();
         for (DegreeType j = 0; j <= to; ++j) {
             a[gind] = j;
-            const Expansion<MultiIndex, FloatDPBounds>& expansion = gdphi[i][j].expansion();
+            const Expansion<MultiIndex, X>& expansion = gdphi[i][j].expansion();
             for (auto term: expansion) {
                 for (SizeType k = 0; k != gind; ++k) {
                     a[k] = term.index()[k];
@@ -249,10 +260,11 @@ Vector<ValidatedDifferential>
     return dphi;
 }
 
-Vector<ValidatedDifferential>
-    flow_differential(const Vector<GradedValidatedDifferential>& dphic, const Vector<GradedValidatedDifferential>& dphib,
+template<class X>
+Vector<Differential<X>>
+    flow_differential(const Vector<Graded<Differential<X>>>& dphic, const Vector<Graded<Differential<X>>>& dphib,
                       DegreeType so, DegreeType to) {
-    Vector<GradedValidatedDifferential> gdphi = graded_flow_differential(dphic, dphib, so, to);
+    Vector<Graded<Differential<X>>> gdphi = graded_flow_differential(dphic, dphib, so, to);
     return differential(gdphi, dphic.size(), so, to);
 }
 
@@ -260,8 +272,8 @@ namespace {
 
 // The native model builder and the pre-uniform error proof must consume
 // exactly the same scaled interval coefficients, in the same order.
-template<class Visit>
-void visit_series_terms(const Differential<FloatDPBounds>& scaled, Visit&& visit) {
+template<class X, class Visit>
+void visit_series_terms(const Differential<X>& scaled, Visit&& visit) {
     for (const auto& term : scaled) visit(term.index(), term.coefficient());
 }
 
@@ -280,11 +292,13 @@ void visit_classical_series_terms(const Differential<Bounds<FLT>>& centre,
     }
 }
 
-auto scaled_graded_series_derivatives(const Vector<Differential<FloatDPBounds>>& df,
+template<class X>
+auto scaled_graded_series_derivatives(const Vector<Differential<X>>& df,
                                       const ExactBoxType& domain) {
     const auto truncation_degree = df.degree();
-    const auto scaling = scale(Differential<FloatDPBounds>::variables(
-        truncation_degree, Vector<FloatDPBounds>(domain.dimension(), dp)), domain);
+    const auto precision = df.zero_element().zero_coefficient().precision();
+    const auto scaling = scale(Differential<X>::variables(
+        truncation_degree, Vector<X>(domain.dimension(), precision)), domain);
     LOGGING_PRINTLN_AT(1, "ds=" << scaling << "\rs");
     // Degree-zero differentials are constant under scaling.
     return truncation_degree == 0u ? df : compose(df, scaling);
@@ -332,26 +346,26 @@ FlowStepTaylorModelType assemble_series_observed(
 
 } // namespace
 
-template<class Observe = IgnoreSeriesCoefficient>
-FlowStepTaylorModelType make_taylor_function_model(const Vector<Differential<FloatBounds<DP>>>& df,
-    const ExactBoxType& dom, Sweeper<FloatDP> swp, Observe observe = {}) {
+template<class FLT, class Observe = IgnoreSeriesCoefficient>
+ValidatedVectorMultivariateTaylorFunctionModel<FLT> make_taylor_function_model(const Vector<Differential<Bounds<FLT>>>& df,
+    const ExactBoxType& dom, Sweeper<FLT> swp, Observe observe = {}) {
     // Flow differentials and their joined domain are constructed with the same arguments.
     const SizeType rs = df.size();
-    FlowStepTaylorModelType tf(rs, dom, swp);
+    ValidatedVectorMultivariateTaylorFunctionModel<FLT> tf(rs, dom, swp);
     const auto dfs = scaled_graded_series_derivatives(df, dom);
 
     for (SizeType i = 0; i != rs; ++i) {
-        ValidatedTaylorModelDP& model = tf.model(i);
-        Expansion<MultiIndex, FloatDP>& expansion = model.expansion();
-        FloatDPError& error = model.error();
+        ValidatedTaylorModel<FLT>& model = tf.model(i);
+        Expansion<MultiIndex, FLT>& expansion = model.expansion();
+        Error<FLT>& error = model.error();
         error = 0u;
         expansion.reserve(dfs[i].expansion().number_of_nonzeros());
 
         visit_series_terms(dfs[i], [&](const auto& index, const auto& coefficient) {
             const MultiIndex a(index);
-            const FloatDPBounds coef(coefficient);
+            const Bounds<FLT> coef(coefficient);
             observe(i, a, coef);
-            FloatDP x = coef.value();
+            FLT x = coef.value();
             error += coef.error();
             expansion.append(a, x);
         });
@@ -522,26 +536,40 @@ namespace {
 //! \brief Evaluate exactly one graded branch using the existing recurrence.
 //! \details The iteration callable selects ordinary or original affine
 //! Procedure evaluation, not partitioning or a temporal retry policy.
-template<class MakeIterator>
-Vector<GradedValidatedDifferential> graded_series_branch(
+template<class X, class MakeIterator>
+Vector<Graded<Differential<X>>> graded_series_branch(
     const Vector<ValidatedProcedure>& procedure,
-    const Vector<ValidatedNumericType>& states,
-    const Scalar<ValidatedNumericType>& clock,
-    const Vector<ValidatedNumericType>& parameters,
+    const Vector<X>& states,
+    const X& clock,
+    const Vector<X>& parameters,
     DegreeType spatial_degree, DegreeType temporal_degree,
     MakeIterator&& make_iterator) {
-    ValidatedDifferential zero_jet(states.size() + parameters.size(), spatial_degree,
+    Differential<X> zero_jet(states.size() + parameters.size(), spatial_degree,
                                    states.element_characteristics());
-    GradedValidatedDifferential null(0u, zero_jet);
-    Vector<GradedValidatedDifferential> state_jet(0u, null), field_jet(0u, null);
-    List<GradedValidatedDifferential> temporaries;
+    Graded<Differential<X>> null(0u, zero_jet);
+    Vector<Graded<Differential<X>>> state_jet(0u, null), field_jet(0u, null);
+    List<Graded<Differential<X>>> temporaries;
     graded_flow_init(procedure, field_jet, temporaries, state_jet, states, clock, parameters,
                      spatial_degree, temporal_degree);
     auto iterate = make_iterator(state_jet);
     for (DegreeType coefficient_index = 0u; coefficient_index != temporal_degree; ++coefficient_index) {
         iterate(field_jet, temporaries, state_jet);
     }
-    return Vector<GradedValidatedDifferential>(project(state_jet, range(0u, states.size())));
+    return Vector<Graded<Differential<X>>>(project(state_jet, range(0u, states.size())));
+}
+
+
+// The direct Procedure recurrence is shared by both arithmetic precisions.
+template<class X>
+Vector<Graded<Differential<X>>> graded_series_direct_branch(
+    const Vector<ValidatedProcedure>& procedure, const Vector<X>& states,
+    const X& clock, const Vector<X>& parameters, DegreeType so, DegreeType to) {
+    return graded_series_branch<X>(procedure, states, clock, parameters, so, to,
+        [&](const auto&) {
+            return [&](auto& field_jet, auto& temporaries, auto& state_jet) {
+                graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
+            };
+        });
 }
 
 } // namespace
@@ -557,7 +585,7 @@ IntegrationDetail::GradedSeriesDerivatives graded_affine_series_branch(
     const Vector<ValidatedNumericType>& parameters,
     DegreeType so, DegreeType to,
     const Vector<ValidatedNumericType>* physical_values) {
-    return graded_series_branch(physical_p, states, clock, parameters, so, to,
+    return graded_series_branch<ValidatedNumericType>(physical_p, states, clock, parameters, so, to,
         [&](const auto& state_jet) {
             GradedValidatedDifferential physical_null(state_jet[0u].characteristics());
             return [&, physical_field_jet = Vector<GradedValidatedDifferential>(
@@ -606,12 +634,7 @@ IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_cent
     const Vector<ValidatedNumericType> mdx = midpoint(dx);
     const Vector<ValidatedNumericType> mda = midpoint(da);
     const Scalar<ValidatedNumericType> clock = midpoint(symmetric_time);
-    return graded_series_branch(procedure, mdx, clock, mda, spatial_degree, temporal_degree,
-        [&](const auto&) {
-            return [&](auto& field_jet, auto& temporaries, auto& state_jet) {
-                graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
-            };
-        });
+    return graded_series_direct_branch<ValidatedNumericType>(procedure, mdx, clock, mda, spatial_degree, temporal_degree);
 }
 
 IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_range_derivatives(
@@ -620,12 +643,7 @@ IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_series_rang
     const Vector<ValidatedNumericType> bx = cast_singleton(bound);
     const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
     const Scalar<ValidatedNumericType> clock = cast_singleton(chart.time);
-    return graded_series_branch(procedure, bx, clock, da, spatial_degree, temporal_degree,
-        [&](const auto&) {
-            return [&](auto& field_jet, auto& temporaries, auto& state_jet) {
-                graded_flow_iterate(procedure, field_jet, temporaries, state_jet);
-            };
-        });
+    return graded_series_direct_branch<ValidatedNumericType>(procedure, bx, clock, da, spatial_degree, temporal_degree);
 }
 
 ValidatedVectorMultivariateTaylorFunctionModelDP IntegrationDetail::assemble_graded_series(
@@ -876,10 +894,13 @@ IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::classical_series
     return native_classical_series_coefficients<FloatDP>(chart, centre, ranges);
 }
 
-IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::graded_series_coefficients(
-    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
-    const GradedSeriesDerivatives& ranges, DegreeType spatial_degree, DegreeType temporal_degree) {
-    using X = FloatDPBounds;
+namespace {
+
+template<class FLT>
+IntegrationDetail::TypedSeriesCoefficientEvidence<FLT> native_graded_series_coefficients(
+    const IntegrationDetail::SeriesFlowChart& chart, const IntegrationDetail::TypedGradedSeriesDerivatives<FLT>& centre,
+    const IntegrationDetail::TypedGradedSeriesDerivatives<FLT>& ranges, DegreeType spatial_degree, DegreeType temporal_degree) {
+    using X = Bounds<FLT>;
     const auto reference_domain = series_reference_domain(chart);
     const auto derivatives = flow_differential(centre, ranges, spatial_degree, temporal_degree);
     const SizeType argument_count = reference_domain.dimension();
@@ -888,7 +909,7 @@ IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::graded_series_co
     }
     // Use the actual native coefficient scaling, including degree zero.
     const auto scaled = scaled_graded_series_derivatives(derivatives, reference_domain);
-    SeriesCoefficientEvidence evidence{reference_domain, {}};
+    IntegrationDetail::TypedSeriesCoefficientEvidence<FLT> evidence{reference_domain, {}};
     evidence.coefficients.resize(derivatives.result_size());
     for (SizeType component_index = 0u; component_index != derivatives.result_size(); ++component_index) {
         auto& coefficients = evidence.coefficients[component_index];
@@ -897,6 +918,14 @@ IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::graded_series_co
         });
     }
     return evidence;
+}
+
+} // namespace
+
+IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::graded_series_coefficients(
+    const SeriesFlowChart& chart, const GradedSeriesDerivatives& centre,
+    const GradedSeriesDerivatives& ranges, DegreeType spatial_degree, DegreeType temporal_degree) {
+    return native_graded_series_coefficients<FloatDP>(chart, centre, ranges, spatial_degree, temporal_degree);
 }
 
 FlowStepTaylorModelType IntegrationDetail::classical_series_reference(
@@ -1183,42 +1212,120 @@ IntegrationDetail::GradedSeriesDerivatives graded_candidate_range_derivatives(
 
 } // namespace
 
-IntegrationDetail::GradedSeriesStepCandidate IntegrationDetail::prepare_graded_series_candidate(
+namespace {
+
+template<class Raw>
+IntegrationDetail::TypedGradedSeriesDerivatives<Raw> native_graded_centre(
+    const Vector<ValidatedProcedure>& procedure, const IntegrationDetail::SeriesFlowChart& chart,
+    DegreeType so, DegreeType to, typename Raw::PrecisionType precision) {
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        if (chart.affine)
+            return IntegrationDetail::graded_affine_series_centre_derivatives(procedure, chart,
+                chart.affine->centre, chart.affine->linear_map, chart.affine->inverse_map, so, to);
+        return IntegrationDetail::graded_series_centre_derivatives(procedure, chart, so, to);
+    } else {
+        const auto states = series_chart_centres<Raw>(chart.initial, precision);
+        const auto parameters = series_chart_centres<Raw>(chart.parameters, precision);
+        const Bounds<Raw> clock(Dyadic(chart.time.lower_bound()), precision);
+        return graded_series_direct_branch<Bounds<Raw>>(procedure, states, clock, parameters, so, to);
+    }
+}
+
+template<class Raw>
+IntegrationDetail::TypedGradedSeriesDerivatives<Raw> native_graded_ranges(
+    const Vector<ValidatedProcedure>& procedure, const IntegrationDetail::SeriesFlowChart& chart,
+    const IntegrationDetail::ClassicalSeriesBound<Raw>& bound,
+    DegreeType so, DegreeType to, typename Raw::PrecisionType precision) {
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        return graded_candidate_range_derivatives(procedure, chart, bound, so, to);
+    } else {
+        const Bounds<Raw> clock(Dyadic(chart.time.lower_bound()), Dyadic(chart.time.upper_bound()), precision);
+        return graded_series_direct_branch<Bounds<Raw>>(procedure, bound, clock,
+            series_chart_intervals<Raw>(chart.parameters, precision), so, to);
+    }
+}
+
+template<class Raw>
+IntegrationDetail::TypedGradedSeriesStepCandidate<Raw> prepare_native_graded_series(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatDP>& sweeper,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const IntegrationDetail::SeriesFlowChart& chart,
+    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<Raw>& sweeper,
     bool observe_order_error) {
+    using namespace IntegrationDetail;
+    const auto precision = sweeper.precision();
     if (mapping.result_size() != chart.initial.dimension() ||
         spatial_degree == 0u || temporal_degree == 0u) {
         throw std::invalid_argument("Invalid graded SERIES candidate configuration");
     }
+    if constexpr (!std::is_same_v<Raw, FloatDP>) {
+        using Patch = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+        if (chart.affine || native_picard_model<Patch>(mapping).precision() != precision)
+            throw std::invalid_argument("Native direct graded SERIES requires matching arithmetic without legacy affine provenance");
+    }
     const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
-    auto global_bound = try_series_interpolation_bound(bounder, field, chart, chart.initial);
-    Vector<Procedure<ValidatedNumber>> procedure(chart.affine ? chart.affine->physical_field : field);
-    auto centre = chart.affine
-        ? graded_affine_series_centre_derivatives(procedure, chart, chart.affine->centre,
-            chart.affine->linear_map, chart.affine->inverse_map, spatial_degree, temporal_degree)
-        : graded_series_centre_derivatives(procedure, chart, spatial_degree, temporal_degree);
+    auto global_bound = [&]() -> std::optional<ClassicalSeriesBound<Raw>> {
+        if constexpr (std::is_same_v<Raw, FloatDP>)
+            return try_series_interpolation_bound(bounder, field, chart, chart.initial);
+        else
+            return mp_series_interpolation_bound(bounder, field, chart,
+                series_chart_intervals<Raw>(chart.initial, precision), precision);
+    }();
+    Vector<ValidatedProcedure> procedure(chart.affine ? chart.affine->physical_field : field);
+    auto centre = native_graded_centre<Raw>(procedure, chart, spatial_degree, temporal_degree, precision);
     const auto ranges = global_bound
-        ? graded_candidate_range_derivatives(procedure, chart, *global_bound, spatial_degree, temporal_degree)
+        ? native_graded_ranges<Raw>(procedure, chart, *global_bound, spatial_degree, temporal_degree, precision)
         : centre;
-    // The same wide model is used by the legacy forward assembly and the
-    // zero-error reference. Retain the native error metric before stripping
-    // it, without generating a second candidate or an independent leaf map.
     auto wide = make_taylor_function_model(
         flow_differential(centre, ranges, spatial_degree, temporal_degree),
         series_reference_domain(chart), sweeper);
-    std::optional<FloatDPError> native_order_error;
+    std::optional<Error<Raw>> native_order_error;
     if (observe_order_error && global_bound) {
         auto forward_domain = wide.domain();
         forward_domain[chart.initial.dimension()] = chart.time;
         const auto error = restriction(wide, forward_domain).error();
         if (is_finite(error.raw())) native_order_error = error;
     }
-    auto point = IntegrationDetail::series_point_reference(std::move(wide));
+    auto point = series_point_reference(std::move(wide));
     return {duration, field, mapping, chart, spatial_degree, temporal_degree,
             std::move(procedure), std::move(centre), std::move(global_bound), std::move(point),
             std::move(native_order_error)};
+}
+
+template<class Raw>
+std::optional<IntegrationDetail::TypedClassicalSeriesLeafEvidence<Raw>> certify_native_graded_observation(
+    const IntegrationDetail::TypedGradedSeriesStepCandidate<Raw>& candidate,
+    std::optional<IntegrationDetail::ClassicalSeriesBound<Raw>> bound,
+    const Vector<Bounds<Raw>>& observation) {
+    if (!bound) return std::nullopt;
+    const auto& chart = candidate.reference_chart;
+    const auto precision = candidate.point.precision();
+    const auto ranges = native_graded_ranges<Raw>(candidate.procedure, chart, *bound,
+        candidate.spatial_degree, candidate.temporal_degree, precision);
+    const auto evidence = native_graded_series_coefficients<Raw>(chart, candidate.centre, ranges,
+        candidate.spatial_degree, candidate.temporal_degree);
+    auto radii = native_series_polynomial_error<Raw>(candidate.point, evidence, observation);
+    if (!radii) return std::nullopt;
+    return IntegrationDetail::TypedClassicalSeriesLeafEvidence<Raw>{std::move(*bound), std::move(*radii)};
+}
+
+} // namespace
+
+IntegrationDetail::GradedSeriesStepCandidate IntegrationDetail::prepare_graded_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatDP>& sweeper,
+    bool observe_order_error) {
+    return prepare_native_graded_series<FloatDP>(bounder, field, mapping, chart,
+        spatial_degree, temporal_degree, sweeper, observe_order_error);
+}
+
+IntegrationDetail::MPGradedSeriesStepCandidate IntegrationDetail::prepare_graded_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType spatial_degree, DegreeType temporal_degree, const Sweeper<FloatMP>& sweeper,
+    bool observe_order_error) {
+    return prepare_native_graded_series<FloatMP>(bounder, field, mapping, chart,
+        spatial_degree, temporal_degree, sweeper, observe_order_error);
 }
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_graded_series_leaf(
@@ -1232,16 +1339,30 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     auto bound = definitely(observation == chart.initial)
         ? candidate.global_bound
         : try_series_interpolation_bound(bounder, candidate.field, chart, observation);
-    if (!bound) return std::nullopt;
-    const auto ranges = graded_candidate_range_derivatives(candidate.procedure, chart, *bound,
-        candidate.spatial_degree, candidate.temporal_degree);
-    const auto evidence = graded_series_coefficients(chart, candidate.centre, ranges,
-        candidate.spatial_degree, candidate.temporal_degree);
-    // Interpolation coefficients retain the full native parameter domain.
-    auto radii = series_polynomial_error(candidate.point, evidence,
-        product(observation, chart.time, observed_parameters ? *observed_parameters : chart.parameters));
-    if (!radii) return std::nullopt;
-    return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
+    return certify_native_graded_observation<FloatDP>(candidate, std::move(bound),
+        cast_singleton(product(observation, chart.time, observed_parameters ? *observed_parameters : chart.parameters)));
+}
+
+std::optional<IntegrationDetail::TypedClassicalSeriesLeafEvidence<FloatMP>> IntegrationDetail::evaluate_graded_series_leaf(
+    const BounderInterface& bounder, const MPGradedSeriesStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
+    const auto& chart = candidate.reference_chart;
+    const auto precision = candidate.point.precision();
+    const auto observed = cast_singleton(states);
+    const auto parameter_values = cast_singleton(parameters);
+    if (observed.size() != chart.initial.dimension() || parameter_values.size() != chart.parameters.dimension())
+        throw std::invalid_argument("Invalid native graded SERIES observation dimensions");
+    const auto root = series_chart_intervals<FloatMP>(chart.initial, precision);
+    bool same_root = true;
+    for (SizeType i = 0u; i != observed.size(); ++i)
+        if (observed[i].precision() != precision || observed[i].lower_raw() != root[i].lower_raw() ||
+            observed[i].upper_raw() != root[i].upper_raw()) same_root = false;
+    auto bound = same_root ? candidate.global_bound
+        : mp_series_interpolation_bound(bounder, candidate.field, chart, observed, precision);
+    const FloatMPBounds clock(Dyadic(chart.time.lower_bound()), Dyadic(chart.time.upper_bound()), precision);
+    return certify_native_graded_observation<FloatMP>(candidate, std::move(bound),
+        join(observed, clock, parameter_values));
 }
 
 std::optional<std::vector<FloatDP>> IntegrationDetail::series_polynomial_error(
