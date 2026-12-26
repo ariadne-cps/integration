@@ -2046,6 +2046,75 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Retain native history and rejected evidence across bounded retries.
+    void test_native_mp_coordinated_retry_history() {
+        using namespace IntegrationDetail;
+        using Proposal = TypedNativeLocalAccuracyProposal<FloatMP>;
+        using Evidence = TypedCoordinatedLocalAccuracyEvidence<FloatMP>;
+        using Report = TypedCoordinatedAccuracyAttemptReport<FloatMP>;
+        using History = TypedCoordinatedAccuracyHistory<FloatMP>;
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision);
+            Dyadic exact_tiny(1u);
+            for (unsigned i = 0u; i != 1100u; ++i) exact_tiny = hlf(exact_tiny);
+            const FloatMP tiny(exact_tiny, precision), twice(exact_tiny * Dyadic(2u), precision);
+            const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                {}, 1u, false, std::nullopt,
+                TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{twice, 1u, true}};
+            std::optional<Proposal> proposal{Proposal{twice, tiny, std::nullopt}};
+            History history;
+            history.local = proposal;
+            history.local_recovery_margin = true;
+            const auto snapshot = history;
+            Report attempt;
+            const StepSizeType full(0.5_x), half(0.25_x), floor(0.125_x);
+            StepSizeType cap = full;
+            unsigned retries = 0u, local_retries = 0u;
+            const CompositionAccuracyExceeded failure(CompositionAccuracyFailure::HornerError, 0u);
+            const auto tighten = [&](const Proposal& prior) {
+                return tighten_native_local_accuracy(prior, precision);
+            };
+            const auto reject = [&](const StepSizeType& duration, const StepSizeType& next,
+                                    const CompositionAccuracyExceeded& reason, CoordinatedAccuracyRetry retry) {
+                attempt.archive_rejection(duration, next, reason, retry);
+                attempt.clear_completion_evidence();
+            };
+            const auto prepare = [&](const FloatMP& radius) {
+                attempt.local_duration = cap;
+                attempt.local.emplace(Evidence{*proposal, {{radius}}, {radius}});
+            };
+            prepare(tiny);
+            ARIADNE_TESTING_PROVE(retry_coordinated_accuracy(configuration, attempt, failure, cap,
+                floor, 0u, retries, local_retries, proposal, tighten, reject));
+            ARIADNE_TESTING_EXPECT_EQUAL(cap, full);
+            ARIADNE_TESTING_EXPECT_EQUAL(*proposal->step_maximum_error, tiny);
+            ARIADNE_TESTING_REQUIRE(attempt.rejected_steps.size() == 1u);
+            ARIADNE_TESTING_PROVE(attempt.rejected_steps[0u].retry == CoordinatedAccuracyRetry::LocalRetuning);
+            ARIADNE_TESTING_REQUIRE(attempt.rejected_steps[0u].local);
+            ARIADNE_TESTING_EXPECT_EQUAL(attempt.rejected_steps[0u].local->endpoint[0u], tiny);
+            ARIADNE_TESTING_PROVE(!attempt.local && !attempt.local_duration);
+            prepare(zero);
+            ARIADNE_TESTING_PROVE(!retry_coordinated_accuracy(configuration, attempt, failure, cap,
+                floor, 0u, retries, local_retries, proposal, tighten, reject));
+            ARIADNE_TESTING_PROVE(retry_coordinated_accuracy(configuration, attempt, failure, cap,
+                floor, 1u, retries, local_retries, proposal, tighten, reject));
+            ARIADNE_TESTING_EXPECT_EQUAL(cap, half);
+            ARIADNE_TESTING_REQUIRE(attempt.rejected_steps.size() == 2u);
+            ARIADNE_TESTING_PROVE(attempt.rejected_steps[1u].retry == CoordinatedAccuracyRetry::ShorterDuration);
+            prepare(tiny);
+            ARIADNE_TESTING_PROVE(!retry_coordinated_accuracy(configuration, attempt, failure, cap,
+                floor, 1u, retries, local_retries, proposal, tighten, reject));
+            ARIADNE_TESTING_EXPECT_EQUAL(retries, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(local_retries, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(*history.local->step_maximum_error, twice);
+            history.clear_native_predictions();
+            ARIADNE_TESTING_PROVE(!history.local && !history.local_recovery_margin);
+            ARIADNE_TESTING_EXPECT_EQUAL(*snapshot.local->step_maximum_error, twice);
+            ARIADNE_TESTING_EXPECT_EQUAL(snapshot.local->step_maximum_error->precision(), precision);
+        }
+    }
+
     void test_native_mp_coordinated_threshold_prediction() {
         using namespace IntegrationDetail;
         using E = FloatError<FloatMP::PrecisionType>;
@@ -4566,6 +4635,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_coordinated_local_proposal);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_coordinated_retry_history);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocation_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_controller_configuration_contract);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocated_composition_contract_violations);

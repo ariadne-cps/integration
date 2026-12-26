@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 #include "coordinated_composition.hpp"
@@ -275,51 +276,57 @@ enum class CoordinatedAccuracyRetry { LocalRetuning,
                                       ShorterDuration };
 
 //! \brief Evidence from a candidate rejected specifically for its scalar accuracy.
-struct RejectedCoordinatedAccuracyStep {
+template<class Raw, class Proposal = TypedNativeLocalAccuracyProposal<Raw>>
+struct TypedRejectedCoordinatedAccuracyStep {
     StepSizeType duration;
     StepSizeType next_cap;
     CompositionAccuracyFailure reason;
     std::size_t output;
-    CoordinatedAccuracyStepRecord record;
+    TypedCoordinatedAccuracyStepRecord<Raw> record;
     CoordinatedAccuracyRetry retry;
-    std::optional<CoordinatedLocalAccuracyEvidence> local;
+    std::optional<TypedCoordinatedLocalAccuracyEvidence<Raw, Proposal>> local;
     CompositionAccuracyCoordinates coordinates = CompositionAccuracyCoordinates::Native;
-    std::optional<CoordinatedAffineAccuracyStepRecord> affine_record = std::nullopt;
+    std::optional<TypedCoordinatedAffineAccuracyStepRecord<Raw>> affine_record = std::nullopt;
     //! \brief Physical input radii of completed high-order branches, outside numerical budgets.
-    std::vector<FloatDP> reach_input_approximation_errors;
-    std::vector<FloatDP> endpoint_input_approximation_errors;
+    std::vector<Raw> reach_input_approximation_errors;
+    std::vector<Raw> endpoint_input_approximation_errors;
 };
+
+using RejectedCoordinatedAccuracyStep = TypedRejectedCoordinatedAccuracyStep<FloatDP, LocalAccuracyProposal>;
 
 //! \brief Native coordinate identity for heuristic transfer, not a certificate.
 //! \details Translation and local state bounds can change between steps.
 //! No tolerance-based matrix comparison or permutation is used.
-struct AffinePredictionFrame {
+template<class Raw>
+struct TypedAffinePredictionFrame {
     AffinePreconditioningStrategy strategy;
-    Matrix<FloatDP> linear;
+    Matrix<Raw> linear;
     ExactBoxType domain;
     SizeType max_generators;
-    std::optional<FloatDP> carried_threshold;
+    std::optional<Raw> carried_threshold;
     bool graded_trials;
     bool symbolic_remainder = true;
 
-    static AffinePredictionFrame from(AffinePreconditioningStrategy strategy, const PreconditionedState& state) {
-        const auto* symbolic = state.symbolic_mapping();
+    static TypedAffinePredictionFrame from(AffinePreconditioningStrategy strategy, const PreconditionedState& state) {
+        if (state.uses_native_mp() != std::is_same_v<Raw, FloatMP>)
+            throw std::invalid_argument("Affine prediction frame arithmetic mismatch");
+        const auto* symbolic = state.native_symbolic_mapping<Raw>();
         if (symbolic != nullptr) {
             const auto properties = symbolic->local.properties();
-            return {strategy, state.linear_map(), state.parameter_domain(), symbolic->physical_policy.max_generators,
+            return {strategy, state.native_linear_map<Raw>(), state.parameter_domain(), symbolic->physical_policy.max_generators,
                     properties.absolute_sweep_threshold(), properties.supports_graded_threshold_trials(), true};
         }
-        const auto* native = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP*>(
+        const auto* native = dynamic_cast<const VectorScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>>*>(
             state.normalised_mapping().raw_pointer());
         if (native == nullptr)
             throw std::invalid_argument("Affine prediction requires a native Taylor frame");
         const auto properties = native->properties();
-        return {strategy, state.linear_map(), state.parameter_domain(), 0u,
+        return {strategy, state.native_linear_map<Raw>(), state.parameter_domain(), 0u,
                 properties.absolute_sweep_threshold(), properties.supports_graded_threshold_trials(), false};
     }
 
     //! \brief Same continuation context, independent of orientation.
-    bool same_context(const AffinePredictionFrame& other) const {
+    bool same_context(const TypedAffinePredictionFrame& other) const {
         if (strategy != other.strategy || !(domain == other.domain) ||
             symbolic_remainder != other.symbolic_remainder ||
             max_generators != other.max_generators || graded_trials != other.graded_trials ||
@@ -327,13 +334,17 @@ struct AffinePredictionFrame {
             linear.row_size() != other.linear.row_size() || linear.column_size() != other.linear.column_size()) {
             return false;
         }
-        if (carried_threshold && *carried_threshold != *other.carried_threshold) {
-            return false;
+        if (carried_threshold) {
+            if (carried_threshold->precision() != other.carried_threshold->precision() ||
+                *carried_threshold != *other.carried_threshold) return false;
         }
+        for (SizeType i = 0u; i != linear.row_size(); ++i)
+            for (SizeType j = 0u; j != linear.column_size(); ++j)
+                if (linear[i][j].precision() != other.linear[i][j].precision()) return false;
         return true;
     }
 
-    bool compatible(const AffinePredictionFrame& other) const {
+    bool compatible(const TypedAffinePredictionFrame& other) const {
         if (!same_context(other)) {
             return false;
         }
@@ -348,21 +359,24 @@ struct AffinePredictionFrame {
     }
 };
 
+using AffinePredictionFrame = TypedAffinePredictionFrame<FloatDP>;
+
 //! \brief Evidence for the most recent attempted step, successful or not.
 //! \details The dispatched duration is the initial candidate cap, before
 //! retries. local_duration is the duration of the last completed local
 //! solve. record may be partial on failure. Only accepted=true certifies
 //! that the complete result was assembled and the history was published.
-struct CoordinatedAccuracyAttemptReport {
+template<class Raw, class Proposal = TypedNativeLocalAccuracyProposal<Raw>>
+struct TypedCoordinatedAccuracyAttemptReport {
     std::optional<StepSizeType> requested_duration;
     std::optional<StepSizeType> dispatched_duration;
     std::optional<StepSizeType> local_duration;
-    CoordinatedAccuracyStepRecord record;
-    std::vector<RejectedCoordinatedAccuracyStep> rejected_steps;
+    TypedCoordinatedAccuracyStepRecord<Raw> record;
+    std::vector<TypedRejectedCoordinatedAccuracyStep<Raw, Proposal>> rejected_steps;
     bool accepted = false;
-    std::optional<CoordinatedLocalAccuracyEvidence> local;
-    std::optional<CoordinatedAffineAccuracyStepRecord> affine_record = std::nullopt;
-    std::optional<AffinePredictionFrame> affine_input_frame = std::nullopt;
+    std::optional<TypedCoordinatedLocalAccuracyEvidence<Raw, Proposal>> local;
+    std::optional<TypedCoordinatedAffineAccuracyStepRecord<Raw>> affine_record = std::nullopt;
+    std::optional<TypedAffinePredictionFrame<Raw>> affine_input_frame = std::nullopt;
     bool reused_affine_prediction = false;
     bool published_affine_prediction = false;
     bool reused_affine_scalar = false;
@@ -371,26 +385,45 @@ struct CoordinatedAccuracyAttemptReport {
     //! \details Empty until that branch is assembled, including when a numerical
     //! target is absent. A full zero vector is different from absent evidence.
     //! Neither input vector is a fresh numerical error or an acceptance flag.
-    std::vector<FloatDP> reach_input_approximation_errors;
+    std::vector<Raw> reach_input_approximation_errors;
     //! \brief Independent endpoint input radii, published only after assembly.
-    std::vector<FloatDP> endpoint_input_approximation_errors;
+    std::vector<Raw> endpoint_input_approximation_errors;
     //! \brief Optional representation trials, not numerical retries.
     SizeType output_compression_trials = 0u;
     SizeType output_compression_fallbacks = 0u;
+
+    //! \brief Archive evidence before resetting the rejected candidate.
+    void archive_rejection(const StepSizeType& duration, const StepSizeType& next_cap,
+                           const CompositionAccuracyExceeded& failure, CoordinatedAccuracyRetry retry) {
+        rejected_steps.push_back({duration, next_cap, failure.reason(), failure.output(), std::move(record),
+            retry, std::move(local), failure.coordinates(), std::move(affine_record),
+            std::move(reach_input_approximation_errors), std::move(endpoint_input_approximation_errors)});
+    }
+
+    //! \brief Reset trial evidence without changing accepted history or archived attempts.
+    void clear_completion_evidence() {
+        record = TypedCoordinatedAccuracyStepRecord<Raw>{};
+        affine_record.reset();
+        local.reset();
+        local_duration.reset();
+        reach_input_approximation_errors.clear();
+        endpoint_input_approximation_errors.clear();
+    }
 };
 
 //! \brief Accepted proposals only; copied transactionally before publication.
-struct CoordinatedAccuracyHistory {
-    CoordinatedThresholdSuggestions suggestions;
+template<class Raw, class Proposal = TypedNativeLocalAccuracyProposal<Raw>>
+struct TypedCoordinatedAccuracyHistory {
+    TypedCoordinatedThresholdSuggestions<Raw> suggestions;
     std::optional<AdaptiveStepProposal> duration;
-    std::optional<LocalAccuracyProposal> local;
+    std::optional<Proposal> local;
     bool local_recovery_margin = false;
-    std::optional<AffinePredictionFrame> affine_frame = std::nullopt;
+    std::optional<TypedAffinePredictionFrame<Raw>> affine_frame = std::nullopt;
     std::optional<StepSizeType> affine_final_time = std::nullopt;
     bool scalar_only = false;
 
     void clear_native_predictions() {
-        suggestions = CoordinatedThresholdSuggestions{};
+        suggestions = TypedCoordinatedThresholdSuggestions<Raw>{};
         local.reset();
         local_recovery_margin = false;
         affine_frame.reset();
@@ -398,6 +431,78 @@ struct CoordinatedAccuracyHistory {
         scalar_only = false;
     }
 };
+
+using CoordinatedAccuracyAttemptReport = TypedCoordinatedAccuracyAttemptReport<FloatDP, LocalAccuracyProposal>;
+using CoordinatedAccuracyHistory = TypedCoordinatedAccuracyHistory<FloatDP, LocalAccuracyProposal>;
+
+//! \brief Retune only if a positive local radius could release the failing allowance.
+//! \details Physical rows and native columns have different meanings in affine evidence.
+template<class Raw, class Proposal>
+bool can_release_native_local_error(const TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>& attempt,
+                                    const CompositionAccuracyExceeded& failure,
+                                    typename Raw::PrecisionType precision) {
+    if (!attempt.local) return false;
+    const auto output = failure.output();
+    const Raw zero(0u, precision);
+    const auto positive_radius = [&](const Raw& radius) -> bool {
+        if (radius.precision() != precision || !is_finite(radius) || radius < zero)
+            throw std::logic_error("Invalid native retry radius");
+        return radius > zero;
+    };
+    const auto positive = [&](const std::vector<Raw>& radii) {
+        return output < radii.size() && positive_radius(radii[output]);
+    };
+    if (attempt.affine_record) {
+        const auto& affine = *attempt.affine_record;
+        const auto* branch = affine.endpoint ? &*affine.endpoint :
+            affine.reaches.empty() ? nullptr : &affine.reaches.back();
+        if (branch != nullptr) {
+            if (failure.coordinates() == CompositionAccuracyCoordinates::Physical)
+                return positive(branch->mapped_local_errors);
+            for (const auto& radius : branch->native_local_errors)
+                if (positive_radius(radius)) return true;
+            return false;
+        }
+    }
+    if (attempt.record.endpoint) return positive(attempt.local->endpoint);
+    if (!attempt.record.reaches.empty())
+        return positive(attempt.local->reaches.at(attempt.record.reaches.size() - 1u));
+    if (positive(attempt.local->endpoint)) return true;
+    for (const auto& reach : attempt.local->reaches)
+        if (positive(reach)) return true;
+    return false;
+}
+
+//! \brief Shared local-first, bounded retry decision.
+//! \details The proposal adapter is only needed by the historical DP API.
+//! Duration retains its existing exact/DP-chart semantics independently of Raw.
+template<class Raw, class Proposal, class Tighten, class Reject>
+bool retry_coordinated_accuracy(const TypedCoordinatedAccuracyConfiguration<Raw>& configuration,
+    const TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>& attempt,
+    const CompositionAccuracyExceeded& failure, StepSizeType& cap, const StepSizeType& minimum,
+    unsigned retry_limit, unsigned& retries, unsigned& local_retries,
+    std::optional<Proposal>& proposal, const Tighten& tighten, const Reject& reject) {
+    const auto duration = attempt.local_duration.value();
+    if (proposal && configuration.local && local_retries < configuration.local->retry_limit &&
+        can_release_native_local_error(attempt, failure, configuration.local->maximum_error.precision())) {
+        if (const auto tighter = tighten(*proposal)) {
+            reject(duration, cap, failure, CoordinatedAccuracyRetry::LocalRetuning);
+            proposal = *tighter;
+            ++local_retries;
+            return true;
+        }
+    }
+    if (retries < retry_limit) {
+        const StepSizeType smaller(FloatDP(hlf(duration), FloatDP::ROUND_DOWNWARD, dp));
+        if (smaller > StepSizeType(0u) && smaller < duration && smaller < cap && smaller >= minimum) {
+            reject(duration, smaller, failure, CoordinatedAccuracyRetry::ShorterDuration);
+            cap = smaller;
+            ++retries;
+            return true;
+        }
+    }
+    return false;
+}
 
 //! \brief Physical output map for a fresh composition.
 //! \details Only rows that the caller will exactly restore from the carried
@@ -434,11 +539,7 @@ struct CoordinatedAccuracyCandidate {
     void reject_step(const StepSizeType& duration, const StepSizeType& next_cap,
                      const CompositionAccuracyExceeded& failure,
                      CoordinatedAccuracyRetry retry = CoordinatedAccuracyRetry::ShorterDuration) {
-        attempt.rejected_steps.push_back(
-            {duration, next_cap, failure.reason(), failure.output(), std::move(attempt.record),
-             retry, std::move(attempt.local), failure.coordinates(), std::move(attempt.affine_record),
-             std::move(attempt.reach_input_approximation_errors),
-             std::move(attempt.endpoint_input_approximation_errors)});
+        attempt.archive_rejection(duration, next_cap, failure, retry);
         clear_completion_evidence();
     }
 

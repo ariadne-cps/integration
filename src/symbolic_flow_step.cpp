@@ -1247,55 +1247,6 @@ bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptRe
         attempt.affine_record, !attempt.rejected_steps.empty(), limit);
 }
 
-//! \brief Retune only if a positive local radius could release allowance.
-//! \details A mandatory Horner tail with zero local error cannot benefit
-//! from tightening the native solver. Use the actual failing branch when
-//! composition was entered, otherwise the independently inspected patches.
-bool can_release_local_error(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
-                             const IntegrationDetail::CompositionAccuracyExceeded& failure) {
-    const auto output = failure.output();
-    if (!attempt.local) {
-        return false;
-    }
-    const FloatDP zero(0u, dp);
-    const auto positive = [&](const std::vector<FloatDP>& radii) {
-        return output < radii.size() && radii[output] > zero;
-    };
-    if (attempt.affine_record) {
-        const auto& affine = *attempt.affine_record;
-        const auto* branch = affine.endpoint ? &*affine.endpoint : affine.reaches.empty() ? nullptr
-                                                                                          : &affine.reaches.back();
-        if (branch != nullptr) {
-            if (failure.coordinates() == IntegrationDetail::CompositionAccuracyCoordinates::Physical) {
-                return positive(branch->mapped_local_errors);
-            }
-            // Native Horner allowance can depend on several local radii
-            // in a physical row. Never interpret its column as a row.
-            for (const auto& radius: branch->native_local_errors) {
-                if (radius > zero) {
-                    return true;
-                }
-            }
-            return false;
-        }
-    }
-    if (attempt.record.endpoint) {
-        return positive(attempt.local->endpoint);
-    }
-    if (!attempt.record.reaches.empty()) {
-        return positive(attempt.local->reaches.at(attempt.record.reaches.size() - 1u));
-    }
-    if (positive(attempt.local->endpoint)) {
-        return true;
-    }
-    for (const auto& reach: attempt.local->reaches) {
-        if (positive(reach)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 //! \brief Strictly tighten a proposal with downward-rounded arithmetic.
 //! \details The native tolerance must stay positive; a sweep parameter
 //! may reach exact zero. No retry is requested if neither can change.
@@ -1331,12 +1282,7 @@ void IntegrationDetail::CoordinatedAccuracyCandidate::inspect_local_errors(
 }
 
 void IntegrationDetail::CoordinatedAccuracyCandidate::clear_completion_evidence() {
-    attempt.record = CoordinatedAccuracyStepRecord{};
-    attempt.affine_record.reset();
-    attempt.local.reset();
-    attempt.local_duration.reset();
-    attempt.reach_input_approximation_errors.clear();
-    attempt.endpoint_input_approximation_errors.clear();
+    attempt.clear_completion_evidence();
     if (auto* profile = ScopedSweepingStepProfile::current()) {
         profile->composition(SweepingStage::Reach).symbolic_samples.clear();
         profile->composition(SweepingStage::Endpoint).symbolic_samples.clear();
@@ -1347,27 +1293,12 @@ bool IntegrationDetail::CoordinatedAccuracyCandidate::retry_accuracy(
     const CompositionAccuracyExceeded& failure, StepSizeType& cap, const StepSizeType& minimum,
     unsigned retry_limit, unsigned& retries, unsigned& local_retries,
     std::optional<LocalAccuracyProposal>& proposal) {
-    const auto duration = attempt.local_duration.value();
-    bool retry = false;
-    if (proposal && local_retries < configuration.local->retry_limit &&
-        can_release_local_error(attempt, failure)) {
-        if (const auto tighter = tighten_local_accuracy(*proposal)) {
-            reject_step(duration, cap, failure, CoordinatedAccuracyRetry::LocalRetuning);
-            proposal = *tighter;
-            ++local_retries;
-            retry = true;
-        }
-    }
-    if (!retry && retries < retry_limit) {
-        const StepSizeType smaller(FloatDP(hlf(duration), FloatDP::ROUND_DOWNWARD, dp));
-        if (smaller > StepSizeType(0u) && smaller < duration && smaller < cap && smaller >= minimum) {
-            reject_step(duration, smaller, failure);
-            cap = smaller;
-            ++retries;
-            retry = true;
-        }
-    }
-    return retry;
+    return retry_coordinated_accuracy(configuration, attempt, failure, cap, minimum,
+        retry_limit, retries, local_retries, proposal, tighten_local_accuracy,
+        [&](const StepSizeType& duration, const StepSizeType& next_cap,
+            const CompositionAccuracyExceeded& reason, CoordinatedAccuracyRetry retry) {
+            reject_step(duration, next_cap, reason, retry);
+        });
 }
 
 ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
