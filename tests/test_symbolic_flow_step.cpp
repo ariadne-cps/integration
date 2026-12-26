@@ -937,6 +937,77 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Restore a stationary physical row jointly with a moving correlated row.
+    void test_native_mp_stationary_symbolic_restoration() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType start(0.5_x), h(0.125_x);
+        const ExactIntervalType slab(0u, h);
+        const SymbolicRemainderPolicy policy(16u);
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), two(2u, precision);
+            const FloatMP radius(0.03125_x, precision), fresh_radius(0.0009765625_x, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const State original(M::identity(chart, sweeper),
+                State::Remainder(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 1u, radius),
+                    Vector<FloatMP>(2u, zero)), policy);
+            // x = A*y, A = [1 1; 0 2]. For x'=(1,0) the exact
+            // local solution is (y0+t,y1); independent positive
+            // corrections are conservative on every carried fibre.
+            Matrix<FloatMP> matrix(2u, 2u, zero);
+            matrix[0u][0u] = one;
+            matrix[0u][1u] = one;
+            matrix[1u][1u] = two;
+            const PreconditionedState frame(Vector<FloatMP>(2u, zero), matrix, original);
+            const auto preparation = PreparedSymbolicComposition::prepare_stationary_physical_native<FloatMP>(
+                frame, original);
+            const auto coordinates = M::identity(product(preparation.numerical_domain, ExactBoxType{slab}), sweeper);
+            const M reach({coordinates.get(0u)+coordinates.get(2u), coordinates.get(1u)});
+            const M endpoint = partial_evaluate(reach, 2u, B(h, precision));
+            const TypedNativeParameterAdditiveMaps<M> points{{reach}, endpoint};
+            const TypedNativeParameterErrorEnvelope<FloatMP> correction{
+                {{fresh_radius, fresh_radius}}, {fresh_radius, fresh_radius}};
+            const auto maps = PreparedSymbolicComposition::assemble_native<FloatMP>(
+                points, correction, frame.native_symbolic_mapping<FloatMP>()->local,
+                nullptr, start, h, 2u, false, ExactBoxType(0u), start);
+            ARIADNE_TESTING_REQUIRE(maps.symbolic != nullptr && maps.fresh != nullptr);
+            const Vector<Bool> stationary{false, true};
+            // Reconstruct the physical point before section composition;
+            // the reach correction still belongs to the numerical frame.
+            const M physical_section({endpoint.get(0u)+endpoint.get(1u), endpoint.get(1u)*B(two)});
+            const auto check = [&](const auto& flow) {
+                ARIADNE_TESTING_EXPECT_EQUAL(flow.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(flow.initial_time(), start);
+                ARIADNE_TESTING_EXPECT_EQUAL(flow.final_time(), start+h);
+                const auto verify = [&](const State& branch, const StepSizeType& elapsed) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(branch.domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(branch.remainder_policy().max_generators, policy.max_generators);
+                    const Vector<B> sample(2u, B(zero));
+                    const auto value = branch(sample);
+                    const B exact(elapsed, precision);
+                    ARIADNE_TESTING_PROVE(refines(exact-B(radius), value[0u]));
+                    ARIADNE_TESTING_PROVE(refines(exact+B(radius), value[0u]));
+                    const auto initial_value = original(sample);
+                    ARIADNE_TESTING_EXPECT_EQUAL(value[1u].lower_raw(), initial_value[1u].lower_raw());
+                    ARIADNE_TESTING_EXPECT_EQUAL(value[1u].upper_raw(), initial_value[1u].upper_raw());
+                    ARIADNE_TESTING_PROVE(branch.symbolic_remainder().support(Vector<FloatMP>{one,-one}).raw() < radius);
+                };
+                verify(flow.reach_section(start+hlf(h)), hlf(h));
+                verify(flow.evolve_model(), h);
+            };
+            check(PreparedSymbolicComposition::restore_stationary_physical_native<FloatMP>(
+                *maps.symbolic, frame, original, preparation, stationary, *maps.fresh,
+                ExactBoxType(0u), nullptr));
+            check(PreparedSymbolicComposition::restore_stationary_physical_native<FloatMP>(
+                *maps.symbolic, frame, original, preparation, stationary, *maps.fresh,
+                ExactBoxType(0u), nullptr, nullptr, &physical_section));
+        }
+    }
+
     //! \brief Allocate each independent local radius before bounded Horner composition.
     void test_coordinated_accuracy_allocation() {
         check_coordinated_accuracy_allocation(false);
@@ -4356,6 +4427,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_prepared_symbolic_assembly);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_symbolic_affine_frame);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_stationary_symbolic_preparation);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_stationary_symbolic_restoration);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_accuracy_allocation);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_composition_accuracy);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_scoped_affine_composition_accuracy);

@@ -245,6 +245,17 @@ struct PreparedSymbolicComposition {
     //! stationary rows, then abstract them before publishing the carried chart.
     //! An optional physical section replaces the endpoint point before composition.
     //! Its correction is the reach correction in the original numerical frame.
+    template<class Raw>
+    static TypedSymbolicTaylorFlowStep<Raw> restore_stationary_physical_native(
+        const TypedSymbolicTaylorFlowStep<Raw>& local, const PreconditionedState& frame,
+        const SymbolicRemainderPolicy::Function<Raw>& original,
+        const TypedStationaryPreparation<Raw>& preparation,
+        const Vector<Bool>& stationary, const TypedNativeParameterFreshEvidence<Raw>& fresh,
+        const ExactBoxType& native_parameters,
+        const ValidatedVectorMultivariateFunctionPatch* conditioning,
+        CoordinatedAccuracyCandidate* coordinated = nullptr,
+        const std::type_identity_t<ValidatedVectorMultivariateTaylorFunctionModel<Raw>>* physical_section_point = nullptr);
+
     static SymbolicTaylorFlowStep restore_stationary_physical(
         const SymbolicTaylorFlowStep& local, const PreconditionedState& frame,
         const SymbolicTaylorState& original, const StationaryPreparation& preparation,
