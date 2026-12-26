@@ -111,6 +111,32 @@ void validate_native_local_accuracy_proposal(const TypedNativeLocalAccuracyPropo
         throw std::invalid_argument("Conflicting native sweep parameters");
 }
 
+//! \brief Change only a supported parameter of the same native sweeper family.
+template<class Raw>
+std::optional<Sweeper<Raw>> retuned_native_sweeper(const Sweeper<Raw>& sweeper,
+    const std::optional<Raw>& threshold, const std::optional<Raw>& budget) {
+    if (threshold && budget)
+        throw std::invalid_argument("Specify only one local sweeping parameter");
+    if (threshold) return sweeper.with_absolute_sweep_threshold(*threshold);
+    if (budget) return sweeper.with_ordinary_sweep_budget(*budget);
+    return std::nullopt;
+}
+
+//! \brief Read actual MP factory settings, not legacy DP solver defaults.
+TypedNativeLocalAccuracyProposal<FloatMP> native_mp_local_accuracy_baseline(
+    const IntegratorBase& solver, const FloatMP& limit);
+
+//! \brief Own the producer-only clone and effective native acceptance tolerance.
+struct NativeMPProducerTrial {
+    std::unique_ptr<IntegratorBase> solver;
+    FloatMP limit;
+};
+
+//! \brief Preserve the original solver and all prepared carried operands.
+//! \details Reject unrecognized factories rather than replacing their semantics.
+NativeMPProducerTrial retune_native_mp_producer(const IntegratorBase& solver,
+    const FloatMP& limit, const TypedNativeLocalAccuracyProposal<FloatMP>& proposal);
+
 //! \brief Reserve positive branch allowances and choose the next native trial.
 //! \details Share the historical half-budget rule, baseline cap, accepted
 //! history, bounded 5/4 relaxation and downward sweep division. Zero target

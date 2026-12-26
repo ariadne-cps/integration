@@ -37,6 +37,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <typeinfo>
 #include <utility>
 #include <variant>
 
@@ -119,16 +120,59 @@ std::unique_ptr<IntegratorBase> IntegratorBase::with_local_accuracy(const LocalA
             throw std::invalid_argument("Local step accuracy tolerance must be finite and positive");
         }
     }
-    std::optional<Sweeper<FloatDP>> sweeper;
-    if (proposal.absolute_sweep_threshold) {
-        sweeper = settings->sweeper.with_absolute_sweep_threshold(*proposal.absolute_sweep_threshold);
-    } else if (proposal.ordinary_sweep_budget) {
-        sweeper = settings->sweeper.with_ordinary_sweep_budget(*proposal.ordinary_sweep_budget);
-    }
+    const auto sweeper = IntegrationDetail::retuned_native_sweeper(settings->sweeper,
+        proposal.absolute_sweep_threshold, proposal.ordinary_sweep_budget);
     std::unique_ptr<IntegratorBase> trial(this->clone());
     trial->_apply_local_accuracy(proposal.step_maximum_error, sweeper);
     return trial;
 }
+
+namespace IntegrationDetail {
+namespace {
+
+//! \brief Only the recognized native MP Taylor factory may be retuned.
+Sweeper<FloatMP> native_mp_factory_sweeper(const IntegratorBase& solver,
+    const FloatMP& limit) {
+    using Factory = ScaledFunctionPatchFactory<ValidatedTaylorModelMP>;
+    const auto& interface = static_cast<const ValidatedFunctionPatchFactory::Interface&>(
+        solver.function_factory());
+    const auto* factory = dynamic_cast<const Factory*>(&interface);
+    if (factory == nullptr || typeid(interface) != typeid(Factory))
+        throw std::invalid_argument("Native MP retuning requires the native MP Taylor factory");
+    const auto sweeper = factory->properties();
+    if (sweeper.precision() != limit.precision())
+        throw std::invalid_argument("Native MP factory and tolerance precision differ");
+    return sweeper;
+}
+
+} // namespace
+
+TypedNativeLocalAccuracyProposal<FloatMP> native_mp_local_accuracy_baseline(
+    const IntegratorBase& solver, const FloatMP& limit) {
+    const auto sweeper = native_mp_factory_sweeper(solver, limit);
+    TypedNativeLocalAccuracyProposal<FloatMP> baseline{
+        limit, sweeper.absolute_sweep_threshold(), sweeper.ordinary_sweep_budget()};
+    validate_native_local_accuracy_proposal(baseline, limit.precision());
+    return baseline;
+}
+
+NativeMPProducerTrial retune_native_mp_producer(const IntegratorBase& solver,
+    const FloatMP& limit, const TypedNativeLocalAccuracyProposal<FloatMP>& proposal) {
+    const auto precision = limit.precision();
+    validate_native_local_accuracy_proposal(proposal, precision);
+    (void)native_mp_local_accuracy_baseline(solver, limit);
+    const auto sweeper = retuned_native_sweeper(native_mp_factory_sweeper(solver, limit),
+        proposal.absolute_sweep_threshold, proposal.ordinary_sweep_budget);
+    NativeMPProducerTrial trial{nullptr, proposal.step_maximum_error.value_or(limit)};
+    if (sweeper) {
+        trial.solver.reset(solver.clone());
+        trial.solver->set_function_factory(ValidatedFunctionPatchFactory(
+            new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(*sweeper)));
+    }
+    return trial;
+}
+
+} // namespace IntegrationDetail
 
 const ValidatedFunctionPatchFactory&
     IntegratorBase::function_factory() const {

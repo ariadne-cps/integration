@@ -8251,6 +8251,88 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Run both actual Picard methods through the shared native producer.
     //! \brief Run both actual Picard producers on a prepared native symbolic chart.
+    //! \brief Actual MP producers receive a retuned factory and native limit.
+    void test_mp_picard_native_producer_retuning() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        using Proposal = TypedNativeLocalAccuracyProposal<FloatMP>;
+        const ExactBoxType chart{{0.125_x, 0.25_x}};
+        const StepSizeType duration(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            Dyadic exact_tiny(1u);
+            for (unsigned i = 0u; i != 1100u; ++i) exact_tiny = hlf(exact_tiny);
+            const FloatMP tiny(exact_tiny, precision), initial_sweep(0x1p-12_x, precision);
+            const FloatMP limit(0x1p-10_x, precision), tighter(0x1p-11_x, precision);
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            for (bool threshold : {false, true}) {
+                const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(precision, 4u,
+                    threshold ? GradedSweepMode::Threshold : GradedSweepMode::ErrorBudget, initial_sweep);
+                const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+                const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+                const ValidatedVectorMultivariateFunctionPatch mapping(M::identity(chart, exact));
+                const auto fixed = NumericalProducerTestAccess::fixed_request(
+                    ValidatedIntegrationRequest(field, mapping, suggest(duration)));
+                const PreparedNumericalStep prepared(fixed);
+                TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                    DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+                GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
+                graded.set_maximum_error_refinement_iterations(2u);
+                for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&ordinary),
+                                               static_cast<IntegratorBase*>(&graded)}) {
+                    solver->set_function_factory(factory);
+                    const auto baseline = native_mp_local_accuracy_baseline(*solver, limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(*baseline.step_maximum_error, limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(*(threshold ? baseline.absolute_sweep_threshold
+                        : baseline.ordinary_sweep_budget), initial_sweep);
+                    const Proposal proposal{tighter, threshold ? std::optional<FloatMP>(tiny) : std::nullopt,
+                        threshold ? std::nullopt : std::optional<FloatMP>(tiny)};
+                    const auto trial = retune_native_mp_producer(*solver, limit, proposal);
+                    ARIADNE_TESTING_REQUIRE(trial.solver != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(trial.limit, tighter);
+                    const auto retuned = native_mp_local_accuracy_baseline(*trial.solver, trial.limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(*(threshold ? retuned.absolute_sweep_threshold
+                        : retuned.ordinary_sweep_budget), tiny);
+                    const Proposal tolerance_only{tiny, std::nullopt, std::nullopt};
+                    const auto tolerance_trial = retune_native_mp_producer(*solver, limit, tolerance_only);
+                    ARIADNE_TESTING_PROVE(!tolerance_trial.solver);
+                    ARIADNE_TESTING_EXPECT_EQUAL(tolerance_trial.limit, tiny);
+                    const Proposal wrong{FloatMP(1u, other), std::nullopt, std::nullopt};
+                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                        retune_native_mp_producer(*solver, limit, wrong));
+                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                        native_mp_local_accuracy_baseline(*solver, FloatMP(1u, other)));
+                    SizeType completions = 0u;
+                    const auto result = NumericalProducerTestAccess::accept_mp_prepared(*solver, prepared, limit,
+                        [&](ValidatedIntegrationStep&, const TypedNativeParameterFreshEvidence<FloatMP>& fresh) {
+                            ++completions;
+                            const auto properties = fresh.points.endpoint.properties();
+                            ARIADNE_TESTING_EXPECT_EQUAL(properties.precision(), precision);
+                            const auto parameter = threshold ? properties.absolute_sweep_threshold()
+                                : properties.ordinary_sweep_budget();
+                            ARIADNE_TESTING_REQUIRE(parameter.has_value());
+                            ARIADNE_TESTING_EXPECT_EQUAL(*parameter, tiny);
+                            return true;
+                        }, &proposal);
+                    ARIADNE_TESTING_EXPECT_EQUAL(completions, 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
+                    const auto* endpoint = dynamic_cast<const M*>(result.evolve_model().raw_pointer());
+                    ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                    const B sample(0.125_x, precision);
+                    ARIADNE_TESTING_PROVE(refines(sample + B(duration, precision),
+                        (*endpoint)(Vector<B>{sample})[0u]));
+                    const auto unchanged = native_mp_local_accuracy_baseline(*solver, limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(*(threshold ? unchanged.absolute_sweep_threshold
+                        : unchanged.ordinary_sweep_budget), initial_sweep);
+                    ARIADNE_TESTING_EXPECT_EQUAL(*unchanged.step_maximum_error, limit);
+                }
+            }
+        }
+    }
+
     void test_mp_picard_prepared_symbolic_producer() {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -10059,6 +10141,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);

@@ -80,9 +80,14 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
     const std::function<bool(ValidatedIntegrationStep&,
         const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh,
     const std::function<std::optional<IntegrationDetail::TypedPreparedFlowBounds<FloatMP>>(
-        const StepSizeType&)>& prepare_bound) const {
+        const StepSizeType&)>& prepare_bound,
+    const IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatMP>* proposal) const {
     using namespace IntegrationDetail;
-    auto producer = _mp_numerical_producer(native_limit);
+    // The prepared geometry and carried state remain on the original solver.
+    // The private retuned clone outlives the producer and its candidates.
+    auto tuned = proposal ? retune_native_mp_producer(*this, native_limit, *proposal)
+                          : NativeMPProducerTrial{nullptr, native_limit};
+    auto producer = (tuned.solver ? *tuned.solver : *this)._mp_numerical_producer(tuned.limit);
     if (!producer)
         throw std::invalid_argument("Native MP numerical producer is not available for this integrator");
     std::optional<TypedPreparedFlowBounds<FloatMP>> prepared_bound;

@@ -325,8 +325,9 @@ struct NumericalProducerTestAccess {
     static ValidatedIntegrationStep accept_mp_prepared(const IntegratorBase& integrator,
         const PreparedNumericalStep& prepared, const FloatMP& limit,
         const std::function<bool(ValidatedIntegrationStep&,
-            const TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh) {
-        return integrator._accept_mp_producer(prepared, limit, complete_fresh);
+            const TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh,
+        const TypedNativeLocalAccuracyProposal<FloatMP>* proposal = nullptr) {
+        return integrator._accept_mp_producer(prepared, limit, complete_fresh, {}, proposal);
     }
     //! \brief Exercise the actual common member transaction with a typed producer.
     template<class Raw, class... Args>
