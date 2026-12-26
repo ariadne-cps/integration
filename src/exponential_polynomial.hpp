@@ -373,8 +373,10 @@ inline TaylorModel<ValidatedTag, Raw> assemble_normalized_temporal_polynomial(
         for (SizeType k = 0u; k != count; ++k) {
             if (cursors[k] != ends[k] && cursor_indices[k] == current) {
                 const Raw value(cursors[k]->coefficient());
-                if (value.precision() != precision || !is_finite(value))
-                    throw std::invalid_argument("Invalid exponential temporal coefficient");
+                if (value.precision() != precision)
+                    throw std::invalid_argument("Exponential temporal coefficient precision mismatch");
+                if (!is_finite(value))
+                    throw std::overflow_error("Nonfinite exponential temporal coefficient");
                 values.push_back(value);
                 ++cursors[k];
                 if (cursors[k] != ends[k]) {

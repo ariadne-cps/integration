@@ -1101,11 +1101,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
     if constexpr (std::is_same_v<Raw, FloatDP>) {
         const auto evaluate = [certify](const Candidate& candidate, const ExactBoxType& leaf,
             const ExactBoxType* observed_parameters) {
-            auto observation = carried_state_parameter_observation(candidate.mapping, candidate.coordinates.parameters, leaf);
-            if (observed_parameters)
-                for (SizeType j = 0u; j != observed_parameters->dimension(); ++j)
-                    observation[candidate.local.endpoint.result_size()+j] = (*observed_parameters)[j];
-            return certify(candidate, observation);
+            return certify(candidate, carried_state_parameter_observation_with_parameters(
+                candidate.mapping, candidate.coordinates.parameters, leaf, observed_parameters));
         };
         return make_ordinary_additive_producer<Candidate, Envelope, Raw>(limit,
             std::move(prepare), evaluate, candidate_count, false, true, nullptr, layout, compression);

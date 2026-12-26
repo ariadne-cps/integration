@@ -248,8 +248,10 @@ Matrix<Bounds<Raw>> native_exponential_linear_part(
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
             const auto& value = jac[i][j];
-            if (value.precision() != precision || !IntegrationDetail::finite_interval(value))
-                throw BoundingNotFoundException("Nonfinite or incompatible exponential linearization");
+            if (value.precision() != precision)
+                throw std::logic_error("Exponential linearization Jacobian precision mismatch");
+            if (!IntegrationDetail::finite_interval(value))
+                throw BoundingNotFoundException("Nonfinite exponential linearization");
             const Raw entry = midpoint(value);
             if (!is_finite(entry) || entry.precision() != precision)
                 throw BoundingNotFoundException("Nonfinite exponential linearization midpoint");

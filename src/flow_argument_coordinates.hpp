@@ -346,6 +346,23 @@ inline ExactBoxType carried_state_parameter_observation(
         conditioning, dp, [](const auto& enclosure) { return UpperBoxType(enclosure); }));
 }
 
+//! \brief Combine a state observation with already certified conditioned parameters.
+//! \details A conditioning map need not have explicit parameter coordinates
+//! in the carried chart. Do not first read fixed coordinates that do not exist.
+//! With no conditioning observation, retain the ordinary persistent-axis path.
+inline ExactBoxType carried_state_parameter_observation_with_parameters(
+    const ValidatedVectorMultivariateFunctionPatch& mapping,
+    const ExactBoxType& parameters, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters) {
+    if (observed_parameters == nullptr)
+        return carried_state_parameter_observation(mapping, parameters, leaf);
+    if (observed_parameters->dimension() != parameters.dimension() ||
+        !definitely(subset(*observed_parameters, parameters)))
+        throw std::invalid_argument("Conditioned parameter observation outside reference chart");
+    return product(carried_argument_observation(mapping, mapping.domain(), leaf),
+                   *observed_parameters);
+}
+
 //! \brief Enclose native numerical evidence in an exact DP function domain.
 //! \details Use only for geometry. The caller retains the native evidence;
 //! directed conversion must not be used as a numerical acceptance budget.

@@ -54,14 +54,15 @@ inline bool finite_interval(const Bounds<Raw>& value) {
 }
 
 //! \brief Bound the state-Jacobian discrepancy in the induced infinity norm.
-//! \details The linear part is point-valued (zero for classical Picard). Time and fixed parameter
-//! columns are deliberately excluded; their values are held constant in
-//! the mean-value argument in the state variables.
+//! \details The linear part is point-valued (zero for classical Picard).
+//! Its column count selects the differentiated argument prefix, which need
+//! not equal the number of outputs. For an ODE, time and fixed parameter
+//! columns are excluded from the mean-value argument in the state variables.
 template<class Raw>
 inline std::optional<Raw> residual_lipschitz(const ValidatedVectorMultivariateFunction& f,
     const Vector<Bounds<Raw>>& arguments, const Matrix<Bounds<Raw>>& linear,
     typename Raw::PrecisionType precision) {
-    if (linear.row_size() != f.result_size() || linear.column_size() != f.result_size() ||
+    if (linear.row_size() != f.result_size() ||
         arguments.size() != f.argument_size() || arguments.size() < linear.column_size())
         throw std::invalid_argument("Invalid residual Jacobian dimensions");
     for (SizeType i = 0u; i != arguments.size(); ++i)

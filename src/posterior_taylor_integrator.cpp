@@ -62,8 +62,10 @@ Raw patch_radius(const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& patc
     Raw radius(0u, precision);
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
         const NativeBounds value = cast_singleton(enclosure[i]);
-        if (value.precision() != precision || !finite_interval(value)) {
-            throw FlowTimeStepException("Nonfinite or incompatible Taylor posterior patch range");
+        if (value.precision() != precision)
+            throw std::logic_error("Taylor posterior patch range precision mismatch");
+        if (!finite_interval(value)) {
+            throw FlowTimeStepException("Nonfinite Taylor posterior patch range");
         }
         const Raw entry = abs(value).upper_raw();
         if (entry > radius) {
@@ -468,12 +470,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_posteri
     if constexpr (std::is_same_v<Raw, FloatDP>) {
         const auto evaluate = [certify](const Candidate& candidate, const ExactBoxType& leaf,
             const ExactBoxType* observed_parameters) {
-            auto observation = carried_state_parameter_observation(candidate.mapping,
-                candidate.evidence.parameters, leaf);
-            if (observed_parameters)
-                for (SizeType j = 0u; j != observed_parameters->dimension(); ++j)
-                    observation[candidate.evidence.point.result_size() + j] = (*observed_parameters)[j];
-            return certify(candidate, observation);
+            return certify(candidate, carried_state_parameter_observation_with_parameters(
+                candidate.mapping, candidate.evidence.parameters, leaf, observed_parameters));
         };
         return make_ordinary_additive_producer<Candidate, Proof, Raw>(limit,
             prepare, evaluate, 1u, false, true, nullptr, layout);
