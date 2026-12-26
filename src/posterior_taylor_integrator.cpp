@@ -43,9 +43,7 @@
 namespace Ariadne {
 namespace {
 
-using X = FloatDPBounds;
-using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
+using DPPosteriorVectorModel = ValidatedVectorMultivariateTaylorFunctionModelDP;
 
 using IntegrationDetail::finite_interval;
 using IntegrationDetail::residual_lipschitz;
@@ -167,9 +165,9 @@ ValidatedVectorMultivariateTaylorFunctionModel<Raw> field_on_candidate(
 }
 
 //! \brief Attach a separately proved uniform correction to one native patch.
-P with_correction(P patch, const FloatDP& radius, const FloatDP& tolerance) {
+DPPosteriorVectorModel with_correction(DPPosteriorVectorModel patch, const FloatDP& radius, const FloatDP& tolerance) {
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
-        patch.model(i).set_error(patch.model(i).error() + P::ErrorType(radius));
+        patch.model(i).set_error(patch.model(i).error() + DPPosteriorVectorModel::ErrorType(radius));
     }
     if (!is_finite(patch.error().raw()) || patch.error().raw() > tolerance) {
         throw FlowTimeStepException("Taylor posterior flow exceeds requested accuracy");
@@ -408,9 +406,9 @@ ValidatedIntegrationStep PosteriorTaylorIntegrator::_step(
 
     // Evaluate the point candidate endpoint before adding the unknown
     // path correction. Account separately for endpoint evaluation roundoff.
-    const P endpoint = with_correction(partial_evaluate(candidate.point, time_index, duration),
+    const DPPosteriorVectorModel endpoint = with_correction(partial_evaluate(candidate.point, time_index, duration),
                                        radius.value(), limit);
-    const P reach = with_correction(candidate.point, radius.value(), limit);
+    const DPPosteriorVectorModel reach = with_correction(candidate.point, radius.value(), limit);
     List<ValidatedVectorMultivariateFunctionPatch> reaches;
     reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
     return ValidatedIntegrationStep(duration, UpperBoxType(reach.range()), UpperBoxType(endpoint.range()),

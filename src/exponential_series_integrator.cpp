@@ -49,9 +49,8 @@
 namespace Ariadne {
 namespace {
 
-using X = FloatDPBounds;
-using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-using S = ValidatedScalarMultivariateTaylorFunctionModelDP;
+using DPExponentialBounds = FloatDPBounds;
+using DPExponentialVectorModel = ValidatedVectorMultivariateTaylorFunctionModelDP;
 
 using IntegrationDetail::certify_comparison_slab;
 using IntegrationDetail::ComparisonSlabRadii;
@@ -667,7 +666,7 @@ ValidatedVectorMultivariateFunctionPatch corrected(
         throw std::logic_error("Exponential correction dimension mismatch");
     }
     for (SizeType i = 0u; i != result.result_size(); ++i) {
-        result.model(i).set_error(result.model(i).error() + P::ErrorType(radii[i]));
+        result.model(i).set_error(result.model(i).error() + DPExponentialVectorModel::ErrorType(radii[i]));
     }
     if (!is_finite(result.error().raw()) || result.error().raw() > tolerance) {
         throw FlowTimeStepException("Exponential flow exceeds the requested accuracy");
@@ -684,7 +683,7 @@ ValidatedVectorMultivariateFunctionPatch corrected(
 ValidatedIntegrationStep compress_certified_output(
     const ValidatedIntegrationStep& original, const FloatDP& limit) {
     ExponentialProfileTimer timing(ExponentialProfileStage::OutputCompression);
-    const FloatDP threshold = (X(limit) / X(1024u, dp)).lower_raw();
+    const FloatDP threshold = (DPExponentialBounds(limit) / DPExponentialBounds(1024u, dp)).lower_raw();
     if (!(threshold > FloatDP(0u, dp))) {
         return original;
     }
@@ -728,8 +727,8 @@ struct CertifiedCandidate {
 
 //! \brief Legacy wrapper: keep native candidate ranking and final accuracy.
 std::optional<CertifiedCandidate> certify_reference(
-    const ValidatedVectorMultivariateFunction& field, const Matrix<X>& linear,
-    const std::vector<P>& forcing, const ValidatedIntegrationStep& reference,
+    const ValidatedVectorMultivariateFunction& field, const Matrix<DPExponentialBounds>& linear,
+    const std::vector<DPExponentialVectorModel>& forcing, const ValidatedIntegrationStep& reference,
     const FloatDP& trial_radius, const FloatDP& limit, DegreeType evaluation_degree,
     const EquationCoordinates& coordinates) {
     const auto radii = dp_exponential_kernel.certify_reference_radii(field, linear, forcing, reference,
@@ -875,8 +874,8 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
     const ExactBoxType argument_domain = np == 0u ? initial : product(initial, constant_parameters);
     const FloatDP limit(cast_exact(_tolerance.value()), dp);
     // Reserve room for the nonlinear correction and its outward addition.
-    const FloatDP reference_limit = (X(limit) / X(8u, dp)).lower_raw();
-    const FloatDP trial_radius = (X(limit) * X(3u, dp) / X(4u, dp)).lower_raw();
+    const FloatDP reference_limit = (DPExponentialBounds(limit) / DPExponentialBounds(8u, dp)).lower_raw();
+    const FloatDP trial_radius = (DPExponentialBounds(limit) * DPExponentialBounds(3u, dp) / DPExponentialBounds(4u, dp)).lower_raw();
     if (!(reference_limit > FloatDP(0u, dp)) || !(trial_radius > FloatDP(0u, dp))) {
         throw FlowTimeStepException("Exponential accuracy budget underflow");
     }
@@ -904,7 +903,7 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_step(
                                   static_cast<unsigned>(_slab_degree.value())
                             : _defect_order);
     std::optional<CertifiedCandidate> best;
-    std::vector<P> forcing;
+    std::vector<DPExponentialVectorModel> forcing;
     const unsigned first_iteration = graded && forcing_degree != 0u &&
                                              _graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY
                                        ? 1u
