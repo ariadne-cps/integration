@@ -66,6 +66,18 @@ ValidatedIntegrationStep exponential_polynomial_step(
     const StepSizeType& initial_time = StepSizeType(0u),
     const ExactBoxType& constant_parameters = ExactBoxType(0u));
 
+//! \brief The same forced-reference kernel with a native MP error budget.
+//! \details Matrix, coefficients, correction and all native range arithmetic
+//! use the actual precision of tolerance. Function domains remain DP.
+ValidatedIntegrationStep exponential_polynomial_step(
+    const Matrix<FloatMPBounds>& linear,
+    const std::vector<ValidatedVectorMultivariateTaylorFunctionModelMP>& forcing,
+    const StepSizeType& duration, const FloatMP& tolerance,
+    TemporalOrder temporal_degree = TemporalOrder(8u),
+    SizeType maximum_patches = 4096u,
+    const StepSizeType& initial_time = StepSizeType(0u),
+    const ExactBoxType& constant_parameters = ExactBoxType(0u));
+
 } // namespace Ariadne
 
 #endif // ARIADNE_EXPONENTIAL_POLYNOMIAL_STEP_HPP

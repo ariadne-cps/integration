@@ -39,13 +39,17 @@ namespace Ariadne {
 namespace IntegrationDetail {
 
 //! \brief Nonnegative componentwise upper bounds, at double precision.
-using CorrectionVector = std::vector<FloatDP>;
+template<class Raw>
+using TypedCorrectionVector = std::vector<Raw>;
+using CorrectionVector = TypedCorrectionVector<FloatDP>;
 
 //! \brief Uniform correction box and separate right endpoint box.
-struct ComparisonSlabRadii {
-    CorrectionVector tube;
-    CorrectionVector endpoint;
+template<class Raw>
+struct TypedComparisonSlabRadii {
+    TypedCorrectionVector<Raw> tube;
+    TypedCorrectionVector<Raw> endpoint;
 };
+using ComparisonSlabRadii = TypedComparisonSlabRadii<FloatDP>;
 
 //! \brief Enclose w'=C*w+d on a time slab and test a strict correction box.
 //! \details C is a point Metzler matrix (nonnegative off-diagonal entries).
@@ -63,14 +67,17 @@ struct ComparisonSlabRadii {
 //! used for the inequalities is outward-rounded. The caller must
 //! supply the domain and regularity for ODE existence/continuation.
 //! A failed calculation or an inconclusive inclusion gives nullopt.
-inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
-    const Matrix<FloatDPBounds>& comparison, const CorrectionVector& incoming,
-    const CorrectionVector& defect, const FloatDPBounds& length, const FloatDP& trial_radius) {
-    using X = FloatDPBounds;
-    const FloatDP zero(0u, dp);
+template<class Raw>
+inline std::optional<TypedComparisonSlabRadii<Raw>> certify_comparison_slab(
+    const Matrix<Bounds<Raw>>& comparison, const TypedCorrectionVector<Raw>& incoming,
+    const TypedCorrectionVector<Raw>& defect, const Bounds<Raw>& length, const Raw& trial_radius) {
+    using X = Bounds<Raw>;
+    const auto precision = trial_radius.precision();
+    const Raw zero(0u, precision);
     const SizeType n = comparison.row_size();
     if (n == 0u || comparison.column_size() != n || incoming.size() != n ||
         defect.size() != n || !PosteriorDetail::valid_bound(trial_radius) ||
+        length.precision() != precision || comparison.zero_element().precision() != precision ||
         !finite_interval(length)) {
         return std::nullopt;
     }
@@ -79,8 +86,8 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
     }
     bool zero_error = true;
     for (SizeType i = 0u; i != n; ++i) {
-        if (!PosteriorDetail::valid_bound(incoming[i]) ||
-            !PosteriorDetail::valid_bound(defect[i])) {
+        if (incoming[i].precision() != precision || defect[i].precision() != precision ||
+            !PosteriorDetail::valid_bound(incoming[i]) || !PosteriorDetail::valid_bound(defect[i])) {
             return std::nullopt;
         }
         if (!(incoming[i] < trial_radius)) {
@@ -91,7 +98,7 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
         }
         for (SizeType j = 0u; j != n; ++j) {
             const X entry = comparison[i][j];
-            if (!finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
+            if (entry.precision() != precision || !finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
                 return std::nullopt;
             }
             if (i != j && entry.lower_raw() < zero) {
@@ -100,11 +107,11 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
         }
     }
     if (zero_error) {
-        return ComparisonSlabRadii{CorrectionVector(n, zero), CorrectionVector(n, zero)};
+        return TypedComparisonSlabRadii<Raw>{TypedCorrectionVector<Raw>(n, zero), TypedCorrectionVector<Raw>(n, zero)};
     }
-    const FloatDP horizon = length.upper_raw();
+    const Raw horizon = length.upper_raw();
     const Matrix<X> argument(comparison * X(horizon));
-    const auto phi = MatrixPhiFunctions<ValidatedTag, DoublePrecision>(dp)(argument, 1u);
+    const auto phi = MatrixPhiFunctions<ValidatedTag, typename Raw::PrecisionType>(precision)(argument, 1u);
     if (phi.status != MatrixExponentialStatus::SUCCESS) {
         return std::nullopt;
     }
@@ -112,7 +119,7 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
     // comparison ensure that the exponential and integral upper bounds are nonnegative.
     const auto& exponential = phi.data.value()[0u];
     const auto& integral_factor = phi.data.value()[1u];
-    CorrectionVector positive_rate(n, zero);
+    TypedCorrectionVector<Raw> positive_rate(n, zero);
     for (SizeType i = 0u; i != n; ++i) {
         X rate(defect[i]);
         for (SizeType j = 0u; j != n; ++j) {
@@ -126,7 +133,7 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
         }
     }
     const bool exact_endpoint = length.lower_raw() == horizon;
-    ComparisonSlabRadii result{CorrectionVector(n, zero), CorrectionVector(n, zero)};
+    TypedComparisonSlabRadii<Raw> result{TypedCorrectionVector<Raw>(n, zero), TypedCorrectionVector<Raw>(n, zero)};
     for (SizeType i = 0u; i != n; ++i) {
         X tube(incoming[i]);
         X endpoint(zero);
@@ -151,6 +158,12 @@ inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
         }
     }
     return result;
+}
+
+inline std::optional<ComparisonSlabRadii> certify_comparison_slab(
+    const Matrix<FloatDPBounds>& comparison, const CorrectionVector& incoming,
+    const CorrectionVector& defect, const FloatDPBounds& length, const FloatDP& trial_radius) {
+    return certify_comparison_slab<FloatDP>(comparison, incoming, defect, length, trial_radius);
 }
 
 } // namespace IntegrationDetail

@@ -11,6 +11,7 @@
 #define ARIADNE_EXPONENTIAL_POLYNOMIAL_HPP
 
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include "algebra/matrix.hpp"
@@ -39,12 +40,12 @@ namespace Ariadne::IntegrationDetail {
 //! monomials. The retained coefficients use the usual validated centres.
 //! A trivial sweeper keeps the full expansion. Preserve the input policy.
 //! This is private to the exponential integration kernels.
-template<class ComponentAccessor>
-inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_product(
-    const Matrix<FloatDPBounds>& matrix, const ExactBoxType& domain,
+template<class Raw, class ComponentAccessor>
+inline ValidatedVectorMultivariateTaylorFunctionModel<Raw> coefficient_matrix_product(
+    const Matrix<Bounds<Raw>>& matrix, const ExactBoxType& domain,
     SizeType columns, const ComponentAccessor& component_at) {
-    using M = ValidatedTaylorModelDP;
-    using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    using M = TaylorModel<ValidatedTag, Raw>;
+    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
     const SizeType rows = matrix.row_size();
     const SizeType as = domain.dimension();
     if (columns == 0u || rows == 0u || matrix.column_size() != columns) {
@@ -54,35 +55,40 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     // updates the components, but properties() reads the vector's zero element,
     // which can still carry the original policy.
     const auto sweeper = component_at(0u).sweeper();
-    const auto* graded = dynamic_cast<const GradedSweeper<FloatDP>*>(sweeper.raw_const_pointer());
+    const auto precision = sweeper.precision();
+    if (matrix.zero_element().precision() != precision)
+        throw std::invalid_argument("Exponential matrix product precision mismatch");
+    const auto* graded = dynamic_cast<const GradedSweeper<Raw>*>(sweeper.raw_const_pointer());
     if (graded == nullptr &&
-        dynamic_cast<const TrivialSweeper<FloatDP>*>(sweeper.raw_const_pointer()) == nullptr) {
+        dynamic_cast<const TrivialSweeper<Raw>*>(sweeper.raw_const_pointer()) == nullptr) {
         throw std::invalid_argument("Unsupported exponential coefficient matrix sweep policy");
     }
-    const FloatDP nil(0u, dp);
+    const Raw nil(0u, precision);
     struct Weight {
-        FloatDP lower;
-        FloatDP upper;
-        FloatDP magnitude;
+        Raw lower;
+        Raw upper;
+        Raw magnitude;
     };
     std::vector<Weight> weights;
     weights.reserve(rows * columns);
     for (SizeType i = 0u; i != rows; ++i) {
         for (SizeType j = 0u; j != columns; ++j) {
             const auto& entry = matrix[i][j];
-            const FloatDP lo = entry.lower_raw();
-            const FloatDP hi = entry.upper_raw();
+            const Raw lo = entry.lower_raw();
+            const Raw hi = entry.upper_raw();
+            if (lo.precision() != precision || hi.precision() != precision)
+                throw std::invalid_argument("Exponential matrix entry precision mismatch");
             if (!is_finite(lo) || !is_finite(hi) || lo > hi) {
                 throw std::overflow_error("Nonfinite exponential reference matrix entry");
             }
-            const FloatDP negative_lower = -lo;
+            const Raw negative_lower = -lo;
             weights.push_back({lo, hi, hi > negative_lower ? hi : negative_lower});
         }
     }
 
-    std::vector<M::ConstIterator> cursors, ends;
+    std::vector<typename M::ConstIterator> cursors, ends;
     std::vector<MultiIndex> cursor_indices;
-    std::vector<FloatDP> input_errors;
+    std::vector<Raw> input_errors;
     cursors.reserve(columns);
     ends.reserve(columns);
     cursor_indices.reserve(columns);
@@ -90,20 +96,20 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     SizeType largest_expansion = 0u;
     for (SizeType j = 0u; j != columns; ++j) {
         const auto& component = component_at(j);
-        if (component.argument_size() != as) {
+        if (component.argument_size() != as || component.precision() != precision) {
             throw std::invalid_argument("Incompatible exponential coefficient matrix argument dimension");
         }
         const auto component_sweeper = component.sweeper();
         if (graded != nullptr) {
             const auto* component_graded =
-                dynamic_cast<const GradedSweeper<FloatDP>*>(component_sweeper.raw_const_pointer());
+                dynamic_cast<const GradedSweeper<Raw>*>(component_sweeper.raw_const_pointer());
             if (component_graded == nullptr || component_graded->degree() != graded->degree()) {
                 throw std::invalid_argument("Inconsistent exponential coefficient matrix sweep policies");
             }
-        } else if (dynamic_cast<const TrivialSweeper<FloatDP>*>(component_sweeper.raw_const_pointer()) == nullptr) {
+        } else if (dynamic_cast<const TrivialSweeper<Raw>*>(component_sweeper.raw_const_pointer()) == nullptr) {
             throw std::invalid_argument("Inconsistent exponential coefficient matrix sweep policies");
         }
-        const FloatDP error = component.error().raw();
+        const Raw error = component.error().raw();
         if (!is_finite(error)) {
             throw std::overflow_error("Nonfinite exponential reference input remainder");
         }
@@ -120,7 +126,7 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
     }
     const ReverseLexicographicLess less;
     std::vector<MultiIndex> indices;
-    std::vector<FloatDP> values;
+    std::vector<Raw> values;
     indices.reserve(largest_expansion);
     values.reserve(largest_expansion * columns);
     while (true) {
@@ -137,7 +143,9 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
         indices.push_back(*key);
         for (SizeType j = 0u; j != columns; ++j) {
             if (cursors[j] != ends[j] && cursor_indices[j] == indices.back()) {
-                const FloatDP value = cursors[j]->coefficient();
+                const Raw value = cursors[j]->coefficient();
+                if (value.precision() != precision)
+                    throw std::invalid_argument("Exponential input coefficient precision mismatch");
                 if (!is_finite(value)) {
                     throw std::overflow_error("Nonfinite exponential reference input coefficient");
                 }
@@ -163,10 +171,10 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
             }
         }
     }
-    std::vector<FloatDP> centres(count * rows, nil);
-    std::vector<FloatDP> errors(rows, nil);
+    std::vector<Raw> centres(count * rows, nil);
+    std::vector<Raw> errors(rows, nil);
     {
-        RoundingSession<FloatDP> rounding;
+        RoundingSession<Raw> rounding;
         rounding.set(near);
         for (SizeType s = 0u; s != count; ++s) {
             if (!retained[s]) {
@@ -174,7 +182,7 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
             }
             const SizeType offset = s * columns;
             for (SizeType i = 0u; i != rows; ++i) {
-                FloatDP centre(0u, dp);
+                Raw centre(0u, precision);
                 for (SizeType j = 0u; j != columns; ++j) {
                     const auto& value = values[offset + j];
                     const auto& weight = weights[i * columns + j];
@@ -198,8 +206,8 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
         for (SizeType s = 0u; s != count; ++s) {
             const SizeType offset = s * columns;
             for (SizeType i = 0u; i != rows; ++i) {
-                FloatDP upper(0u, dp);
-                FloatDP negative_lower(0u, dp);
+                Raw upper(0u, precision);
+                Raw negative_lower(0u, precision);
                 for (SizeType j = 0u; j != columns; ++j) {
                     const auto& value = values[offset + j];
                     const auto& weight = weights[i * columns + j];
@@ -219,8 +227,8 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
                                     upper < negative_lower ? negative_lower : upper);
                 } else {
                     const auto& centre = centres[s * rows + i];
-                    const FloatDP above = sub(rounded, upper, centre);
-                    const FloatDP below = add(rounded, negative_lower, centre);
+                    const Raw above = sub(rounded, upper, centre);
+                    const Raw below = add(rounded, negative_lower, centre);
                     errors[i] = add(rounded, errors[i], above < below ? below : above);
                 }
             }
@@ -240,18 +248,32 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
                 component._append(indices[s], centre);
             }
         }
-        component.set_error(M::ErrorType(errors[i]));
+        component.set_error(typename M::ErrorType(errors[i]));
         result.model(i) = std::move(component);
     }
     return result;
 }
 
 //! \brief Apply the coefficient matrix action to one native vector patch.
+template<class ComponentAccessor>
+inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_product(
+    const Matrix<FloatDPBounds>& matrix, const ExactBoxType& domain,
+    SizeType columns, const ComponentAccessor& component_at) {
+    return coefficient_matrix_product<FloatDP>(matrix, domain, columns, component_at);
+}
+
+template<class Raw>
+inline ValidatedVectorMultivariateTaylorFunctionModel<Raw> coefficient_matrix_product(
+    const Matrix<Bounds<Raw>>& matrix,
+    const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& patch) {
+    return coefficient_matrix_product<Raw>(matrix, patch.domain(), patch.result_size(),
+        [&](SizeType j) -> const TaylorModel<ValidatedTag, Raw>& { return patch.model(j); });
+}
+
 inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_product(
     const Matrix<FloatDPBounds>& matrix,
     const ValidatedVectorMultivariateTaylorFunctionModelDP& patch) {
-    return coefficient_matrix_product(matrix, patch.domain(), patch.result_size(),
-                                      [&](SizeType j) -> const ValidatedTaylorModelDP& { return patch.model(j); });
+    return coefficient_matrix_product<FloatDP>(matrix, patch);
 }
 
 //! \brief Enclose binomial weights binom(k,j)/2^k through the maximum slab degree.
@@ -259,25 +281,28 @@ inline ValidatedVectorMultivariateTaylorFunctionModelDP coefficient_matrix_produ
 //! ordinary low orders, but the highest supported degrees need directed
 //! coefficient bounds. The table is immutable and shared across reference
 //! calls; validated arithmetic also covers its construction.
-inline const std::vector<std::vector<FloatDPBounds>>& normalized_temporal_weights() {
-    static const auto weights = [] {
-        const FloatDPBounds half_weight(0.5_x, dp);
-        const FloatDPBounds nil(0u, dp);
-        std::vector<std::vector<FloatDPBounds>> rows;
-        rows.reserve(65u);
-        rows.push_back({FloatDPBounds(1u, dp)});
-        for (SizeType k = 1u; k <= 64u; ++k) {
-            const auto& previous = rows.back();
-            std::vector<FloatDPBounds> row(k + 1u, nil);
-            row[0u] = half_weight * previous[0u];
-            for (SizeType j = 1u; j < k; ++j) {
-                row[j] = half_weight * (previous[j - 1u] + previous[j]);
-            }
-            row[k] = half_weight * previous[k - 1u];
-            rows.push_back(std::move(row));
+template<class Raw>
+inline std::vector<std::vector<Bounds<Raw>>> make_normalized_temporal_weights(typename Raw::PrecisionType precision) {
+    const Bounds<Raw> half_weight(0.5_x, precision);
+    const Bounds<Raw> nil(0u, precision);
+    std::vector<std::vector<Bounds<Raw>>> rows;
+    rows.reserve(65u);
+    rows.push_back({Bounds<Raw>(1u, precision)});
+    for (SizeType k = 1u; k <= 64u; ++k) {
+        const auto& previous = rows.back();
+        std::vector<Bounds<Raw>> row(k + 1u, nil);
+        row[0u] = half_weight * previous[0u];
+        for (SizeType j = 1u; j < k; ++j) {
+            row[j] = half_weight * (previous[j - 1u] + previous[j]);
         }
-        return rows;
-    }();
+        row[k] = half_weight * previous[k - 1u];
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+inline const std::vector<std::vector<FloatDPBounds>>& normalized_temporal_weights() {
+    static const auto weights = make_normalized_temporal_weights<FloatDP>(dp);
     return weights;
 }
 
@@ -292,24 +317,26 @@ inline const std::vector<std::vector<FloatDPBounds>>& normalized_temporal_weight
 //! Each original model error contributes at most itself, since 0<=u<=1.
 //! Emit the final expansion once in reverse lexicographic order, avoiding
 //! intermediate Taylor models and repeated embedded Horner products.
-inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
-    const std::vector<const ValidatedTaylorModelDP*>& coefficients) {
-    using M = ValidatedTaylorModelDP;
+template<class Raw>
+inline TaylorModel<ValidatedTag, Raw> assemble_normalized_temporal_polynomial(
+    const std::vector<const TaylorModel<ValidatedTag, Raw>*>& coefficients) {
+    using M = TaylorModel<ValidatedTag, Raw>;
     if (coefficients.empty() || coefficients.size() > 65u) {
         throw std::invalid_argument("Invalid exponential temporal polynomial degree");
     }
     const SizeType count = coefficients.size();
     const SizeType as = coefficients.front()->argument_size();
-    const FloatDP nil(0u, dp);
-    M::ErrorType input_error(nil);
-    std::vector<M::ConstIterator> cursors, ends;
+    const auto precision = coefficients.front()->precision();
+    const Raw nil(0u, precision);
+    typename M::ErrorType input_error(nil);
+    std::vector<typename M::ConstIterator> cursors, ends;
     std::vector<MultiIndex> cursor_indices;
     cursors.reserve(count);
     ends.reserve(count);
     cursor_indices.reserve(count);
     SizeType largest_expansion = 0u;
     for (const auto* coefficient: coefficients) {
-        if (coefficient->argument_size() != as) {
+        if (coefficient->argument_size() != as || coefficient->precision() != precision) {
             throw std::invalid_argument("Incompatible exponential temporal coefficients");
         }
         input_error += coefficient->error();
@@ -327,7 +354,7 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
     // Merge the spatial streams only once. Missing terms are exactly zero.
     const ReverseLexicographicLess less;
     std::vector<MultiIndex> spatial_indices;
-    std::vector<FloatDP> values;
+    std::vector<Raw> values;
     spatial_indices.reserve(largest_expansion);
     values.reserve(largest_expansion * count);
     while (true) {
@@ -345,7 +372,10 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
         const auto& current = spatial_indices.back();
         for (SizeType k = 0u; k != count; ++k) {
             if (cursors[k] != ends[k] && cursor_indices[k] == current) {
-                values.push_back(FloatDP(cursors[k]->coefficient()));
+                const Raw value(cursors[k]->coefficient());
+                if (value.precision() != precision || !is_finite(value))
+                    throw std::invalid_argument("Invalid exponential temporal coefficient");
+                values.push_back(value);
                 ++cursors[k];
                 if (cursors[k] != ends[k]) {
                     cursor_indices[k] = cursors[k]->index();
@@ -356,17 +386,26 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
         }
     }
 
-    const auto& weights = normalized_temporal_weights();
+    // Preserve the immutable binary64 table. A native MP table must be
+    // constructed at the actual bit count; never reuse a table of another precision.
+    const auto native_weights = [&]() {
+        if constexpr (std::is_same_v<Raw, FloatDP>) return std::vector<std::vector<Bounds<Raw>>>{};
+        else return make_normalized_temporal_weights<Raw>(precision);
+    }();
+    const auto& weights = [&]() -> const std::vector<std::vector<Bounds<Raw>>>& {
+        if constexpr (std::is_same_v<Raw, FloatDP>) return normalized_temporal_weights();
+        else return native_weights;
+    }();
     const SizeType spatial_count = spatial_indices.size();
-    std::vector<FloatDP> centres(values.size(), nil);
-    FloatDP roundoff(0u, dp);
+    std::vector<Raw> centres(values.size(), nil);
+    Raw roundoff(0u, precision);
     {
-        RoundingSession<FloatDP> rounding;
+        RoundingSession<Raw> rounding;
         rounding.set(near);
         for (SizeType s = 0u; s != spatial_count; ++s) {
             const SizeType offset = s * count;
             for (SizeType j = 0u; j != count; ++j) {
-                FloatDP centre(0u, dp);
+                Raw centre(0u, precision);
                 for (SizeType k = j; k != count; ++k) {
                     const auto& value = values[offset + k];
                     if (value != nil) {
@@ -383,8 +422,8 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
         for (SizeType s = 0u; s != spatial_count; ++s) {
             const SizeType offset = s * count;
             for (SizeType j = 0u; j != count; ++j) {
-                FloatDP upper(0u, dp);
-                FloatDP negative_lower(0u, dp);
+                Raw upper(0u, precision);
+                Raw negative_lower(0u, precision);
                 for (SizeType k = j; k != count; ++k) {
                     const auto& value = values[offset + k];
                     if (value != nil) {
@@ -397,8 +436,8 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
                     }
                 }
                 const auto& centre = centres[offset + j];
-                const FloatDP above = sub(rounded, upper, centre);
-                const FloatDP below = add(rounded, negative_lower, centre);
+                const Raw above = sub(rounded, upper, centre);
+                const Raw below = add(rounded, negative_lower, centre);
                 roundoff = add(rounded, roundoff, above < below ? below : above);
             }
         }
@@ -406,7 +445,7 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
     if (!is_finite(roundoff)) {
         throw std::overflow_error("Nonfinite exponential temporal rounding-error bound");
     }
-    const auto error = input_error + M::ErrorType(roundoff);
+    const auto error = input_error + typename M::ErrorType(roundoff);
     if (!is_finite(error.raw())) {
         throw std::overflow_error("Nonfinite exponential temporal remainder");
     }
@@ -431,6 +470,11 @@ inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
     }
     result.set_error(error);
     return result;
+}
+
+inline ValidatedTaylorModelDP assemble_normalized_temporal_polynomial(
+    const std::vector<const ValidatedTaylorModelDP*>& coefficients) {
+    return assemble_normalized_temporal_polynomial<FloatDP>(coefficients);
 }
 
 } // namespace Ariadne::IntegrationDetail

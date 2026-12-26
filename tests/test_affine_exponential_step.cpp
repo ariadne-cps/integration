@@ -29,6 +29,8 @@
 #include "function/taylor_function.hpp"
 #include "integration/affine_exponential_step.hpp"
 #include "integration/exponential_polynomial_step.hpp"
+#include "integration/exponential_bounder.hpp"
+#include "../src/vector_posterior_correction.hpp"
 #include "logging/test_runner.hpp"
 
 #include "ariadne-testing.hpp"
@@ -210,6 +212,81 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
         (void)zero;
     }
 
+    //! \brief Native MP singular polynomial forcing, independent endpoint and slab certificates.
+    void test_mp_polynomial_reference_and_comparison() {
+        using X = FloatMPBounds;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
+        using namespace IntegrationDetail;
+        const ExactBoxType states{{0.125_x, 0.25_x}, {0.25_x, 0.5_x}};
+        const ExactBoxType parameters{{0.5_x, 0.75_x}};
+        const auto domain = product(states, parameters);
+        const StepSizeType duration(0.25_x), start(0.5_x);
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const X zero(0u, precision), one(1u, precision);
+            const FloatMP tolerance(precision.bits()==53u ? 0x1p-24_x : 0x1p-70_x, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            Matrix<X> linear(2u, 2u, zero);
+            linear[0u][1u] = one;
+            // x'=y, y'=p*(t/h). Exact solution has a cubic time term.
+            M r0(2u, domain, sweeper), r1(2u, domain, sweeper);
+            r1.model(1u) = Scalar::coordinate(domain, 2u, sweeper).model();
+            const std::vector<M> forcing{r0,r1};
+            const auto step = exponential_polynomial_step(linear, forcing, duration, tolerance,
+                TemporalOrder(4u), 16u, start, parameters);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.time_step(), duration);
+            ARIADNE_TESTING_EXPECT_EQUAL(step.reach_time_index().value(), 3u);
+            const Vector<X> sample{X(0.1875_x, precision), X(0.375_x, precision), X(0.625_x, precision)};
+            const X h(duration, precision);
+            const auto verify = [&](const ValidatedVectorMultivariateFunctionPatch& patch, const X& elapsed) {
+                const auto* native = dynamic_cast<const M*>(patch.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(native != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), domain);
+                const auto values = (*native)(sample);
+                const X exact_y = sample[1u] + sample[2u]*elapsed*elapsed/(X(2u, precision)*h);
+                const X exact_x = sample[0u] + sample[1u]*elapsed +
+                    sample[2u]*elapsed*elapsed*elapsed/(X(6u, precision)*h);
+                ARIADNE_TESTING_PROVE(refines(exact_y, values[1u]));
+                // The rational analytic value is itself rounded outward;
+                // require overlap and a genuinely small validated remainder.
+                ARIADNE_TESTING_PROVE(!definitely(disjoint(exact_x, values[0u])));
+                ARIADNE_TESTING_PROVE(native->error().raw() <= tolerance);
+            };
+            verify(step.evolve_model(), h);
+            const auto sections = step.reach_sections(start + hlf(duration));
+            ARIADNE_TESTING_REQUIRE(!sections.empty());
+            for (const auto& section : sections) verify(section, X(hlf(duration), precision));
+            const auto& bound = step.native_evolve<FloatMP>();
+            ARIADNE_TESTING_EXPECT_EQUAL(bound[0u].lower_bound().raw().precision(), precision);
+
+            // Metzler comparison: w'=d and w(0)=incoming.
+            const Matrix<X> comparison(2u,2u,zero);
+            const std::vector<FloatMP> incoming{FloatMP(0.125_x, precision),FloatMP(0u, precision)};
+            const std::vector<FloatMP> defect{FloatMP(0.25_x, precision),FloatMP(0.5_x, precision)};
+            const auto proof = certify_comparison_slab<FloatMP>(comparison, incoming, defect, h, FloatMP(1u, precision));
+            ARIADNE_TESTING_REQUIRE(proof.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(proof->endpoint[0u].precision(), precision);
+            ARIADNE_TESTING_PROVE(proof->endpoint[0u] >= FloatMP(0.1875_x, precision));
+            ARIADNE_TESTING_PROVE(proof->endpoint[1u] >= FloatMP(0.125_x, precision));
+            ARIADNE_TESTING_PROVE(!certify_comparison_slab<FloatMP>(comparison, incoming, defect, h,
+                FloatMP(0.125_x, precision)).has_value());
+
+            const auto args = EffectiveScalarMultivariateFunction::coordinates(2u);
+            const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{args[1u], args[0u]*args[0u]});
+            const Vector<X> observation{X(0.125_x,0.25_x,precision),X(0.25_x,0.5_x,precision)};
+            const auto selected = exponential_linear_part(field, observation, precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(selected[1u][0u].lower_raw(), FloatMP(0.375_x, precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(selected[1u][0u].upper_raw().precision(), precision);
+            const auto other = MultiplePrecision(precision.bits()==53u ? 128_bits : 53_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, exponential_linear_part(field, observation, other));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                exponential_polynomial_step(linear, forcing, duration, FloatMP(0x1p-24_x,other),
+                    TemporalOrder(4u),16u,start,parameters));
+        }
+    }
+
     void test_contract_violations() {
         const FloatDPBounds zero(0u, dp);
         const Matrix<FloatDPBounds> linear(1u, 1u, FloatDPBounds(1u, dp));
@@ -260,6 +337,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_stiff_diagonal);
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_rotated_modes);
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_contract_violations);
+    ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_mp_polynomial_reference_and_comparison);
     ARIADNE_TESTING_ADD_TEST(TestAffineExponentialStep, test_representability_and_polynomial_contracts);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

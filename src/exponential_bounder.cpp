@@ -229,28 +229,64 @@ PreparedExponentialBound prepare_bound(
 
 } // namespace
 
-Matrix<FloatDPBounds> exponential_linear_part(
-    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& arguments) {
+namespace {
+
+//! \brief Choose a point state Jacobian from a native midpoint observation.
+template<class Raw>
+Matrix<Bounds<Raw>> native_exponential_linear_part(
+    const ValidatedVectorMultivariateFunction& f, const Vector<Bounds<Raw>>& centre,
+    typename Raw::PrecisionType precision) {
     const SizeType n = f.result_size();
-    if (n == 0u || f.argument_size() < n ||
-        arguments.dimension() != f.argument_size() || !finite_domain(arguments)) {
+    if (n == 0u || f.argument_size() < n || centre.size() != f.argument_size())
         throw std::invalid_argument("Invalid exponential linearization domain");
-    }
-    const auto jac = f.jacobian(cast_singleton(centre_box(arguments)));
-    Matrix<BoundsScalar> linear(n, n, BoundsScalar(0u, dp));
+    for (SizeType i = 0u; i != centre.size(); ++i)
+        if (centre[i].precision() != precision || !IntegrationDetail::finite_interval(centre[i]) ||
+            centre[i].lower_raw() != centre[i].upper_raw())
+            throw std::invalid_argument("Invalid native exponential linearization centre");
+    const auto jac = f.jacobian(centre);
+    Matrix<Bounds<Raw>> linear(n, n, Bounds<Raw>(0u, precision));
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
-            if (!finite_interval(jac[i][j])) {
-                throw BoundingNotFoundException("Nonfinite exponential linearization");
-            }
-            const FloatDP entry = midpoint(jac[i][j]);
-            if (!is_finite(entry)) {
+            const auto& value = jac[i][j];
+            if (value.precision() != precision || !IntegrationDetail::finite_interval(value))
+                throw BoundingNotFoundException("Nonfinite or incompatible exponential linearization");
+            const Raw entry = midpoint(value);
+            if (!is_finite(entry) || entry.precision() != precision)
                 throw BoundingNotFoundException("Nonfinite exponential linearization midpoint");
-            }
-            linear[i][j] = BoundsScalar(entry);
+            linear[i][j] = Bounds<Raw>(entry);
         }
     }
     return linear;
+}
+
+} // namespace
+
+Matrix<FloatDPBounds> exponential_linear_part(
+    const ValidatedVectorMultivariateFunction& f, const BoxDomainType& arguments) {
+    if (arguments.dimension() != f.argument_size() || !finite_domain(arguments))
+        throw std::invalid_argument("Invalid exponential linearization domain");
+    return native_exponential_linear_part<FloatDP>(f, cast_singleton(centre_box(arguments)), dp);
+}
+
+Matrix<FloatMPBounds> exponential_linear_part(
+    const ValidatedVectorMultivariateFunction& f, const Vector<FloatMPBounds>& arguments,
+    MultiplePrecision precision) {
+    if (arguments.size() != f.argument_size())
+        throw std::invalid_argument("Invalid native exponential linearization domain");
+    Vector<FloatMPBounds> centre(arguments.size(), precision);
+    for (SizeType i = 0u; i != arguments.size(); ++i) {
+        const auto& value = arguments[i];
+        if (value.precision() != precision || !IntegrationDetail::finite_interval(value))
+            throw std::invalid_argument("Invalid native exponential linearization domain");
+        // Form the midpoint as an exact dyadic before rounding at the
+        // selected precision. No conversion through a binary64 chart.
+        const FloatMP entry(hlf(Dyadic(value.lower_raw()) + Dyadic(value.upper_raw())),
+            FloatMP::ROUND_TO_NEAREST, precision);
+        if (!is_finite(entry))
+            throw BoundingNotFoundException("Nonfinite exponential linearization centre");
+        centre.set(i, FloatMPBounds(entry));
+    }
+    return native_exponential_linear_part<FloatMP>(f, centre, precision);
 }
 
 ExponentialBounder::ExponentialBounder(LipschitzTolerance lipschitz, MinimumStepSize minimum_step)

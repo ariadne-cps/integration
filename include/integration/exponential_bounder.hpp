@@ -47,6 +47,12 @@ Matrix<FloatDPBounds> exponential_linear_part(
     const ValidatedVectorMultivariateFunction& f,
     const BoxDomainType& arguments);
 
+//! \brief Select the same frozen point Jacobian from native MP arguments.
+//! \details All arguments, including absolute time, have the supplied bit count.
+Matrix<FloatMPBounds> exponential_linear_part(
+    const ValidatedVectorMultivariateFunction& f,
+    const Vector<FloatMPBounds>& arguments, MultiplePrecision precision);
+
 //! \brief Certify flow bounds with a linear semigroup and a residual contraction.
 //! \details Supports autonomous, parametric, explicitly timed and timed
 //! parametric equations. Choose a frozen state Jacobian at the midpoint
