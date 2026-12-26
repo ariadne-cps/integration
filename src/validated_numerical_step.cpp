@@ -129,7 +129,8 @@ struct PreparedCoordinatedCompletion {
     template<class Producer, class Tuned, class Retune, class Make, class Limit>
     std::optional<TypedNativeParameterRestartPlan<Raw>> restart(
         const StepSizeType& duration, bool temporal_retry_available,
-        const StepSizeType& minimum, const StepSizeType& producer_minimum, SizeType temporal_limit,
+        const StepSizeType& minimum, const StepSizeType& producer_minimum,
+        const std::optional<SizeType>& temporal_limit,
         Producer& producer, Tuned& tuned, const Retune& retune, const Make& make, const Limit& limit) {
         if (!failure) return std::nullopt;
         auto cap = duration;
