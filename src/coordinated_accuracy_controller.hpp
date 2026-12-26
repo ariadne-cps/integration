@@ -817,6 +817,26 @@ class TypedCoordinatedControllerState {
     std::shared_ptr<const History> _history;
     Attempt _attempt;
 
+    //! \brief Complete a prepared chart change without publishing failed proposal history.
+    template<class Controller, class Prepared>
+    auto complete_reconditioned(Controller& controller, const IntegratorBase& integrator, Prepared prepared) {
+        if (!prepared.request)
+            return std::move(prepared.result);
+        auto trial = controller;
+        if (prepared.result.decision.status == ReconditioningDecisionStatus::Ready)
+            trial.reset_history();
+        try {
+            prepared.result.step.emplace(trial.step(integrator, *prepared.request));
+        } catch (...) {
+            _attempt = std::move(trial._attempt);
+            _attempt.accepted = false;
+            throw;
+        }
+        _attempt = std::move(trial._attempt);
+        _history = std::move(trial._history);
+        return std::move(prepared.result);
+    }
+
     //! \brief Whether either branch requests fresh composition accuracy.
     bool has_composition_targets() const {
         return _configuration.targets.reach.has_value() ||
@@ -911,6 +931,11 @@ class NativeMPCoordinatedAccuracyController
 
     const FloatMP& native_limit() const { return _native_limit; }
     ValidatedIntegrationStep step(const IntegratorBase& integrator, const ValidatedIntegrationRequest& request);
+    TypedReconditionedIntegrationStep<FloatMP> step_reconditioned(
+        const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
+        const TypedAdaptiveReconditioningPolicy<FloatMP>& reconditioning,
+        const std::vector<bool>& protected_axes,
+        const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>>& auxiliary);
 };
 
 } // namespace Ariadne::IntegrationDetail

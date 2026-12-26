@@ -107,6 +107,8 @@ void ValidatedIntegrationRequest::_set_symbolic_initial_mapping(const State& ini
 
 template void ValidatedIntegrationRequest::_set_symbolic_initial_mapping<SymbolicTaylorState>(
     const SymbolicTaylorState&);
+template void ValidatedIntegrationRequest::_set_symbolic_initial_mapping<SymbolicRemainderPolicy::Function<FloatMP>>(
+    const SymbolicRemainderPolicy::Function<FloatMP>&);
 
 ValidatedIntegrationRequest::ValidatedIntegrationRequest(const ValidatedVectorMultivariateFunction& field,
                                                          const ValidatedIntegrationStep& previous,

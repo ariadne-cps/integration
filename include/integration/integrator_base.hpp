@@ -124,6 +124,13 @@ class IntegratorBase : public IntegratorInterface {
         const std::vector<bool>& protected_axes = {},
         const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {}) const;
 
+    //! \brief Provisional explicit MP counterpart, retaining native start and auxiliary maps.
+    TypedReconditionedIntegrationStep<FloatMP> step_reconditioned_native(
+        const ValidatedIntegrationRequest& request, const FloatMP& native_limit,
+        const TypedAdaptiveReconditioningPolicy<FloatMP>& reconditioning,
+        const std::vector<bool>& protected_axes = {},
+        const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>>& auxiliary = {}) const;
+
     //! \brief Select how the remainder is carried by common equation steps.
     //! \details Interval is the default. Symbolic continuation currently
     //! requires native DP Taylor maps. It can be combined with affine
@@ -293,11 +300,12 @@ class IntegratorBase : public IntegratorInterface {
         const ValidatedIntegrationRequest& request, SymbolicRemainderPolicy policy,
         bool first_order_inclusion = false) const;
 
-    struct PreparedReconditionedRequest;
-    //! \brief Prepare the same numerical request for controlled and uncontrolled execution.
-    PreparedReconditionedRequest _prepare_reconditioned_request(
-        const ValidatedIntegrationRequest&, const AdaptiveReconditioningPolicy&,
-        const std::vector<bool>&, const std::vector<ReconditioningAuxiliaryMap>&) const;
+    template<class Raw> struct PreparedReconditionedRequest;
+    //! \brief Prepare the same native numerical request for controlled and uncontrolled execution.
+    template<class Raw>
+    PreparedReconditionedRequest<Raw> _prepare_reconditioned_request(
+        const ValidatedIntegrationRequest&, const TypedAdaptiveReconditioningPolicy<Raw>&,
+        const std::vector<bool>&, const std::vector<TypedReconditioningAuxiliaryMap<Raw>>&) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
     friend class IntegrationDetail::NativeMPCoordinatedAccuracyController;

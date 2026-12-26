@@ -618,10 +618,11 @@ inline PreparedReconditioning<ReconditioningPlan::SymbolicState> prepare_recondi
 //! use the step's endpoint map-lifting queries to carry these maps forward.
 //! A blocked decision has
 //! no step or auxiliary replacement. Inactive decisions retain the maps.
-struct ReconditionedIntegrationStep {
+template<class Raw>
+struct TypedReconditionedIntegrationStep {
     ReconditioningDecision decision;
     std::optional<ValidatedIntegrationStep> step;
-    std::vector<ReconditioningPlan::ScalarPatch> auxiliary;
+    std::vector<ValidatedScalarMultivariateTaylorFunctionModel<Raw>> auxiliary;
     //! \brief Correlated clock at the start of the accepted step, on its carried domain.
     std::optional<ValidatedScalarMultivariateFunctionPatch> initial_clock = std::nullopt;
     //! \brief Correlated trajectory-constant parameters on the same domain.
@@ -633,6 +634,8 @@ struct ReconditionedIntegrationStep {
     //! guards). It is not a new numerical continuation or the endpoint.
     std::optional<ValidatedVectorMultivariateFunctionPatch> initial_state = std::nullopt;
 };
+
+using ReconditionedIntegrationStep = TypedReconditionedIntegrationStep<FloatDP>;
 
 } // namespace Ariadne
 

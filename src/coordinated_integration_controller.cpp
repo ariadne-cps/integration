@@ -143,4 +143,12 @@ ValidatedIntegrationStep CoordinatedIntegrationControllerMP::step(
     return _implementation->step(integrator, request);
 }
 
+TypedReconditionedIntegrationStep<FloatMP> CoordinatedIntegrationControllerMP::step_reconditioned(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
+    const TypedAdaptiveReconditioningPolicy<FloatMP>& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>>& auxiliary) {
+    return _implementation->step_reconditioned(integrator, request, reconditioning, protected_axes, auxiliary);
+}
+
 } // namespace Ariadne

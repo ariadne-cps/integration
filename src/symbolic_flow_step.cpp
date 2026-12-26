@@ -44,6 +44,7 @@
 #include "native_interval_affine_frame.hpp"
 #include "native_symbolic_flow.hpp"
 #include "numerical_producer.hpp"
+#include "numerical_request.hpp"
 #include "sweeping_step_profile.hpp"
 
 namespace Ariadne {
@@ -1623,17 +1624,33 @@ ValidatedIntegrationStep IntegrationDetail::NativeMPCoordinatedAccuracyControlle
     return result;
 }
 
+template<class Raw>
 struct IntegratorBase::PreparedReconditionedRequest {
     std::optional<ValidatedIntegrationRequest> request;
-    ReconditionedIntegrationStep result;
+    TypedReconditionedIntegrationStep<Raw> result;
 };
 
-IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditioned_request(
-    const ValidatedIntegrationRequest& request, const AdaptiveReconditioningPolicy& reconditioning,
+template<class Raw>
+IntegratorBase::PreparedReconditionedRequest<Raw> IntegratorBase::_prepare_reconditioned_request(
+    const ValidatedIntegrationRequest& request, const TypedAdaptiveReconditioningPolicy<Raw>& reconditioning,
     const std::vector<bool>& protected_axes,
-    const std::vector<ReconditioningAuxiliaryMap>& auxiliary) const {
-    if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
-        throw std::invalid_argument("Native MP symbolic reconditioning is not implemented");
+    const std::vector<TypedReconditioningAuxiliaryMap<Raw>>& auxiliary) const {
+    using NativeScalar = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
+    using NativeVector = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using NativeState = SymbolicRemainderPolicy::Function<Raw>;
+    using Result = TypedReconditionedIntegrationStep<Raw>;
+    constexpr bool mp = std::is_same_v<Raw, FloatMP>;
+    const auto precision = reconditioning.configuration().maximum_spacial_error.precision();
+    if constexpr (mp) {
+        if (request.native_symbolic_initial_mapping<FloatDP>() != nullptr ||
+            this->directional_continuation_enabled() || request._directional_continuations ||
+            (request._affine_continuation && !request._affine_continuation->state.uses_native_mp()) ||
+            request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)
+            throw std::invalid_argument("Native MP reconditioning requires supported equation policies");
+    } else {
+        if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
+            throw std::invalid_argument("Native MP symbolic reconditioning requires native MP dispatch");
+    }
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
     const bool inclusion = !equation &&
@@ -1644,8 +1661,10 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box()))
         throw std::invalid_argument("Inclusion reconditioning requires a prescribed step with a bound");
 
-    const auto prepare = [&](const auto& physical) -> PreparedReconditionedRequest {
-        constexpr bool symbolic = std::is_same_v<std::decay_t<decltype(physical)>, SymbolicTaylorState>;
+    const auto prepare = [&](const auto& physical) -> PreparedReconditionedRequest<Raw> {
+        constexpr bool symbolic = std::is_same_v<std::decay_t<decltype(physical)>, NativeState>;
+        if (physical.precision() != precision)
+            throw std::invalid_argument("Reconditioning state and selected precision differ");
         const SizeType dimension = physical.argument_size();
         if (!protected_axes.empty() && protected_axes.size() != dimension) {
             throw std::invalid_argument("Invalid reconditioning protection mask");
@@ -1667,16 +1686,17 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
         // same plan as caller-supplied auxiliary maps. Protect dependencies
         // of both the clock and constant parameters from independent abstraction.
         auto maps = auxiliary;
-        const S* clock = nullptr;
-        const P* parameters_map = nullptr;
+        const NativeScalar* clock = nullptr;
+        const NativeVector* parameters_map = nullptr;
         if (request.has_external_conditioning()) {
-            clock = dynamic_cast<const S*>(request.initial_clock().raw_pointer());
-            parameters_map = dynamic_cast<const P*>(request.parameter_mapping().raw_pointer());
+            clock = dynamic_cast<const NativeScalar*>(request.initial_clock().raw_pointer());
+            parameters_map = dynamic_cast<const NativeVector*>(request.parameter_mapping().raw_pointer());
             if (clock == nullptr || parameters_map == nullptr ||
+                clock->precision() != precision || parameters_map->precision() != precision ||
                 !(clock->domain() == physical.domain()) || !(parameters_map->domain() == physical.domain())) {
-                throw std::invalid_argument("Correlated reconditioning requires native DP maps on the carried domain");
+                throw std::invalid_argument("Correlated reconditioning requires native maps on the carried domain at the selected precision");
             }
-            const auto append = [&](const S& map) {
+            const auto append = [&](const NativeScalar& map) {
                 for (const auto& term: map.model().expansion()) {
                     for (SizeType axis = 0u; axis != dimension; ++axis) {
                         if (term.index()[axis] != 0u) {
@@ -1694,21 +1714,21 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
             }
         }
         const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(physical.properties()));
-        auto prepared = prepare_reconditioning(reconditioning, physical, factory,
+        auto prepared = prepare_reconditioning<Raw>(reconditioning, physical, factory,
                                                this->affine_preconditioning(), protection, maps);
         if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
             return {
-                std::nullopt, ReconditionedIntegrationStep{std::move(prepared.decision), std::nullopt, {}}
+                std::nullopt, Result{std::move(prepared.decision), std::nullopt, {}}
             };
         }
 
         auto numerical = request;
-        std::vector<ReconditioningPlan::ScalarPatch> transformed;
+        std::vector<NativeScalar> transformed;
         transformed.reserve(auxiliary.size());
         const bool changed = prepared.decision.status == ReconditioningDecisionStatus::Ready;
         if (changed) {
             for (SizeType i = 0u; i != auxiliary.size(); ++i) {
-                transformed.push_back(prepared.decision.plan->apply(auxiliary[i].map,
+                transformed.push_back(prepared.decision.plan->apply_native_scalar(auxiliary[i].map,
                                                                     prepared.decision.auxiliary_error_slots.at(i)));
             }
             if (clock != nullptr) {
@@ -1720,8 +1740,8 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
                     parameter_slots.push_back(slots.at(offset + 1u + i));
                 }
                 numerical._external_conditioning.emplace(ValidatedIntegrationRequest::ExternalConditioning{
-                    ValidatedScalarMultivariateFunctionPatch(plan.apply(*clock, slots.at(offset))),
-                    ValidatedVectorMultivariateFunctionPatch(plan.apply(*parameters_map, parameter_slots))});
+                    ValidatedScalarMultivariateFunctionPatch(plan.apply_native_scalar(*clock, slots.at(offset))),
+                    ValidatedVectorMultivariateFunctionPatch(plan.apply_native_vector(*parameters_map, parameter_slots))});
             }
             // The previous partition describes the retired chart, not the
             // new coordinates (even if some interval endpoints coincide).
@@ -1729,30 +1749,38 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
             // Keep the field, physical bound, clock semantics, fixed-parameter
             // metadata and requested duration; replace only the carried chart.
             if constexpr (symbolic) {
-                numerical._initial = symbolic_flow_domain(*prepared.physical);
+                if constexpr (mp)
+                    numerical._initial = IntegrationDetail::native_symbolic_flow_domain(*prepared.physical);
+                else
+                    numerical._initial = symbolic_flow_domain(*prepared.physical);
                 numerical._initial_mapping.reset();
                 numerical._set_symbolic_initial_mapping(*prepared.physical);
             } else {
                 numerical._clear_symbolic_initial_mapping();
                 numerical._initial_mapping.emplace(*prepared.physical);
-                numerical._initial = cast_exact_box(UpperBoxType(prepared.physical->range()));
+                if constexpr (mp)
+                    numerical._initial = IntegrationDetail::outward_function_chart(prepared.physical->range(), precision);
+                else
+                    numerical._initial = cast_exact_box(UpperBoxType(prepared.physical->range()));
             }
             // The preceding reach slabs belong to the retired chart. Carry
             // only their independent endpoint observable, transformed by the
             // same plan as the physical state and conditioning maps. Its
             // error stays uniform; do not allocate another uncertainty axis.
-            if (request._directional_continuations) {
-                List<DirectionalContinuation> carried;
-                for (const auto& certificate: *request._directional_continuations) {
-                    const auto* endpoint = dynamic_cast<const S*>(certificate.evolve_model.raw_pointer());
-                    if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
-                        carried.append(DirectionalContinuation{
-                            certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply(*endpoint)), certificate.dynamically_selected});
+            if constexpr (!mp) {
+                if (request._directional_continuations) {
+                    List<DirectionalContinuation> carried;
+                    for (const auto& certificate: *request._directional_continuations) {
+                        const auto* endpoint = dynamic_cast<const NativeScalar*>(certificate.evolve_model.raw_pointer());
+                        if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
+                            carried.append(DirectionalContinuation{
+                                certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply_native_scalar(*endpoint)), certificate.dynamically_selected});
+                        }
                     }
+                    numerical._directional_continuations = carried.empty()
+                                                             ? nullptr
+                                                             : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
                 }
-                numerical._directional_continuations = carried.empty()
-                                                         ? nullptr
-                                                         : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
             }
             numerical._affine_continuation = prepared.affine
                                                ? std::make_shared<const AffineContinuation>(std::move(*prepared.affine))
@@ -1764,7 +1792,7 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
             }
         }
 
-        ReconditionedIntegrationStep result{std::move(prepared.decision), std::nullopt, std::move(transformed)};
+        Result result{std::move(prepared.decision), std::nullopt, std::move(transformed)};
         if (changed) {
             if constexpr (symbolic)
                 result.initial_state.emplace(prepared.physical->materialize());
@@ -1777,16 +1805,29 @@ IntegratorBase::PreparedReconditionedRequest IntegratorBase::_prepare_reconditio
         }
         return {std::move(numerical), std::move(result)};
     };
-    if (policy != nullptr)
-        return prepare(this->_symbolic_initial_state(request, *policy, inclusion));
-    if (request.has_symbolic_initial_mapping() && !request.has_initial_mapping())
-        throw std::invalid_argument("Interval reconditioning requires a materialized initial map");
-    const auto mapping = request.has_initial_mapping()
-                           ? request.initial_mapping()
-                           : this->function_factory().create_projection(
-                                 product(request.initial(), request.constant_parameter_domain()),
-                                 range(0u, request.initial().dimension()));
-    return prepare(taylor_patch(mapping));
+    if (policy != nullptr) {
+        if constexpr (mp)
+            return prepare(IntegrationDetail::prepare_native_symbolic_initial_state<Raw>(
+                request, this->function_factory(), *policy, precision));
+        else
+            return prepare(this->_symbolic_initial_state(request, *policy, inclusion));
+    }
+    if (request.has_symbolic_initial_mapping() && (mp || !request.has_initial_mapping()))
+        throw std::invalid_argument("Interval reconditioning requires a compatible materialized initial map");
+    const auto mapping = [&]() {
+        if (request.has_initial_mapping())
+            return request.initial_mapping();
+        const auto chart = product(request.initial(), request.constant_parameter_domain());
+        if constexpr (mp)
+            return IntegrationDetail::checked_typed_native_factory_projection<Raw>(
+                this->function_factory(), chart, request.initial().dimension(), precision);
+        else
+            return this->function_factory().create_projection(chart, range(0u, request.initial().dimension()));
+    }();
+    const auto* native = dynamic_cast<const NativeVector*>(mapping.raw_pointer());
+    if (native == nullptr)
+        throw std::invalid_argument("Reconditioning requires a native Taylor map at the selected precision");
+    return prepare(*native);
 }
 
 ReconditionedIntegrationStep IntegratorBase::step_reconditioned(
@@ -1796,6 +1837,20 @@ ReconditionedIntegrationStep IntegratorBase::step_reconditioned(
     auto prepared = this->_prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary);
     if (prepared.request)
         prepared.result.step.emplace(this->step(*prepared.request));
+    return std::move(prepared.result);
+}
+
+TypedReconditionedIntegrationStep<FloatMP> IntegratorBase::step_reconditioned_native(
+    const ValidatedIntegrationRequest& request, const FloatMP& native_limit,
+    const TypedAdaptiveReconditioningPolicy<FloatMP>& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>>& auxiliary) const {
+    if (!is_finite(native_limit) || !(native_limit > FloatMP(0u, native_limit.precision())) ||
+        reconditioning.configuration().maximum_spacial_error.precision() != native_limit.precision())
+        throw std::invalid_argument("Native reconditioning policy and tolerance precision differ");
+    auto prepared = this->_prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary);
+    if (prepared.request)
+        prepared.result.step.emplace(this->step_native(*prepared.request, native_limit));
     return std::move(prepared.result);
 }
 
@@ -1816,24 +1871,21 @@ IntegrationDetail::ReconditionedAccuracyStep IntegrationDetail::CoordinatedAccur
     if (inclusion && (request.step_size_is_maximum() || !request.has_bounding_box() || _configuration.local)) {
         throw std::invalid_argument("Coordinated inclusion reconditioning requires a prescribed step with a bound and no native retuning");
     }
-    auto prepared = integrator._prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary);
-    if (!prepared.request)
-        return std::move(prepared.result);
+    return complete_reconditioned(*this, integrator,
+        integrator._prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary));
+}
 
-    // Only the controller owns the transactional proposal history.
-    auto trial = *this;
-    if (prepared.result.decision.status == ReconditioningDecisionStatus::Ready)
-        trial.reset_history();
-    try {
-        prepared.result.step.emplace(trial.step(integrator, *prepared.request));
-    } catch (...) {
-        _attempt = std::move(trial._attempt);
-        _attempt.accepted = false;
-        throw;
-    }
-    _attempt = std::move(trial._attempt);
-    _history = std::move(trial._history);
-    return std::move(prepared.result);
+TypedReconditionedIntegrationStep<FloatMP> IntegrationDetail::NativeMPCoordinatedAccuracyController::step_reconditioned(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request,
+    const TypedAdaptiveReconditioningPolicy<FloatMP>& reconditioning,
+    const std::vector<bool>& protected_axes,
+    const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>>& auxiliary) {
+    _attempt = Attempt{};
+    _attempt.requested_duration = request.time_step();
+    if (reconditioning.configuration().maximum_spacial_error.precision() != _native_limit.precision())
+        throw std::invalid_argument("Native reconditioning policy and tolerance precision differ");
+    return complete_reconditioned(*this, integrator,
+        integrator._prepare_reconditioned_request(request, reconditioning, protected_axes, auxiliary));
 }
 
 IntegratorBase::HighOrderInclusionLocalStep IntegratorBase::_high_order_inclusion_local_step(
