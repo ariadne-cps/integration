@@ -227,8 +227,8 @@ Void export_validated_steps(pybind11::module& module) {
         .def(py::init<const EffectiveVectorMultivariateFunction&, const BoxDomainType&, const IntervalDomainType&, const BoxDomainType&, const BoxDomainType&>(),
              py::arg("field"), py::arg("states"), py::arg("time"), py::arg("parameters"), py::arg("inputs"));
 
-    py::class_<ValidatedIntegrationRequest> request(module, "ValidatedIntegrationRequest");
-    request
+    py::class_<ValidatedIntegrationRequest> request_class(module, "ValidatedIntegrationRequest");
+    request_class
         .def(py::init<const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const UpperBoxType&, const StepSizeType&>(),
              py::arg("field"), py::arg("initial"), py::arg("time_step"), py::arg("bounding_box"), py::arg("initial_time") = StepSizeType(0u))
         .def(py::init<const ValidatedVectorMultivariateFunction&, const ExactBoxType&, const StepSizeType&, const StepSizeType&, const ExactBoxType&, const UpperBoxType&>())
