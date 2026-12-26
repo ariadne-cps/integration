@@ -351,6 +351,17 @@ ValidatedIntegrationStep IntegratorBase::step_native(
 Void IntegratorBase::_validate_step_precision(
     const ValidatedIntegrationRequest& request, const FloatMP* native_limit) const {
     this->_validate_directional_request(request, native_limit);
+    // A native prescribed tube is part of the arithmetic contract, even
+    // if reconditioning subsequently blocks the numerical transaction.
+    if (request.has_native_mp_bounding_box()) {
+        if (native_limit == nullptr)
+            throw std::invalid_argument("Native MP state tube requires native MP integration");
+        const auto& bound = request.native_mp_bounding_box();
+        for (SizeType i = 0u; i != bound.size(); ++i)
+            if (bound[i].lower_raw().precision() != native_limit->precision() ||
+                bound[i].upper_raw().precision() != native_limit->precision())
+                throw std::invalid_argument("Native MP state tube and tolerance precision differ");
+    }
     if (_affine_configuration) {
         if (native_limit != nullptr)
             (void)this->native_affine_physical_maximum_error(native_limit->precision());
@@ -414,22 +425,13 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     const bool legacy_direct = native_limit == nullptr && !_explicit_native_mp_factory &&
         !_qualify_numerical_producer && coordinated == nullptr && !_affine_configuration &&
         native_symbolic_policy == nullptr && !source.has_external_conditioning() &&
-        !source.inherited_parameter_partition().has_value();
+        !source.inherited_parameter_partition().has_value() && !source.has_native_mp_bounding_box();
     if (legacy_direct)
         this->_validate_directional_request(source);
     else
         this->_validate_step_precision(source, native_limit);
     if (native_limit == nullptr && source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
         throw std::invalid_argument("Native MP symbolic state requires native MP dispatch");
-    if (source.has_native_mp_bounding_box()) {
-        if (native_limit == nullptr)
-            throw std::invalid_argument("Native MP state tube requires native MP integration");
-        const auto& bound = source.native_mp_bounding_box();
-        for (SizeType i = 0u; i != bound.size(); ++i)
-            if (bound[i].lower_raw().precision() != native_limit->precision() ||
-                bound[i].upper_raw().precision() != native_limit->precision())
-                throw std::invalid_argument("Native MP state tube and tolerance precision differ");
-    }
     if (native_limit != nullptr) {
         if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, native_limit->precision())))
             throw std::invalid_argument("Native MP step requires a finite positive tolerance");

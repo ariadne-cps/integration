@@ -5179,3 +5179,8 @@ The public affine physical-local allowance was limited to ExactDouble even in na
 ### 2026-12-26 — P7.5 API audit: native affine and carried-map inspection
 
 Expose read-only affine continuation, checked native MP centre/matrix and ordinary/symbolic local and physical maps in Python, using copies for numerical data. Add missing checked DP result-box accessors, native MP auxiliary reach lifting, timed ordinary map construction and concrete MP request map access. These bindings delegate to existing C++ contracts and never narrow native geometry. Extend the single representative MP smoke scenario with affine result type checks; no new numerical combinations, C++ algorithms, dependency or workflow changes. CI qualification pending.
+
+
+### 2026-12-26 — P7.5 decision-path audit: prescribed native tube preflight
+
+Review native request, fixed-chart bounding, additive certification and compression, retuning, and reconditioning entry paths. Exact DP chart/time coordinates and the outward public DP result view are structural compatibility boundaries, not native error budgets. Move the native prescribed state tube bit-count check into the common precision preflight, so an invalid bound cannot appear to be a valid blocked reconditioning decision before dispatch. Legacy direct dispatch cannot bypass this check for explicit MP tubes. Add a C++ regression distinguishing incompatible precision from genuine parameter-limit blocking in standalone and coordinated reconditioning; no Python numerical tests or new algorithms. P8 remains responsible for complete cross-producer qualification and performance measurements.

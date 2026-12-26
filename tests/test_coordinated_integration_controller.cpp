@@ -357,6 +357,44 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    //! \brief Check native bounds even when reconditioning cannot allocate an error axis.
+    void test_native_mp_bound_preflight_before_blocked_reconditioning() {
+        using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
+        using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const MultiplePrecision precision(128_bits), other(53_bits);
+        const FloatMP limit(0.125_x, precision), radius(0.015625_x, precision),
+            threshold(0.0078125_x, precision);
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+        auto state = Scalar::coordinate(chart, 0u, sweeper);
+        state.model().set_error(FloatMPError(radius));
+        const ValidatedIntegrationRequest request(field,
+            ValidatedVectorMultivariateFunctionPatch(Patch({state})), suggest(h));
+        const auto compatible = request.with_native_mp_bounding_box(Vector<B>{B(-1, 1, precision)});
+        TaylorPicardIntegrator solver(StepMaximumError(1e-6));
+        solver.set_native_mp_sweeper(sweeper);
+        const TypedAdaptiveReconditioningPolicy<FloatMP> blocked({threshold, 1u});
+        const auto valid = solver.step_reconditioned_native(compatible, limit, blocked, {true});
+        ARIADNE_TESTING_PROVE(valid.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+        ARIADNE_TESTING_PROVE(!valid.step);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            solver.step_reconditioned_native(request.with_native_mp_bounding_box(Vector<B>{B(-1, 1, other)}),
+                limit, blocked, {true}));
+        const TypedCoordinatedAccuracyConfiguration<FloatMP> settings{
+            {}, 0u, false, CoordinatedDurationConfiguration{h, 2u}};
+        CoordinatedIntegrationControllerMP controller(settings, limit);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            controller.step_reconditioned(solver, request.with_native_mp_bounding_box(Vector<B>{B(-1, 1, other)}),
+                blocked, {true}));
+        const auto denied = controller.step_reconditioned(solver, compatible, blocked, {true});
+        ARIADNE_TESTING_PROVE(denied.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+        ARIADNE_TESTING_PROVE(!denied.step);
+    }
+
     //! \brief Directional certificates are native, carried across a changed chart, and independent of the controller.
     void test_native_mp_directional_continuation() {
         using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
@@ -1408,6 +1446,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_correlated_reconditioning);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_bound_preflight_before_blocked_reconditioning);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_directional_continuation);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_local_accuracy_controller);
