@@ -8177,7 +8177,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \\brief Non-affine MP conditioning retains the original chart and correlated fibres.
-    void check_mp_public_nonaffine_conditioning(bool symbolic, bool controlled = false) {
+    void check_mp_public_nonaffine_conditioning(const IntegratorBase& prototype, bool symbolic, bool controlled = false) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
@@ -8203,8 +8203,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const ValidatedVectorMultivariateFunctionPatch mapping(initial);
             const ValidatedScalarMultivariateFunctionPatch clock(id.get(0u) + one + shift);
             const ValidatedVectorMultivariateFunctionPatch parameters(M({-id.get(0u) + one + shift}));
-            TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
-                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            // Isolate configuration and controller history for each method and bit count.
+            const std::unique_ptr<IntegratorBase> instance(prototype.clone());
+            auto& solver = *instance;
             solver.set_function_factory(factory);
             if (symbolic)
                 solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
@@ -8301,11 +8302,26 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    void test_mp_public_interval_conditioning() { check_mp_public_nonaffine_conditioning(false); }
-    void test_mp_public_symbolic_conditioning() { check_mp_public_nonaffine_conditioning(true); }
+    //! \brief All seven equation producers preserve the same MP correlated interval chart.
+    void test_mp_public_interval_conditioning() {
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            check_mp_public_nonaffine_conditioning(prototype, false);
+        });
+    }
+
+    //! \brief All seven equation producers preserve the inherited symbolic uncertainty.
+    void test_mp_public_symbolic_conditioning() {
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            check_mp_public_nonaffine_conditioning(prototype, true);
+        });
+    }
+
+    //! \brief All seven equation producers satisfy the native physical accuracy contract.
     void test_mp_public_coordinated_conditioning() {
-        check_mp_public_nonaffine_conditioning(false, true);
-        check_mp_public_nonaffine_conditioning(true, true);
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            check_mp_public_nonaffine_conditioning(prototype, false, true);
+            check_mp_public_nonaffine_conditioning(prototype, true, true);
+        });
     }
 
     void test_mp_public_affine_conditioning() { check_mp_public_affine_conditioning(false); }
