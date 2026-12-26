@@ -62,6 +62,9 @@ struct SeriesFlowChart {
     bool supplied_bound_is_existence_evidence = false;
     std::shared_ptr<const MPAffineNumericalContext> mp_affine = nullptr;
     std::optional<Vector<FloatMPBounds>> certified_mp_physical_bound = std::nullopt;
+    // Elapsed-last reference polynomials do not use an absolute DP clock
+    // coordinate. Keep their exact dyadic absolute origin independently.
+    std::optional<StepSizeType> elapsed_origin = std::nullopt;
 
     template<class Raw>
     const auto& native_affine() const {

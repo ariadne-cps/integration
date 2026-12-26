@@ -170,16 +170,24 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 return symbolic ? hull(request.initial(), observed) : observed;
             }
         }();
-        const StepSizeType native_start = request.has_explicit_time() ? request.initial_time() : StepSizeType(0u);
+        const StepSizeType native_start = request.has_explicit_time() && !layout.elapsed_time_last
+            ? request.initial_time() : StepSizeType(0u);
         const StepSizeType native_end = native_start + request.time_step();
-        const SeriesFlowChart reference_chart{initial, ExactIntervalType(native_start, native_end), native_parameters,
+        // Only coordinates of the function domain must be representable
+        // in DP. Do not recover the elapsed-last equation clock from it.
+        const FloatDP chart_start(native_start, down, dp), chart_end(native_end, down, dp);
+        if (!is_finite(chart_start) || !is_finite(chart_end) ||
+            Dyadic(chart_start) != native_start || Dyadic(chart_end) != native_end)
+            return std::nullopt;
+        const SeriesFlowChart reference_chart{initial, ExactIntervalType(chart_start, chart_end), native_parameters,
             request.has_bounding_box() ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt,
             request.affine_context(), request.certified_physical_bound(initial),
             request.has_native_mp_bounding_box()
                 ? std::optional<Vector<FloatMPBounds>>(request.native_mp_bounding_box()) : std::nullopt,
             (request.has_bounding_box() || request.has_native_mp_bounding_box()) &&
                 !request.has_state_bound_constraint(), request.mp_affine_context(),
-            request.certified_mp_physical_bound(initial)};
+            request.certified_mp_physical_bound(initial),
+            layout.elapsed_time_last ? std::optional<StepSizeType>(request.initial_time()) : std::nullopt};
         try {
             auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
             if (!native) return std::nullopt;

@@ -257,9 +257,12 @@ IntegrationDetail::TypedPosteriorFlowEvidence<Raw> prepare_native_posterior_flow
     }
     const Raw trial_radius = (X(limit) * X(3u, precision) / X(4u, precision)).lower_raw();
     const X h(duration, precision), half(hlf(duration), precision);
-    // The native scaled derivative divides by the interval radius.
-    // Test representability with outward bounds before any exact conversion.
-    if (!finite_interval(h) || h.lower_raw() != h.upper_raw() ||
+    // The function domain is DP even when the polynomial is MP. Test
+    // the domain and its scaled derivative radius separately from native arithmetic.
+    const FloatDP domain_end(duration, down, dp), domain_radius(hlf(duration), down, dp);
+    if (!is_finite(domain_end) || !is_finite(domain_radius) ||
+        Dyadic(domain_end) != duration || Dyadic(domain_radius) != hlf(duration) ||
+        !finite_interval(h) || h.lower_raw() != h.upper_raw() ||
         !(half.lower_raw() > Raw(0u, precision)) || half.lower_raw() != half.upper_raw() ||
         !(trial_radius > Raw(0u, precision))) {
         throw FlowTimeStepException("Taylor posterior step or radius is not representable");
@@ -436,8 +439,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_posteri
         const auto& native_mapping = native_picard_model<Model>(mapping);
         if (native_mapping.precision() != precision || chart.affine || chart.mp_affine)
             throw std::invalid_argument("Invalid posterior precision or original Procedure provenance");
-        const auto start = StepSizeType(chart.time.lower_bound());
-        const auto duration = StepSizeType(chart.time.upper_bound()) - start;
+        if (!chart.elapsed_origin || StepSizeType(chart.time.lower_bound()) != StepSizeType(0u))
+            throw std::logic_error("Elapsed-last proposal requires an exact clock origin");
+        const auto& start = *chart.elapsed_origin;
+        const auto duration = StepSizeType(chart.time.upper_bound());
         const bool timed = field.argument_size() == chart.initial.dimension() + chart.parameters.dimension() + 1u;
         if constexpr (std::is_same_v<Raw, FloatDP>) {
             if (chart.supplied_bound && !definitely(subset(chart.initial, cast_exact_box(*chart.supplied_bound))))

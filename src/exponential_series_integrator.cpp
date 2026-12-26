@@ -1028,8 +1028,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
             throw std::invalid_argument("Invalid exponential reference provenance or precision");
         if (!(reference_limit > Raw(0u, precision)) || !(trial_radius > Raw(0u, precision)))
             return std::nullopt;
-        const auto start = StepSizeType(chart.time.lower_bound());
-        const auto duration = StepSizeType(chart.time.upper_bound()) - start;
+        if (!chart.elapsed_origin || StepSizeType(chart.time.lower_bound()) != StepSizeType(0u))
+            throw std::logic_error("Elapsed-last proposal requires an exact clock origin");
+        const auto& start = *chart.elapsed_origin;
+        const auto duration = StepSizeType(chart.time.upper_bound());
         const EquationCoordinates coordinates{timed, start, chart.parameters};
         const auto argument_domain = product(chart.initial, chart.parameters);
         if constexpr (std::is_same_v<Raw, FloatDP>) {

@@ -8761,6 +8761,58 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     //! \brief Retain native original physical Procedure provenance through affine continuation.
     //! \brief Native Gronwall evidence, materialized proposals and ordered fallback.
     //! \brief Native exponential proposal order and independent multi-slab continuation.
+    //! \brief The absolute equation clock is not a DP function-domain coordinate.
+    //! \details The elapsed-last posterior and exponential polynomial domains
+    //! represent [0,h], while t0 is a non-binary64-representable exact dyadic.
+    void test_mp_elapsed_last_exact_clock() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType initial{{0.125_x, 0.1875_x}};
+        const StepSizeType start = StepSizeType(1u) + StepSizeType(0x1p-70_x);
+        const StepSizeType h(0.0625_x);
+        ARIADNE_TESTING_PROVE(Dyadic(FloatDP(start, down, dp)) != start);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(2u,1u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time});
+        for (const auto& precision : {MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const FloatMP limit(0x1p-85_x, precision);
+            PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
+            ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(2u),
+                TemporalOrder(4u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+                ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+            const auto request = NumericalProducerTestAccess::fixed_request(
+                ValidatedIntegrationRequest(field, initial, start, suggest(h), ExactBoxType(0u)));
+            for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&posterior),
+                                          static_cast<IntegratorBase*>(&exponential)}) {
+                solver->set_function_factory(factory);
+                const auto first = solver->step_native(request, limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), h);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.reach_time_offset(), start);
+                const B x0(0.15625_x, precision);
+                const auto verify = [&](const ValidatedVectorMultivariateFunctionPatch& patch, const StepSizeType& elapsed) {
+                    const auto* native = dynamic_cast<const M*>(patch.raw_pointer());
+                    ARIADNE_TESTING_REQUIRE(native != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), initial);
+                    const B t(elapsed, precision);
+                    const B exact = x0 + t*B(start,precision) + hlf(t*t);
+                    const B narrowed = x0 + t + hlf(t*t);
+                    const auto value = (*native)(Vector<B>{x0})[0u];
+                    ARIADNE_TESTING_PROVE(refines(exact,value));
+                    ARIADNE_TESTING_PROVE(definitely(disjoint(narrowed,value)));
+                    ARIADNE_TESTING_PROVE(native->error().raw() <= limit);
+                };
+                verify(first.evolve_model(),h);
+                const auto sections = first.reach_sections(start+hlf(h));
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const auto& section : sections) verify(section,hlf(h));
+            }
+        }
+    }
+
     void test_mp_exponential_series_native() {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -10936,6 +10988,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_posterior_taylor_native);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_exponential_series_native);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_elapsed_last_exact_clock);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);
